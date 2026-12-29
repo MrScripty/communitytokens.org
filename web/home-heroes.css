@@ -54,8 +54,9 @@
   margin: 8px 0 8px 8px;
   overflow: hidden;
   background: #14173f;
-  border: 3px solid;
-  border-color: #404040 #fff #fff #404040;
+  border: 2px solid;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
   container-type: inline-size;
 }
 

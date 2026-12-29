@@ -49,6 +49,7 @@
 
     <section id="network-window" class="window netwin" aria-labelledby="network-title">
       <div class="titlebar">
+        <img src="/img/showcase/mac-on.svg" width="22" height="20" alt="">
         <h2 id="network-title">Global Compute Network</h2>
         <span class="title-buttons">
           <button type="button" class="tb-min" aria-label="Minimize Global Compute Network"><span></span></button>
@@ -93,6 +94,7 @@
       </div>
       <section id="home-activity" class="window home-activity" aria-labelledby="home-activity-title">
         <div class="titlebar">
+          <img src="/img/showcase/icon-activity.svg" width="20" height="20" alt="">
           <h2 id="home-activity-title">Recent Activity</h2>
           <span class="title-buttons">
           <button type="button" class="tb-min" aria-label="Minimize Recent Activity"><span></span></button>
@@ -133,7 +135,7 @@
     <div class="awning" aria-hidden="true"></div>
     <div class="win shopwin">
       <div class="bar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><p>Take one off the shelf</p>
-        <span class="turn needs-js"><b id="shelf-at" aria-live="polite"></b><button type="button" class="btn" data-slide="-1" aria-label="The box before"><i></i></button><button type="button" class="btn" data-slide="1" aria-label="The next box"><i></i></button></span></div>
+        <span class="turn needs-js"><b id="shelf-at" aria-live="polite"></b><button type="button" class="btn sm" data-slide="-1" aria-label="The box before"><i></i></button><button type="button" class="btn sm" data-slide="1" aria-label="The next box"><i></i></button></span></div>
       <div class="sheet"><div class="shop" tabindex="0" role="region" aria-label="The shelf. On a phone it slides sideways.">
         <ul class="one">
           {{range $i, $e := .Entries}}{{template "slot" (home $i $e)}}{{end}}
@@ -146,7 +148,7 @@
           <p class="key"><i class="swatch" aria-hidden="true"></i><span>Lime strip: volunteers' computers do the thinking in this one.</span></p>
           {{template "credits" .Credits}}
         </div>
-        <a class="btn lit" href="/showcase">See the whole Showcase</a>
+        <a class="btn default" href="/showcase">See the whole Showcase</a>
       </div>
     </div>
   </div></section>
@@ -194,6 +196,7 @@
   <section class="desk" aria-labelledby="how-title"><div class="glowing">
     <div class="window how" id="how-it-works">
       <div class="titlebar">
+        <img src="/img/showcase/icon-story.svg" width="20" height="20" alt="">
         <h2 id="how-title">How it works</h2>
         <span class="title-buttons">
           <button type="button" class="tb-min" aria-label="Minimize How it works"><span></span></button>
@@ -241,7 +244,7 @@
     <section class="door" id="share-your-computer" data-door="share" aria-labelledby="share-title"><i class="v between" aria-hidden="true"></i><div class="glowing">
       <div class="awning amber" aria-hidden="true"></div>
       <div class="win">
-        <div class="bar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><p>Compute provider</p><button type="button" class="btn shut" data-shut>Close</button></div>
+        <div class="bar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><p>Compute provider</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
         <div class="door-in">
           <div class="scene" aria-hidden="true">
             <i class="plank"></i><i class="light"></i>
@@ -270,7 +273,7 @@
             {{template "founding" .}}
             <form id="enroll-form" novalidate>
 
-              <fieldset data-step="1">
+              <fieldset data-step="1" class="groupbox">
                 <legend>Do you have a model running?</legend>
                 <p>Start one on the computer you want to share. Our command looks for it in any of these four:</p>
                 <ul class="engines"><li>Ollama</li><li>LM Studio</li><li>vLLM</li><li>llama.cpp<small>its llama-server</small></li></ul>
@@ -281,7 +284,7 @@
                 <p class="ask-code"><span><b>No invite code yet?</b> Write to <span class="mail">sev@economyofwisdom.com</span>, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
               </fieldset>
 
-              <fieldset data-step="2" class="gateway-choice">
+              <fieldset data-step="2" class="groupbox gateway-choice">
                 <legend id="gateway-choice-title">Where will it join?</legend>
                 <ul id="gateway-list" class="gateway-list"></ul>
                 <p id="gateway-status" class="hint" role="status">Loading the list of gateways.</p>
@@ -310,7 +313,7 @@
                 </details>
               </fieldset>
 
-              <fieldset data-step="3">
+              <fieldset data-step="3" class="groupbox">
                 <legend>What is it called?</legend>
                 <div class="field">
                   <label for="box">Box name</label>
@@ -440,7 +443,7 @@
     <section class="door" id="get-an-api-key" data-door="key" aria-labelledby="key-title"><i class="v between" aria-hidden="true"></i><div class="glowing">
       <div class="awning" aria-hidden="true"></div>
       <div class="win">
-        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>AI user</p><button type="button" class="btn shut" data-shut>Close</button></div>
+        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>AI user</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
         <div class="door-in">
           <div class="scene" aria-hidden="true">
             <i class="plank"></i><i class="light"></i>
@@ -455,13 +458,13 @@
               <li data-rate-line hidden><span data-rate-minute></span> calls a minute and <span data-rate-day></span> a day</li>
             </ul>
             <noscript><p class="heeds">The two steps need JavaScript.</p></noscript>
-            <div class="acts"><button type="button" class="btn lit needs-js" data-open="key">Begin, 2 steps</button><a class="btn" href="/messenger">Chat in the browser</a></div>
+            <div class="acts"><button type="button" class="btn default needs-js" data-open="key">Begin, 2 steps</button><a class="btn" href="/messenger">Chat in the browser</a></div>
           </div>
           <div class="steps">
             <h2>Get an API key</h2>
             <p class="count" id="key-count">Step <b data-at>1</b> of 2</p>
             <form id="key-form" novalidate>
-              <fieldset data-step="1">
+              <fieldset data-step="1" class="groupbox">
                 <legend>Read the notice</legend>
                 <p id="notice" class="notice">Your prompts are processed on the producer's own computer, which can read them. Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.</p>
                 <div class="check">
@@ -551,7 +554,7 @@
       <div class="in">
         <h2 id="join-title">There is room at the table</h2>
         <p>Share a computer, put your game on the shelf, or help build the site on GitHub.</p>
-        <div class="acts"><a class="btn lit" href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a><a class="btn" href="/leaderboard">Meet the players</a></div>
+        <div class="acts"><a class="btn default" href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a><a class="btn" href="/leaderboard">Meet the players</a></div>
         <div class="proposal" id="compute-community-centre">
           <h3>The Compute Community Centre for the People</h3>
           <p>The Economy of Wisdom Foundation proposes a community centre with a compute room inside it. <a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a></p>

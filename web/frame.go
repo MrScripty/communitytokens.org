@@ -36,8 +36,8 @@ type Frame struct {
 	OwnHead  bool     // the page's file holds its head, with the skip link and #announce
 	Partners bool     // the footer names the partners (ADR 0027), as the landing page does
 
-	// ShortMenu keeps the Start menu as it was before the frame: its eleven lines of words. The Showcase and
-	// the landing page have it until every page stands in the frame.
+	// ShortMenu keeps the Start menu to the eleven places it had before the frame. The Showcase and the
+	// landing page have it until every page stands in the frame.
 	ShortMenu bool
 
 	Tags template.HTML // the tags of the preview, for a page that brings its own; see written
@@ -100,7 +100,7 @@ func (f Frame) MenuPlaces() []place {
 	var short []place
 	for _, p := range places {
 		if !p.since {
-			short = append(short, place{Name: p.Name, Address: p.Address})
+			short = append(short, p)
 		}
 	}
 	return short

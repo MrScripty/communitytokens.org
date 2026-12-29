@@ -1079,8 +1079,8 @@ func TestProviderOrder(t *testing.T) {
 			at = i
 		}
 	}
-	order(`<fieldset data-step="1">`, "<legend>Do you have a model running?</legend>", "<li>Ollama</li>", `<p class="ask-code">`, `<fieldset data-step="2"`, ">Where will it join?</legend>",
-		`<fieldset data-step="3">`, "<legend>What is it called?</legend>", `id="start-button">Get the command</button>`, `<div class="last" data-step="4">`, ">Run one command on it</h3>")
+	order(`<fieldset data-step="1"`, "<legend>Do you have a model running?</legend>", "<li>Ollama</li>", `<p class="ask-code">`, `<fieldset data-step="2"`, ">Where will it join?</legend>",
+		`<fieldset data-step="3"`, "<legend>What is it called?</legend>", `id="start-button">Get the command</button>`, `<div class="last" data-step="4">`, ">Run one command on it</h3>")
 	order(`id="command-note"`, `id="command"`)
 	i := strings.Index(page, `id="command-note"`)
 	if h := strings.LastIndex(page[:i], "<h3"); h < 0 || strings.Contains(page[h:i], "</div>") {
@@ -1386,11 +1386,14 @@ func TestBrowserNodeModelCatalog(t *testing.T) {
 // TestHomeShowcaseLink: the shelf of the landing page, its menu and its Start menu lead to /showcase.
 func TestHomeShowcaseLink(t *testing.T) {
 	page := read(t, "index.html")
-	if want := `<a class="btn lit" href="/showcase">See the whole Showcase</a>`; !strings.Contains(page, want) {
-		t.Errorf("index.html lacks %q", want)
-	}
-	if n := strings.Count(page, `<li><a href="/showcase">Showcase</a></li>`); n != 2 {
-		t.Errorf("%d menus lead to the showcase, want two", n)
+	for _, want := range []string{
+		`<a class="btn default" href="/showcase">See the whole Showcase</a>`,
+		`<li><a href="/showcase">Showcase</a></li>`,
+		`<li><a href="/showcase"><img src="/img/showcase/icon-game.svg" width="24" height="24" alt="" loading="lazy">Showcase</a></li>`,
+	} {
+		if n := strings.Count(page, want); n != 1 {
+			t.Errorf("index.html has %q %d times, want once", want, n)
+		}
 	}
 }
 

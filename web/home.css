@@ -126,12 +126,6 @@ html {
   visibility: hidden;
 }
 
-/* The button after the lime one is grey with a lit foot. */
-.btn.lit {
-  padding-bottom: 0.85rem;
-  box-shadow: inset 0 -5px 0 var(--lime), inset 0 -7px 0 #1b6e08;
-}
-
 /* ---- The head ---- */
 
 .headbar {
@@ -359,7 +353,7 @@ html {
   content: "";
   position: absolute;
   inset: 0;
-  box-shadow: inset 0 0 0 3px #202020;
+  box-shadow: inset 2px 2px 0 #808080, inset -2px -2px 0 #fff, inset 4px 4px 0 #0a0a0a, inset -4px -4px 0 #dfdfdf;
 }
 
 .is-max .net {
@@ -403,7 +397,8 @@ html {
   background: #02031a;
   color: var(--lime);
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font: 2.25rem/1.05 var(--term);
   text-align: center;
 }
@@ -1090,7 +1085,8 @@ html {
   padding: 2.4rem 1.5rem 1.7rem;
   background: #04062a url("/img/stars.svg");
   border: 3px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   color: #fff;
 }
 
@@ -1310,7 +1306,8 @@ html {
   overflow: hidden;
   background: linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)), #0b1a70 url("/img/showcase/wall.webp");
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
   image-rendering: pixelated;
 }
 
@@ -1401,15 +1398,14 @@ html {
 }
 
 .invite .go,
-.invite .lit {
+.invite .default {
   min-height: 3.4rem;
   font-size: 1.5rem;
 }
 
-.shut {
+.btn.shut {
   min-height: 1.9rem;
   padding: 0 0.7rem 0.1rem;
-  border-width: 2px;
   font-size: 1rem;
 }
 
@@ -1716,6 +1712,7 @@ html {
   padding: 0.7rem 0.8rem;
   border: 3px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
   font-size: 1rem;
   line-height: 1.45;
   text-decoration: none;
@@ -1734,6 +1731,7 @@ html {
 .gateway-option[aria-current="true"] {
   background: #fff;
   border-color: var(--navy);
+  border-image: none;
 }
 
 .gateway-name {
@@ -1773,14 +1771,16 @@ a.gateway-option .gateway-name {
   padding: 0.4rem 0.7rem;
   background: #fff;
   color: #000;
-  border: 3px solid;
-  border-color: #606060 #fff #fff #606060;
+  border: 2px solid;
+  border-color: var(--sunk);
   border-radius: 0;
+  box-shadow: var(--well);
   font: 1.0625rem/1.3 var(--body);
 }
 
 .steps input[aria-invalid="true"] {
   border-color: #8b0000;
+  box-shadow: none;
 }
 
 .steps #confirm-code {
@@ -1863,21 +1863,14 @@ a.gateway-option .gateway-name {
   padding: 0.8rem 1rem;
   background: #fff;
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
 }
 
 .check {
   display: flex;
   align-items: center;
   gap: 0.7rem;
-}
-
-.check input {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  margin: 0;
-  accent-color: var(--navy);
 }
 
 .message {
@@ -1969,11 +1962,6 @@ a.gateway-option .gateway-name {
 
 .walk .btn {
   min-width: 7.5rem;
-}
-
-.steps .btn:disabled {
-  color: #4a4a4a;
-  cursor: default;
 }
 
 .under {
@@ -2953,7 +2941,7 @@ a.gateway-option .gateway-name {
   .headbar .in {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 0 0.5rem;
-    padding: 0.45rem 0.6rem 0.4rem;
+    padding: 0.35rem 0.6rem 0.25rem;
   }
 
   .headbar .logo {
@@ -2971,7 +2959,11 @@ a.gateway-option .gateway-name {
 
   .menu-toggle:not([hidden]) {
     width: 44px;
-    min-height: 40px;
+    min-height: 44px;
+  }
+
+  .btn.shut {
+    min-height: 2.75rem;
   }
 
   .menubar {
@@ -3032,6 +3024,11 @@ a.gateway-option .gateway-name {
   .net {
     height: clamp(14rem, 100svh - 34rem, 26rem);
     border-width: 4px 4px 0;
+  }
+
+  /* a name may stand 2 px from the edge */
+  .net::before {
+    box-shadow: inset 2px 2px 0 #808080, inset -2px -2px 0 #fff, inset 4px 4px 0 #0a0a0a;
   }
 
   .net-base {
@@ -3135,10 +3132,8 @@ a.gateway-option .gateway-name {
   }
 
   .turn .btn {
-    width: 40px;
-    min-height: 34px;
+    width: 44px;
     padding: 0;
-    border-width: 2px;
   }
 
   .turn i {
@@ -3648,7 +3643,7 @@ a.gateway-option .gateway-name {
   }
 
   .invite .go,
-  .invite .lit {
+  .invite .default {
     font-size: 1.25rem;
   }
 }
@@ -3659,6 +3654,62 @@ a.gateway-option .gateway-name {
   .one .board::after,
   .todo {
     forced-color-adjust: none;
+  }
+}
+
+/* With room, what stands at the foot of a window is its status bar, each word of it in a field. The wire of the map
+   crosses the first one. The field of a status that has nothing to say keeps the bar whole. */
+@media (min-width: 701px) {
+  .net-foot,
+  .last-line {
+    align-items: stretch;
+    gap: 3px;
+    padding: 0;
+    border: 0;
+  }
+
+  .net-foot {
+    margin: 0.45rem -0.55rem -0.2rem;
+  }
+
+  .last-line {
+    margin: auto -0.35rem -0.1rem;
+  }
+
+  :is(.net-foot, .last-line) > :not(:empty),
+  .last-line:not(:has(> p:not(:empty, [hidden])))::before {
+    display: flex;
+    align-items: center;
+    min-height: 2rem;
+    margin: 0;
+    padding: 0.1rem 0.6rem;
+    border: 1px solid;
+    border-color: var(--sunk);
+  }
+
+  .net-list[open] {
+    display: block;
+  }
+
+  /* While the first figures are on their way, their word takes what room there is, so the bar keeps to one row
+     and the map to its height. */
+  #net-status:not(.error, :empty) {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    line-height: 1.75rem;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .last-line:not(:has(> p:not(:empty, [hidden])))::before {
+    content: "";
+    flex: 1;
+  }
+
+  :is(.net-foot, .last-line) > a:last-of-type {
+    margin-left: auto;
   }
 }
 

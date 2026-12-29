@@ -186,7 +186,6 @@ html:not(.js) .add noscript {
 }
 
 .add-side .tag .btn.off {
-  border-color: #fff #808080 #808080 #fff;
   color: #4a4a4a;
 }
 
@@ -291,6 +290,7 @@ html:not(.js) .add noscript {
   background: var(--grey);
   border: 3px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
   font: 500 1.25rem/1 var(--pixel);
   cursor: pointer;
 }
@@ -302,6 +302,7 @@ html:not(.js) .add noscript {
 .kinds label:has(:checked) {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-raised-down.svg");
   box-shadow: inset 0 -5px 0 var(--navy);
 }
 
@@ -359,9 +360,10 @@ html:not(.js) .add noscript {
   padding: 0 0.9rem;
   background: #fff;
   color: #000;
-  border: 3px solid;
-  border-color: #808080 #fff #fff #808080;
+  border: 2px solid;
+  border-color: var(--sunk);
   border-radius: 0;
+  box-shadow: var(--well);
   font: 1.0625rem/1.4 var(--body);
 }
 
@@ -389,6 +391,7 @@ html:not(.js) .add noscript {
   color: #000;
   border: 2px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
   border-radius: 0;
   font: 700 1rem/1 var(--title);
   cursor: pointer;
@@ -405,6 +408,7 @@ html:not(.js) .add noscript {
 
 .add-text [aria-invalid="true"] {
   border-color: #a00000;
+  box-shadow: none;
 }
 
 /* A tick and its words, as tall as a thumb */
@@ -419,11 +423,6 @@ html:not(.js) .add noscript {
 }
 
 .tick input {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  margin: 0;
-  accent-color: var(--navy);
   cursor: pointer;
 }
 
@@ -536,17 +535,9 @@ html:not(.js) .add noscript {
   font-size: 1.125rem;
 }
 
-.add-text .btn:disabled {
-  color: #4a4a4a;
-  border-color: #fff #808080 #808080 #fff;
-  background: var(--grey);
-  cursor: default;
-  translate: none;
-}
-
 .add-text .btn[aria-disabled] {
+  --up: var(--down);
   background: var(--light);
-  border-color: #404040 #fff #fff #404040;
   cursor: progress;
 }
 
