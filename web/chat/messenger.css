@@ -1562,9 +1562,9 @@ body {
   }
 }
 
-/* On a wide screen the conversation is wider than the picture of the room, and the wall and the floor go on. The
-   paper of two of them repeats in a shorter piece. */
-@media (min-width: 1440px) {
+/* On a wide screen, and maximized on a laptop's, the conversation is wider than the picture of the room, and the wall
+   and the floor go on. The paper of two of them repeats in a shorter piece. */
+@media (min-width: 1101px) {
   .convo:has(> .hint:only-child) {
     --beyond: url("/_/img/wall-common.webp");
   }

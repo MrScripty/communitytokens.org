@@ -38,6 +38,11 @@ its first one for a window that somebody closed.
   page, the dashboard, Heroes and the messenger do so. `TestFirstVisit` holds back every script until the page has
   asked, and every picture and every other answer until the figures show, so it needs no clock. A box's own address
   has none of the site's API, so the messenger there asks for nothing early (`TestEarly`).
+- **Each early answer serves one call.** The engine of Safari hands it over only to a call without CORS and without a
+  cache mode, and otherwise asks the gateway a second time. So the link has no `crossorigin`, and `call` in
+  `web/common.js` and `getJSON` in the messenger make the first call to such an address in that form. The gateway forbids
+  a browser to keep any answer of its API, so the form brings up no old one. A tab that opened in the background throws
+  its early answers away when somebody comes to it, and asks anew (`TestFirstVisitLater`).
 - **A font that arrives moves no line.** Until the two pixel fonts come, a font of the visitor's own stands in for
   each, drawn as wide and as high.
 - **The places are one list.** The head has seven of them, without the page one is on, and
@@ -89,8 +94,9 @@ its first one for a window that somebody closed.
   and the key. The taskbar goes away for the keyboard of a phone alone (`TestMessengerReachLowScreen`). An open room
   takes one line on a phone (`TestMessengerReachRoom`).
 - **A room of the messenger goes on to the right.** Its picture is 360 pixels wide and stands three or four times as
-  large behind an empty conversation. On a screen from 1440 px on its wall and its floor go on in a second picture
-  that repeats, drawn with the paper, the boards and the light of the first (`TestMessengerRoomFills`, 1024 to 2560 px).
+  large behind an empty conversation. On a screen from 1101 px on its wall and its floor go on in a second picture
+  that repeats, drawn with the paper, the boards and the light of the first. A maximized chat needs it
+  from 1103 px on, and any other from 1467 px (`TestMessengerRoomFills`, 1024 to 2560 px).
 - **A chat begins without a key.** Chat on a card of the dashboard and on a Hero Profile leads to
   `/messenger?box=NAME`, where a visitor starts with a session key for 24 hours (ADR 0041) and that computer is chosen.
   A computer's own address takes an API key, and its lime button leads to the same place. For a computer that takes

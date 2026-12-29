@@ -54,25 +54,31 @@ column:
 }
 
 // TestMessengerRoomFills: the wall and the floor of every assistant's room go on to the right edge of the
-// conversation, however wide the window is, on a low screen and on a high one.
+// conversation, however wide the window is, on a low screen and on a high one, maximized too.
 func TestMessengerRoomFills(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startChatSite(t)
 	p := newChatTab(t, chatViewport{name: "room", width: 1568, height: 593, scale: 1})
 	p.open(s.origin + "/messenger")
 	p.wait("the rooms", `document.readyState === "complete" && !document.querySelector("#group-contact-item").hidden`, 15*time.Second)
-	for _, size := range [][2]int64{{1024, 593}, {1024, 1300}, {1280, 720}, {1440, 900}, {1568, 593}, {1568, 1100}, {1920, 700}, {1920, 1080}, {2560, 700}, {2560, 1440}} {
-		p.do("a window of another size", chromedp.EmulateViewport(size[0], size[1]))
-		for _, who := range []string{"creative", "engineering", "coding", "research", "group"} {
-			p.do("go to "+who, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.querySelector('.contact[data-preset="%s"]').click()`, who)))
-			p.wait("the room of "+who, fmt.Sprintf(`!!document.querySelector('.convo[data-preset="%s"]:not([hidden]) > .hint:only-child')`, who), 5*time.Second)
-			x := p.bare()
-			for try := 0; x >= 0 && try < 20; try++ { // its pictures may still be on the way
-				pause(t.Context(), 100*time.Millisecond)
-				x = p.bare()
-			}
-			if x >= 0 {
-				t.Errorf("%d by %d, %s: the room ends %d px from its left edge", size[0], size[1], who, x)
+	for _, maxed := range []bool{false, true} { // a maximized chat window is wider at the same size of the screen
+		if maxed {
+			p.do("a window as wide as a laptop", chromedp.EmulateViewport(1366, 768))
+			p.do("maximize the chat", chromedp.Click(chromedp.CSS(".window:has(.transcript) .tb-max")))
+			p.wait("the maximized chat", `!!document.querySelector(".window.is-max .transcript")`, patience)
+		}
+		for _, size := range [][2]int64{{1024, 593}, {1024, 1300}, {1280, 720}, {1366, 768}, {1440, 900}, {1568, 593}, {1568, 1100}, {1920, 700}, {1920, 1080}, {2560, 700}, {2560, 1440}} {
+			p.do("a window of another size", chromedp.EmulateViewport(size[0], size[1]))
+			for _, who := range []string{"creative", "engineering", "coding", "research", "group"} {
+				p.do("go to "+who, chromedp.Evaluate[chromedp.Void](fmt.Sprintf(`document.querySelector('.contact[data-preset="%s"]').click()`, who)))
+				p.wait("the room of "+who, fmt.Sprintf(`!!document.querySelector('.convo[data-preset="%s"]:not([hidden]) > .hint:only-child')`, who), 5*time.Second)
+				x := p.bare()
+				for until := time.Now().Add(patience); x >= 0 && time.Now().Before(until); x = p.bare() { // its pictures may still be on the way
+					pause(t.Context(), 100*time.Millisecond)
+				}
+				if x >= 0 {
+					t.Fatalf("%d by %d, maximized %v, %s: the room ends %d px from its left edge", size[0], size[1], maxed, who, x)
+				}
 			}
 		}
 	}
