@@ -51,7 +51,7 @@ func openBadges(p *tab, s *site, rest string) {
 // nothing. A part of the taskbar leaves the pick alone.
 func TestBadgesPick(t *testing.T) {
 	skipWithoutBrowser(t)
-	s := startSite(t)
+	s := startSiteOn(t, inDecember)
 	p := newTab(t, viewport{name: "badges-pick", width: 1440, height: 900, scale: 1})
 	w := wbOf(p)
 	openBadges(p, s, "")
@@ -144,7 +144,7 @@ func TestBadgesPick(t *testing.T) {
 // was picked outlives a turn of the screen, and the keyboard does all of it.
 func TestBadgesPickPhone(t *testing.T) {
 	skipWithoutBrowser(t)
-	s := startSite(t)
+	s := startSiteOn(t, inDecember)
 	p := newTab(t, viewport{name: "badges-pick-390", width: 390, height: 844, scale: 2, mobile: true})
 	openBadges(p, s, "")
 	if got := eval[string](p, "the code", theHolder) + eval[string](p, "the marks", picks); got != "|" {
@@ -195,7 +195,7 @@ func TestBadgesPickPhone(t *testing.T) {
 // join stays.
 func TestBadgesFaults(t *testing.T) {
 	skipWithoutBrowser(t)
-	s := startSite(t)
+	s := startSiteOn(t, inDecember)
 	p := newTab(t, viewport{name: "badges-faults", width: 1440, height: 900, scale: 1})
 	atFirst(p, `{ const f = window.fetch; window.wrong = new Set(["/api/badges"]); window.held = [];
 		window.fetch = async (u, o) => {
@@ -241,7 +241,7 @@ func TestBadgesFaults(t *testing.T) {
 // rule badge that the page has not heard of has a shelf too, and one with a strange address is left out.
 func TestBadgesGenesis(t *testing.T) {
 	skipWithoutBrowser(t)
-	s := startSite(t)
+	s := startSiteOn(t, inDecember)
 	for _, vp := range []viewport{{name: "badges-genesis", width: 1440, height: 900, scale: 1}, {name: "badges-genesis-390", width: 390, height: 844, scale: 1, mobile: true}} {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
@@ -283,7 +283,7 @@ func TestBadgesGenesis(t *testing.T) {
 // TestBadgesComeNear: the pictures of the Foundation, the heaviest of the page, wait until somebody comes near.
 func TestBadgesComeNear(t *testing.T) {
 	skipWithoutBrowser(t)
-	s := startSite(t)
+	s := startSiteOn(t, inDecember)
 	p := newTab(t, viewport{name: "badges-near", width: 390, height: 844, scale: 3, mobile: true})
 	openBadges(p, s, "")
 	pause(t.Context(), 700*time.Millisecond)

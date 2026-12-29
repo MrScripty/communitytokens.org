@@ -40,13 +40,13 @@ func TestBadgeShelves(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^    \["([a-z-]+)", `).FindAllStringSubmatch(part("const FIRST_DAY = new Map([", "\n  ]);"), -1) {
 		first = append(first, m[1])
 	}
-	if want := []string{"genesis-member", "compute-provider", "gpu-contributor"}; !slices.Equal(first, want) {
+	if want := []string{"genesis-member", "first-light", "compute-provider", "gpu-contributor"}; !slices.Equal(first, want) {
 		t.Errorf("in front stand %q, want %q", first, want)
 	}
 	var want []string
 	for _, b := range badges.All() {
-		// Genesis Member leaves its place in front when its last day is over, so it has a shelf as well.
-		if b.Kind == badges.KindRule && (b.ID == "genesis-member" || !slices.Contains(first, b.ID)) {
+		// A badge for the day of joining leaves its place in front when its last day is over, so it has a shelf as well.
+		if b.Kind == badges.KindRule && (b.Params["year"] > 0 || !slices.Contains(first, b.ID)) {
 			want = append(want, b.ID)
 		}
 	}
@@ -78,7 +78,7 @@ func TestBadgesPageWithoutScript(t *testing.T) {
 // alone (internal/hw), and a badge can be taken back, so the page says neither "a graphics chip" nor "for good".
 func TestBadgesPromises(t *testing.T) {
 	js := read(t, "badges.js")
-	for _, want := range []string{"Join in time. A computer that joins later cannot get it.", "Leave your computer on. The first question from somebody else brings it.",
+	for _, want := range []string{"Join in time. A computer that joins later cannot get it.", "Join by the day on its tag, and it is yours from the first minute.", "Leave your computer on. The first question from somebody else brings it.",
 		"Join with a Mac, or with a computer that has an NVIDIA graphics card."} {
 		if !strings.Contains(js, `"`+want+`"`) {
 			t.Errorf("badges.js lacks %q", want)

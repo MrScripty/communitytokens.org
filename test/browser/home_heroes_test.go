@@ -1,7 +1,7 @@
 package browser
 
 // The heroes on the landing page (ADR 0083): the hero of the day, a window for each computer, the free
-// window and the founding line, against the stand-in API of dashboard_test.go.
+// window and the badge for joining, against the stand-in API of dashboard_test.go.
 //
 //	CT_BROWSER=1 go test -v -count=1 -run 'TestHomeHeroes|TestFigure' ./test/browser/
 
@@ -20,6 +20,8 @@ import (
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
+
+	"github.com/past5/communitytokens.org/web"
 )
 
 // heroesOf is /api/heroes for the boxes: the first is the day's hero, each is a Mac that joined, and
@@ -70,6 +72,7 @@ func startHeroesAPI(t *testing.T) *fakeAPI {
 	t.Helper()
 	f := startMapAPI(t)
 	f.cardOf = map[string]map[string]any{}
+	f.joining = &web.Joining{ID: "genesis-member", Label: "Genesis Member", LastDay: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), Founding: true}
 	var boxes []standIn
 	list := []map[string]any{}
 	online := 0
@@ -230,8 +233,8 @@ func TestHomeHeroes(t *testing.T) {
 	if got := hero(); got != want {
 		t.Errorf("the hero of the day is %+v, want %+v", got, want)
 	}
-	if got := p.text("#founding"); got != "Computers that join by 31 December 2026 are founding members, and wear the Genesis Member badge." {
-		t.Errorf("the founding line says %q", got)
+	if got := p.text("#joining"); got != "Computers that join by 31 December 2026 are founding members, and wear the Genesis Member badge." {
+		t.Errorf("the plaque says %q", got)
 	}
 	if got := eval[string](p, "the taskbar", `document.querySelector('.task a[href="#the-heroes"]').innerText.trim()`); got != "Heroes" {
 		t.Errorf("the taskbar calls the part %q", got)
@@ -335,7 +338,7 @@ func TestHomeHeroesNobody(t *testing.T) {
 	p := newTab(t, viewport{name: "heroes-nobody", width: 1440, height: 900, scale: 1})
 	p.expect("/api/heroes", 500)
 	p.expect("/api/boxes", 500)
-	const state = `[!document.querySelector("#hero-day").hidden, document.querySelectorAll("#windows > li[data-box]").length, document.querySelector("#awake-now").textContent, document.querySelector("#founding").hidden].join("|")`
+	const state = `[!document.querySelector("#hero-day").hidden, document.querySelectorAll("#windows > li[data-box]").length, document.querySelector("#awake-now").textContent, document.querySelector("#joining").hidden].join("|")`
 	check := func(what, want string) {
 		t.Helper()
 		p.wait(what, heroesReady+` && `+state+` === `+jsString(want), 10*time.Second)
@@ -442,21 +445,22 @@ func TestHomeHeroesOdd(t *testing.T) {
 	p.finish(&site{port: f.port})
 }
 
-// TestHomeHeroesFounding: the line about founding members goes by the gateway's day and is gone with the
-// first read of the new year, whatever the visitor's own clock says.
-func TestHomeHeroesFounding(t *testing.T) {
+// TestHomeHeroesJoining: the plaque about founding members and the line in the share door go by the gateway's day and
+// are gone with the first read of the new year, on a page that stayed open and whatever the visitor's own clock says.
+func TestHomeHeroesJoining(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHeroesAPI(t)
-	p := newTab(t, viewport{name: "heroes-founding", width: 1440, height: 900, scale: 1})
-	const shown = `document.querySelector("#founding").checkVisibility()`
+	p := newTab(t, viewport{name: "heroes-joining", width: 1440, height: 900, scale: 1})
+	const shown = `document.querySelector("#joining").checkVisibility()`
+	const inDoor = `document.querySelector(".invite > .joining").checkVisibility()`
 	f.change("day", "2026-12-31")
 	openHeroes(p, f.origin()+"/")
-	if !eval[bool](p, "the line", shown) {
+	if !eval[bool](p, "the line", shown+" && "+inDoor) {
 		t.Error("on 31 December the line is gone")
 	}
 	f.change("day", "2027-01-01")
 	p.readNow()
-	p.wait("the line gone", `!`+shown+` && document.querySelector("#hero-day time").textContent === "1 January"`, 10*time.Second)
+	p.wait("the line gone", `!`+shown+` && !`+inDoor+` && document.querySelector("#hero-day time").textContent === "1 January"`, 10*time.Second)
 	if got := eval[string](p, "the hero's day", `document.querySelector("#hero-day .where").textContent`); got != "A PC. Here since 13 December 2026." {
 		t.Errorf("in January the hero is %q", got)
 	}
@@ -559,7 +563,7 @@ func TestHomeHeroesMotion(t *testing.T) {
 	p.wait("the hero moves", `document.querySelector(".caped").getAnimations().some((a) => a.playState === "running")`, 5*time.Second)
 	p.do("to the windows", chromedp.Evaluate[chromedp.Void](`void document.querySelector("#windows").scrollIntoView({ block: "center", behavior: "instant" })`))
 	p.wait("the figures move", `[...document.querySelectorAll("#windows .pet:not(.beside-it)")].filter((i) => i.getAnimations().some((a) => a.playState === "running")).length === 16`, 5*time.Second)
-	p.do("to the stone under them", chromedp.Evaluate[chromedp.Void](`void document.querySelector("#founding").scrollIntoView({ block: "start", behavior: "instant" })`))
+	p.do("to the stone under them", chromedp.Evaluate[chromedp.Void](`void document.querySelector("#joining").scrollIntoView({ block: "start", behavior: "instant" })`))
 	p.wait("the windows rest above the screen, the wire beside them moves", `document.querySelector("#windows").getBoundingClientRect().bottom < 40 && [...document.querySelectorAll("#windows .pet")].every((i) => i.getAnimations().every((a) => a.playState !== "running")) && `+moving+` === 1`, 5*time.Second)
 	p.do("to the top", chromedp.Evaluate[chromedp.Void](`void scrollTo({ top: 0, behavior: "instant" })`))
 	p.wait("rest out of sight", moving+` === 0`, 5*time.Second)

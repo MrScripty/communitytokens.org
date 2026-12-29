@@ -40,7 +40,9 @@ type fakeTimer struct {
 	id int
 }
 
-func newFakeClock() *fakeClock { return &fakeClock{t: time.Unix(1_800_000_000, 0).UTC()} }
+// newFakeClock is at 15 April 2027, when a computer that joins receives no badge for it (TestJoinDays), so the tests
+// of other badges have those alone.
+func newFakeClock() *fakeClock { return &fakeClock{t: time.Unix(1_807_776_000, 0).UTC()} }
 
 func (c *fakeClock) Now() time.Time {
 	c.mu.Lock()

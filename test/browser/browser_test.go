@@ -95,6 +95,21 @@ func startSite(t *testing.T) *site {
 	return startSiteAt(t, time.Now)
 }
 
+// The days the tests of the badges for joining start on: while Genesis Member can be had, while the next one can,
+// and once both are over.
+var (
+	inDecember = time.Date(2026, 12, 30, 20, 0, 0, 0, time.UTC)
+	inJanuary  = time.Date(2027, 1, 2, 20, 0, 0, 0, time.UTC)
+	inApril    = time.Date(2027, 4, 1, 20, 0, 0, 0, time.UTC)
+)
+
+// startSiteOn is startSite with a clock that begins at that moment and runs on.
+func startSiteOn(t *testing.T, at time.Time) *site {
+	t.Helper()
+	ahead := time.Until(at)
+	return startSiteAt(t, func() time.Time { return time.Now().Add(ahead) })
+}
+
 // startSiteAt is startSite with a clock of the gateway's own.
 func startSiteAt(t *testing.T, now func() time.Time) *site {
 	t.Helper()

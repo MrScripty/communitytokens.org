@@ -629,9 +629,18 @@ window.CT = (function () {
     return { kind: kind, ...FIGURES[kind], character: CHARACTERS.get(c.name) || null };
   }
 
+  // A badge for the day a computer joined has a picture on the wall of its room.
+  const WALL = new Map([["genesis-member", "/img/figures/laurel.webp"], ["first-light", "/img/figures/first-light.webp"]]);
+
+  // joinedOf is that badge of a card, null when it holds none, and the address of its picture, "" for none.
+  function joinedOf(card) {
+    const badge = (Array.isArray(card.badges) ? card.badges : []).find((b) => b && WALL.has(b.id)) || null;
+    return { badge: badge, sign: badge ? WALL.get(badge.id) : "" };
+  }
+
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure, joinedOf,
   };
 })();

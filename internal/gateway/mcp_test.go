@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -20,7 +21,7 @@ import (
 // directory tools read: sev online with chat, kkrig offline with images, test-hidden, key alice1.
 func seedMCPEnv(t *testing.T) *gwEnv {
 	t.Helper()
-	fc := newFakeClock()
+	fc := clockAt(time.Unix(1_800_000_000, 0).UTC()) // 15 January 2027, when joining brings a badge
 	e := newGatewayEnv(t, fc)
 
 	chatCard := testCard("sev-mac")

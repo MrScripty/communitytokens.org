@@ -1,7 +1,6 @@
 package web
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
@@ -34,22 +33,6 @@ func TestInviteAddress(t *testing.T) {
 		if !strings.HasPrefix(a.attr["href"], "mailto:"+address+"?") {
 			t.Errorf("a link writes to %q", a.attr["href"])
 		}
-	}
-}
-
-// TestFoundingLine: while a computer that joins becomes a founding member, the share door says until when,
-// on its closed face and at its first step. Without a day the page has no such line.
-func TestFoundingLine(t *testing.T) {
-	var got []string
-	for _, n := range shareDoor(t, string(HomePage(Shelf{Founding: "31 December 2026"}))).find(byClass("founding")) {
-		got = append(got, words(n))
-	}
-	const line = "Computers that join by 31 December 2026 are founding members."
-	if !slices.Equal(got, []string{line, line}) {
-		t.Errorf("the door says %q", got)
-	}
-	if got := shareDoor(t, string(HomePage(Shelf{}))).find(byClass("founding")); len(got) > 0 {
-		t.Error("the door tells of founding members with no day to join by")
 	}
 }
 

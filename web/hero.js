@@ -355,12 +355,15 @@ document.addEventListener("DOMContentLoaded", () => {
     $("hero-today").hidden = view.today !== card.name;
 
     const f = founding.find((row) => row && row.box === card.name);
+    const joined = window.CT.joinedOf(card).badge;
     const facts = ["@" + card.name];
     if (f) {
       facts.push("Founding Hero #" + f.rank);
       if (f.class) {
         facts.push(place(f.class));
       }
+    } else if (joined && joined.id !== "genesis-member") { // a founder whose row did not come has no number to say
+      facts.push(joined.label + " Hero");
     }
     if (whereOf(card, view)) {
       facts.push(place(whereOf(card, view)));

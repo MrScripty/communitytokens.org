@@ -1584,7 +1584,7 @@ html {
 }
 
 .walk:not(:has(> :not([hidden]))),
-.door:not([data-now="1"]) .steps > :is(#referral-note, .founding),
+.door:not([data-now="1"]) .steps > :is(#referral-note, .joining),
 .door:is([data-now="3"], [data-now="4"]) #invite-lost {
   display: none;
 }
@@ -1697,11 +1697,11 @@ html {
   font-weight: 700;
 }
 
-.founding {
+.joining {
   font-weight: 700;
 }
 
-.invite > .founding {
+.invite > .joining {
   margin: 0 0 0.9rem;
 }
 
