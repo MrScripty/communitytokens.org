@@ -207,6 +207,7 @@ func TestFormSpeaksOfEveryKind(t *testing.T) {
 		t.Errorf("the help beside the form lacks %q", help)
 	}
 	text = strings.Replace(text, help, "", 1)
+	text = strings.ReplaceAll(text, "email app", "") // the maker's own, which the help opens
 	for _, k := range Kinds() {
 		text = strings.Replace(text, k.Choice, "", 1)
 	}

@@ -183,7 +183,7 @@ func TestCommunityRules(t *testing.T) {
 	if rules == "" {
 		t.Fatal("security.html lacks the Community Rules")
 	}
-	if n := strings.Count(rules, `<li class="answer rule"><h4>`); n != 5 || !strings.Contains(rules, "five plain rules") {
+	if n := strings.Count(rules, `<li class="answer rule"><h4`); n != 5 || !strings.Contains(rules, "five plain rules") {
 		t.Errorf("the Community Rules hold %d rules, want five and the words that say so", n)
 	}
 	text := strings.ToLower(visible(rules))

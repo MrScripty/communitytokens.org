@@ -25,15 +25,16 @@ func TestSysopPage(t *testing.T) {
 		`<h1 id="sysop-title">Message the Sysop</h1>`,
 		`<p class="who">Contact our human team</p>`,
 		`<h2 id="message-title">New message</h2>`,
-		`<textarea id="letter-text"`, `<label for="letter-text">Your message</label>`,
-		`>Open it in my email</a>`, `>Copy the message</button>`, `>Copy the address</button>`,
+		`<p class="to"><b>To:</b> our sysop team</p>`, `<legend>How can we help?</legend>`,
+		`<textarea id="letter-text"`, `<label for="letter-text">Your message</label>`, `We welcome your thoughts, observations and suggestions.`,
+		`>Open in email app</a>`, `>Copy the message</button>`, `>Copy the address</button>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("sysop.html lacks %q", want)
 		}
 	}
 	at := -1
-	for _, topic := range []string{"Help with something technical", "Joining and sharing a computer", "Showcasing a creation", "A fault on the site", "Partnership", "Anything else"} {
+	for _, topic := range []string{"Technical support", "Join our compute network", "Showcase your creation", "Website feedback", "Partnership opportunities", "General inquiries"} {
 		i := strings.Index(page, `<span>`+topic+`</span></label>`)
 		if i <= at {
 			t.Errorf("the topic %q is missing or out of order", topic)
@@ -46,11 +47,27 @@ func TestSysopPage(t *testing.T) {
 	words := visible(read(t, "sysop.html"))
 	for _, want := range []string{
 		"This page sends none of your words and keeps none.", "They go to your own email, and leave when you press Send there.", "You need no key.",
-		"Sysop is short for system operator.", "Support Public AI", "Chat with AI",
+		"Sysop is short for system operator. In the early days of bulletin board systems, sysops kept the boards running and answered messages from the community. Today, our sysops are the human team behind Public AI.",
+		"Connect with AI assistants powered by computers our community shares.", "Help grow our shared AI network with funding or computing power.",
+		"Learn about privacy and our Community Rules, share feedback privately, or",
 	} {
 		if !strings.Contains(words, want) {
 			t.Errorf("sysop.html reads without %q", want)
 		}
+	}
+	for _, want := range []string{
+		`<h2>Chat with AI</h2>`, `<a class="btn" href="/messenger">Open the messenger</a>`,
+		`<h2>Support Public AI</h2>`, `<a class="btn" href="/donate">Ways to contribute</a>`,
+		`<h2>Community safety &amp; trust</h2>`, `<a class="btn" href="/security">Learn more<span class="visually-hidden"> about safety, privacy and the Community Rules</span></a>`,
+		// Whoever found a hole gets to the way of telling us with one press.
+		`share feedback privately, or <a href="/security#report">report a security problem</a>.</p>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("sysop.html lacks %q", want)
+		}
+	}
+	if rule := regexp.MustCompile(`(?s)<h4 id="report">.*?</li>`).FindString(read(t, "security.html")); !strings.Contains(rule, SecurityInbox) {
+		t.Error("/security#report does not say where a security problem goes")
 	}
 	for _, bad := range []string{`(?i)sends nothing` /* it loads files, and a steward may count visits (ADR 0087) */, `(?i)\bwithin \d`, `(?i)\b\d+ (hours|minutes|days)\b`, `(?i)online now`, `(?i)reply (soon|quickly)`, `(?i)\b24/7\b`, `(?i)team of \w+`, `\bSev\b`} {
 		if m := regexp.MustCompile(bad).FindString(words); m != "" {

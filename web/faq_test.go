@@ -169,7 +169,7 @@ func TestWaysToTheFAQ(t *testing.T) {
 			t.Errorf("the foot of %s lacks %s", file, want)
 		}
 	}
-	if desk := squash(read(t, "sysop.html")); !strings.Contains(desk, `<a class="btn" href="/security">Read the answers</a> <a class="btn" href="/faq">Read the FAQ</a></li>`) {
+	if desk := squash(read(t, "sysop.html")); !strings.Contains(desk, ` <a class="btn" href="/faq">Read the FAQ</a></li>`) {
 		t.Error("the reception desk has no button to the FAQ")
 	}
 }

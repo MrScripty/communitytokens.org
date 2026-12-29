@@ -139,7 +139,7 @@ func TestReachSmallForm(t *testing.T) {
 		return Math.max(...[...r.getClientRects()].map((b) => b.right)) > l.getBoundingClientRect().right - 3; }).map((l) => l.textContent.trim())`); len(got) > 0 {
 		t.Errorf("out of their buttons: %q", got)
 	}
-	if got := eval[string](p, "the strip", `[...document.querySelectorAll(".help-card .help-ask, .help-card a span")].filter((e) => e.checkVisibility()).map((e) => e.innerText.trim()).join("|")`); got != "Need help?|Write to us" {
+	if got := eval[string](p, "the strip", `[...document.querySelectorAll(".help-card .help-ask, .help-card a span")].filter((e) => e.checkVisibility()).map((e) => e.innerText.trim()).join("|")`); got != "Need help?|Message us" {
 		t.Errorf("the strip over the form says %q", got)
 	}
 	p.snap("strip", "")
