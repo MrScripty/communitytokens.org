@@ -517,6 +517,48 @@ func TestLateAnswerIsNoReturn(t *testing.T) {
 	}
 }
 
+// TestEngineReportsFollowTheNewest: calls report when they end, so what they found can come out of
+// order. The newest finding says whether the engine is there, and only a change writes a line.
+func TestEngineReportsFollowTheNewest(t *testing.T) {
+	const gone, back = "engine_lost", "engine_detected"
+	type found struct {
+		typ string
+		at  int // seconds into the test
+	}
+	for _, tc := range []struct {
+		name  string
+		found []found
+		want  []string
+	}{
+		{"one outage", []found{{back, 1}, {gone, 2}, {gone, 3}, {back, 4}, {back, 5}}, []string{gone, back}},
+		{"a refused call ends after the engine is back", []found{{back, 2}, {gone, 1}}, nil},
+		{"an answer from before the outage", []found{{gone, 2}, {back, 1}}, []string{gone}},
+		{"an answer from between two failures", []found{{gone, 1}, {gone, 3}, {back, 2}}, []string{gone}},
+		{"a second outage", []found{{gone, 1}, {back, 2}, {gone, 3}}, []string{gone, back, gone}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &runner{}
+			evs := withEvents(&r.env)
+			start := time.Now()
+			for _, f := range tc.found {
+				at := start.Add(time.Duration(f.at) * time.Second)
+				if f.typ == gone {
+					r.engineGone(at, "test")
+				} else {
+					r.engineBack(at)
+				}
+			}
+			var got []string
+			for _, l := range lines(t, evs) {
+				got = append(got, fmt.Sprint(l["type"]))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("lines %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestRescanSameSetReportsNoChange: a rescan that finds the same models with another context, or in
 // another order, sends the new card and writes no models_changed. The context keeps its log line.
 func TestRescanSameSetReportsNoChange(t *testing.T) {

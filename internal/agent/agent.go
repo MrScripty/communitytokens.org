@@ -1540,7 +1540,7 @@ func (r *runner) prepare(ctx context.Context) error {
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
 		Slots: env.Slots, Capabilities: filterCapabilities(r.probed, c.endpoints), AllowTools: c.allowTools, VouchedOnly: c.vouchedOnly}
 	r.engineMu.Lock()
-	r.engineLost = time.Time{} // the engine_detected below reports it
+	r.engineDown, r.goneAt = false, time.Time{} // the engine_detected below reports it
 	r.engineMu.Unlock()
 	r.report(engineDetected(r.card))
 	return nil
@@ -1656,8 +1656,10 @@ type runner struct {
 	// stopping records that shutting_down went out: serve sets it, and loop reads it after serve
 	// returned.
 	stopping   bool
-	engineMu   sync.Mutex // held over a change of engineLost and its report, so the reports keep its order
-	engineLost time.Time  // when a call or a rescan found the engine gone; zero while it is there
+	engineMu   sync.Mutex // held over a change of engineDown and its report, so the reports keep its order
+	engineDown bool       // engine_lost went out, and no engine_detected since
+	goneAt     time.Time  // when a call or a rescan last failed to reach the engine
+	seenAt     time.Time  // when the engine last answered one
 	lastNotice string     // avoids repeating the same advisory notice across reconnects
 }
 
@@ -1850,6 +1852,7 @@ func sharedText(ms []proto.Model) string {
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
 	listed, err := r.listed(ctx, base)
+	at := time.Now()
 	if err != nil {
 		if !r.listDown { // once per outage, not on every tick
 			r.say("rescan: could not read the engine's models, so the shared models stay as they were: %v", err)
@@ -1859,13 +1862,13 @@ func (r *runner) rescan(ctx context.Context) bool {
 		switch {
 		case ctx.Err() != nil: // a stop or a drain cut the read off
 		case errors.As(err, &unreached):
-			r.engineGone("a rescan could not reach the engine")
+			r.engineGone(at, "a rescan could not reach the engine")
 		default:
-			r.engineBack(time.Now())
+			r.engineBack(at)
 		}
 		return false
 	}
-	defer r.engineBack(time.Now()) // the engine answered now; reported once the card has its models
+	defer r.engineBack(at) // reported once the card has the engine's models
 	if r.listDown {
 		r.say("rescan: the engine's models can be read again")
 		r.listDown = false
@@ -2308,32 +2311,40 @@ done:
 // found the engine gone, or back after it was gone.
 func (r *runner) callEnded(rec *callRecord, endpoint string) {
 	r.report(rec.call(endpoint))
-	if rec.lostEngine() {
-		r.engineGone("a call could not reach the engine")
-	} else if at := rec.reachedEngine(); !at.IsZero() {
+	if at := rec.reachedEngine(); !at.IsZero() {
 		r.engineBack(at)
+	} else if at := rec.lostEngine(); !at.IsZero() {
+		r.engineGone(at, "a call could not reach the engine")
 	}
 }
 
-// engineGone reports engine_lost, with why, unless the engine is already reported gone. Calls and
-// rescans both report through it and engineBack, so an outage writes one engine_lost.
-func (r *runner) engineGone(why string) {
+// engineGone notes that the engine could not be reached at at, and reports engine_lost, with why,
+// unless the engine is already reported gone. Calls and rescans both report through it and
+// engineBack, so an outage writes one engine_lost. A call reports when it ends, which can be long
+// after at, so a failure older than the engine's last answer says nothing of the engine now.
+func (r *runner) engineGone(at time.Time, why string) {
 	r.engineMu.Lock()
 	defer r.engineMu.Unlock()
-	if r.engineLost.IsZero() {
-		r.engineLost = time.Now()
+	if at.After(r.goneAt) {
+		r.goneAt = at
+	}
+	if !r.engineDown && r.goneAt.After(r.seenAt) {
+		r.engineDown = true
 		r.report(&event.EngineLost{EngineURL: r.currentCard().Engine.BaseURL, Reason: why})
 	}
 }
 
-// engineBack reports engine_detected, with the card's shared models, when the engine was reported
-// gone before it answered at at. An older answer, such as the start of a stream that ends during
-// the outage, says nothing of the engine now.
+// engineBack notes that the engine answered at at, and reports engine_detected, with the card's
+// shared models, when the engine was reported gone before that. An older answer, such as the start
+// of a stream that ends during the outage, says nothing of the engine now.
 func (r *runner) engineBack(at time.Time) {
 	r.engineMu.Lock()
 	defer r.engineMu.Unlock()
-	if !r.engineLost.IsZero() && at.After(r.engineLost) {
-		r.engineLost = time.Time{}
+	if at.After(r.seenAt) {
+		r.seenAt = at
+	}
+	if r.engineDown && r.seenAt.After(r.goneAt) {
+		r.engineDown = false
 		r.report(engineDetected(r.currentCard()))
 	}
 }
