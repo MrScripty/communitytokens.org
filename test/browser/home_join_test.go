@@ -49,6 +49,15 @@ func TestHomeJoinFromAPhone(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startSite(t)
 	p := newTab(t, viewport{name: "join-phone", width: 390, height: 844, scale: 2, mobile: true})
+	const asPhone = `(() => { window.sent = "";
+		Object.defineProperty(navigator, "share", { configurable: true, value: async (what) => { window.sent = what.url; } }); })()`
+	openSteps(p, s, "/?ref=harbour")
+	p.click(`[data-open="share"]`)
+	p.stands("share 1; Step 1 of 4; Do you have a model running?")
+	p.do("a phone's own way to share", chromedp.Evaluate[chromedp.Void](asPhone))
+	p.click("#send-page")
+	p.wait("whoever invited goes along", `window.sent === location.origin + "/?ref=harbour#share-your-computer"`, 5*time.Second)
+
 	openSteps(p, s, "/")
 	p.click(`[data-open="share"]`)
 	p.stands("share 1; Step 1 of 4; Do you have a model running?")
@@ -58,8 +67,7 @@ func TestHomeJoinFromAPhone(t *testing.T) {
 	if !eval[bool](p, "the button", `document.querySelector("#send-page").checkVisibility()`) {
 		t.Error("the first step has no button that sends the page to that computer")
 	}
-	p.do("a phone without a way to share", chromedp.Evaluate[chromedp.Void](`(() => { window.sent = "";
-		Object.defineProperty(navigator, "share", { configurable: true, value: async (what) => { window.sent = what.url; } }); })()`))
+	p.do("a phone's own way to share", chromedp.Evaluate[chromedp.Void](asPhone))
 	p.click("#send-page")
 	p.wait("the page sent", `window.sent === location.origin + "/#share-your-computer"`, 5*time.Second)
 	p.snap("one", "")

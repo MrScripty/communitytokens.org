@@ -552,9 +552,10 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
   }
 
   // Whoever begins on a phone sends the page on to the computer: by the phone's own way to share, or as a link to
-  // paste. An invite stays in the message that it came in, since the page keeps it out of its address.
+  // paste. Whoever invited them goes along, for the badge. An invite stays in the message that it came in, since the
+  // page keeps it out of its address.
   $("send-page").addEventListener("click", async () => {
-    const link = location.origin + "/#share-your-computer";
+    const link = location.origin + "/" + (referredBy ? "?ref=" + referredBy : "") + "#share-your-computer";
     try {
       if (typeof navigator.share === "function") {
         await navigator.share({ title: "Share your computer", url: link });
