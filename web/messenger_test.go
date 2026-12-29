@@ -654,8 +654,11 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 			t.Errorf("%s does not open or post through roomPost", name)
 		}
 	}
+	if !strings.Contains(chatFunc(t, js, "needKey"), `"Paste an API key first."`) {
+		t.Error("needKey does not ask for a key")
+	}
 	needsKey := chatFunc(t, js, "roomNeedsKey")
-	for _, want := range []string{`"Paste an API key first."`, `"Get a key"`, `ui.getKey.href`, `ui.roomMeta.replaceChildren(`} {
+	for _, want := range []string{`needKey()`, `"Get a key"`, `ui.getKey.href`, `ui.roomMeta.replaceChildren(`} {
 		if !strings.Contains(needsKey, want) {
 			t.Errorf("roomNeedsKey lacks %s", want)
 		}

@@ -47,7 +47,7 @@
     <section class="window" id="chat" aria-labelledby="window-title">
       <div class="titlebar"><img src="/img/icons/transcript-24.png" width="20" height="20" alt=""><h2 id="window-title">Chat</h2>{{template "buttons" "Chat"}}</div>
       <div class="window-body">
-      <noscript><p class="no-script">The chat needs JavaScript, and it is off in this browser. Turn it on and load the page again. To reach a person, write to our human team: <a href="/sysop">Message the Sysop</a>.</p></noscript>
+      <noscript><div class="no-script"><p>The chat needs JavaScript, and it is off in this browser. Turn it on and load the page again. To reach a person, write to our human team: <a href="/sysop">Message the Sysop</a>.</p>{{template "credits"}}</div></noscript>
       <div class="toolbar needs-js" id="toolbar">
         <div class="bar sheet-bar"><img src="/img/icons/linked-computers-24.png" width="20" height="20" alt=""><p>Box and key</p><button type="button" class="btn sm" id="toolbar-close">Done</button></div>
       <div class="pick">
@@ -100,7 +100,7 @@
             </span>
             <span id="room-active-controls" class="room-controls" hidden>
               <strong id="room-code-badge" class="room-badge"></strong>
-              <button id="room-copy" class="btn sm" type="button">Copy invite link</button>
+              <button id="room-copy" class="btn sm" type="button" aria-label="Copy invite link">Copy<span class="more"> invite link</span></button>
               <button id="room-leave" class="btn sm" type="button">Leave</button>
             </span>
           </div>
@@ -110,6 +110,7 @@
           <div id="quick-start" class="win quick-start" role="region" aria-labelledby="quick-start-title" hidden>
           <div class="bar"><img src="/img/icons/transcript-24.png" width="20" height="20" alt=""><h3 id="quick-start-title">Start Public AI Chat</h3></div>
           <div class="quick-start-body">
+          <p id="quick-start-where" class="quick-start-where" role="status" hidden></p>
           <p class="quick-start-notice">Prompts run on a volunteer's computer, which can read them. Do not send personal or confidential information. Fair-use limits apply; token counts alone are logged. Your browser session lasts 24 hours. See the <a href="/security#community-rules">Community Rules</a>.</p>
           <div class="quick-start-persist">
             <label class="quick-start-remember">
@@ -128,7 +129,7 @@
           <div id="box-start" class="win quick-start" role="region" aria-labelledby="box-start-title" hidden>
             <div class="bar"><img src="/img/icons/transcript-24.png" width="20" height="20" alt=""><h3 id="box-start-title">Chat with this computer</h3></div>
             <div class="quick-start-body">
-              <p class="quick-start-notice">Somebody in the community shares this computer. On our main site you chat with it free, with no sign-up. Here, at its own address, it takes an API key.</p>
+              <p class="quick-start-notice">Somebody in the community shares this computer. On our main site you chat free, with no sign-up. Here, at its own address, it takes an API key.</p>
               <div class="quick-start-actions">
                 <a id="box-start-free" class="btn go quick-start-btn" href="/messenger">Chat free on our site</a>
                 <button id="box-start-paste" class="btn sm quick-start-paste" type="button">Have an API key? Paste it</button>
@@ -303,6 +304,7 @@
   </div>
   </div>
   <div class="options-footer">
+    <p id="options-status" class="options-status" role="status"></p>
     <span class="options-footer-hint">Press Esc to close</span>
     <div class="options-footer-btns">
       <button id="options-ok" class="btn sm go" type="button">OK</button>
@@ -319,8 +321,11 @@
     <p class="human"><span>AI answers here. To reach a person: </span><a href="/sysop" data-human target="_blank" rel="noopener noreferrer">Message the Sysop</a></p>
     <p>Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
     {{template "accounts"}}
-    <p>© 2026 Economy of Wisdom Foundation · Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-    {{template "map-credits"}}
+    {{template "credits"}}
     <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
   </footer>
 </dialog>
+
+{{/* What the page rests on: in About & Info, and in the window for a browser with scripts off. */}}
+{{define "credits"}}<p>© 2026 Economy of Wisdom Foundation · Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+    {{template "map-credits"}}{{end}}

@@ -1535,7 +1535,7 @@ func TestChatRooms(t *testing.T) {
 
 	// 1. No key: the room bar says to get one, with the key field's link.
 	p.click("#room-new")
-	p.wait("the room bar to ask for a key", meta+` === "Paste an API key first. Get a key"`, 5*time.Second)
+	p.wait("the room bar to ask for a key", meta+` === "Press Accept & Start Chatting first. Get a key"`, 5*time.Second)
 	if got, want := p.eval("the room bar's link", `document.querySelector("#room-meta a").href`), s.origin+"/#get-an-api-key"; got != want {
 		t.Errorf("the room bar links %q, want the key field's link %q", got, want)
 	}

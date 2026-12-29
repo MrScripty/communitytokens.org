@@ -221,6 +221,6 @@ func TestMessengerPageOfABox(t *testing.T) {
 	}
 
 	p.open(s.origin + "/messenger?box=nobody-home")
-	p.wait("the pool in its place", chatConnected+` && document.querySelector("#key-note").textContent === "nobody-home is offline now. The Community Pool answers in its place."`, 15*time.Second)
+	p.wait("the pool in its place", chatConnected+` && document.querySelector("#key-note").textContent === "nobody-home is not online now. The Community Pool answers in its place."`, 15*time.Second)
 	p.finish()
 }

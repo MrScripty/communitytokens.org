@@ -13,6 +13,7 @@
   const KEY_RE = /^ctk_[a-z2-7]{32}$/;
   // A box name, as the gateway accepts it: lowercase letters, digits and hyphens.
   const BOX_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+  const MAX_BOX_NAME = 32; // its longest name
   // A room message's tag: the gateway's mark for the key that posted it, new in each room.
   const ROOM_TAG_RE = /^[a-z2-7]{5}$/;
   // A Stripe payment link, as the gateway's --donate-url accepts it.
@@ -71,6 +72,7 @@
 
   const ON_SITE = location.pathname === "/messenger"; // otherwise a box host, at /
   const POOL_ID = "__pool__"; // unified community pool option on /messenger (same-origin /v1)
+  const NOBODY = "Waiting for a computer to come online.";
   const STATUS_EVERY = 2000; // the status bar
   const BOXES_EVERY = 10000; // the site's list of online boxes, and its settings
   // A poll that has not finished by then counts as failed, so a dead connection (a phone moving
@@ -159,11 +161,13 @@
       human: document.querySelector("a[data-human]"),
       quickStart: $("quick-start"),
       quickStartTitle: $("quick-start-title"),
+      quickStartWhere: $("quick-start-where"),
       quickStartRemember: $("quick-start-remember"),
       quickStartBtn: $("quick-start-btn"),
       quickStartPaste: $("quick-start-paste"),
       quickStartStatus: $("quick-start-status"),
       boxStart: $("box-start"),
+      boxStartWords: document.querySelector("#box-start .quick-start-notice"),
       boxStartFree: $("box-start-free"),
       boxStartPaste: $("box-start-paste"),
       toolbarClose: $("toolbar-close"),
@@ -173,6 +177,7 @@
       optionsClose: $("options-close"),
       optionsOk: $("options-ok"),
       optionsCancel: $("options-cancel"),
+      optionsStatus: $("options-status"),
       advancedModeCheck: $("advanced-mode-check"),
       ttsVoice: $("tts-voice"),
       assistantName: $("assistant-name"),
@@ -270,6 +275,7 @@
       boxes: [], // the site: online boxes, from /api/boxes
       boxesLoaded: false,
       checkFailed: "",
+      shutBox: "", // the box of the address, while the page lacks the vouched key that it takes
       model: "",
       modelSig: null,
       boxSig: null,
@@ -294,7 +300,9 @@
       personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
 
-    const phone = window.matchMedia("(max-width: 700px)"); // as in the sheet
+    // Where the box, the model and the key lie on a sheet: a phone and a low screen, as in the style sheet.
+    const sheetScreen = window.matchMedia("(max-width: 700px), (max-height: 500px)");
+    const composer = document.querySelector(".compose"); // the note to whoever writes stands ahead of it
 
     // One conversation per contact: the turns sent as history, and the lines on the screen.
     const convos = {};
@@ -443,7 +451,28 @@
       }
       showKey();
       openToolbar(false);
+      if (state.shutBox) { // set aside for want of a vouched key, which this one may be
+        chooseBox(state.shutBox);
+        state.shutBox = "";
+      }
       ui.message.focus();
+    }
+
+    // needKey tells whoever writes without a key what comes first, and puts the focus there: the card of the start, or
+    // the field where somebody pastes a key. The button of the start is left alone, since the Enter that sent the
+    // message, held a little longer, would accept what nobody has read. It returns the words.
+    function needKey() {
+      if (ON_SITE && !ui.quickStart.hidden) {
+        ui.keyNote.textContent = "Press " + ui.quickStartBtn.textContent + " first.";
+        ui.quickStart.tabIndex = -1;
+        ui.quickStart.focus();
+      } else {
+        ui.toolbar.classList.add("show-key-paste");
+        openToolbar(true);
+        ui.keyNote.textContent = "Paste an API key first.";
+        ui.key.focus();
+      }
+      return ui.keyNote.textContent;
     }
 
     function forgetKey(note) {
@@ -620,7 +649,22 @@
     }
     // On a box's own address the free way leads to the site, with this box chosen, and a key goes in here.
     const ownName = ON_SITE ? "" : location.host.split(".")[0];
-    ui.boxStartFree.href = siteOrigin() + "/messenger" + (BOX_RE.test(ownName) ? "?box=" + ownName : "");
+    // showBoxStart says there what this box does, so the free way promises a chat with it only where it answers one.
+    function showBoxStart(card) {
+      const caps = capsOf(card);
+      const chats = boxSupports(card, "chat");
+      let words = "Somebody in the community shares this computer. ";
+      if (!chats) {
+        words += "It does " + caps.map((c) => CAP_WORDS[c]).join(", ") + " and does not chat. On our main site other computers chat with you free, with no sign-up. Here, at its own address, it takes an API key.";
+      } else if (card.vouched_only) {
+        words += "It takes vouched keys and its owner's only. On our main site other computers chat with you free, with no sign-up.";
+      } else {
+        words += "On our main site you chat with it free, with no sign-up. Here, at its own address, it takes an API key.";
+      }
+      setText(ui.boxStartWords, words);
+      ui.boxStartFree.href = siteOrigin() + "/messenger" + (chats && !card.vouched_only && BOX_RE.test(ownName) ? "?box=" + ownName : "");
+    }
+    ui.boxStartFree.href = siteOrigin() + "/messenger";
     ui.boxStartPaste.addEventListener("click", () => {
       ui.toolbar.classList.add("show-key-paste");
       openToolbar(true);
@@ -628,6 +672,7 @@
     });
     function cancelKeyPaste() {
       openToolbar(false);
+      ui.keyNote.textContent = "";
       if (ui.toolbar) {
         ui.toolbar.classList.remove("show-key-paste");
       }
@@ -653,10 +698,11 @@
       }
     });
     ui.keyForget.addEventListener("click", () => {
-      const wasSession = state.isSessionKey;
+      // Whoever pasted a key pastes the next one. Everybody else is back at the start.
+      const toStart = ON_SITE && (state.isSessionKey || !ui.toolbar.classList.contains("show-key-paste"));
       forgetKey("");
-      openToolbar(!wasSession);
-      if (wasSession && ON_SITE) {
+      openToolbar(!toStart);
+      if (toStart) {
         if (ui.toolbar) {
           ui.toolbar.classList.remove("show-key-paste");
         }
@@ -679,7 +725,7 @@
       }
     }
     if (linkKeyBad) {
-      ui.keyNote.textContent = "The link held no usable key. Paste one here.";
+      ui.keyNote.textContent = "The link held no usable key. " + (ON_SITE ? "Press Accept & Start Chatting, or paste another key." : "Paste another one.");
     }
     showKey();
     if (restoredSession) {
@@ -994,7 +1040,7 @@
     // clear capability note when the chosen box serves media only.
     function runsParts(preset) {
       if (!state.box) {
-        return [ON_SITE ? "Choose a box above." : "Checking the box."];
+        return [!ON_SITE ? "Checking the box." : state.boxesLoaded ? "Waiting for a box to come online." : "Looking for boxes."];
       }
       if (state.box.isPool) {
         const n = state.box.onlineCount;
@@ -1112,7 +1158,31 @@
       }
     }
 
+    // showWhere says on the card of the start which computer answers, where somebody chose one, and when none can.
+    function showWhere() {
+      const b = state.box;
+      const name = b ? { iso: b.display_name || b.name } : null;
+      let parts = [];
+      if (state.checkFailed) {
+        parts = [state.checkFailed];
+      } else if (b ? b.isPool && b.onlineCount === 0 : state.boxesLoaded) {
+        parts = [NOBODY];
+      } else if (b && !b.isPool) {
+        const chat = resolveTarget("chat");
+        if (b.status !== "online") {
+          parts = [name, " is not online now."];
+        } else if (boxSupports(b, "chat")) {
+          parts = ["You chat with ", name].concat(state.model ? [" · ", { iso: state.model }] : []);
+        } else {
+          parts = [name, " does not chat. "].concat(chat ? [{ iso: chat.box.name }, " answers in its place."] : ["Choose another computer."]);
+        }
+      }
+      setParts(ui.quickStartWhere, parts);
+      ui.quickStartWhere.hidden = parts.length === 0;
+    }
+
     function showStatus() {
+      showWhere();
       const b = state.box;
       let parts;
       let st = "checking";
@@ -1180,6 +1250,7 @@
         const r = await getJSON("/_/status");
         if (r.ok && r.data) {
           setBox(r.data, "/v1");
+          showBoxStart(r.data);
           return;
         }
         state.checkFailed = r.status === 404 ? "This address has no enrolled box." : "Could not check the box.";
@@ -1270,7 +1341,8 @@
 
     // A link can name the box or the browser tab to chat with, as a card's Chat does.
     const requestedTab = new URLSearchParams(location.search).get("tab") || "";
-    const requestedBox = new URLSearchParams(location.search).get("box") || "";
+    const typedBox = (new URLSearchParams(location.search).get("box") || "").toLowerCase();
+    const requestedBox = typedBox.length <= MAX_BOX_NAME && BOX_RE.test(typedBox) ? typedBox : "";
 
     // The site: every online dedicated box plus opt-in online vouched browser tabs.
     async function listBoxes() {
@@ -1286,8 +1358,8 @@
         state.boxes = dedicated.concat(tabs);
         state.boxesLoaded = true;
       } catch (e) {
-        if (!state.box) {
-          state.checkFailed = "Could not list the boxes.";
+        if (!state.box || state.box.isPool) {
+          state.checkFailed = "The gateway does not answer. Trying again.";
           showStatus();
         }
         return;
@@ -1299,9 +1371,11 @@
         fillModels();
       } else if (!state.box && state.boxes.length > 0) {
         const wanted = state.boxes.find((b) => (b.isBrowserNode ? requestedTab : requestedBox) === b.name);
-        chooseBox(wanted ? wanted.name : POOL_ID);
-        if (!wanted && BOX_RE.test(requestedBox)) {
-          ui.keyNote.textContent = requestedBox + " is offline now. The Community Pool answers in its place.";
+        const shut = Boolean(wanted && wanted.vouched_only && (!key || state.isSessionKey)); // it refuses a key of the start
+        state.shutBox = shut ? wanted.name : "";
+        chooseBox(wanted && !shut ? wanted.name : POOL_ID);
+        if (shut || (!wanted && requestedBox)) {
+          ui.keyNote.textContent = requestedBox + (shut ? " takes vouched keys only." : " is not online now.") + " The Community Pool answers in its place.";
         }
       }
       showRuns();
@@ -1418,6 +1492,9 @@
       }
       for (const b of ui.contacts.querySelectorAll(".contact")) {
         b.setAttribute("aria-pressed", String(b.dataset.preset === id));
+        if (b.dataset.preset === id && p !== left) {
+          b.scrollIntoView({ block: "nearest", inline: "nearest" }); // with many personas the row or the house scrolls
+        }
       }
       for (const q of PRESETS) {
         convos[q.id].el.hidden = q !== p;
@@ -1975,12 +2052,11 @@
     // box API, returning { box, model, routed } or null.
     function checkReady(p, cap) {
       if (!key) {
-        ui.keyNote.textContent = "Paste an API key first.";
-        ui.key.focus();
+        needKey();
         return null;
       }
       if (!state.box && (!ON_SITE || state.boxes.length === 0)) {
-        ui.keyNote.textContent = ON_SITE ? "Choose a box and a model first." : "This box lists no model yet.";
+        ui.keyNote.textContent = ON_SITE ? NOBODY : "This box lists no model yet.";
         return null;
       }
       const target = resolveTarget(cap);
@@ -3089,8 +3165,7 @@
       }
       const effectivePrompt = prompt || "Describe and verify the contents of this photo.";
       if (!key) {
-        ui.keyNote.textContent = "Paste an API key first.";
-        ui.key.focus();
+        needKey();
         endVoiceTurn(p, "failed", "An API key is needed first.");
         return;
       }
@@ -3292,8 +3367,7 @@
         return;
       }
       if (!key) {
-        ui.keyNote.textContent = "Paste an API key first.";
-        ui.key.focus();
+        needKey();
         endVoiceTurn(p, "failed", "An API key is needed first.");
         return;
       }
@@ -5406,17 +5480,25 @@
       return p;
     }
 
+    // fileNote says in the conversation what became of a file, and in the Options window while that lies over it.
+    function fileNote(text) {
+      note(state.preset, "system", text);
+      if (ui.optionsPanel.open) {
+        ui.optionsStatus.textContent = text;
+      }
+    }
+
     function importPersonaData(rawText, filename) {
       let data;
       try {
         data = JSON.parse(rawText);
       } catch (e) {
-        note(state.preset, "system", "Could not read " + (filename || "persona file") + ": invalid JSON.");
+        fileNote("Could not read " + (filename || "persona file") + ": invalid JSON.");
         return false;
       }
       const checked = validatePersonaObject(data);
       if (checked.error) {
-        note(state.preset, "system", checked.error);
+        fileNote(checked.error);
         return false;
       }
       const p = ensurePersonaContact(checked.persona);
@@ -5437,11 +5519,11 @@
         return;
       }
       if (file.size > MAX_PERSONA_FILE_BYTES) {
-        note(state.preset, "system", "Persona file exceeds the 512 KB limit.");
+        fileNote("Persona file exceeds the 512 KB limit.");
         return;
       }
       file.text().then((txt) => importPersonaData(txt, file.name)).catch(() => {
-        note(state.preset, "system", "Could not read " + (file.name || "persona file") + ".");
+        fileNote("Could not read " + (file.name || "persona file") + ".");
       });
     }
 
@@ -5450,33 +5532,33 @@
       try {
         data = JSON.parse(rawText);
       } catch (e) {
-        note(state.preset, "system", "Could not read " + (filename || "file") + ": invalid JSON.");
+        fileNote("Could not read " + (filename || "file") + ": invalid JSON.");
         return false;
       }
       if (!data || typeof data !== "object" || Array.isArray(data)) {
-        note(state.preset, "system", "Could not read " + (filename || "file") + ": expected a JSON object.");
+        fileNote("Could not read " + (filename || "file") + ": expected a JSON object.");
         return false;
       }
       if (data.format !== CHAT_FORMAT) {
-        note(state.preset, "system", "Could not read " + (filename || "file") + ": unrecognized conversation format.");
+        fileNote("Could not read " + (filename || "file") + ": unrecognized conversation format.");
         return false;
       }
       if (typeof data.version !== "number" || !Number.isInteger(data.version) || data.version < 1) {
-        note(state.preset, "system", "Could not read " + (filename || "file") + ": missing format version.");
+        fileNote("Could not read " + (filename || "file") + ": missing format version.");
         return false;
       }
       if (data.version > FILE_VERSION) {
-        note(state.preset, "system", "This saved file uses a newer format version (v" + data.version + ") than this page supports (v" + FILE_VERSION + ").");
+        fileNote("This saved file uses a newer format version (v" + data.version + ") than this page supports (v" + FILE_VERSION + ").");
         return false;
       }
       if (!Array.isArray(data.turns)) {
-        note(state.preset, "system", "Could not read " + (filename || "file") + ": turns must be an array.");
+        fileNote("Could not read " + (filename || "file") + ": turns must be an array.");
         return false;
       }
       const cleanTurns = [];
       for (const t of data.turns) {
         if (!t || (t.role !== "user" && t.role !== "assistant") || typeof t.content !== "string") {
-          note(state.preset, "system", "Could not read " + (filename || "file") + ": only user and assistant text turns are accepted.");
+          fileNote("Could not read " + (filename || "file") + ": only user and assistant text turns are accepted.");
           return false;
         }
         cleanTurns.push({
@@ -5494,7 +5576,7 @@
       if (contact && contact.persona) {
         const checked = validatePersonaObject(contact.persona);
         if (checked.error) {
-          note(state.preset, "system", "Saved conversation carried an invalid persona: " + checked.error);
+          fileNote("Saved conversation carried an invalid persona: " + checked.error);
           return false;
         }
         targetPreset = ensurePersonaContact(checked.persona);
@@ -5562,11 +5644,11 @@
         return;
       }
       if (file.size > MAX_CHAT_FILE_BYTES) {
-        note(state.preset, "system", "Saved conversation file exceeds the 5 MB limit.");
+        fileNote("Saved conversation file exceeds the 5 MB limit.");
         return;
       }
       file.text().then((txt) => loadConversationData(txt, file.name)).catch(() => {
-        note(state.preset, "system", "Could not read " + (file.name || "saved file") + ".");
+        fileNote("Could not read " + (file.name || "saved file") + ".");
       });
     }
 
@@ -6500,11 +6582,10 @@
       if (key) {
         return false;
       }
-      ui.keyNote.textContent = "Paste an API key first.";
+      const first = needKey();
       const link = el("a", "", "Get a key");
       link.href = ui.getKey.href;
-      ui.roomMeta.replaceChildren("Paste an API key first. ", link);
-      ui.key.focus();
+      ui.roomMeta.replaceChildren(first + " ", link);
       return true;
     }
 
@@ -6826,8 +6907,9 @@
       }
       const link = location.origin + "/messenger#room=" + encodeURIComponent(state.room.code);
       navigator.clipboard.writeText(link).then(() => {
-        ui.roomCopy.textContent = "Copied!";
-        setTimeout(() => { ui.roomCopy.textContent = "Copy invite link"; }, 1800);
+        const words = ui.roomCopy.firstChild; // the rest of its words stands behind, and a phone leaves that out
+        words.textContent = "Copied! ";
+        setTimeout(() => { words.textContent = "Copy"; }, 1800);
       }).catch(() => {});
     });
     function setOptionsTab(tabName) {
@@ -6871,6 +6953,7 @@
       if (on === ui.optionsPanel.open) {
         return;
       }
+      ui.optionsStatus.textContent = "";
       openToolbar(false);
       ui.optionsPanel.hidden = !on;
       if (on) {
@@ -6947,15 +7030,30 @@
       }
     });
 
-    // On a phone the box, the model and the key lie on a sheet above the taskbar.
+    // On a phone and on a low screen the box, the model and the key lie on a sheet above the taskbar. While it is
+    // open, the page's word to whoever writes stands on it, where the key is typed.
     function openToolbar(want) {
-      const on = want && phone.matches;
+      const on = want && sheetScreen.matches;
       if (on !== ui.toolbar.classList.contains("open")) {
         ui.toolbar.classList.toggle("open", on);
+        if (on) {
+          ui.toolbar.append(ui.keyNote);
+        } else {
+          composer.before(ui.keyNote);
+        }
         markPart(on ? "toolbar" : "chat");
       }
     }
-    ui.toolbarClose.addEventListener("click", () => openToolbar(false));
+    // Done without a key leads back to the start, as Back does.
+    function leaveToolbar() {
+      if (ui.toolbar.classList.contains("show-key-paste") && !key) {
+        cancelKeyPaste();
+      } else {
+        openToolbar(false);
+      }
+    }
+    ui.toolbarClose.addEventListener("click", leaveToolbar);
+    sheetScreen.addEventListener("change", () => openToolbar(false)); // the bar in the window has its place again
 
     function showAbout(on) {
       if (on && !ui.about.open) {
@@ -6983,6 +7081,14 @@
       } else {
         openToolbar(a.hash === "#toolbar" && !ui.toolbar.classList.contains("open"));
       }
+    });
+
+    // The way past the head leaves the address alone, where the code of a room stands.
+    document.querySelector(".skip").addEventListener("click", (e) => {
+      e.preventDefault();
+      const main = document.getElementById("main");
+      main.tabIndex = -1;
+      main.focus();
     });
 
     // The conversation lives in this tab. While there is one, a link to another page opens a tab of its own.
@@ -7018,13 +7124,8 @@
         e.preventDefault();
         return;
       }
-      if (ui.toolbar && ui.toolbar.classList.contains("show-key-paste") && ON_SITE && !key) {
-        cancelKeyPaste();
-        e.preventDefault();
-        return;
-      }
-      if (ui.toolbar.classList.contains("open")) {
-        openToolbar(false);
+      if (ui.toolbar.classList.contains("open") || (ON_SITE && !key && ui.toolbar.classList.contains("show-key-paste"))) {
+        leaveToolbar();
         e.preventDefault();
       }
     });
