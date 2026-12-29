@@ -924,6 +924,41 @@ def browser_node():
 
 
 @scene
+def sysop():
+    s = city(500, 300, 0.12)
+    for x in (0, 98, 302, 394):  # the wide window behind the desk
+        s.box(x, 0, 6, 122, INK)
+        s.box(x + 1, 0, 4, 122, "#57301a")
+    s.box(0, 118, W, 92, INK)
+    s.box(0, 119, W, 4, "#784724")
+    s.tile(art("showcase/desk-wall.webp"), 0, 124, W, 176)
+    s.light(48, 126, 120, 80, "#ffd98a", 0.75, 7)
+    s.tile(art("showcase/desk-top.webp"), 0, 166, W, H)
+    s.light(48, 172, 110, 26, "#fff0ae", 0.45, 6)
+    s.stand(big(art("showcase/desk-lamp.webp")).resize((96, 93), NEAR), 50, 174)
+    s.stand(art("showcase/desk-rack.webp"), 354, 172)
+    s.stand(big(art("showcase/desk-bell.webp")), 338, 180)
+    s.box(158, 158, 84, 16, INK)
+    s.box(160, 158, 80, 14, "#a0967a")
+    s.box(93, 14, 214, 146, INK)  # the terminal
+    s.box(95, 16, 210, 142, "#d8cfb4")
+    s.box(95, 16, 210, 2, "#fbf5de")
+    s.box(95, 156, 210, 2, "#a0967a")
+    s.box(285, 150, 10, 4, INK)
+    s.box(286, 151, 8, 2, LIME)
+    s.box(101, 22, 198, 125, INK)
+    s.box(103, 24, 194, 121, "#02041c")
+    for y in range(25, 145, 3):
+        s.box(103, y, 194, 1, "#06112a")
+    s.light(200, 84, 120, 70, LIME, 0.16)
+    s.words("Message", 200, 27, 3, WHITE, LIME_DARK, None)
+    s.words("the Sysop", 200, 66, 3, WHITE, LIME_DARK, None)
+    s.words("our human team", 200, 112, 2, YELLOW, None, None, drop=0)
+    s.stand(cast("cat", 1), 352, 88)
+    return s
+
+
+@scene
 def any_page():
     s = city(560, 200, 0.15)
     s.light(200, 60, 200, 90, "#ffd98a", 0.25)

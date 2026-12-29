@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0089: help from the community team stands beside the form.
 
 ## Context
 

@@ -82,6 +82,12 @@ var previews = []Preview{
 		Alt:     "Two hands hold up a glowing heart over Vancouver at night, and the words: Support public AI",
 	},
 	{
+		Path: "/sysop", Title: "Message the Sysop",
+		Line:    "Contact our human team for help, joining, the Showcase or a fault on the site. You need no key.",
+		Picture: "/img/preview/sysop.png",
+		Alt:     "A desk at night with its green lamp lit, a cat, and a screen that says: Message the Sysop, our human team",
+	},
+	{
 		Path: "/browser-node", Title: "Run AI in a browser tab",
 		Line:    "Load a small AI model into a tab and ask it a question. It runs on your own computer, and you need no key.",
 		Picture: "/img/preview/browser-node.png",

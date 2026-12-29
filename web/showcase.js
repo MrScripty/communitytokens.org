@@ -255,11 +255,23 @@
     });
   }
 
+  // The help beside the form works without its script too: its button is a link to the reception desk.
+  async function help() {
+    await fetched("link", { rel: "stylesheet", href: "/showcase-help.css" });
+    try {
+      await fetched("script", { src: "/letter.js" });
+      await fetched("script", { src: "/showcase-help.js" });
+    } catch (e) {
+      // the link stays a link
+    }
+  }
+
   async function open(body) {
     try {
       await Promise.all([
         fetched("link", { rel: "stylesheet", href: "/showcase-add.css" }),
         $("add-form") ? fetched("script", { src: "/showcase-add.js" }) : null,
+        $("add-help") ? help() : null,
       ]);
     } catch (e) {
       const late = $("add-late");

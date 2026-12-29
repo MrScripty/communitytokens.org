@@ -476,12 +476,12 @@ i {
 
 .top .pages ul {
   display: flex;
-  gap: 0.15rem;
+  align-items: center;
 }
 
 .top .pages a {
   display: block;
-  padding: 0.55rem 0.6rem;
+  padding: 0.55rem 0.4rem;
   font: 700 1rem/1.2 var(--title);
   text-decoration: none;
   white-space: nowrap;
@@ -489,6 +489,33 @@ i {
 
 .top .pages a:hover {
   background: #fff;
+  color: var(--navy);
+}
+
+/* The two for giving and for help stand one above the other behind a groove, apart from the pages. They stay in
+   sight where the pages fold into the Start menu. */
+.top .aid {
+  display: grid;
+  align-content: center;
+  margin-left: 0.35rem;
+  padding-left: 0.35rem;
+  border-left: 1px solid #5c63d8;
+}
+
+.top .pages .aid a {
+  padding-block: 0.125rem;
+  line-height: 1.25;
+}
+
+.aid small {
+  display: none;
+}
+
+.top .pages a[aria-current] {
+  color: var(--lime);
+}
+
+.top .pages a[aria-current]:hover {
   color: var(--navy);
 }
 
@@ -2049,7 +2076,8 @@ i {
   padding: 0;
 }
 
-.reader:not([open]) {
+/* A closed window takes no place, also before a sheet of its own arrives. */
+dialog.win:not([open]) {
   display: none;
 }
 
@@ -2136,7 +2164,7 @@ i {
 /* It keeps its place until its own style and script arrive (showcase.js), so what stands
    under it stays where it is. */
 .add.waits .window-body {
-  height: 46rem;
+  height: 52rem;
   visibility: hidden;
 }
 
@@ -2557,6 +2585,16 @@ body:has(.menu.from-top:popover-open) .menu-door {
   text-decoration: none;
 }
 
+.menu small {
+  display: block;
+  margin-top: 0.3rem;
+  font: 1rem/1 var(--title);
+}
+
+.menu li:has(small) a {
+  min-height: 3.4rem;
+}
+
 .menu a:hover,
 .menu a:focus-visible,
 .menu .calm:hover {
@@ -2675,13 +2713,27 @@ body:has(.menu.from-top:popover-open) .menu-door {
   .front {
     column-gap: 2rem;
   }
+}
 
-  .top .pages {
+/* The words of the head take 1290 px, and its page has them from 1440 px on. */
+@media (max-width: 1439px) {
+  .top .pages li:not(.aid) {
     display: none;
   }
 
   .top .menu-door {
     display: inline-flex;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 840px) {
+  .top .pages {
+    display: none;
+  }
+
+  .top .menu-door {
+    margin-left: auto;
   }
 }
 

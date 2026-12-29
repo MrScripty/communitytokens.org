@@ -15,8 +15,8 @@ import (
 )
 
 var (
-	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html", "entry.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "showcase-add.js", "entry.js", "hero.js", "home.js", "invite-link.js", "home-heroes.js", "security.js", "window-buttons.js"}
+	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html", "entry.html", "sysop.html"}
+	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "showcase-add.js", "entry.js", "hero.js", "home.js", "invite-link.js", "home-heroes.js", "security.js", "letter.js", "sysop.js", "showcase-help.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -38,6 +38,9 @@ func TestHandler(t *testing.T) {
 		"/presence.js":                         "text/javascript; charset=utf-8",
 		"/security":                            "text/html; charset=utf-8",
 		"/security.js":                         "text/javascript; charset=utf-8",
+		"/sysop":                               "text/html; charset=utf-8",
+		"/sysop.js":                            "text/javascript; charset=utf-8",
+		"/letter.js":                           "text/javascript; charset=utf-8",
 		"/window-buttons.js":                   "text/javascript; charset=utf-8",
 		"/common.js":                           "text/javascript; charset=utf-8",
 		"/app.js":                              "text/javascript; charset=utf-8",
@@ -92,7 +95,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/sysop.html", "/sysop/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -117,6 +120,8 @@ func read(t *testing.T, name string) string {
 		return boxFightersPage(t)
 	case "showcase.html":
 		return served(t, "/showcase")
+	case "sysop.html":
+		return served(t, "/sysop")
 	}
 	b, err := fs.ReadFile(files, name)
 	if err != nil {
@@ -162,6 +167,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/showcase-lights.js" defer>`, `<script src="/showcase-city.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/own-box.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"security.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
+		"sysop.html":       {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/letter.js" defer>`, `<script src="/sysop.js" defer>`, `<script src="/window-buttons.js" defer>`},
 		"entry.html":       {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/entry.js" defer>`, `<script src="/window-buttons.js" defer>`},
 	}
 	for _, page := range pages {

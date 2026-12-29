@@ -182,13 +182,15 @@ func dimWords(p *tab) []string {
 	sheet := func(rules string) {
 		eval[bool](p, "a sheet of the test's own", `(() => { const s = new CSSStyleSheet(); s.replaceSync(`+jsString(rules)+`); document.adoptedStyleSheets = [s]; return true; })()`)
 	}
-	// The form scrolls away under the small box, which has words of its own, so each is listed without the other.
-	sheet(".add-side * { visibility: hidden !important; }")
+	// The form scrolls away under the small box and under the help, which have words of their own, so each is listed
+	// without the other.
+	sheet(".add-side *, .help-card * { visibility: hidden !important; }")
 	list := eval[[]words](p, "the words", wordsOnScreen)
-	side := eval[[]float64](p, "the box", `(() => { const s = document.querySelector("#add .add-side"), r = s.getBoundingClientRect(); return s.checkVisibility() ? [r.left, r.top, r.right, r.bottom + 6] : [0, 0, 0, 0]; })()`)
-	list = slices.DeleteFunc(list, func(w words) bool {
-		return w.X < side[2] && w.X+w.W > side[0] && w.Y < side[3] && w.Y+w.H > side[1]
-	})
+	for _, over := range eval[[][]float64](p, "the box and the help", `[["#add .add-side", 6], ["#add .help-card", 0]].map(([sel, more]) => { const s = document.querySelector(sel), r = s.getBoundingClientRect(); return s.checkVisibility() ? [r.left, r.top, r.right, r.bottom + more] : [0, 0, 0, 0]; })`) {
+		list = slices.DeleteFunc(list, func(w words) bool {
+			return w.X < over[2] && w.X+w.W > over[0] && w.Y < over[3] && w.Y+w.H > over[1]
+		})
+	}
 	sheet(".add-text * { visibility: hidden !important; }")
 	list = append(list, eval[[]words](p, "the words on the box", wordsOnScreen)...)
 	sheet("* { color: transparent !important; text-shadow: none !important; caret-color: transparent !important; }")
@@ -777,6 +779,8 @@ func TestAddYoursByKeyboard(t *testing.T) {
 			t.Fatalf("the focus is on %q, want %q", got, id)
 		}
 	}
+	keys("\t")
+	on("help-open")
 	keys("\t")
 	on("add-game")
 	keys(kb.ArrowDown)

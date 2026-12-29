@@ -37,6 +37,33 @@ data-most, data-bytes and data-pixels are the gateway's own limits, which TestAd
         </div>
       </div></div>
       {{- if .Takes}}
+      {{/* Help from the community team, beside the form (ADR 0089). Until showcase-help.js arrives, its button opens
+      the reception desk in a tab of its own, so what is typed here stays. */ -}}
+      <aside class="help" id="add-help" aria-label="Help with the form">
+        <noscript><link rel="stylesheet" href="/showcase-help.css"></noscript>
+        <div class="help-card">
+          <p class="help-ask">Need help<span class="help-long"> showcasing your creation</span>?</p>
+          <a class="btn" id="help-open" href="/sysop#showcasing" target="_blank" rel="noopener"><span class="help-long">Contact the Showcase Team</span><span class="help-brief">Need help?</span></a>
+        </div>
+        <dialog class="win help-letter" id="help-letter" data-to="{{inbox}}" aria-labelledby="help-title">
+          <div class="bar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="help-title" tabindex="-1" autofocus>Contact the Showcase Team</h2><span class="title-buttons"><button type="button" class="tb-close" id="help-close" aria-label="Close and go back to the form"><span></span></button></span></div>
+          <div class="in">
+            <p><b>Need help showcasing your creation?</b> Our community team can help you add your book, game, application or creative project.</p>
+            <p>What you typed in the form stays there.</p>
+            <label for="help-text">Your message</label>
+            <p class="hint" id="help-hint">This is the whole message. Change it as you like. Your key stays out of it.</p>
+            <textarea id="help-text" rows="9" dir="auto" autocomplete="off" aria-describedby="help-hint help-guard"></textarea>
+            <p class="guard" id="help-guard" role="status" data-guard hidden>There is a key in your message. We leave it out of what you send.</p>
+            <div class="acts">
+              <a class="btn go" data-mail href="mailto:{{inbox}}?subject=Help%20with%20showcasing%20my%20creation">Open it in my email</a>
+              <button type="button" class="btn" data-take="letter">Copy the message</button>
+            </div>
+            <p class="says" role="status" data-says></p>
+            <p>If your email does not open, copy the message and send it from wherever you read your email, to this address:</p>
+            <p class="address"><b data-address>{{inbox}}</b><button type="button" class="btn" data-take="address">Copy the address</button></p>
+          </div>
+        </dialog>
+      </aside>
       <noscript><div class="add-text"><h2>Add your game or app</h2><p class="lede">The form needs JavaScript.</p></div></noscript>
       <p class="add-text" id="add-late" role="alert" hidden>The form did not load. Reload the page to try again.</p>
       <form class="add-text" id="add-form" novalidate hidden>

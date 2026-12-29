@@ -137,4 +137,6 @@ step, from any page and from an invite link (`?ref=`). Other fragments work as t
   our seven make room, and "See the whole Showcase" has them all.
 - "Yes, it is running" and "Not yet" are two flat notes. The picture draws them as cards,
   which look like things to press.
-- The menu folds below 1160 px, and closed windows come back from the one taskbar.
+- The menu folds below 1160 px, and closed windows come back from the one taskbar. With
+  "Support Public AI" and "Message the Sysop" (ADR 0089) it folds up to 1200 px.
+- Under the steps for sharing a computer stands a way to the human team (ADR 0089).

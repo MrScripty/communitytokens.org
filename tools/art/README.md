@@ -178,6 +178,18 @@ go test ./web/ -run 'TestAssetsEmbedded|TestFiguresLicensed'
 - To give a computer a character, draw its strip in `figures.py`, add the file, and name the box in
   `CHARACTERS` in `web/common.js`.
 
+## The reception desk
+
+`desk.py` draws the furniture of `/sysop` (ADR 0089): the wallpaper, the desk in three parts that tile, the
+lamp, the rack for letters, the bell, the mug and the letters. It writes lossless WebP to
+`web/img/showcase/desk-*.webp`, and the same bytes on each run. The page shows one pixel of them as two of the
+screen's. `page_previews.py` uses the same files for the page's preview, so run it after a change:
+
+```sh
+python3 tools/art/desk.py
+python3 tools/art/page_previews.py sysop
+```
+
 ## Previews of the pages
 
 `page_previews.py` draws the picture that a shared link to a page shows in WhatsApp, on LinkedIn and

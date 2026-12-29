@@ -1538,7 +1538,7 @@ func checkPage(t *testing.T, p *tab) {
 	font, least := "Pixelify Sans normal", 20.0
 	if run(p, "the page's look", chromedp.Evaluate[bool](atNight)) {
 		font = "Pixelify CT normal"
-		if run(p, "the showcase", chromedp.Evaluate[bool](`location.pathname.startsWith("/showcase")`)) {
+		if run(p, "the showcase", chromedp.Evaluate[bool](`/^\/(showcase|sysop)/.test(location.pathname)`)) {
 			least = 16
 		}
 	}
