@@ -25,6 +25,7 @@ type Frame struct {
 	Sheets  []string // the style sheets after /frame.css
 	Scripts []string // the scripts between /frame.js and /window-buttons.js
 	Modules []string // those of them that import another file, after Scripts
+	Early   []string // what the page asks the API for on its first screen, by the addresses its scripts call: the browser asks with the page itself, ahead of sheets, scripts and pictures
 	First   []string // scripts that run at once, ahead of the sheets and all others; /common.js may be one
 
 	Parts    []Part   // the buttons of the taskbar, five at most; the landing page has a sixth, which a phone leaves out
@@ -130,6 +131,16 @@ func frames() *template.Template {
 }
 
 var framePage = frames()
+
+// Wait is how a script waits for the page. Chrome fetches a script that waits after the sheets, side by side with the
+// pictures, and the figures of a page appear once its last script has come. So where a page has figures (Early) its
+// scripts come with the sheets.
+func (f Frame) Wait() template.HTMLAttr {
+	if len(f.Early) > 0 {
+		return `defer fetchpriority="high"`
+	}
+	return "defer"
+}
 
 // CommonLater says that /common.js waits with the other scripts, since First does not name it.
 func (f Frame) CommonLater() bool { return !slices.Contains(f.First, "/common.js") }

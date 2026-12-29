@@ -13,6 +13,7 @@ var _ = stand(dashboardSource, Frame{
 	Title:  "Community Compute Dashboard",
 	Line:   "Boxes online, calls served and tokens counted by the Community Tokens gateway, live.",
 	Name:   "Dashboard",
+	Early:  []string{"/api/stats", "/api/boxes"},
 	First:  []string{"/common.js", "/network-map.js", "/dashboard.js"},
 	Sheets: []string{"/network-map.css", "/dashboard.css"},
 	Parts: []Part{

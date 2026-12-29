@@ -13,15 +13,16 @@ data of each template that takes a dot. */}}
 <link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
 <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
 <link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-{{range .First}}<script src="{{.}}"></script>
+{{range .Early}}<link rel="preload" href="{{.}}" as="fetch" crossorigin>
+{{end}}{{range .First}}<script src="{{.}}"></script>
 {{end}}<link rel="stylesheet" href="/frame.css">
 {{range .Sheets}}<link rel="stylesheet" href="{{.}}">
-{{end}}{{if .CommonLater}}<script src="/common.js" defer></script>
-{{end}}<script src="/presence.js" defer></script>
-<script src="/frame.js" defer></script>
-{{range .Scripts}}<script src="{{.}}" defer></script>
-{{end}}{{range .Modules}}<script type="module" src="{{.}}" defer></script>
-{{end}}<script src="/window-buttons.js" defer></script>
+{{end}}{{if .CommonLater}}<script src="/common.js" {{$.Wait}}></script>
+{{end}}<script src="/presence.js" {{$.Wait}}></script>
+<script src="/frame.js" {{$.Wait}}></script>
+{{range .Scripts}}<script src="{{.}}" {{$.Wait}}></script>
+{{end}}{{range .Modules}}<script type="module" src="{{.}}" {{$.Wait}}></script>
+{{end}}<script src="/window-buttons.js" {{$.Wait}}></script>
 </head>
 <body{{with .BodyClass}} class="{{.}}"{{end}}>
 {{if not .OwnHead}}{{template "top" .}}{{end}}

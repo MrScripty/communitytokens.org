@@ -26,6 +26,7 @@ var messenger = standingPage{Frame{
 	Title:    "Public AI Messenger",
 	Line:     "Chat with a model that runs on a computer a community member shares. Community Tokens, an initiative under the Economy of Wisdom Foundation.",
 	Name:     "Messenger",
+	Early:    []string{"/api/boxes", "/api/browser-nodes"},
 	First:    []string{"/_/messenger.js"},
 	Sheets:   []string{"/_/messenger.css"},
 	Class:    "messenger",
@@ -42,9 +43,11 @@ var messenger = standingPage{Frame{
 }, messengerSource}
 
 // A box's own address serves the messenger at / and its files under /_/, and every other path there is the
-// API's. There the page takes the frame's files from /_/ too, and its links to other pages lead to the site.
+// API's. There the page takes the frame's files from /_/ too, asks the site's API for nothing (Early), and its links to
+// other pages lead to the site.
 var (
 	ownFile  = regexp.MustCompile(`(["(]|, )/((?:img|fonts)/|[a-z-]+\.(?:css|js)")`)
+	earlyAsk = regexp.MustCompile(`<link rel="preload" href="/api/[^>]*>\n`)
 	pageLink = regexp.MustCompile(`href="(/(?:"|[^_"]))`)
 	named    = regexp.MustCompile(`/_/((?:img|fonts)/[A-Za-z0-9@./-]+|[a-z-]+\.(?:css|js))`)
 )
@@ -76,7 +79,7 @@ func Chat() http.Handler {
 	}
 	page := messenger.page()
 	byPath["/messenger"] = newFile(page, types[".html"])
-	atBox := pageLink.ReplaceAll(underOwn(page), []byte(`href="`+siteMark+"$1"))
+	atBox := pageLink.ReplaceAll(underOwn(earlyAsk.ReplaceAll(page, nil)), []byte(`href="`+siteMark+"$1"))
 	atBox = bytes.Replace(atBox, []byte("<body "), []byte("<body data-box "), 1)
 	byPath["/"] = newFile(atBox, types[".html"])
 
