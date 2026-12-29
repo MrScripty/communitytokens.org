@@ -185,7 +185,8 @@ document.addEventListener("DOMContentLoaded", () => {
     "stories15M-wasm": "The first load downloads ~61 MB. The model comes from Hugging Face and its word list from GitHub, and this browser keeps both for the next time while it has room.",
   };
 
-  const firstLoad = (words) => words.replace(/~[\d.]+ [MG]B/, chosen().closest(".row").querySelector(".first").textContent);
+  // Two choices download nothing of ours, so their rows have no size and their notes no place for one.
+  const firstLoad = (words) => words.replace(/~[\d.]+ [MG]B/, () => chosen().closest(".row").querySelector(".first").textContent);
 
   function showChoice() {
     const choice = chosen().value;
