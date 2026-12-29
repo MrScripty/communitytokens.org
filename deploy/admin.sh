@@ -64,8 +64,8 @@
 #   deploy/admin.sh gateways | disable-gateway ID | enable-gateway ID | remove-gateway ID
 #   deploy/admin.sh --target frankfurt beacon status   (beacon enroll, once, leave and status: a gateway's heartbeat to the hub; enroll starts its unit, and takes the hub's invite on standard input with --invite-stdin)
 #
-# SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from the target file, the key
-# ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent
+# SSH is the same as deploy/deploy.sh's: SSH_USER@SSH_HOST (by DNS name) from the target file,
+# the key ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in known_hosts, no agent
 # or port forwarding.
 # bash 3.2 (macOS) or later.
 set -euo pipefail
@@ -109,6 +109,7 @@ done
 line="${line}${after}"
 # shellcheck disable=SC2029 # line is quoted for the remote shell above
 exec ssh -i "${CT_SSH_KEY:-${HOME}/.ssh/id_rsa}" -o IdentitiesOnly=yes -o BatchMode=yes \
-	-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${here}/aws/known_hosts" -o ConnectTimeout=10 \
+	-o StrictHostKeyChecking=yes -o CheckHostIP=no -o "Port=${SSH_PORT}" \
+	-o "UserKnownHostsFile=${target_known_hosts}" -o ConnectTimeout=10 \
 	-o ForwardAgent=no -o ClearAllForwardings=yes \
-	"${SSH_USER}@${ELASTIC_IP}" "${line}"
+	"${SSH_USER}@${SSH_HOST}" "${line}"

@@ -2,8 +2,8 @@
 
 How merges, gate changes, flaky tests, the change freeze, CI outages, a way
 back to SSH, switching a box off, a key that floods the boxes, the showcase
-queue, counting visits, the nightly backups, adding a region, the receipt key
-and the catalog refresh work.
+queue, counting visits, the nightly backups, adding a region, moving a gateway,
+the receipt key and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -1200,8 +1200,8 @@ merge the pull request, since a deploy takes a clean tree at a commit on
 ### 5. Deploy
 
 Wait at least five minutes after step 2. Until then a resolver may still hold
-the hub's address for the new names. Each `dig` must print the `ELASTIC_IP` of
-the target's file:
+the hub's address for the new names. Confirm each `dig` answers with the new
+server's address before deploying:
 
 ```sh
 dig +short frankfurt.communitytokens.org
@@ -1274,11 +1274,12 @@ the map.
 
 ### 7. Check it
 
-1. Make the first nightly copy now, then prove that it restores. `IP` is the
-   `ELASTIC_IP` in the target's file:
+1. Make the first nightly copy now, then prove that it restores (connect by DNS
+   name with the pinned host keys):
 
    ```sh
-   ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@IP sudo systemctl start ct-backup.service
+   ssh -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@frankfurt.communitytokens.org sudo systemctl start ct-backup.service
+   ssh -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@singapore.communitytokens.org sudo systemctl start ct-backup.service
    AWS_PROFILE=communitytokens deploy/restore-check.sh --target frankfurt
    AWS_PROFILE=communitytokens deploy/restore-check.sh --target singapore
    ```
@@ -1306,6 +1307,140 @@ until the name is reserved. Then follow the steps above. A city may share a
 region with another gateway: its bucket and role carry its own name. S3 takes
 63 characters, so a name of more than 25 can need `--bucket` with a shorter
 one.
+
+## Moving the gateway
+
+Every gateway is reached by its DNS name, never by an IP address (ADR 0097).
+The hub or any regional gateway can move from Amazon Web Services to a Canadian
+hosting provider, a colocation server, or an on-premises Linux host (Ubuntu
+24.04 on either `arm64` or `x86-64`) in an afternoon, with every box coming
+back on its own.
+
+The nightly S3 copy leaves out `/var/lib/ct/receipt-ed25519.key` (see "The
+receipt key") and, on regional gateways,
+`/var/lib/ct-beacon/constellation-beacon.json`. Moving the gateway copies the
+database and the receipt key together so receipts signed before the move still
+verify and Execution Nodes stay enrolled.
+
+### Steps in order
+
+1. **Lower the DNS time to live a day before.** Drop the TTL on the gateway's
+   `A`/`AAAA` records (`communitytokens.org` and the wildcard
+   `*.communitytokens.org`, or `NAME.communitytokens.org` and
+   `*.NAME.communitytokens.org`) from 300 s to 60 s at least 24 hours ahead.
+2. **Prepare the new server.** Provision an Ubuntu 24.04 host (`arm64` or
+   `x86-64`), copy your SSH public key for the deploy user, and give the host a
+   DNS name (for example a staging name before DNS switches, or the final
+   domain once tested).
+   - Set up the host firewall with `deploy/firewall.sh`, matching the security
+     group rules (TCP 80 and 443 open, SSH restricted to the operator's CIDR):
+
+     ```sh
+     sudo deploy/firewall.sh --dry-run --ssh-from OPERATOR_CIDR
+     sudo deploy/firewall.sh --ssh-from OPERATOR_CIDR
+     ```
+
+   - Pin the new server's SSH host keys under its DNS name in
+     `deploy/targets/known_hosts` (read them from the host's console or
+     out-of-band provider panel).
+   - Create a non-AWS target file in `deploy/targets/` (`hub.env` for the hub,
+     or `NAME.env` for another gateway) with `SSH_HOST`, `SSH_USER` and
+     optional `SSH_PORT` (and `DOMAIN` and `GATEWAY_NAME` for a regional
+     gateway). Amazon IDs stay out.
+   - Configure off-server backups in `deploy/targets/hub.backup.env` (or
+     `NAME.backup.env`) with `BACKUP_ENDPOINT` (an `https://` DNS hostname for
+     any S3-compatible store) and
+     `BACKUP_CREDENTIALS_FILE=/etc/ct/backup.credentials`. On the new server,
+     create `/etc/ct/backup.credentials` owned by `ct:ct` with mode `0600`
+     containing `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+   - On the hub, configure steward mail alerts in
+     `deploy/targets/hub.alert.env` with `ALERT_SMTP_URL` (`smtps://HOST:465`
+     or `smtp://HOST:587`) and
+     `ALERT_CREDENTIALS_FILE=/etc/ct/alert.credentials`. On the new server,
+     create `/etc/ct/alert.credentials` owned by `ct-alert:ct-alert` with mode
+     `0600` containing `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` and `SMTP_TO`.
+3. **Deploy on the new server.** Build both server architectures with
+   `scripts/build.sh` and deploy with `deploy/deploy.sh` (or
+   `deploy/deploy.sh --target NAME`). `deploy/remote.sh` detects `arm64` or
+   `x86-64` on the host, installs the matching pinned Caddy binary and
+   `ct-gateway` binary, and creates `/var/lib/ct` and the systemd units.
+4. **Copy the database and the receipt key.** Stop the gateway on both servers
+   so only one copy writes to the database at any moment, take a clean SQLite
+   online backup on the old server, and copy both `/var/lib/ct/ct.db` and
+   `/var/lib/ct/receipt-ed25519.key` to the new server:
+
+   ```sh
+   # On the old server:
+   sudo systemctl stop ct-gateway.service
+   sudo -u ct sqlite3 /var/lib/ct/ct.db ".backup '/tmp/ct-move.db'"
+   ```
+
+   Transfer `/tmp/ct-move.db` and `/var/lib/ct/receipt-ed25519.key` (plus
+   `/var/lib/ct-beacon/constellation-beacon.json` on a regional gateway) over
+   SSH, then delete the temporary copies from `/tmp` on both hosts:
+
+   ```sh
+   # On the new server:
+   sudo systemctl stop ct-gateway.service
+   sudo rm -f /var/lib/ct/ct.db-wal /var/lib/ct/ct.db-shm
+   sudo install -m 0600 -o ct -g ct /tmp/ct-move.db /var/lib/ct/ct.db
+   sudo install -m 0600 -o ct -g ct /tmp/receipt-ed25519.key /var/lib/ct/receipt-ed25519.key
+   sudo rm -f /tmp/ct-move.db /tmp/receipt-ed25519.key
+   sudo systemctl start ct-gateway.service
+   ```
+
+5. **Switch the DNS names.** Update the `A`/`AAAA` records for `DOMAIN` and the
+   wildcard `*.DOMAIN` (every box subdomain, `www`, `gateway` and `vancouver`)
+   to point to the new server. To move DNS away from Route 53, copy all zone
+   records including the wildcard `*.communitytokens.org` to the new DNS
+   provider first, verify answers against the new nameservers, and then update
+   the registrar's NS records.
+6. **Watch the boxes return.** `ct-agent` dials out to port 443 by DNS name
+   with backoff of 1, 2, 4 and up to 30 seconds, resolving the name anew on
+   each try. Box tokens moved inside `/var/lib/ct/ct.db`, so producers stay
+   enrolled. Check `deploy/deploy.sh --status`, confirm `/api/boxes` shows the
+   boxes back online, run `sudo systemctl start ct-backup.service`, and verify
+   with `deploy/restore-check.sh`. Raise the DNS TTL back to 300 s once steady.
+7. **Update the Security & Privacy page.** Edit "Where the gateways run" in
+   `web/security.html` (and its test in `web/security_test.go`) to state the
+   new host location, merge through a pull request, and deploy.
+8. **Keep the old server for one week.** Leave `ct-gateway.service` stopped on
+   the old server for one week so the old copy stays intact while never
+   handling live traffic alongside the new server. Decommission it after a
+   clean week.
+
+### Going back
+
+If the new server fails after the DNS switch:
+
+1. Stop `ct-gateway.service` on the new server so both copies never serve at
+   once.
+2. Point `DOMAIN` and `*.DOMAIN` back to the old server.
+3. If the new server already served calls you want to keep, copy
+   `/var/lib/ct/ct.db` back to the old server using step 4 before starting it.
+4. Start `ct-gateway.service` on the old server and check `/api/boxes` and
+   `deploy/deploy.sh --status` as boxes reconnect within 30 seconds.
+
+### Running on your own premises
+
+Running a gateway on hardware in an office or home adds four operational
+considerations:
+
+- **Ports from the internet:** forward TCP 80 and 443 from the router to the
+  gateway host (80 for ACME HTTP-01 and redirects, 443 for HTTPS and agent
+  WebSockets). Producers' `ct-agent` boxes need zero inbound ports because they
+  dial out to port 443.
+- **When the site's IP address changes:** run a small dynamic DNS updater on
+  the host or router that updates both `DOMAIN` and the wildcard `*.DOMAIN`
+  through your DNS provider's API whenever the WAN address changes.
+- **Power or network cut:** a power or ISP outage takes the gateway offline
+  until connectivity returns. SQLite WAL recovers cleanly on boot, and
+  connected `ct-agent` boxes reconnect automatically within about 30 seconds
+  once the gateway is reachable again.
+- **Nightly copies in another building:** point `BACKUP_ENDPOINT` and
+  `BACKUP_CREDENTIALS_FILE` at an S3-compatible bucket hosted in another
+  building or region so a local fire, flood, or hardware loss leaves an
+  off-site copy intact.
 
 ## The receipt key
 

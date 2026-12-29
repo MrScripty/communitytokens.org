@@ -47,7 +47,8 @@ expect "go.mod names a toolchain" test -n "${toolchain}"
 
 agents="ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 execs="ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64"
-want_files="BUILDINFO LICENSE SHA256SUMS THIRD_PARTY_NOTICES ${agents} ${execs} ct-gateway-linux-arm64 install.sh"
+gateways="ct-gateway-linux-amd64 ct-gateway-linux-arm64"
+want_files="BUILDINFO LICENSE SHA256SUMS THIRD_PARTY_NOTICES ${agents} ${execs} ${gateways} install.sh"
 
 build() { # build OUT LOG [ENV...]: run scripts/build.sh OUT with ENV, its output in LOG
 	local out=$1 logfile=$2
@@ -85,7 +86,8 @@ filetype() { # filetype FILE PATTERN: file(1) describes FILE with PATTERN (a gre
 	printf '      %s: %s\n' "${1##*/}" "${desc}"
 	return 1
 }
-expect "gateway is a static linux/arm64 ELF" filetype "${a}/ct-gateway-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+expect "linux/arm64 gateway is a static ELF" filetype "${a}/ct-gateway-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+expect "linux/amd64 gateway is a static ELF" filetype "${a}/ct-gateway-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "linux/arm64 agent is a static ELF" filetype "${a}/ct-agent-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
 expect "linux/amd64 agent is a static ELF" filetype "${a}/ct-agent-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
@@ -108,7 +110,8 @@ built_with() { # built_with BINARY: go version -m names the go.mod toolchain
 	info=$(go version -m "$1")
 	[[ "${info}" = *": ${toolchain}"$'\n'* ]]
 }
-expect "gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-arm64"
+expect "linux/arm64 gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-arm64"
+expect "linux/amd64 gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-amd64"
 expect "darwin/arm64 agent built with ${toolchain}" built_with "${a}/ct-agent-darwin-arm64"
 expect "darwin/arm64 ct-exec built with ${toolchain}" built_with "${a}/ct-exec-darwin-arm64"
 
@@ -133,7 +136,7 @@ modules_noticed() { # modules_noticed BINARY: each module go version -m finds in
 	while IFS= read -r line; do modules+=("${line}"); done <<<"${deps}"
 	notices_have "${modules[@]}"
 }
-for f in ${agents} ${execs} ct-gateway-linux-arm64; do
+for f in ${agents} ${execs} ${gateways}; do
 	expect "THIRD_PARTY_NOTICES names every module in ${f}" modules_noticed "${a}/${f}"
 done
 expect "it has the Go standard library's licence" notices_have "Go standard library ${toolchain}" \
@@ -145,7 +148,7 @@ expect "it has the vendored scripts and fonts the gateway embeds" notices_have "
 sums_verify() { (cd "$1" && shasum -a 256 -c SHA256SUMS >/dev/null); }
 expect "SHA256SUMS verifies" sums_verify "${a}"
 summed=$(awk '{print $2}' "${a}/SHA256SUMS" | tr '\n' ' ')
-expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ${execs} ct-gateway-linux-arm64 install.sh LICENSE THIRD_PARTY_NOTICES "
+expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ${execs} ${gateways} install.sh LICENSE THIRD_PARTY_NOTICES "
 
 # The release workflow uploads the files scripts/release-assets.sh names: each file SHA256SUMS
 # lists, then SHA256SUMS. Copied alone into a folder of their own, they verify.
@@ -193,8 +196,7 @@ stamped() { # stamped BINARY STRING...: each STRING is in BINARY, built with -tr
 		fi
 	done
 }
-expect "gateway carries the version and revision" stamped "${a}/ct-gateway-linux-arm64" "${version}" "${revision}"
-for f in ${agents} ${execs}; do
+for f in ${gateways} ${agents} ${execs}; do
 	expect "${f} carries the version and revision" stamped "${a}/${f}" "${version}" "${revision}"
 done
 

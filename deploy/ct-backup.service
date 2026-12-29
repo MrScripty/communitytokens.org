@@ -53,6 +53,6 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 
-# Network: out to S3 and the instance metadata address; it listens on no port.
+# Network: out to S3 (or an S3-compatible store) and, on AWS, the instance metadata address; it listens on no port.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 SocketBindDeny=any

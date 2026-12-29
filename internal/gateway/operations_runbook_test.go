@@ -81,6 +81,12 @@ func TestOperationsRunbooks(t *testing.T) {
 		"Take a box off the front page": {
 			"deploy/admin.sh feature-off BOX", "deploy/admin.sh feature-on BOX", "/api/heroes", "hero of the day", "midnight in Vancouver", "ADR 0083",
 		},
+		"Moving the gateway": {
+			"time to live", "deploy/firewall.sh", "deploy/targets/", "deploy/deploy.sh", "/var/lib/ct/ct.db",
+			"/var/lib/ct/receipt-ed25519.key", "nightly", "wildcard", "30 seconds", "web/security.html",
+			"one week", "Going back", "80 and 443", "dynamic DNS", "Power or network cut", "another building",
+			"BACKUP_ENDPOINT", "ALERT_SMTP_URL", "ADR 0097",
+		},
 	} {
 		section := runbookSection(string(raw), heading)
 		if section == "" {

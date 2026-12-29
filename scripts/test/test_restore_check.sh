@@ -25,20 +25,28 @@ import base64, hashlib, os, pathlib, shutil, sys
 
 home = pathlib.Path(os.environ["STUB_DIR"])
 args = sys.argv[1:]
-with (home / "calls").open("a") as f:
-    f.write(" ".join(args[2:4]) + "\n")
-assert args[:2] == ["--region", "ca-central-1"], args
+assert args[:2] == ["--region", "ca-central-1"] or args[:2] == ["--region", "auto"], args
 
 
 def opt(name):
     return args[args.index("--" + name) + 1]
 
 
-call = " ".join(args[2:4])
+has_endpoint = "--endpoint-url" in args
+call_idx = 4 if has_endpoint else 2
+call = " ".join(args[call_idx : call_idx + 2])
+with (home / "calls").open("a") as f:
+    f.write(call + "\n")
 if call == "sts get-caller-identity":
+    assert not has_endpoint, "non-AWS endpoint must not call sts"
     print("111122223333")
     sys.exit(0)
-assert opt("bucket") == "test-bucket" and opt("expected-bucket-owner") == "111122223333"
+assert opt("bucket") == "test-bucket"
+if not has_endpoint:
+    assert opt("expected-bucket-owner") == "111122223333"
+else:
+    assert "--expected-bucket-owner" not in args
+    assert opt("endpoint-url") == "https://s3.example.org"
 if call == "s3api list-objects-v2":
     keys = [str(p.relative_to(home / "objects")) for p in sorted((home / "objects").rglob("*")) if p.is_file()]
     print("\t".join(k for k in keys if k.startswith(opt("prefix"))) or "None")
@@ -46,8 +54,11 @@ elif call == "s3api get-object":
     assert opt("checksum-mode") == "ENABLED"
     source = home / "objects" / opt("key")
     shutil.copyfile(source, args[-1])
-    digest = base64.b64encode(hashlib.sha256(source.read_bytes()).digest()).decode()
-    print("AAAA" + digest[4:] if os.environ.get("STUB_FAULT") == "checksum" else digest)
+    if os.environ.get("STUB_FAULT") == "no-checksum":
+        print("None")
+    else:
+        digest = base64.b64encode(hashlib.sha256(source.read_bytes()).digest()).decode()
+        print("AAAA" + digest[4:] if os.environ.get("STUB_FAULT") == "checksum" else digest)
 else:
     print(f"stub aws: not a read: {args}", file=sys.stderr)
     sys.exit(2)
@@ -253,6 +264,20 @@ target_run "there is no" --target atlantis
 target_run "belongs to the hub" --target vancouver
 target_run "leave out --config" --target frankfurt --config /dev/null
 target_run "--target needs a value" --target
+
+# Non-AWS S3-compatible endpoint skips sts get-caller-identity and passes --endpoint-url.
+rm -rf "${work}/objects"
+store "db/$(stamp "$((now - 3600))").db.gz" "INSERT INTO boxes VALUES ('offsite');"
+printf 'BACKUP_BUCKET=test-bucket\nBACKUP_REGION=auto\nBACKUP_PREFIX=db\nBACKUP_ENDPOINT=https://s3.example.org\n' >"${config}"
+run ''
+check "an S3-compatible endpoint restores without AWS STS" 0 "${rc}"
+check "an S3-compatible endpoint never calls sts" "s3api get-object;s3api list-objects-v2;" "$(sort -u "${work}/calls" | tr '\n' ';')"
+run no-checksum
+check "an S3-compatible endpoint without ChecksumSHA256 still checks integrity and opens" 0 "${rc}"
+
+printf 'BACKUP_BUCKET=test-bucket\nBACKUP_REGION=auto\nBACKUP_PREFIX=db\nBACKUP_ENDPOINT=https://192.0.2.10\n' >"${config}"
+run ''
+check "an IP BACKUP_ENDPOINT is refused" "1 " "${rc} $(cat "${work}/calls")"
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]
