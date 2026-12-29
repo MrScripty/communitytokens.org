@@ -257,7 +257,7 @@ func TestMakersReadable(t *testing.T) {
 		openShowcase(p, s.origin+path)
 		loadAll(p)
 		seen := 0
-		for _, sel := range []string{".plate", ".back", ".report", ".slot.guest:nth-last-child(1) .tag", ".slot.guest:nth-last-child(2) .tag"} {
+		for _, sel := range []string{".plate", ".back", ".report", ".slot.guest:nth-last-child(3) .tag", ".slot.guest:nth-last-child(4) .tag"} {
 			if !eval[bool](p, "scroll to "+sel, `(() => { document.adoptedStyleSheets = []; const e = document.querySelector(`+jsString(sel)+`); e?.scrollIntoView({ block: "center", behavior: "instant" }); return !!e; })()`) {
 				continue
 			}
