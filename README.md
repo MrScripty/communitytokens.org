@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://communitytokens.org"><picture><source media="(max-width: 600px)" srcset="docs/img/banner-phone.webp"><img src="docs/img/banner.webp" width="100%" alt="Community Tokens: AI that runs on computers people share. Vancouver at night in pixels. Lime cables run from the sign down to three smiling computers on a roof, and a wizard lizard, a bunny, a ghost, a green critter, a cat, a bear, a robot and a dragon stand beside them."></picture></a>
+  <a href="https://communitytokens.org"><picture><source media="(max-width: 600px)" srcset="docs/img/banner-phone.webp"><img src="docs/img/banner.webp" width="100%" alt="Community Tokens: AI that runs on computers people share. Vancouver at night in pixels. Lime cables run from the sign down to smiling computers on a roof, and a wizard lizard, a bunny, a bear and their friends stand beside them."></picture></a>
 </p>
 
 <h1 align="center">CommunityTokens.org</h1>
@@ -48,7 +48,7 @@ Books and pictures stand on the shelves too. **[See the whole Showcase](https://
 <table>
   <tr>
     <td align="center" width="96"><img src="web/img/step-key.png" width="64" alt="A pixel phone with a key"></td>
-    <td><strong>You ask.</strong> Chat in your browser, or call the API from your own code with a free key.</td>
+    <td><strong>You ask.</strong> Chat in your browser, by typing or by voice, or call the API from your own code with a free key.</td>
   </tr>
   <tr>
     <td align="center" width="96"><img src="web/img/logo.png" width="64" alt="The gateway: a pixel computer with a green token"></td>
@@ -71,16 +71,16 @@ Leave names, passwords, and anything about health or money out of your questions
 You need a Mac, a Linux computer or a PC with Windows 10 or 11, a model running in Ollama, LM Studio, vLLM or llama.cpp, and an invite code. Write to **compute@communitytokens.org** for a code.
 
 1. Open **[Share your computer](https://communitytokens.org/#share-your-computer)**, type the invite code, and give your computer a name.
-2. Run the command that the page makes. On a Mac or Linux it is this one, with your own code at the end:
+2. Start your model, then run the command that the page makes. On a Mac or Linux it looks like this. The page puts a second code in place of `CODE`, which works once, for 10 minutes:
 
    ```sh
    curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE
    ```
 
    On Windows, paste the page's command into PowerShell. [docs/windows.md](docs/windows.md) explains it.
-3. Pick your model, and type the confirmation code from the terminal into the page. Save the owner key that the page shows you once.
+3. Pick your model in the terminal, and type the confirmation code that it shows into the page. Save the owner key: the page shows it once.
 
-Press Ctrl-C to stop sharing. A computer that shares earns badges and has a page of its own, and its owner's calls go first on it.
+Press Ctrl-C to stop sharing. To start again, run `~/.communitytokens/bin/ct-agent run`. A computer that shares earns badges and has a page of its own, and its owner's calls go first on it.
 
 <p>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/genesis-member@2x.png" width="88" height="31" alt="Badge: Genesis Member"></a>
@@ -92,10 +92,12 @@ Press Ctrl-C to stop sharing. A computer that shares earns badges and has a page
 <details>
 <summary><strong>Gateways, friends, updates, and leaving</strong></summary>
 
-- **Choose your gateway.** Three community gateways are listed on the page and by `ct-agent gateways`, which also times each one from your computer. An invite code works only on the gateway that made it. Join another one with `ct-agent enroll CODE --gateway ID`. A second gateway on one computer takes a second `--config PATH` ([ADR 0063](docs/adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)).
+The program is `~/.communitytokens/bin/ct-agent`, and on Windows `~\.communitytokens\bin\ct-agent.exe`. Type that in place of `ct-agent` below.
+
+- **Choose your gateway.** Three community gateways are listed on the page and by `ct-agent gateways`, which also times each one from your computer. An invite code works only on the gateway that made it. Join another one with `ct-agent enroll CODE --gateway ID` and the code from the command on its own page. If `ct-agent` is open while you move, restart it. A second gateway on one computer takes a second `--config PATH` ([ADR 0063](docs/adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)).
 - **Invite a friend.** Once your computer has answered a call for somebody else, open its page, `https://communitytokens.org/hero/<box>`, and press Invite a friend. The link lets one computer in and works for 30 days ([ADR 0086](docs/adr/0086-owners-hand-out-invites.md)).
-- **Change or update.** `ct-agent configure` changes the models and media ports you share, and `ct-agent update` fetches the newest version.
-- **Leave.** `ct-agent leave` takes your computer off the network for good. It asks for your owner key. Your ledger rows and showcase pages stay public ([ADR 0069](docs/adr/0069-a-producer-takes-their-own-box-off-the-network.md)).
+- **Change or update.** `ct-agent configure` changes the models that you share and the program they run in, and `ct-agent update` fetches the newest version.
+- **Leave.** `ct-agent leave` takes your computer off the network for good. It asks for your owner key, and offers to delete its files from your computer. Your ledger rows and showcase pages stay public ([ADR 0069](docs/adr/0069-a-producer-takes-their-own-box-off-the-network.md)).
 - **Run it from another program.** An app can keep the box token in its own keyring with `enroll --no-save-token` and `run --token-stdin` ([ADR 0021](docs/adr/0021-supervisor-held-box-token.md)), and read JSON lines with `--json` and `run --events json` ([ADR 0038](docs/adr/0038-ct-agent-reports-in-json-lines-and-drains-on-sigterm.md)).
 
 </details>
@@ -125,8 +127,8 @@ print(answer.choices[0].message.content)
 | What is online now | `GET /v1/models` |
 
 - **Web apps** can call the gateway from the browser, with a key that each visitor brings. [docs/web-apps.md](docs/web-apps.md) shows how, and how to thank the computer that answered.
-- **One computer** has an address of its own: `https://<box>.communitytokens.org/v1`.
-- **MCP** is at `/mcp`: seven read-only directory tools for anyone, and approved community tools for a vouched key. The tools run on Execution Nodes ([docs/exec-node.md](docs/exec-node.md)), and [docs/plugins.md](docs/plugins.md) tells how to write one.
+- **One computer** has an address of its own: `https://<box>.communitytokens.org/v1`. A shared browser tab answers chat at `https://communitytokens.org/api/browser-nodes/<tab-id>/v1`.
+- **MCP** is at `https://communitytokens.org/mcp`: eight read-only directory tools for anyone, and approved community tools for a vouched key. The community tools run on Execution Nodes ([docs/exec-node.md](docs/exec-node.md)), and [docs/plugins.md](docs/plugins.md) tells how to write one.
 
 ## Work on the code
 
@@ -148,6 +150,26 @@ go run ./cmd/ct-gateway serve \
   --origin http://communitytokens.localhost:8080 \
   --db ./dev.db
 ```
+
+<details>
+<summary><strong>Share a computer on your own gateway</strong></summary>
+
+Make an invite code, and type it into the page of your gateway:
+
+```sh
+go run ./cmd/ct-gateway admin --db ./dev.db invite "my own computer"
+```
+
+Your gateway has no releases to install, so take the code from the end of the page's command and run the agent from the source. A `--config` of its own keeps it apart from a computer that you share already:
+
+```sh
+go run ./cmd/ct-agent enroll CODE --server http://localhost:8080 --config ~/.ct-dev/config.json
+go run ./cmd/ct-agent run --config ~/.ct-dev/config.json
+```
+
+[docs/architecture/4-deployment.md](docs/architecture/4-deployment.md) shows how our own gateways run on the internet.
+
+</details>
 
 <details>
 <summary><strong>The parts of the system</strong></summary>
@@ -202,10 +224,10 @@ flowchart LR
 
 </details>
 
-- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for branches, the local gates and the review.
+- **Contribute:** [CONTRIBUTING.md](CONTRIBUTING.md) has the rules for branches, the local gates and the review. `./check.sh browser` tests the pages and needs Google Chrome.
 - **PR gates:** Pull requests to `main` must pass `ci-status` and receive one maintainer approval (repository administrators may merge directly to keep maintenance and releases moving).
 - **Be kind:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and the [Community Rules](https://communitytokens.org/security#community-rules) for everyone on the network.
-- **Found a hole?** Report it in private, as [SECURITY.md](SECURITY.md) says: **security@communitytokens.org**.
+- **Found a security problem?** Report it in private, as [SECURITY.md](SECURITY.md) says: **security@communitytokens.org**.
 
 ## Support Public AI
 

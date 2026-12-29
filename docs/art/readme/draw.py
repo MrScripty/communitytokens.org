@@ -115,14 +115,17 @@ def ways(out):
     key(out, "way-build", ["Build with it"], fit("step-key.webp", 60))
 
 
-GAMES = {  # the title, the colour of its side, and its line, as in web/entries.json
-    "solnechnogorsk-pixels": ("Solnechnogorsk Pixels", "#7c1f3c", ["Visit a Russian town,", "with English below."]),
-    "battlehorn": ("Battlehorn", "#5a2a14", ["Lead a medieval battle", "by horn."]),
-    "box-fighters": ("Box Fighters", "#4a1f80", ["Pick two computers.", "Their AI fights it out."]),
-    "bear-bunny-lizard": ("Bear, Bunny & Lizard", "#1f5c33", ["Watch a story", "that does not end."]),
-    "project-picket": ("Project Picket", "#0e4a44", ["You command.", "AI flies the drones."]),
-    "wisdom-orb": ("Wisdom Orb", "#2a1f78", ["Talk, and it listens."]),
+LINES = {  # the words beside each box, in lines that fit
+    "vancouver-pixels": ["Follow AI characters", "through a living city."],
+    "solnechnogorsk-pixels": ["Visit a Russian town,", "with English below."],
+    "battlehorn": ["Lead a medieval battle", "by horn."],
+    "box-fighters": ["Pick two computers.", "Their AI fights it out."],
+    "bear-bunny-lizard": ["Watch a story", "that does not end."],
+    "project-picket": ["You command.", "AI flies the drones."],
+    "wisdom-orb": ["Talk, and it listens."],
 }
+ENTRIES = {e["name"]: e for e in json.loads((ROOT / "web/entries.json").read_text())}
+GAMES = {n: (ENTRIES[n]["title"], ENTRIES[n]["side"], lines) for n, lines in LINES.items()}  # title and colour as on the site
 
 
 def frame(shot, name, title, side, lines):
@@ -163,6 +166,8 @@ def frame(shot, name, title, side, lines):
 
 def shelf(out, shots):
     for name, (title, side, lines) in GAMES.items():
+        if name == "vancouver-pixels":
+            continue  # it is the film
         shot = Image.open(shots / f"{name}.png").convert("RGB")
         save(frame(shot, name, title, side, lines), out / f"{name}.webp", 1, quality=78)
     film(out, shots / "vancouver-pixels")
@@ -171,8 +176,7 @@ def shelf(out, shots):
 def film(out, shots, width=748):
     """The living city: the clips one after the other, and one picture of it for whoever takes no motion."""
     plan = json.loads((shots / "film.json").read_text())
-    title, side = "Vancouver Pixels", "#2a2278"
-    lines = ["Follow AI characters", "through a living city."]
+    title, side, lines = GAMES["vancouver-pixels"]
     with tempfile.TemporaryDirectory() as tmp:
         args = []
         for i, (file, ms) in enumerate(plan["frames"]):
@@ -194,7 +198,7 @@ def profile(out, shots):
     film(out, shots / "vancouver-pixels", 560)
     title, side, lines = GAMES["battlehorn"]
     save(frame(Image.open(shots / "battlehorn.png"), "battlehorn", title, side, lines), out / "battlehorn.webp", 1, quality=78)
-    for name, side in {"vancouver-pixels": "#2a2278", **{n: g[1] for n, g in GAMES.items()}}.items():
+    for name, side in ((n, g[1]) for n, g in GAMES.items()):
         file = out / f"box-{name.removeprefix('box-')}.webp"
         site.game_box(name, side, 208).save(file, method=6, quality=84)
         print(file, file.stat().st_size)

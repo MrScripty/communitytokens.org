@@ -12,7 +12,8 @@ go test ./docs/ -run Readme
 ```
 
 The banner and the buttons are put together from the site's own art under `web/img/`, with the letters, the smiling
-computers and the boxes of `tools/art/page_previews.py`. The boxes in the windows are the covers of the Showcase.
+computers and the boxes of `tools/art/page_previews.py`. The boxes in the windows are the covers of the Showcase. The titles
+and the colours of the boxes come from `web/entries.json`.
 
 ## The screenshots
 
