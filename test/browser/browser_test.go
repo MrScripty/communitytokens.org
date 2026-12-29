@@ -658,7 +658,7 @@ func walk(t *testing.T, vp viewport) {
 	}
 	if got := eval[string](p, "invite request", `(() => {
 		const w = document.querySelector("#share-your-computer");
-		const a = w && [...w.querySelectorAll('a.btn[href^="mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request"]')].find((el) => el.checkVisibility());
+		const a = w && [...w.querySelectorAll('a.btn[href^="mailto:compute@communitytokens.org?subject=Community%20Tokens%20invite%20request"]')].find((el) => el.checkVisibility());
 		if (!a) return "missing";
 		const r = a.getBoundingClientRect(), b = w.getBoundingClientRect();
 		if (r.width === 0 || r.height === 0) return "hidden";

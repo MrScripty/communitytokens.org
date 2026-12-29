@@ -20,7 +20,7 @@ func shareDoor(t *testing.T, page string) *node {
 // since a mail link opens nothing on a computer without a mail program, and it is the address of the links.
 func TestInviteAddress(t *testing.T) {
 	door := shareDoor(t, served(t, "/"))
-	const address = "sev@economyofwisdom.com"
+	const address = "compute@communitytokens.org"
 	texts := door.find(byClass("mail"))
 	if len(texts) != 3 {
 		t.Fatalf("the address stands %d times in the share door, want 3", len(texts))

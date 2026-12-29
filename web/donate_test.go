@@ -83,7 +83,7 @@ func TestDonatePage(t *testing.T) {
 		`alt="Give the gift of compute: contribute compute power to Public AI"`,
 		`<a class="donate-gift" href="/#share-your-computer"`,
 		`<a class="donate-go" data-donate target="_blank" rel="noopener noreferrer" hidden aria-label="Donate">`,
-		`<p class="donate-mail" data-donate-fallback hidden>To give now, email <a href="mailto:sev@economyofwisdom.com">sev@economyofwisdom.com</a>.</p>`,
+		`<p class="donate-mail" data-donate-fallback hidden>To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a>.</p>`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
 			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
 		`An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,

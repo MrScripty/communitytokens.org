@@ -90,7 +90,7 @@ func TestEntryBody(t *testing.T) {
 	}
 	full.Cast = []Group{{Title: "Mac", Chip: "Apple M5", Wide: 2, Figures: []Figure{{"/img/hero.png", "Repair Bear", "bear"}}}}
 	for _, want := range []string{`<time class="dated" datetime="2026-12-07">Read on 7 December 2026</time>`, "<h3>Mac<small>Apple M5</small></h3>", "<b>Repair Bear</b><span>bear</span>",
-		`href="mailto:sev@economyofwisdom.com?subject=Showcase%20entry%20full"`, `href="/security#community-rules"`} {
+		`href="mailto:showcase@communitytokens.org?subject=Showcase%20entry%20full"`, `href="/security#community-rules"`} {
 		if !strings.Contains(squash(string(EntryBody(full))), want) {
 			t.Errorf("the page of an entry with a cast lacks %q", want)
 		}

@@ -115,7 +115,7 @@ func donateWalk(t *testing.T, vp viewport) {
 	if got["goShown"] != false || got["footerShown"] != false {
 		t.Errorf("without a payment link the page shows a Stripe button or the footer Donate line: %v", got)
 	}
-	if got["mail"] != "To give now, email sev@economyofwisdom.com." || got["mailto"] != "mailto:sev@economyofwisdom.com" {
+	if got["mail"] != "To give now, email donations@communitytokens.org." || got["mailto"] != "mailto:donations@communitytokens.org" {
 		t.Errorf("email line %q linking %q", got["mail"], got["mailto"])
 	}
 	if got["h1"] != "Support the Future of Public AI" || got["people"] != "By the People. For the People." ||
