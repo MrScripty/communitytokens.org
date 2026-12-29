@@ -1,0 +1,715 @@
+/* The heroes on the landing page (ADR 0083): the hero of the day on the roof, the windows of all computers,
+   the stone at the foot. It is loaded after home.css. The pictures are drawn at whole multiples of their own
+   pixels: --z is how many a window has. What moves stands at the foot. */
+.heroes {
+  position: relative;
+  isolation: isolate;
+  padding-bottom: 4rem; /* the wire hangs over it to How it works */
+}
+
+/* One wire runs behind all of it, from the bulbs to How it works. */
+.heroes > .v {
+  top: -4px;
+  bottom: -4px;
+  z-index: 1;
+}
+
+.heroes .desk {
+  position: relative;
+  z-index: 2;
+}
+
+/* The room that fifteen computers and a hero take, so little moves once they have come. */
+.js .heroes.waits {
+  min-height: 80rem;
+}
+
+/* ---- Hero of the day ---- */
+
+.today {
+  margin-bottom: 6.4rem;
+}
+
+.today .bar > img {
+  width: 24px;
+}
+
+.today .bar .dated {
+  margin-right: 0.2rem;
+}
+
+.today-in {
+  display: grid;
+  grid-template-columns: 766px minmax(0, 1fr);
+}
+
+/* The roof is 380 by 180 of its own pixels here, and 191 by 142 below 1280 px. What stands on it is measured
+   in parts of its width. */
+.signal {
+  position: relative;
+  align-self: start;
+  box-sizing: content-box;
+  width: 760px;
+  aspect-ratio: 380 / 180;
+  margin: 8px 0 8px 8px;
+  overflow: hidden;
+  background: #14173f;
+  border: 3px solid;
+  border-color: #404040 #fff #fff #404040;
+  container-type: inline-size;
+}
+
+.signal img {
+  position: absolute;
+  max-width: none;
+  image-rendering: pixelated;
+}
+
+.signal .city {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.signal .caped,
+.signal .pet {
+  --px: calc(300cqw / 760);
+  bottom: calc(100cqw / 380 * 18);
+  height: calc(84 * var(--px));
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+.signal .caped {
+  right: calc(100cqw / 380 * 17);
+  width: calc(144 * var(--px));
+}
+
+/* The character stands before the cape, by the computer's side. */
+.signal .pet {
+  right: calc(100cqw / 380 * 17 + 84 * var(--px));
+  bottom: calc(100cqw / 380 * 12);
+  width: calc(96 * var(--px));
+}
+
+.praise {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.8rem;
+  min-width: 0;
+  padding: 1.3rem 1.4rem 1.1rem 1.7rem;
+}
+
+.praise h3 {
+  font-size: 3rem;
+  overflow-wrap: anywhere;
+}
+
+.praise h3.long {
+  font-size: 1.875rem;
+}
+
+.praise .where {
+  font-size: 1.0625rem;
+  overflow-wrap: anywhere;
+}
+
+.deed {
+  color: var(--navy);
+  font: 500 1.625rem/1.25 var(--pixel);
+  overflow-wrap: anywhere;
+}
+
+.praise .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin-top: auto;
+}
+
+.turns {
+  display: flex;
+  gap: 4px;
+  padding: 0 6px 6px;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.turns p {
+  padding: 0.2rem 0.7rem 0.3rem;
+  border: 1px solid;
+  border-color: #808080 #fff #fff #808080;
+}
+
+.turns p:first-child {
+  flex: 1;
+}
+
+/* ---- Who is awake now ---- */
+
+.heroes .sign {
+  --chain: 2.1rem;
+}
+
+.today[hidden] + .sign {
+  margin-top: 3.2rem;
+}
+
+.awake-now {
+  display: table;
+  margin: 0.9rem auto 0;
+  padding: 0.3rem 1rem 0.4rem;
+  background: #02031a;
+  color: #dfe4ff;
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+  font: 1.5rem/1.15 var(--term);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.wall {
+  position: relative;
+  margin-top: 1.2rem;
+}
+
+.flats {
+  --z: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.5rem 13px;
+}
+
+.flats li {
+  position: relative;
+  width: calc(150px * var(--z));
+  padding-top: 36px;
+}
+
+.flats a {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  text-decoration: none;
+}
+
+/* the lime cable along the wall, and the drop to whoever is awake */
+.cables {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px rgb(57 255 20 / 0.45));
+}
+
+.cable {
+  fill: var(--lime);
+  stroke: #05061a;
+  stroke-width: 4px;
+  paint-order: stroke;
+}
+
+.flats li.on::before {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  width: 6px;
+  height: 22px;
+  margin-left: -3px;
+  background: var(--lime);
+  box-shadow: 2px 0 0 #05061a, -2px 0 0 #05061a;
+}
+
+.flat {
+  position: relative;
+  display: block;
+  height: calc(120px * var(--z));
+  overflow: hidden;
+  background: #0a0c2a;
+  border: calc(6px * var(--z)) solid;
+  border-color: #6a5a72 #4a3d55 #3a2e46 #5c4d66;
+  box-shadow: 0 0 0 2px #0b0714;
+}
+
+.on .flat {
+  box-shadow: 0 0 0 2px #0b0714, 0 0 26px 8px rgb(255 190 100 / 0.42);
+}
+
+.flat img {
+  position: absolute;
+  max-width: none;
+}
+
+.flat .interior {
+  inset: 0;
+  width: calc(138px * var(--z));
+  height: calc(108px * var(--z));
+}
+
+.flat .laurel {
+  left: calc(50% - 14px * var(--z));
+  top: calc(15px * var(--z));
+  width: calc(28px * var(--z));
+  height: auto;
+}
+
+.off .laurel {
+  filter: brightness(0.35) saturate(0.6);
+}
+
+/* The computer stands clear of the thing at the side of its room. */
+.flat .pet {
+  --k: var(--z);
+  --by: -13px;
+  left: calc(50% + (var(--by) - 48px) * var(--z));
+  bottom: calc(8px * var(--z));
+}
+
+.to-right .pet {
+  --by: 13px;
+}
+
+.two .pet {
+  --by: -20px;
+}
+
+.flat .beside-it {
+  --by: 34px;
+  bottom: calc(2px * var(--z));
+}
+
+.off .beside-it {
+  filter: brightness(0.5) saturate(0.7);
+}
+
+.sill {
+  position: relative;
+  display: block;
+  height: calc(10px * var(--z));
+  margin: 0 calc(-5px * var(--z));
+  background: linear-gradient(#cfc8d8 0 2px, #9a92aa 2px 70%, #4e4660 70%);
+  box-shadow: 0 0 0 2px #0b0714;
+}
+
+.nameplate {
+  display: block;
+  flex: 1;
+  margin: 8px 2px 0;
+  padding: 0.35rem 0.4rem 0.4rem;
+  background: #100814;
+  color: #fff;
+  font: 700 1rem/1.15 var(--title);
+  text-align: center;
+  overflow-wrap: anywhere;
+  box-shadow: 0 0 0 2px #3f3048;
+}
+
+.nameplate b {
+  display: block;
+}
+
+.nameplate small {
+  display: block;
+  margin-top: 0.1rem;
+  color: #ffdca0;
+  font: 1.1875rem/1.05 var(--term);
+}
+
+.off .nameplate {
+  color: #c3c8ea;
+}
+
+.off .nameplate small {
+  color: #a9aedb;
+}
+
+.free .flat {
+  box-shadow: 0 0 0 2px #0b0714, 0 0 0 5px var(--lime);
+}
+
+.free .nameplate {
+  box-shadow: 0 0 0 2px var(--lime);
+}
+
+.free .nameplate small {
+  color: var(--lime);
+}
+
+.free .pet {
+  --by: 30px;
+  bottom: calc(6px * var(--z));
+}
+
+.paper {
+  position: absolute;
+  left: calc(8px * var(--z));
+  top: calc(24px * var(--z));
+  padding: 0.1rem 0.55rem 0.3rem;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #000;
+  font: 500 1.5rem/1.1 var(--pixel);
+  box-shadow: 3px 3px 0 rgb(0 0 0 / 0.35);
+}
+
+@media (hover: hover) {
+  .flats a:hover .nameplate {
+    background: var(--navy);
+    color: #fff;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .flats a:hover .flat {
+    border-color: #ffe08a #ffb84a #d8862a #ffd070;
+  }
+}
+
+/* The ring goes around the window, whose link is as tall as its row. */
+.flats a:focus-visible {
+  outline-offset: 7px;
+  box-shadow: 0 0 0 13px var(--lime) !important;
+}
+
+/* ---- The stone at the foot of the wall ---- */
+
+.plinth {
+  position: relative;
+  margin-top: 2.6rem;
+  padding: 1.7rem 0 1.9rem;
+}
+
+.heroes:has(#founding[hidden]):has(#room-key[hidden]) .plinth {
+  display: none;
+}
+
+.plinth::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(rgb(20 12 40 / 0.45), rgb(20 12 40 / 0.45)), url("/img/figures/granite.webp") 50% 0 / 512px 192px;
+  border-top: 8px solid #b9b0c6;
+  box-shadow: inset 0 4px 0 #5a5068, 0 -3px 0 #0b0714, 0 3px 0 #0b0714;
+  image-rendering: pixelated;
+}
+
+.plinth .desk {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4rem;
+}
+
+.genesis,
+.room-key {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  padding: 0.9rem 1.2rem 1rem;
+  border: 4px solid;
+  box-shadow: 0 0 0 3px #0b0714;
+  line-height: 1.5;
+}
+
+.genesis {
+  background: #b4aec2;
+  color: #1c1630;
+  border-color: #e6e0ee #7d758f #5f576f #d2cbdc;
+}
+
+.genesis img {
+  flex: none;
+  width: 132px;
+  image-rendering: auto;
+}
+
+.room-key {
+  grid-column: 2;
+  background: #0b0a24;
+  color: #fff;
+  border-color: #3f3868;
+}
+
+/* ---- The taskbar ---- */
+
+/* The Showcase keeps its name wherever it fits: all but the narrowest phones. */
+.task .parts a[href="#games-title"] .long {
+  display: inline;
+}
+
+.task .parts a[href="#games-title"] .brief {
+  display: none;
+}
+
+@media (max-width: 374px) {
+  .task .parts a[href="#games-title"] .long {
+    display: none;
+  }
+
+  .task .parts a[href="#games-title"] .brief {
+    display: inline;
+  }
+}
+
+@media (min-width: 1440px) and (max-width: 1599px) {
+  .task .parts {
+    gap: 0.25rem;
+  }
+
+  .task .parts .btn {
+    padding-inline: 0.28rem;
+  }
+}
+
+/* It takes its letters' room from the gaps where the bar is full. */
+@media (min-width: 701px) and (max-width: 767px), (min-width: 1440px) and (max-width: 1499px) {
+  .task .parts {
+    gap: 0.15rem;
+  }
+
+  .task .parts .btn {
+    gap: 0.25rem;
+  }
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1920px) {
+  .flats {
+    --z: 1.5;
+  }
+
+  .today-in {
+    grid-template-columns: 956px minmax(0, 1fr);
+  }
+
+  .signal {
+    width: 950px;
+  }
+
+  .genesis img {
+    width: 176px;
+  }
+}
+
+@media (max-width: 1279px) {
+  .today-in {
+    grid-template-columns: 579px minmax(0, 1fr);
+  }
+
+  .signal {
+    width: 573px;
+    aspect-ratio: 191 / 142;
+  }
+
+  .signal .caped,
+  .signal .pet {
+    --px: calc(200cqw / 382);
+    bottom: calc(100cqw / 191 * 17);
+  }
+
+  .signal .caped {
+    right: calc(100cqw / 191 * -7);
+  }
+
+  .signal .pet {
+    right: calc(100cqw / 191 * 2 + 78 * var(--px));
+    bottom: calc(100cqw / 191 * 11);
+  }
+
+  .signal.broad .caped {
+    right: calc(100cqw / 191 * 2);
+  }
+
+  .plinth .desk {
+    gap: 2rem;
+  }
+
+  .genesis {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.7rem;
+  }
+}
+
+@media (max-width: 999px) {
+  .today-in {
+    grid-template-columns: 388px minmax(0, 1fr);
+  }
+
+  .signal {
+    width: 382px;
+  }
+
+  .praise {
+    gap: 0.6rem;
+    padding: 0.9rem 1rem 0.8rem 1.2rem;
+  }
+
+  .praise h3 {
+    font-size: 2.25rem;
+  }
+
+  .praise h3.long {
+    font-size: 1.625rem;
+  }
+
+  .deed {
+    font-size: 1.375rem;
+  }
+
+  .turns {
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 700px) {
+  .js .heroes.waits {
+    min-height: 72rem;
+  }
+
+  .today {
+    margin-bottom: 5.4rem;
+    border-inline: 0;
+  }
+
+  .today-in {
+    display: block;
+  }
+
+  .signal {
+    box-sizing: border-box;
+    width: auto;
+    margin: 4px 4px 0;
+  }
+
+  .praise {
+    padding: 0.9rem 0.85rem 1rem;
+    gap: 0.7rem;
+  }
+
+  .praise .acts {
+    display: grid;
+    width: 100%;
+    margin-top: 0.3rem;
+  }
+
+  .turns {
+    padding: 0 4px 4px;
+  }
+
+  .awake-now {
+    font-size: 1.375rem;
+  }
+
+  /* Seven windows and more slide sideways in two rows, and a cut one says so. */
+  .wall:has(li:nth-child(7)) {
+    overflow: auto hidden;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 1rem;
+    scrollbar-width: none;
+  }
+
+  .wall:has(li:nth-child(7)) .flats {
+    display: grid;
+    grid-template: auto auto / none;
+    grid-auto-flow: column;
+    grid-auto-columns: 150px;
+    justify-content: start;
+    width: max-content;
+    padding: 0 1rem 0.5rem;
+    row-gap: 1rem;
+  }
+
+  .flats li {
+    scroll-snap-align: start;
+  }
+
+  .flats a:focus-visible {
+    outline-offset: -3px;
+    box-shadow: inset 0 0 0 6px var(--lime) !important;
+  }
+
+  .heroes {
+    padding-bottom: 2.4rem;
+  }
+
+  .plinth {
+    margin-top: 1.6rem;
+    padding: 1.3rem 0;
+  }
+
+  .plinth .desk {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    padding-inline: 1rem;
+  }
+
+  .room-key {
+    grid-column: 1;
+  }
+
+  /* The taskbar of a phone has room for four parts, and the ways to the two forms need theirs. */
+  .task .heroes-part {
+    display: none;
+  }
+}
+
+@media (max-width: 374px) {
+  .awake-now {
+    padding-inline: 0.5rem;
+    font-size: 1.1875rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .cable,
+  .flats li::before {
+    forced-color-adjust: none;
+  }
+}
+
+/* ---- Motion ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .signal .caped {
+    animation: caped 1.6s steps(8) infinite;
+  }
+
+  .signal .pet {
+    --k: 1; /* the strip is measured in parts of the roof here */
+    animation: beside-hero 3.2s steps(8) infinite;
+  }
+
+  /* Neighbours blink one after the other. */
+  li:nth-child(4n + 2) > a .pet {
+    animation-delay: -0.8s;
+  }
+
+  li:nth-child(4n + 3) > a .pet {
+    animation-delay: -2.1s;
+  }
+
+  li:nth-child(4n) > a .pet {
+    animation-delay: -1.5s;
+  }
+
+  .off .pet {
+    animation-duration: 5s;
+  }
+
+  @keyframes caped {
+    to {
+      object-position: calc(-1152 * var(--px)) 0;
+    }
+  }
+
+  @keyframes beside-hero {
+    to {
+      object-position: calc(-768 * var(--px)) 0;
+    }
+  }
+}

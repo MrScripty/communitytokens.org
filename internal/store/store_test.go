@@ -514,10 +514,8 @@ func TestRotateOwnerKey(t *testing.T) {
 	}
 
 	// Historical self-call with k-old stays excluded from rule badges and leaderboard totals.
-	calls, _, _, err := s.CountedCalls(ctx, "sev", 1)
-	must(t, err)
-	if calls != 1 {
-		t.Fatalf("CountedCalls = %d, want 1 (old owner self-call excluded)", calls)
+	if calls := countedAll(t, s, "sev", 100); len(calls) != 1 {
+		t.Fatalf("%d counted calls, want 1 (old owner self-call excluded)", len(calls))
 	}
 	totals, err := s.CountedTotals(ctx)
 	must(t, err)
@@ -699,6 +697,12 @@ func TestOpenUpgradesOlderDatabase(t *testing.T) {
 	made := time.Now().Unix()
 	for _, q := range []string{
 		schemaBeforeAddedColumns,
+		// Newer than the schema above, and older than its own added column.
+		`CREATE TABLE gateway_invites (code TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
+		   used_at INTEGER, gateway_id TEXT NOT NULL DEFAULT '')`,
+		`INSERT INTO gateway_invites (code, note, created_at) VALUES ('gi-1', 'older', 1800000000)`,
+		olderEntries,
+		`INSERT INTO showcase_entries (revision, name, key_id, kind, state, sent_at) VALUES ('rev-1', 'moss', 'k1', 'game', 'live', 1800000000)`,
 		`INSERT INTO enrollments (code, box, display_name, state, expires_at, box_token_hash)
 		   VALUES ('enr-1', 'sevs-mac', 'Sev''s Mac', 'confirmed', 1800000900, 'btk-hash')`,
 		`INSERT INTO boxes (name, display_name, description, owner_key_id, token_hash, machine_id, card_json, created_at, disabled)
@@ -730,8 +734,8 @@ func TestOpenUpgradesOlderDatabase(t *testing.T) {
 	defer func() { _ = probe.Close() }()
 	probe.SetMaxOpenConns(1)
 	for _, c := range addedColumns {
-		if c[0] == "showcases" {
-			continue // the old schema holds showcases.nodes_json already, and no showcase row exists
+		if c[0] == "showcases" || c[0] == "relay_failures" {
+			continue // showcases: no row exists; relay_failures: the table is newer, and TestPerformanceOrder has its older rows
 		}
 		want := probeDefault(t, probe, c[2])
 		var got any

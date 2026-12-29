@@ -28,12 +28,6 @@ window.CT = (function () {
     el.classList.toggle("error", !!isError);
   }
 
-  // reveal scrolls a step's panel to the top of the screen and moves the focus into it.
-  function reveal(panel, focusEl) {
-    panel.scrollIntoView({ block: "start" });
-    focusEl.focus({ preventScroll: true });
-  }
-
   function announce(msg) {
     const a = $("announce");
     a.textContent = "";
@@ -54,6 +48,32 @@ window.CT = (function () {
     return num(n) + " " + (n === 1 ? one : many);
   }
 
+  // place returns a <bdi> holding a declared location, so right-to-left letters in it cannot
+  // reorder the rest of the line.
+  function place(text) {
+    const b = document.createElement("bdi");
+    b.textContent = text;
+    return b;
+  }
+
+  // isolated wraps a declared location in first-strong isolate characters, for SVG text, which
+  // has no <bdi>.
+  function isolated(text) {
+    return "\u2068" + text + "\u2069";
+  }
+
+  // svgEl makes an element of a drawing. Each page that draws has an <svg> to take the namespace from.
+  function svgEl(tag, attrs, cls) {
+    const el = document.createElementNS(document.querySelector("svg").namespaceURI, tag);
+    for (const k of Object.keys(attrs || {})) {
+      el.setAttribute(k, String(attrs[k]));
+    }
+    if (cls) {
+      el.setAttribute("class", cls);
+    }
+    return el;
+  }
+
   function errorOf(data) {
     return data && data.error && typeof data.error.message === "string" ? data.error.message : "";
   }
@@ -65,7 +85,8 @@ window.CT = (function () {
   const LATE = "The server did not answer in time. Check the connection and try again.";
 
   // call sends one request to the site's own API and returns {ok, status, data, message}. A status
-  // of 0 means the server could not be reached or did not answer in time.
+  // of 0 means the server could not be reached or did not answer in time. date is the server's clock
+  // when it answered, in ms, NaN when the answer lacks one.
   async function call(method, path, opts) {
     const o = opts || {};
     const init = { method: method, headers: Object.assign({}, o.headers), cache: "no-store" };
@@ -80,15 +101,16 @@ window.CT = (function () {
     try {
       res = await fetch(path, init);
     } catch (e) {
-      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again.", retryAfter: "" };
+      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again.", retryAfter: "", date: NaN };
     }
+    const date = Date.parse((res.headers && res.headers.get("Date")) || "");
     const retryAfter = res.headers ? res.headers.get("Retry-After") || "" : "";
     let data = null;
     try {
       data = await res.json(); // the same signal bounds the body
     } catch (e) {
       if (late(e)) {
-        return { ok: false, status: 0, data: null, message: LATE, retryAfter: "" };
+        return { ok: false, status: 0, data: null, message: LATE, retryAfter: "", date: date };
       }
       data = null;
     }
@@ -96,7 +118,13 @@ window.CT = (function () {
     if (!res.ok && !message) {
       message = "The server answered " + res.status + ".";
     }
-    return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter };
+    return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter, date: date };
+  }
+
+  // visit counts that something happened on the page, by a name from the list in visits.js. It goes nowhere
+  // on a gateway that counts no visits.
+  function visit(name) {
+    document.dispatchEvent(new CustomEvent("ct-visit", { detail: name }));
   }
 
   // poller runs fn every `every` ms, one call at a time, and sleeps while the tab is hidden.
@@ -164,6 +192,76 @@ window.CT = (function () {
     }
   });
 
+  // ---- The activity journal's events in words, for the dashboard and the home page (ADR 0075) ----
+
+  const finite = (v) => typeof v === "number" && Number.isFinite(v);
+
+  // who is the box name, and " · <location>" when one was declared.
+  function who(e) {
+    const parts = [document.createTextNode(typeof e.box === "string" ? e.box : "")];
+    const loc = typeof e.location === "string" ? e.location : ""; // bidi: shown below through place()
+    if (loc) {
+      parts.push(document.createTextNode(" · "), place(loc));
+    }
+    return parts;
+  }
+
+  // served tells whether a call's event is of one a box answered.
+  function served(e) {
+    return e.status >= 200 && e.status < 300;
+  }
+
+  // tokensOf is a call's tokens as the engine reported them, null without its report.
+  function tokensOf(e) {
+    return finite(e.prompt_tokens) && finite(e.completion_tokens) ? e.prompt_tokens + e.completion_tokens : null;
+  }
+
+  // LEFT is the status of a call whose caller stopped waiting before the answer. The computer did
+  // nothing wrong: a program that asks a second one, say, leaves the first.
+  const LEFT = 499;
+
+  // eventText is an event's words, as nodes and texts, or null for an event that has none.
+  function eventText(e) {
+    if (typeof e.box !== "string") {
+      return null;
+    }
+    switch (e.kind) {
+      case "box_online":
+        return [...who(e), " came online"];
+      case "box_offline":
+        return [...who(e), " went offline"];
+      case "call": {
+        if (e.status === LEFT) {
+          return ["A caller stopped waiting for " + e.box];
+        }
+        if (!served(e)) {
+          const bad = document.createElement("span");
+          bad.className = "bad";
+          bad.textContent = "A call to " + e.box + " ended with status " + e.status;
+          return [bad];
+        }
+        const t = tokensOf(e);
+        return [e.box + (t === null ? " served a call; its engine reported no token counts" : " served " + plural(t, "token", "tokens"))];
+      }
+      case "badge_awarded":
+        return typeof e.label === "string" && e.label ? [e.box + " received the " + e.label + " badge"] : null;
+    }
+    return null;
+  }
+
+  // callsText is the words for the calls one box answered, taken together, in five parts of which the
+  // first, the third and the fifth are who, how many and how much. The tokens are the sum of the engine's
+  // reports, and the words say when some calls had none.
+  function callsText(calls) {
+    const reports = calls.map(tokensOf).filter((t) => t !== null);
+    let tokens = "tokens not reported";
+    if (reports.length > 0) {
+      tokens = plural(reports.reduce((a, b) => a + b), "token", "tokens") +
+        (reports.length < calls.length ? " reported for " + num(reports.length) + " of them" : "");
+    }
+    return [calls[0].box, " answered ", plural(calls.length, "call", "calls"), ", ", tokens];
+  }
+
   // secrets holds values shown masked, by the id of the element that shows them. Copy reads
   // the value from here, so copying never reveals it on the screen.
   const secrets = new Map();
@@ -218,18 +316,6 @@ window.CT = (function () {
       copyTimers.set(btn, window.setTimeout(() => {
         btn.textContent = btn.dataset.idle || "Copy";
       }, 2000));
-    }
-  }
-
-  // copyText copies plain text to the clipboard and updates btn's label briefly.
-  function copyText(btn, text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(
-        () => copyLabel(btn, "Copied", "Copied.", false),
-        () => copyLabel(btn, "Not copied", "Could not copy the link.", false)
-      );
-    } else {
-      copyLabel(btn, "Not copied", "Could not copy the link.", false);
     }
   }
 
@@ -294,7 +380,7 @@ window.CT = (function () {
   // siteInfo asks once for the site's settings and shows the Stripe links only when a payment link
   // is set. Without one, or when the settings do not load, the donation page shows its email line.
   // It also fills the key form's rate line with the limits the gateway enforces, and leaves the line
-  // hidden when the settings do not load or lack them.
+  // hidden when the settings do not load or lack them. It returns the settings, or null.
   async function siteInfo() {
     const r = await call("GET", "/api/site");
     rateLine(r.ok && r.data ? r.data.rate_per_minute : undefined, r.ok && r.data ? r.data.rate_per_day : undefined);
@@ -303,7 +389,7 @@ window.CT = (function () {
       for (const p of document.querySelectorAll("[data-donate-fallback]")) {
         p.hidden = false;
       }
-      return;
+      return r.ok ? r.data : null;
     }
     for (const a of document.querySelectorAll("a[data-donate]")) {
       a.href = link;
@@ -319,6 +405,7 @@ window.CT = (function () {
     for (const p of document.querySelectorAll("[data-donate-line]")) {
       p.hidden = false;
     }
+    return r.data;
   }
 
   // rateLine shows each [data-rate-line] with the per-key limits /api/site gave, when both are whole
@@ -440,8 +527,92 @@ window.CT = (function () {
     return MODALITY_STICKERS.filter((s) => s.capabilities.some((c) => have.has(c)));
   }
 
+  // A card, a leaderboard row and a card of the hero directory have room for a few badges: 8 on a
+  // card, three to a phone's line with the link to the rest, and 6 icons on a row. A box that holds
+  // more shows the first room of them by show_order, still in the order they were awarded, then how
+  // many more it holds; its hero profile shows every one.
+  const CARD_BADGES = 8;
+  const ROW_BADGES = 6;
+
+  function fewBadges(list, room) {
+    if (list.length <= room) {
+      return { shown: list, more: 0 };
+    }
+    const place = (b) => (Number.isInteger(b.show_order) && b.show_order > 0 ? b.show_order : Infinity);
+    const first = new Set(list.map((b, i) => [place(b), i, b]).sort((x, y) => (x[0] === y[0] ? x[1] - y[1] : x[0] - y[0]))
+      .slice(0, room).map((e) => e[2]));
+    return { shown: list.filter((b) => first.has(b)), more: list.length - room };
+  }
+
+  // moreBadges is the link from a box's few badges to all of them, on its hero profile.
+  function moreBadges(box, more, text) {
+    const a = document.createElement("a");
+    a.className = "badge-more";
+    a.href = "/hero/" + encodeURIComponent(box) + "#hero-badges-window";
+    a.textContent = text;
+    const said = more + (more === 1 ? " more badge" : " more badges") + " on the hero profile of " + box;
+    a.setAttribute("aria-label", text + ": " + said);
+    a.title = said;
+    return a;
+  }
+
+  // liveFrame is Box Fighters at its address, in a frame. The gateway's policy lets the showcase
+  // show that one address (ADR 0066).
+  function liveFrame(address) {
+    const frame = document.createElement("iframe");
+    frame.title = "Box Fighters";
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+    frame.setAttribute("allow", "autoplay");
+    frame.src = address;
+    return frame;
+  }
+
+  // ---- The figure of a computer (ADR 0083) ----
+
+  // Each strip is eight steps of 96 by 84 pixels side by side, of which a page shows one. In its cape a
+  // computer has steps of 144 by 84 and stands 48 pixels in.
+  const FIGURES = {
+    mac: { words: "Mac", awake: "/img/figures/computer-mac.webp", asleep: "/img/figures/computer-mac-asleep.webp",
+      caped: "/img/figures/hero-mac.webp", capedAsleep: "/img/figures/hero-mac-asleep.webp" },
+    pc: { words: "PC", awake: "/img/figures/computer-pc.webp", asleep: "/img/figures/computer-pc-asleep.webp",
+      caped: "/img/figures/hero-pc.webp", capedAsleep: "/img/figures/hero-pc-asleep.webp" },
+    station: { words: "workstation", awake: "/img/figures/computer-station.webp", asleep: "/img/figures/computer-station-asleep.webp",
+      caped: "/img/figures/hero-station.webp", capedAsleep: "/img/figures/hero-station-asleep.webp" },
+  };
+  // Who stands beside a computer, by the name of its box.
+  const CHARACTERS = new Map([["warden", { words: "a horned knight", strip: "/img/figures/character-warden.webp" }]]);
+  // What nvidia-smi printed in place of a GPU on cards of agents up to 0.1.21, as internal/proto has it.
+  const NVIDIA_ERRORS = ["no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version", "unable to determine the device handle"];
+
+  // kindOf is the gateway's own rule: a Mac, a station with more than one GPU that works, else a PC.
+  function kindOf(hardware) {
+    const h = hardware && typeof hardware === "object" ? hardware : {};
+    const text = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
+    if (/^(macos|darwin)/.test(text(h.os))) {
+      return "mac";
+    }
+    let gpus = 0;
+    for (const entry of text(h.gpu).split(",")) {
+      const [, many, name] = /^(?:(\d+)\s*[\u00d7x]\s+)?(.*)$/.exec(entry.trim());
+      if (name && !NVIDIA_ERRORS.some((e) => name.startsWith(e))) {
+        gpus += many ? Number(many) : 1;
+      }
+    }
+    return gpus > 1 ? "station" : "pc";
+  }
+
+  // figure is how a page draws a box: its kind, the kind in words, its strips awake and asleep, plain and in
+  // the hero's cape, and the character beside it or null. It takes the box's card, or an entry of
+  // /api/heroes, which names the kind itself.
+  function figure(card) {
+    const c = card || {};
+    const kind = Object.hasOwn(FIGURES, c.kind) ? c.kind : kindOf(c.hardware);
+    return { kind: kind, ...FIGURES[kind], character: CHARACTERS.get(c.name) || null };
+  }
+
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, show, setText, say, reveal, announce, clock, secs, plural, errorOf, call, poller,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
+    who, served, tokensOf, LEFT, eventText, callsText,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, figure,
   };
 })();

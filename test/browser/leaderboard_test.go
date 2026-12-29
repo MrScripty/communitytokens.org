@@ -14,6 +14,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +50,7 @@ const leaderboardFixture = `{
   {"rank": 4, "box": "mount-pleasant", "display_name": "Mount Pleasant Studio With A Long Name", "calls": 12, "tokens": 3400, "hours_online": 0.5},
   {"rank": 5, "box": "strathcona", "display_name": "Strathcona", "calls": 1, "tokens": 20, "hours_online": 0.0}
  ],
- "founding_count": 3, "slots": 7, "recruitment_open": true
+ "founding_count": 3, "slots": 7, "recruitment_open": true, "founding_until": "2026-12-31"
 }`
 
 // fakeSite serves the site's files with the gateway's CSP, and /api/leaderboard from the fixture.
@@ -188,7 +190,7 @@ func TestLeaderboardPage(t *testing.T) {
 			if shields != wantShields {
 				t.Errorf("the shields read %s, want %s", shields, wantShields)
 			}
-			if st := p.text("#lb-status"); st != "Founding players: 3 | Recruitment: OPEN" {
+			if st := p.text("#lb-status"); st != "Founding players: 3 | Join by 31 December 2026 to be one of them" {
 				t.Errorf("status line %q", st)
 			}
 
@@ -289,5 +291,130 @@ func TestLeaderboardPage(t *testing.T) {
 				t.Error(pr)
 			}
 		})
+	}
+}
+
+// TestLeaderboardAfterDeadline: until the deadline the status line names the last day to join as a
+// founding player, and the free places await one. After it, on a page that stayed open too, the line
+// welcomes new computers and the Hall of Fame holds the founding players alone: a place that can no
+// longer be won is not drawn. The invitation to share a computer stays. An answer without a day
+// promises none.
+func TestLeaderboardAfterDeadline(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	set := func(open bool, until any, slots int, boxes ...string) {
+		founding := []any{}
+		for i, box := range boxes {
+			founding = append(founding, map[string]any{"rank": i + 1, "box": box, "display_name": "", "class": "Genesis Member", "badges": []any{}})
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.leaderboard = map[string]any{"founding": founding, "contributors": []any{}, "founding_count": len(boxes), "slots": slots,
+			"recruitment_open": open, "founding_until": until}
+	}
+	set(true, "2026-12-31", 7, "harbour", "kits")
+	p := newTab(t, viewport{name: "leaderboard-deadline", width: 1440, height: 900, scale: 1})
+	p.do("open /leaderboard", chromedp.Navigate(f.origin()+"/leaderboard"))
+	reads := func(status, names string, header bool) {
+		t.Helper()
+		want := fmt.Sprintf("%s / %s / %v / Insert compute to join", status, names, header)
+		p.wait("the hall reads "+want, `[document.getElementById("lb-status").textContent,
+			[...document.querySelectorAll("#hall-rows .lb-name")].map((e) => e.textContent).join(" "),
+			document.querySelector("#hall-window .lb-cols").getClientRects().length > 0,
+			document.querySelector(".lb-invite h3").textContent].join(" / ") === `+jsString(want), 15*time.Second)
+	}
+	reads("Founding players: 2 | Join by 31 December 2026 to be one of them", "harbour kits --- --- --- --- ---", true)
+
+	set(false, "2026-12-31", 2, "harbour", "kits")
+	reads("Founding players: 2 | New computers welcome", "harbour kits", true)
+	if text := p.text("#hall-window"); strings.Contains(text, "Awaiting") || strings.Contains(text, "CLOSED") {
+		t.Errorf("after the deadline the window says %q", text)
+	}
+
+	set(false, "2026-12-31", 0) // a gateway that started after the deadline has no founding players
+	reads("Founding players: 0 | New computers welcome", "", false)
+
+	set(true, nil, 7, "harbour")
+	reads("Founding players: 1 | New computers welcome", "harbour --- --- --- --- --- ---", true)
+}
+
+// TestLeaderboardKeepsRows: a refresh changes what changed and leaves the rest of the boards alone, so
+// the focus and a selection hold, through a new order too. The focus of a row that leaves goes to its
+// window's title.
+func TestLeaderboardKeepsRows(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	badge := []any{map[string]any{"id": "genesis-member", "label": "Genesis Member", "icon": "/img/icons/laurel-24.png"}}
+	founder := func(rank int, box, name string) map[string]any {
+		return map[string]any{"rank": rank, "box": box, "display_name": name, "class": "Genesis Member", "badges": badge}
+	}
+	player := func(rank int, box, name string, calls int) map[string]any {
+		return map[string]any{"rank": rank, "box": box, "display_name": name, "calls": calls, "tokens": 10 * calls, "hours_online": 1.5}
+	}
+	f := startFakeAPI(t)
+	set := func(founding, contributors []any) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.leaderboard = map[string]any{"founding": founding, "contributors": contributors, "founding_count": len(founding), "slots": 7, "recruitment_open": true}
+	}
+	const boards = `["hall-rows", "contrib-rows"].map((id) => [...document.getElementById(id).children].map((li) =>
+		(li.querySelector(".lb-mark") || { className: "" }).className.replace("lb-mark ", "") + "/" + [...li.children].map((c) => c.textContent).join("/")).join(" | ")).join(" || ")`
+	const open = "/04/---/Awaiting player/ | /05/---/Awaiting player/ | /06/---/Awaiting player/ | /07/---/Awaiting player/ || "
+
+	set([]any{founder(1, "harbour", "Harbour"), founder(2, "granville", "Granville"), founder(3, "kits", "Kits")},
+		[]any{player(1, "harbour", "Harbour", 9), player(2, "granville", "Granville", 5)})
+	p := newTab(t, viewport{name: "leaderboard-keeps", width: 1440, height: 900, scale: 1})
+	p.do("open /leaderboard", chromedp.Navigate(f.origin()+"/leaderboard"))
+	reads := func(want string) {
+		t.Helper()
+		p.wait("the boards read "+want, boards+` === `+jsString(want), 15*time.Second)
+	}
+	reads("gold/01/Harbour/Genesis Member/ | silver/02/Granville/Genesis Member/ | bronze/03/Kits/Genesis Member/ | " + open +
+		"/01/Harbour/9 calls/90 tokens/1.5 h online | /02/Granville/5 calls/50 tokens/1.5 h online")
+	p.do("focus a player and select a name", chromedp.Evaluate[chromedp.Void](`(() => {
+		window.rows = Object.fromEntries([...document.querySelectorAll(".lb-rows a.hero-link")].map((a) => [a.closest("ol").id + " " + a.textContent, a.closest("li")]));
+		window.badge = rows["hall-rows Kits"].querySelector("img");
+		getSelection().selectAllChildren(rows["hall-rows Kits"].querySelector("a"));
+		window.focused = rows["contrib-rows Granville"].querySelector("a");
+		focused.focus();
+	})()`))
+	held := func(when string, focus string) {
+		t.Helper()
+		if got := eval[string](p, "the selection", `getSelection().toString()`); got != "Kits" {
+			t.Errorf("%s the selection is %q, want Kits", when, got)
+		}
+		if got := eval[string](p, "the focus", `document.activeElement === focused ? "the player's link" : document.activeElement.id || document.activeElement.tagName`); got != focus {
+			t.Errorf("%s the focus is on %s, want %s", when, got, focus)
+		}
+		if !eval[bool](p, "the rows", `rows["hall-rows Kits"].isConnected && rows["hall-rows Granville"].isConnected && rows["contrib-rows Harbour"].isConnected && badge.isConnected`) {
+			t.Errorf("%s a row or a badge that stays was made anew", when)
+		}
+	}
+
+	set([]any{founder(1, "harbour", "Harbour Node"), founder(2, "granville", "Granville"), founder(3, "kits", "Kits")},
+		[]any{player(1, "granville", "Granville", 12), player(2, "harbour", "Harbour", 9)})
+	reads("gold/01/Harbour Node/Genesis Member/ | silver/02/Granville/Genesis Member/ | bronze/03/Kits/Genesis Member/ | " + open +
+		"/01/Granville/12 calls/120 tokens/1.5 h online | /02/Harbour/9 calls/90 tokens/1.5 h online")
+	held("after a new order", "the player's link")
+
+	set([]any{founder(1, "granville", "Granville"), founder(2, "kits", "Kits")}, []any{player(1, "harbour", "Harbour", 9)})
+	reads("gold/01/Granville/Genesis Member/ | silver/02/Kits/Genesis Member/ | bronze/03/---/Awaiting player/ | " + open +
+		"/01/Harbour/9 calls/90 tokens/1.5 h online")
+	held("after a box left", "contrib-title")
+
+	badges := func(n int) {
+		many := founder(1, "granville", "Granville")
+		many["badges"] = slices.Repeat(badge, n)
+		set([]any{many}, []any{})
+		p.wait("the link to more badges", `document.querySelector("#hall-rows .badge-more")?.textContent === "+`+strconv.Itoa(n-6)+`"`, 15*time.Second)
+	}
+	badges(7)
+	p.do("focus the link to more badges", chromedp.Focus(chromedp.CSS("#hall-rows .badge-more")))
+	badges(8)
+	if got := eval[string](p, "the focus", `document.activeElement.textContent`); got != "+2" {
+		t.Errorf("after one more badge the focus is on %q, want the link to more badges", got)
 	}
 }

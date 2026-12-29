@@ -10,6 +10,7 @@ import (
 // hyphens and apostrophes and prints it; anything else is refused with a message and leaves the
 // setting as it was; --clear returns to the default. The usage lists the command.
 func TestAdminGatewayName(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if !strings.Contains(AdminUsage, "\n  gateway-name \"TEXT\" ") || !strings.Contains(AdminUsage, "gateway-name --clear") {
 		t.Errorf("the usage lacks gateway-name:\n%s", AdminUsage)
@@ -33,7 +34,7 @@ func TestAdminGatewayName(t *testing.T) {
 	if v, _ := e.st.Setting(t.Context(), "gateway_name"); v != kept {
 		t.Errorf("a refused gateway-name changed the setting to %q", v)
 	}
-	if out := e.mustAdmin("gateway-name", "--clear"); out != "gateway name setting cleared, now Vancouver Community Gateway\n" {
+	if out := e.mustAdmin("gateway-name", "--clear"); out != "gateway name setting cleared: the site shows the name serve was given, Vancouver Community Gateway unless --gateway-name says otherwise\n" {
 		t.Errorf("--clear printed %q", out)
 	}
 	if v, _ := e.st.Setting(t.Context(), "gateway_name"); v != "" {
@@ -45,6 +46,7 @@ func TestAdminGatewayName(t *testing.T) {
 // admin gateway-name sets one, read at most once in 2 seconds, the default again once cleared or
 // when the table holds a name the checks refuse.
 func TestSiteGatewayName(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	site := func() string {
@@ -77,5 +79,42 @@ func TestSiteGatewayName(t *testing.T) {
 	fc.Advance(2 * time.Second)
 	if got := site(); got != "Vancouver Community Gateway" {
 		t.Errorf("bad stored value: %q", got)
+	}
+}
+
+// TestDefaultName: serve --gateway-name names the gateway until admin gateway-name does, and again
+// once the setting is cleared. A name the setting's rules refuse is refused here too.
+func TestDefaultName(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, func(g *Gateway) {
+		if err := g.SetDefaultName("Frankfurt Community Gateway"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	name := func() string {
+		t.Helper()
+		fc.Advance(2 * time.Second)
+		var v struct {
+			GatewayName string `json:"gateway_name"`
+		}
+		e.do("GET", "/api/site", nil).want(t, 200).decode(t, &v)
+		return v.GatewayName
+	}
+	if got := name(); got != "Frankfurt Community Gateway" {
+		t.Errorf("unset: %q", got)
+	}
+	e.mustAdmin("gateway-name", "Main River Gateway")
+	if got := name(); got != "Main River Gateway" {
+		t.Errorf("set: %q", got)
+	}
+	e.mustAdmin("gateway-name", "--clear")
+	if got := name(); got != "Frankfurt Community Gateway" {
+		t.Errorf("cleared: %q", got)
+	}
+	for _, bad := range []string{"<b>", strings.Repeat("a", 41), " x"} {
+		if err := e.gw.SetDefaultName(bad); err == nil {
+			t.Errorf("name %q accepted", bad)
+		}
 	}
 }

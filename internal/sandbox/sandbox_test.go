@@ -369,6 +369,7 @@ func TestCallCallerCancel(t *testing.T) {
 func TestCallMemoryCap(t *testing.T) {
 	lim := limits()
 	lim.MemoryMB = 32
+	lim.TimeoutMS = 60_000 // the memory has to end the call, also on a busy computer
 	p := load(t, testPluginWasm, lim)
 	if _, err := call(t, p, `{"do":"hog"}`, nil); !errors.Is(err, ErrCrashed) {
 		t.Fatalf("hog: err = %v, want ErrCrashed", err)

@@ -19,8 +19,9 @@
 	}
 
 	# Every logger writes through this filter, which deletes the secrets a logged request carries:
-	# keys, the enrollment secrets and the enrollment code, in a header or the query. Caddy's other
-	# lines (startup, certificates, proxy errors) stay. No access log is kept.
+	# keys, the enrollment secrets, the enrollment code and the cookie that opens the steward's desk,
+	# in a header or the query. Caddy's other lines (startup, certificates, proxy errors) stay. No access
+	# log is kept.
 	log {
 		format filter {
 			wrap json
@@ -28,6 +29,7 @@
 			request>headers>X-Browser-Secret delete
 			request>headers>X-Redeem-Secret delete
 			request>headers>X-Enroll-Code delete
+			request>headers>Cookie delete
 			request>uri query {
 				delete code
 			}

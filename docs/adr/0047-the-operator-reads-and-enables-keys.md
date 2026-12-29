@@ -22,8 +22,8 @@ owner priority in the box's queue, profile edits, banter, and vouching for
 the box (`authOwnerBox` in `internal/gateway/vouch.go`). A retired owner key
 that was enabled again would hold all of these beside the new key.
 
-`release-name` blanks `owner_box` on the released box's keys, so a former
-owner key of a released box is a consumer key.
+`release-name` and `ct-agent leave` blank `owner_box` on the released box's
+keys, so a former owner key of a released box is a consumer key.
 
 ## Decision
 
@@ -45,8 +45,8 @@ owner key of a released box is a consumer key.
   It prints the 20 keys with the most rows and counts the rest on one line.
   The count is labelled rows: a unified call that fails over writes a row for
   each box it tried and counts once against the key's limit.
-- The three commands take a key by id or by the label the ledger shows, as
-  `disable-key` does, through one store method, `KeyByRef`. A label that
+- `enable-key` and `key-info` take a key by id or by the label the ledger shows,
+  as `disable-key` does, through one store method, `KeyByRef`. A label that
   several keys share is refused, and the refusal names their ids.
 - `key-info` and `top-keys` write nothing.
 - The keys table gains no column: it records no time of disabling.
@@ -54,13 +54,14 @@ owner key of a released box is a consumer key.
 
 ## Consequences
 
-- Disabling a key can be undone with the admin, and a disabled voucher's
-  owner key gets its box's vouches back at the next read.
-- A key leaked from a box and retired by `rotate-owner-key` stays disabled,
-  whatever the operator types.
-- An operator who wants a retired owner key back as a consumer key has no
-  command for it. Releasing the box's name blanks `owner_box` on its keys, and
-  the key then enables.
+- Disabling a key can be undone with the admin. A box whose owner key is
+  enabled again gets back, at the next read, the vouches it gave and its open
+  invites (ADR 0086). A browser's presence pass (ADR 0070) works again until its
+  30 days end, and the titles of the key's showcase pages may show on the front
+  page again (ADR 0083).
+- A key leaked from a box and retired by `rotate-owner-key` stays disabled while
+  the box keeps its name. Once the box is released or leaves, the key holds no
+  box, and `enable-key` takes it as a consumer key.
 - `key-info` takes about a second on a `usage` table of 1,000,000 rows. Each
   ledger write stays as it was.
 - `top-keys` over seven days reads the rows through `usage_ts`.

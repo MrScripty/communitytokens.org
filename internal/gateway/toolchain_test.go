@@ -249,6 +249,7 @@ func (e *toolEnv) wantLastRow(node, status string) toolCallRow {
 // TestDecideToolCall: the walk returns the first step whose load fails, or that load's error, and
 // runs no load after it.
 func TestDecideToolCall(t *testing.T) {
+	t.Parallel()
 	steps := []chainStep{stepPaused, stepPlugin, stepVouch, stepRate, stepSchema, stepRules, stepNoNode}
 	boom := errors.New("store down")
 	for failAt := 0; failAt <= len(steps); failAt++ {
@@ -285,6 +286,7 @@ func TestDecideToolCall(t *testing.T) {
 
 // TestToolChainSteps: the chain the gateway walks holds steps 2 to 8, once each, in order.
 func TestToolChainSteps(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	var got []chainStep
 	for _, c := range e.gw.toolChain(t.Context(), mcpCaller{}, toolName, nil, pluginState{}, &chainCall{}) {
@@ -300,6 +302,7 @@ func TestToolChainSteps(t *testing.T) {
 }
 
 func TestPickNodes(t *testing.T) {
+	t.Parallel()
 	nodes := []nodeFacts{
 		{name: "a", vouched: true, bound: true},
 		{name: "b", vouched: true},
@@ -329,6 +332,7 @@ func TestPickNodes(t *testing.T) {
 	}
 }
 
+// Serial: it reads the log, which the whole process shares.
 func TestToolListKeyed(t *testing.T) {
 	e := newToolEnv(t)
 	e.mustAdmin("approve-plugin", e.manifestFile(toolManifest(webToolName, true)))
@@ -354,8 +358,8 @@ func TestToolListKeyed(t *testing.T) {
 		return names, tools, res.body
 	}
 	keyless, _, body := list()
-	if len(keyless) != 7 || slices.Contains(keyless, toolName) {
-		t.Fatalf("keyless list %v, want the seven directory tools", keyless)
+	if len(keyless) != 8 || slices.Contains(keyless, toolName) {
+		t.Fatalf("keyless list %v, want the eight directory tools", keyless)
 	}
 	if !strings.Contains(string(body), `"cacheScope":"public"`) {
 		t.Fatalf("keyless list %s, want cacheScope public", body)
@@ -428,6 +432,7 @@ func sameJSON(t *testing.T, a, b json.RawMessage) bool {
 }
 
 func TestToolCallHappyPath(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	n := e.node("node-a", toolSHA, toolName)
 	ch := e.callAsync(toolKey, toolName, `{"city": "Vancouver"}`)
@@ -495,6 +500,7 @@ func walkChain(t *testing.T) (*toolEnv, []chainStage) {
 }
 
 func TestChainOrder(t *testing.T) {
+	t.Parallel()
 	_, stages := walkChain(t)
 	wantRefusals := [][]string{
 		{},
@@ -524,6 +530,7 @@ func TestChainOrder(t *testing.T) {
 }
 
 func TestRefusalsAreIdentical(t *testing.T) {
+	t.Parallel()
 	_, stages := walkChain(t)
 	for i, s := range stages[1:6] {
 		if !bytes.Equal(s.body, stages[0].body) {
@@ -537,6 +544,7 @@ func TestRefusalsAreIdentical(t *testing.T) {
 }
 
 func TestKillSwitches(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
 	if res := mcpFrom(t, e.gwEnv, "203.0.113.9", mcpListBody, "Authorization", "Bearer "+toolKey).want(t, http.StatusOK); !strings.Contains(string(res.body), toolName) {
@@ -568,6 +576,7 @@ func TestKillSwitches(t *testing.T) {
 }
 
 func TestNodeNeedsVouch(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	tok := e.nodes.addNode("node-a")
 	e.nodes.connect("node-a", tok, true, card(proto.NodePlugin{Name: toolName, SHA256: toolSHA, ManifestSHA256: e.approvedManifestSHA(toolName)})).answerAll("sunny")
@@ -582,6 +591,7 @@ func TestNodeNeedsVouch(t *testing.T) {
 }
 
 func TestOutboundPluginNeedsBinding(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.mustAdmin("approve-plugin", e.manifestFile(toolManifest(webToolName, true)))
 	e.node("node-a", toolSHA, webToolName).answerAll("fetched")
@@ -595,6 +605,7 @@ func TestOutboundPluginNeedsBinding(t *testing.T) {
 }
 
 func TestNodeHashMismatchIsSkipped(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	stale := e.node("node-a", strings.Repeat("cd", 32), toolName)
 	wantToolText(t, e.call(toolKey, toolName, goodArgs), toolUnavailable, true)
@@ -612,6 +623,7 @@ func TestNodeHashMismatchIsSkipped(t *testing.T) {
 // A plugin approved again with the same module and a changed manifest goes to no node that still
 // runs it under the old manifest: the steward's latest limits and hosts are what runs.
 func TestNodeOldManifestIsSkipped(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("under the old manifest")
 	e.mustAdmin("approve-plugin", e.manifestFile(strings.Replace(toolManifest(toolName, false), `"timeout_ms":5000`, `"timeout_ms":4000`, 1)))
@@ -624,6 +636,7 @@ func TestNodeOldManifestIsSkipped(t *testing.T) {
 }
 
 func TestBusyNodeFailsOver(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	nodes := map[string]*fakeNode{"node-a": e.node("node-a", toolSHA, toolName), "node-b": e.node("node-b", toolSHA, toolName)}
 	firsts := map[string]bool{}
@@ -659,6 +672,7 @@ func TestBusyNodeFailsOver(t *testing.T) {
 // sandbox after a failed receipt write, received the call frame and its arguments, as with
 // ErrNodeLost.
 func TestNodeThatHadTheArgumentsKeepsTheCall(t *testing.T) {
+	t.Parallel()
 	for _, code := range []string{proto.ToolErrUnknown, proto.ToolErrHash, proto.ToolErrSandbox} {
 		t.Run(code, func(t *testing.T) {
 			e := newToolEnv(t)
@@ -691,6 +705,7 @@ func TestNodeThatHadTheArgumentsKeepsTheCall(t *testing.T) {
 }
 
 func TestBusyEveryNodeIsNodeError(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	n := e.node("node-a", toolSHA, toolName)
 	ch := e.callAsync(toolKey, toolName, goodArgs)
@@ -701,6 +716,7 @@ func TestBusyEveryNodeIsNodeError(t *testing.T) {
 }
 
 func TestToolErrorFromNode(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	n := e.node("node-a", toolSHA, toolName)
 	ch := e.callAsync(toolKey, toolName, goodArgs)
@@ -711,6 +727,7 @@ func TestToolErrorFromNode(t *testing.T) {
 }
 
 func TestNodeTimeoutRow(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	n := e.node("node-a", toolSHA, toolName)
 	ch := e.callAsync(toolKey, toolName, goodArgs)
@@ -727,6 +744,7 @@ func TestNodeTimeoutRow(t *testing.T) {
 // consumer key that holds a vouch, and refuses a disabled box's owner key and an unvouched key. A
 // refusal counts at step vouch against that key; a pass counts nothing.
 func TestOwnerKeyPassesVouchStep(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		key  func(e *toolEnv) string // the secret the call carries
@@ -771,6 +789,7 @@ func TestOwnerKeyPassesVouchStep(t *testing.T) {
 }
 
 func TestPluginToolWithoutKey(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
 	_, _, rpc := toolOutcome(t, e.call("", toolName, goodArgs))
@@ -782,6 +801,7 @@ func TestPluginToolWithoutKey(t *testing.T) {
 	}
 }
 
+// Serial: it reads the log, which the whole process shares.
 func TestToolCallStoresNoContent(t *testing.T) {
 	const argMark, resultMark = "ARGMARK7731", "RESULTMARK9902"
 	var logged bytes.Buffer
@@ -881,6 +901,7 @@ func (e *toolEnv) queryText(db *sql.DB, query string) []string {
 // A stored schema the MCP SDK cannot take (an x-mcp-header on an object) would make AddTool panic
 // on every keyed request. plugin.Parse refuses it, so the tool is left out and the rest stay.
 func TestToolListSkipsSchemaTheSDKRefuses(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	bad := strings.Replace(toolManifest(webToolName, false), `"city":{"type":"string"}`, `"city":{"type":"object","x-mcp-header":"X-City"}`, 1)
 	e.exec(`INSERT INTO plugins(name,manifest_json,sha256,approved_at) VALUES(?,?,?,?)`, webToolName, bad, toolSHA, e.clock.Now().Unix())
@@ -894,6 +915,8 @@ func TestToolListSkipsSchemaTheSDKRefuses(t *testing.T) {
 // into the table, past approve-plugin) with a schema nested 1001 deep under x-note, and with a
 // self-referencing $ref, are logged by name and left off the keyed server. The directory tools and
 // the good plugin still answer on the same keyed request, and a call to a left-out tool is unknown.
+//
+// Serial: it reads the log, which the whole process shares.
 func TestStoredRowsFailingValidateStayOff(t *testing.T) {
 	var logged bytes.Buffer
 	log.SetOutput(&logged)
@@ -928,6 +951,7 @@ func TestStoredRowsFailingValidateStayOff(t *testing.T) {
 // TestNodeDropAfterSendNoFailover: a node that reads the call frame and then drops has seen the
 // arguments.
 func TestNodeDropAfterSendNoFailover(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	nodes := map[string]*fakeNode{"node-a": e.node("node-a", toolSHA, toolName), "node-b": e.node("node-b", toolSHA, toolName)}
 	ch := e.callAsync(toolKey, toolName, goodArgs)
@@ -965,6 +989,7 @@ func TestNodeDropAfterSendNoFailover(t *testing.T) {
 // alone, at the top or nested, are refused at step 6 and reach no node. The plugin's schema
 // allows extra properties, so the schema alone would pass each of them.
 func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.exec(`UPDATE plugins SET manifest_json=? WHERE name=?`,
 		strings.Replace(toolManifest(toolName, false), `"additionalProperties":false`, `"additionalProperties":true`, 1), toolName)
@@ -994,6 +1019,7 @@ func TestDuplicateKeyIsSchemaRefusal(t *testing.T) {
 // TestOversizedArgsRefusedAtSchema: arguments over maxToolArgsBytes are refused at step 6, before
 // CheckArgs decodes them, and counted as schema. Arguments of maxToolArgsBytes pass to the node.
 func TestOversizedArgsRefusedAtSchema(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
 	city := func(n int) string { return `{"city":"` + strings.Repeat("x", n-len(`{"city":""}`)) + `"}` }
@@ -1010,6 +1036,7 @@ func TestOversizedArgsRefusedAtSchema(t *testing.T) {
 // TestToolCheckDecidesOnItsFlag: a check that refuses is counted at step 7, a check that passes
 // lets the call through, and a check that fails answers toolUnavailable with no refusal counted.
 func TestToolCheckDecidesOnItsFlag(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
 	e.gw.toolChecks = []ToolCheck{func(context.Context, string, json.RawMessage) (bool, error) { return true, nil }}
@@ -1031,6 +1058,7 @@ func TestToolCheckDecidesOnItsFlag(t *testing.T) {
 // TestStoredManifestMustMatchItsRow: a stored manifest whose hash differs from its row's is left
 // out, so the list does not show it and a call to it answers unknown tool with no node reached.
 func TestStoredManifestMustMatchItsRow(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	n := e.node("node-a", toolSHA, toolName)
 	e.exec(`UPDATE plugins SET sha256=? WHERE name=?`, strings.Repeat("cd", 32), toolName)
@@ -1051,6 +1079,7 @@ func TestStoredManifestMustMatchItsRow(t *testing.T) {
 // TestManifestOf: a stored plugin parses once per stored text, a changed text parses again, and a
 // row whose name or hash differs from its manifest fails.
 func TestManifestOf(t *testing.T) {
+	t.Parallel()
 	g := &Gateway{}
 	row := store.Plugin{Name: toolName, ManifestJSON: toolManifest(toolName, false), SHA256: toolSHA}
 	m, err := g.manifestOf(row)
@@ -1079,6 +1108,7 @@ func TestManifestOf(t *testing.T) {
 // TestOfflineNodeFailsOverBeforeSend: a node that is offline before the call frame goes out saw
 // nothing.
 func TestOfflineNodeFailsOverBeforeSend(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	b := e.node("node-b", toolSHA, toolName)
 	m, err := e.gw.manifestOf(store.Plugin{Name: toolName, ManifestJSON: toolManifest(toolName, false), SHA256: toolSHA})

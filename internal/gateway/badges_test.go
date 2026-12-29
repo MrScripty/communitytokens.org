@@ -139,6 +139,7 @@ func wantAt(t *testing.T, e *gwEnv, box, badge string, at time.Time) {
 // TestRulesCoverManifest: every rule badge in the manifest has a rule, every rule has a rule badge,
 // and the parameters the rules read are whole numbers of 1 or more.
 func TestRulesCoverManifest(t *testing.T) {
+	t.Parallel()
 	for _, b := range badges.All() {
 		_, ok := rules[b.ID]
 		if ok != (b.Kind == badges.KindRule) {
@@ -161,6 +162,7 @@ func TestRulesCoverManifest(t *testing.T) {
 // through the proxy, earns neither Compute Provider nor Public AI Supporter from those calls; test
 // rows and refused calls count no more. One consumer's served call earns Compute Provider.
 func TestRulesIgnoreOwnerAndTestCalls(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.proxy.PerMinute, g.proxy.PerDay = 1000, 1000 })
 	card := noGPU("sevs-mbp")
@@ -198,6 +200,7 @@ func TestRulesIgnoreOwnerAndTestCalls(t *testing.T) {
 // whole-second start leaves out, and finishes in the next second. The owner's earlier call does
 // not count.
 func TestComputeProviderTime(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	card := noGPU("sevs-mbp")
@@ -234,6 +237,7 @@ func TestComputeProviderTime(t *testing.T) {
 // it finished: calls are counted in the order they finished, so a long call that started first
 // and finished last is the 100th. Compute Provider dates from the first call to finish.
 func TestPublicAISupporterTime(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.enroll("sevslaptop", noGPU("sevs-mbp"), "")
@@ -263,6 +267,7 @@ func TestPublicAISupporterTime(t *testing.T) {
 // Genesis Member from its enrollment; one enrolled a second later is not. The instant comes from
 // the gateway's embedded zone (tzdata 2026f, UTC-7 all year).
 func TestGenesisDeadline(t *testing.T) {
+	t.Parallel()
 	last := time.Date(2026, 12, 31, 23, 59, 59, 0, vancouver)
 	if want := time.Date(2027, 1, 1, 6, 59, 59, 0, time.UTC); !last.Equal(want) {
 		t.Fatalf("the embedded zone puts 23:59:59 on 31 December at %v, want %v", last.UTC(), want)
@@ -284,6 +289,7 @@ func TestGenesisDeadline(t *testing.T) {
 // card the box enrolled with reported it, the badge dates from that Confirm; a box whose agent
 // reports a GPU later earns it when that card arrives. A later card without the GPU leaves it.
 func TestGPUContributor(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	named := testCard("named-host")
@@ -318,6 +324,7 @@ func TestGPUContributor(t *testing.T) {
 // counted up to now, earns Network Node at the moment the total reached 24 hours. The sweep finds
 // it for a box still connected; the disconnect that takes a box past 24 hours awards it at once.
 func TestNetworkNode(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	t0 := fc.Now()
@@ -362,6 +369,7 @@ func TestNetworkNode(t *testing.T) {
 // online total passed 24 hours, the first and the 100th counted calls. Each award's event in the
 // journal carries the same time.
 func TestBackfillTimes(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC))
 	e := newGatewayEnv(t, fc, quietHub)
 	ctx := t.Context()
@@ -432,6 +440,7 @@ func TestBackfillTimes(t *testing.T) {
 // and a gateway restart leave a revoked rule badge revoked, and award refuses it. An admin badge
 // revoked stays revoked through a sweep until award restores it.
 func TestRevokeSticks(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	card := testCard("sevs-mbp")
@@ -480,6 +489,7 @@ func TestRevokeSticks(t *testing.T) {
 // badges; a revoke sticks against a restart's sweep and an award restores it. It is not a rule
 // badge, so no rule awards it, and the usage names it.
 func TestAdminEoWMember(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.enroll("sevslaptop", noGPU("sevs-mbp"), "")
@@ -511,6 +521,7 @@ func TestAdminEoWMember(t *testing.T) {
 // gpuRule's check against the box's creation time: without it the award and its event would carry
 // the old box's Confirm, a date from before the new box existed.
 func TestReleaseDropsAwards(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	card := testCard("sevs-mbp")
@@ -549,6 +560,7 @@ func TestReleaseDropsAwards(t *testing.T) {
 // and refuses a rule badge and an unknown id; revoke takes any badge a box holds; badges lists a
 // box's awards, revoked ones marked. The usage names every admin badge.
 func TestAdminAwardRules(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
@@ -629,6 +641,7 @@ func TestAdminAwardRules(t *testing.T) {
 // TestBadgeSweep: the sweep checks every box once when it starts and again every 10 minutes on the
 // hub's clock, and Close stops it.
 func TestBadgeSweep(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.enroll("sevslaptop", noGPU("sevs-mbp"), "")
@@ -658,6 +671,7 @@ func TestBadgeSweep(t *testing.T) {
 // first non-owner 2xx served call on the referred box immediately awards Friend Bringer to the
 // referring box idempotently.
 func TestFriendBringerReferralFlow(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	ctx := t.Context()

@@ -1,0 +1,697 @@
+/* The reception desk at /sysop, on top of showcase.css: a lobby with a wide window on the city, the desk with its
+   lamp lit, and the terminal in front of it that holds the message. Like the showcase's sheets it may draw shadows
+   and gradients (ADR 0077). What moves stands at its foot, for visitors who take motion. */
+.lobby {
+  --desk: 39rem; /* from the top of the lobby to the top of the desk */
+  position: relative;
+  z-index: 1;
+  padding: 48px var(--edge) 0;
+  background: url("/img/showcase/desk-wall.webp") 50% 0 / 48px 64px #10283f;
+  image-rendering: pixelated;
+  isolation: isolate;
+  overflow: clip;
+}
+
+/* the ceiling */
+.lobby::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  height: 48px;
+  background: url("/img/showcase/cornice.webp") 50% 0 / 32px 48px repeat-x;
+}
+
+.lobby > * {
+  image-rendering: auto;
+}
+
+/* A maximized window stands over the head and the taskbar, and the lobby with it. */
+.lobby:has(.window.is-max) {
+  z-index: 50;
+}
+
+/* ---- The window on the city ---- */
+
+.panes {
+  position: absolute;
+  z-index: -2;
+  inset: 48px 0 auto;
+  height: 27rem;
+  background:
+    linear-gradient(#0b0713, #0b0713) 0 100% / 100% 3px no-repeat,
+    linear-gradient(#784724, #784724) 0 calc(100% - 3px) / 100% 5px no-repeat,
+    linear-gradient(#3b1c10, #3b1c10) 0 calc(100% - 8px) / 100% 10px no-repeat,
+    repeating-linear-gradient(90deg, #0b0713 0 2px, #57301a 2px 12px, #0b0713 12px 14px, transparent 14px 20rem) calc(50% - 7px) 0,
+    url("/img/showcase/city-night.webp") 50% 72% / 1920px 1080px #0f1130;
+  image-rendering: pixelated;
+}
+
+/* ---- The desk and what stands on it ---- */
+
+.counter {
+  position: absolute;
+  z-index: -1;
+  inset: var(--desk) 0 0;
+  background: url("/img/showcase/desk-top.webp") 50% 0 / 320px 120px repeat-x, url("/img/showcase/desk-front.webp") 50% 120px / 320px 240px;
+  box-shadow: inset 0 -160px 120px -60px rgb(5 6 26 / 0.75);
+}
+
+.counter,
+.counter * {
+  image-rendering: pixelated;
+}
+
+.counter img {
+  position: absolute;
+  bottom: calc(100% - 14px); /* on the wood, a little back from its edge */
+  max-width: none;
+}
+
+.desk-lamp {
+  left: max(1.5rem, calc(50% - 43.5rem));
+  width: 192px;
+  height: 186px;
+}
+
+.desk-mug {
+  left: calc(50% - 30rem - 3.4rem);
+  width: 48px;
+  height: 56px;
+}
+
+.desk-rack {
+  left: min(calc(50% + 29rem), calc(100% - 16.5rem));
+  width: 274px;
+  height: 170px;
+}
+
+.counter .desk-bell {
+  left: calc(50% + 34rem);
+  bottom: calc(100% - 26px);
+  width: 56px;
+  height: 40px;
+}
+
+.counter .desk-letters {
+  display: none;
+}
+
+/* the light of the lamp on the wall behind it and on the wood */
+.pool {
+  position: absolute;
+  z-index: -1;
+}
+
+.pool.left {
+  left: calc(max(1.5rem, 50% - 43.5rem) + 96px - 260px);
+  bottom: calc(100% - 60px);
+  width: 520px;
+  height: 340px;
+  background: radial-gradient(closest-side, rgb(255 222 140 / 0.75), rgb(255 190 96 / 0.34) 55%, transparent);
+  -webkit-mask: repeating-conic-gradient(#000 0 25%, rgb(0 0 0 / 0.45) 0 50%) 0 0 / 4px 4px;
+  mask: repeating-conic-gradient(#000 0 25%, rgb(0 0 0 / 0.45) 0 50%) 0 0 / 4px 4px;
+}
+
+.pool.right {
+  display: none;
+}
+
+/* ---- The sign ---- */
+
+.hung {
+  position: relative;
+  width: max-content;
+  max-width: 100%;
+  margin: 1.7rem auto 0;
+  padding: 0.7rem 2.2rem 0.9rem;
+  background: #070823;
+  border: 4px solid #0b0b1e;
+  box-shadow: inset 0 0 0 4px var(--lime), 0 0 0 3px #4c3f5d, 0 0 26px 4px rgb(57 255 20 / 0.35);
+  text-align: center;
+}
+
+.hung::before {
+  content: "";
+  position: absolute;
+  inset: auto 14% calc(100% + 7px);
+  height: 1.7rem;
+  background: linear-gradient(90deg, #8f8ab0 0 4px, transparent 0 calc(100% - 4px), #8f8ab0 0);
+}
+
+.hung h1 {
+  font-size: 3.25rem;
+  line-height: 0.95;
+  text-shadow: 0 4px 0 #0d5a00, 0 0 18px rgb(57 255 20 / 0.55);
+}
+
+.who {
+  margin-top: 0.6rem;
+  color: #ffe66b;
+  font: 500 1.625rem/1 var(--pixel);
+}
+
+/* ---- The terminal ---- */
+
+.terminal {
+  position: relative;
+  max-width: 58rem;
+  margin: 2.5rem auto 0;
+  padding-bottom: 14px;
+}
+
+.terminal > .pet {
+  position: absolute;
+  z-index: 1;
+  right: 3rem;
+  bottom: calc(100% - 3px);
+}
+
+.shell {
+  position: relative;
+  padding: 16px 20px 38px;
+  background: #d8cfb4;
+  border: 4px solid;
+  border-color: #fbf5de #a0967a #a0967a #fbf5de;
+  outline: 4px solid #0b0713;
+  box-shadow: 0 0 60px 6px rgb(57 255 20 / 0.12);
+}
+
+/* Closed, the window leaves a dark screen behind, and its button in the taskbar brings it back. */
+.shell:has(> .bbs[hidden])::before {
+  content: "";
+  display: block;
+  height: 24rem;
+  background: #02041c;
+  box-shadow: 0 0 0 4px #0b0713;
+}
+
+.power {
+  position: absolute;
+  right: 26px;
+  bottom: 12px;
+  width: 26px;
+  height: 11px;
+  background: var(--lime);
+  border: 2px solid #0b0713;
+}
+
+.neck {
+  position: relative;
+  height: 34px;
+  width: 44%;
+  margin: 4px auto 0;
+  background: linear-gradient(90deg, #8a8168, #b3a98a 30%, #a0967a 70%, #7a725b);
+  outline: 4px solid #0b0713;
+}
+
+.neck::after {
+  content: "";
+  position: absolute;
+  left: -20%;
+  right: -20%;
+  top: 34px;
+  height: 18px;
+  background: #d8cfb4;
+  border: 3px solid;
+  border-color: #fbf5de #a0967a #a0967a #fbf5de;
+  outline: 4px solid #0b0713;
+}
+
+/* ---- The message ---- */
+
+.bbs:not(.is-max) {
+  box-shadow: 0 0 0 4px #0b0713;
+}
+
+.bbs .window-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0.7rem 1.3rem 1.1rem;
+  background: #02041c repeating-linear-gradient(0deg, rgb(57 255 20 / 0.035) 0 2px, transparent 2px 4px);
+  color: #eafbe6;
+  font: 1.5rem/1.25 var(--term);
+}
+
+.bbs.is-max .window-body {
+  overflow: auto;
+}
+
+.bbs.is-max form {
+  max-width: 58rem;
+  margin: 0 auto;
+}
+
+.bbs :is(legend, .to b, .write label) {
+  color: var(--lime);
+  font: inherit;
+}
+
+.topics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.2rem 0.8rem;
+  margin: 0.2rem 0 0.7rem;
+}
+
+.topics label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 2.75rem;
+  padding: 0 0.7rem;
+  border: 2px solid transparent;
+  line-height: 1.05;
+  cursor: pointer;
+}
+
+.topics b {
+  color: var(--lime);
+  font-weight: 400;
+}
+
+.topics label:hover {
+  border-color: #1c8f0c;
+}
+
+.topics label:has(:checked) {
+  background: var(--lime);
+  color: #02041c;
+}
+
+.topics label:has(:checked) b {
+  color: inherit;
+}
+
+.topics label:has(:focus-visible) {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+}
+
+.topics input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.write {
+  display: grid;
+}
+
+.write label {
+  width: max-content;
+}
+
+.write .hint {
+  font: 1rem/1.45 var(--body);
+}
+
+.write textarea {
+  width: 100%;
+  min-height: 7rem;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.8rem;
+  background: #000;
+  color: #fff;
+  border: 2px solid var(--lime);
+  border-radius: 0;
+  font: 1.5rem/1.25 var(--term);
+  resize: vertical;
+  scroll-margin: 5rem 0 7rem;
+}
+
+.write textarea:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 1px;
+  box-shadow: none !important;
+}
+
+.guard {
+  margin-top: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  background: #ffe66b;
+  color: #000;
+  font: 1rem/1.4 var(--body);
+}
+
+.bbs .acts {
+  margin-top: 0.8rem;
+  gap: 0.7rem;
+}
+
+.says,
+.else p,
+.plain {
+  font: 1rem/1.5 var(--body);
+}
+
+.says {
+  margin-top: 0.6rem;
+  color: #ffe66b;
+}
+
+.says:empty {
+  display: none;
+}
+
+.else {
+  margin-top: 0.8rem;
+  padding-top: 0.7rem;
+  border-top: 2px dotted #1c8f0c;
+}
+
+.else .address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 0.35rem;
+}
+
+.address b {
+  color: var(--lime);
+  font: 1.625rem/1.1 var(--term);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.address b::selection {
+  background: #fff;
+  color: #000;
+}
+
+.address .btn {
+  min-height: 2.75rem;
+  padding: 0.2rem 0.9rem 0.3rem;
+  font-size: 1.125rem;
+}
+
+.plain {
+  margin-top: 0.7rem;
+  color: #c9d8f2;
+}
+
+/* ---- The front of the desk, with notes pinned to it ---- */
+
+.deskfront {
+  position: relative;
+  z-index: 0;
+  padding: 70px var(--edge) 9rem;
+  background:
+    url("/img/showcase/desk-plinth.webp") 50% 100% / 320px 100px repeat-x,
+    url("/img/showcase/desk-top.webp") 50% 0 / 320px 120px repeat-x,
+    url("/img/showcase/desk-front.webp") 50% 120px / 320px 240px;
+  image-rendering: pixelated;
+}
+
+.deskfront::before { /* what the lamp leaves on the wood */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgb(255 190 96 / 0.16), transparent 45%);
+  pointer-events: none;
+}
+
+.notes {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.6rem;
+  max-width: 1356px;
+  margin: 0 auto;
+}
+
+.note {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 1.5rem 1.1rem 1.3rem;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #1c1420;
+  box-shadow: inset 0 0 0 3px #fff, inset 0 -9px 0 #efe2bd, 5px 6px 0 rgb(2 4 28 / 0.5);
+}
+
+.note::before { /* the brass pin */
+  content: "";
+  position: absolute;
+  left: calc(50% - 8px);
+  top: -8px;
+  width: 16px;
+  height: 16px;
+  background: #f0c95a;
+  border: 2px solid #1c1420;
+  box-shadow: inset 2px 2px 0 #fff0ae, inset -2px -2px 0 #8f6318;
+}
+
+.note h2 {
+  font-size: 1.5rem;
+}
+
+.note p {
+  font-size: 1rem;
+}
+
+.note .btn {
+  min-height: 2.75rem;
+  margin-top: auto;
+  padding: 0.2rem 0.9rem 0.3rem;
+  font-size: 1.125rem;
+  white-space: normal;
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1921px) {
+  .panes {
+    background-image:
+      linear-gradient(#0b0713, #0b0713),
+      linear-gradient(#784724, #784724),
+      linear-gradient(#3b1c10, #3b1c10),
+      repeating-linear-gradient(90deg, #0b0713 0 2px, #57301a 2px 12px, #0b0713 12px 14px, transparent 14px 20rem),
+      url("/img/showcase/city-night-large.webp");
+    background-size: 100% 3px, 100% 5px, 100% 10px, auto, 2560px 1440px;
+  }
+}
+
+/* A smaller laptop has a smaller terminal, so the lamp keeps its place beside it. */
+@media (max-width: 1379px) {
+  .terminal {
+    max-width: 50rem;
+  }
+
+  .desk-lamp {
+    left: max(1rem, calc(50% - 38.5rem));
+  }
+
+  .pool.left {
+    left: calc(max(1rem, 50% - 38.5rem) + 96px - 260px);
+  }
+
+  .desk-mug {
+    display: none;
+  }
+
+  .desk-rack {
+    left: calc(50% + 25rem);
+  }
+}
+
+/* Too narrow for the lamp and the letters beside the terminal: they stand in the light under it. */
+@media (max-width: 1239px) {
+  .lobby {
+    padding-bottom: 14.5rem;
+  }
+
+  .counter {
+    inset: auto 0 0;
+    height: 2.6rem;
+    box-shadow: none;
+  }
+
+  .neck {
+    display: none;
+  }
+
+  .desk-lamp {
+    left: calc(50% - 19rem);
+    width: 192px;
+    height: 186px;
+  }
+
+  .pool.left {
+    left: calc(50% - 19rem + 96px - 260px);
+  }
+
+  .desk-mug {
+    display: block;
+    left: calc(50% - 5.4rem);
+  }
+
+  .desk-rack {
+    left: calc(50% + 2.4rem);
+  }
+
+  .counter .desk-bell {
+    left: calc(50% - 1.6rem);
+  }
+
+  .notes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .deskfront {
+    padding-top: 100px;
+  }
+}
+
+@media (max-width: 700px) {
+  .lobby {
+    padding: 48px 0 12.5rem;
+  }
+
+  .panes {
+    height: 17rem;
+    background-image:
+      linear-gradient(#0b0713, #0b0713),
+      linear-gradient(#784724, #784724),
+      linear-gradient(#3b1c10, #3b1c10),
+      repeating-linear-gradient(90deg, #0b0713 0 2px, #57301a 2px 12px, #0b0713 12px 14px, transparent 14px 20rem),
+      url("/img/showcase/city-night-phone.webp");
+    background-size: 100% 3px, 100% 5px, 100% 10px, auto, 900px 1600px;
+  }
+
+  .hung {
+    margin: 1.3rem auto 0;
+    max-width: calc(100% - 1.5rem);
+    padding: 0.7rem 1.1rem 0.8rem;
+  }
+
+  .hung::before {
+    height: 1.3rem;
+  }
+
+  .hung h1 {
+    font-size: clamp(1.75rem, 8.6vw, 2.5rem);
+  }
+
+  .who {
+    margin-top: 0.45rem;
+    font-size: 1.25rem;
+  }
+
+  .terminal {
+    margin: 2.6rem 4px 0;
+  }
+
+  .terminal > .pet {
+    --k: 1;
+    right: 0.6rem;
+  }
+
+  .shell {
+    padding: 8px 8px 26px;
+    border-width: 3px;
+  }
+
+  .power {
+    right: 14px;
+    bottom: 8px;
+    width: 22px;
+    height: 9px;
+  }
+
+  .bbs .window-body {
+    padding: 0.6rem 0.7rem 0.9rem;
+  }
+
+  .topics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .topics label {
+    gap: 0.6rem;
+    padding-inline: 0.5rem;
+    font-size: 1.4rem;
+    letter-spacing: -0.01em;
+  }
+
+  .bbs .acts .btn {
+    flex: 1 0 100%;
+  }
+
+  .address .btn {
+    flex: 1 0 100%;
+  }
+
+  .desk-lamp {
+    left: 0.6rem;
+    width: 128px;
+    height: 124px;
+  }
+
+  .pool.left {
+    left: calc(0.6rem + 64px - 200px);
+    width: 400px;
+    height: 260px;
+  }
+
+  .desk-mug {
+    left: 9.4rem;
+  }
+
+  .counter .desk-bell {
+    left: 13.2rem;
+  }
+
+  .desk-rack {
+    display: none;
+  }
+
+  .counter .desk-letters {
+    display: block;
+    left: 17.4rem;
+    width: 112px;
+    height: 36px;
+  }
+
+  .deskfront {
+    padding-bottom: 7.5rem;
+  }
+
+  .notes {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.4rem;
+  }
+}
+
+/* Where the visitor's own colours replace ours, what is chosen takes the highlight of the system. */
+@media (forced-colors: active) {
+  .topics label:has(:checked) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* ---- Motion ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .power {
+    animation: power 3s steps(1) infinite;
+  }
+
+  @keyframes power {
+    94% {
+      background: #1c8f0c;
+    }
+  }
+}

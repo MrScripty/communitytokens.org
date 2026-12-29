@@ -11,7 +11,7 @@ The `main` branch and the latest deployed release of `ct-gateway` and `ct-agent`
 Please report security vulnerabilities privately rather than opening a public GitHub issue:
 
 - **Preferred:** Use GitHub's private vulnerability reporting (**Security** tab -> **Report a vulnerability**) on `economyofwisdom/communitytokens.org`.
-- **Email:** Send details to `sev@economyofwisdom.com` with the subject prefix `[SECURITY] communitytokens.org`.
+- **Email:** Send details to `security@communitytokens.org` with the subject prefix `[SECURITY] communitytokens.org`.
 
 Include as much of the following as you can:
 
@@ -23,7 +23,7 @@ Include as much of the following as you can:
 
 - We aim to acknowledge reports within 48 hours.
 - We will coordinate a fix and disclosure timeline with you before publishing details.
-- Please avoid testing exploits against other community providers' computers or disrupting the live service at `communitytokens.org`; test against a local gateway (`go run ./cmd/ct-gateway serve ...`) whenever possible.
+- Unauthorized security testing, exploit frameworks, automated scanners, fuzzing, or stress testing against live `communitytokens.org` endpoints or volunteers' computers is prohibited without prior written authorization from the Economy of Wisdom Foundation. Test against a local gateway instance (`go run ./cmd/ct-gateway serve ...`) instead.
 
 ## In-scope security boundaries
 

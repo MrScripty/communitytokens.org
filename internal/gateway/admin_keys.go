@@ -14,8 +14,8 @@ import (
 // topKeysShown is how many keys top-keys lists before it counts the rest on one line.
 const topKeysShown = 20
 
-// adminKeys runs enable-key, key-info and top-keys. Each takes a key by id or by the label the
-// ledger shows, as disable-key does, and refuses a label several keys share by naming their ids.
+// adminKeys runs enable-key, key-info and top-keys. The first two take a key by id or by the label the
+// ledger shows, as disable-key does, and refuse a label several keys share by naming their ids.
 // The two reads write nothing, and they print no hash, address, note or secret: only the key's id,
 // its label and counts.
 func adminKeys(ctx context.Context, st *store.Store, cmd string, rest []string, out io.Writer, now time.Time) error {

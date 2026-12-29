@@ -92,11 +92,17 @@ type site struct {
 
 func startSite(t *testing.T) *site {
 	t.Helper()
+	return startSiteAt(t, time.Now)
+}
+
+// startSiteAt is startSite with a clock of the gateway's own.
+func startSiteAt(t *testing.T, now func() time.Time) *site {
+	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub(t.Context(), st, time.Now)
+	hub := gateway.NewHub(t.Context(), st, now)
 	hub.PingEvery, hub.OfflineAfter = 2*time.Second, offlineAfter
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain
@@ -110,6 +116,9 @@ func startSite(t *testing.T) *site {
 	port := addr.Port
 	origin := "http://" + domain + ":" + strconv.Itoa(port)
 	if err := gw.SetOrigin(origin); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.RecordSite(t.Context()); err != nil { // as serve does: admin commands read the http origin
 		t.Fatal(err)
 	}
 	srv.Start()
@@ -217,6 +226,12 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	return enrollWithInvite(t, s, strings.TrimSpace(inv.String()), name, location, card)
+}
+
+// enrollWithInvite is enrollCardOverHTTP with an invite the caller has.
+func enrollWithInvite(t *testing.T, s *site, invite, name, location string, card proto.Card) string {
+	t.Helper()
 	post := func(path string, body any, hdr map[string]string, out any) {
 		t.Helper()
 		b, _ := json.Marshal(body)
@@ -242,7 +257,7 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 		Code          string `json:"code"`
 		BrowserSecret string `json:"browser_secret"`
 	}
-	start := map[string]string{"invite": strings.TrimSpace(inv.String()), "box": name}
+	start := map[string]string{"invite": invite, "box": name}
 	if location != "" {
 		start["location"] = location
 	}
@@ -418,8 +433,9 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 	for {
 		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
 			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
-		// A page that has just loaded can drop the context the poll started in; poll again.
-		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+		// A page that has just loaded can drop the context the poll started in, before it or during it; poll again.
+		dropped := err != nil && (strings.Contains(err.Error(), "Cannot find context") || strings.Contains(err.Error(), "navigated or closed") || strings.Contains(err.Error(), "Inspected target navigated"))
+		if !dropped || time.Now().After(deadline) {
 			break
 		}
 		pause(p.t.Context(), 100*time.Millisecond)
@@ -483,14 +499,8 @@ func chromeOptions(width, height int) []chromedp.ExecAllocatorOption {
 	return append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(width, height), chromedp.NoSandbox)
 }
 
-func newTab(t *testing.T, vp viewport) *tab {
+func newTab(t *testing.T, vp viewport, more ...chromedp.ExecAllocatorOption) *tab {
 	t.Helper()
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
-	t.Cleanup(cancel)
-	ctx, cancel := chromedp.NewContext(actx)
-	t.Cleanup(cancel)
-	ctx, cancelT := context.WithTimeout(ctx, 5*time.Minute)
-	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -499,10 +509,8 @@ func newTab(t *testing.T, vp viewport) *tab {
 	for _, f := range old {
 		_ = os.Remove(f)
 	}
+	ctx := startChrome(t, 5*time.Minute, append(chromeOptions(int(vp.width), int(vp.height)), more...))
 	p := &tab{t: t, ctx: ctx, vp: vp, dir: dir}
-	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
-		t.Fatal(err)
-	}
 	p.setUp()
 	return p
 }
@@ -622,28 +630,35 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Donate shows without a donate URL")
 		}
 	}
-	// The key form's rate line shows the limits /api/site gives, the proxy's defaults here.
-	p.wait("the rate line", `!document.querySelector("[data-rate-line]").hidden`, 5*time.Second)
-	if got, want := eval[string](p, "the rate line", `document.querySelector("[data-rate-line]").textContent`),
-		"Each key allows 120 calls a minute and 2,000 a day."; got != want {
-		t.Errorf("rate line %q, want %q", got, want)
+	// The door to the key and its form each show the limits /api/site gives, the proxy's defaults here.
+	p.wait("the rate lines", `[...document.querySelectorAll("[data-rate-line]")].every((l) => !l.hidden)`, 5*time.Second)
+	if got, want := eval[[]string](p, "the rate lines", `[...document.querySelectorAll("[data-rate-line]")].map((l) => l.textContent)`),
+		[]string{"120 calls a minute and 2,000 a day", "Each key allows 120 calls a minute and 2,000 a day."}; !slices.Equal(got, want) {
+		t.Errorf("rate lines %q, want %q", got, want)
 	}
 	checkPage(t, p)
 	checkTextSizes(t, p)
-	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1 .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
+	if got := eval[[]string](p, "ticker", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
 		"1999: The People Shared Music.|2026: The People Share Compute.|The Next Frontier: Community-Powered Intelligence." {
+		t.Errorf("ticker %q", got)
+	}
+	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1")].map(h => h.textContent)`); strings.Join(got, "|") != "AI that runs on computers people share" {
 		t.Errorf("headline %q", got)
 	}
-	if !vp.mobile { // the three lines read as three lines on the projector
-		if wrapped := eval[[]string](p, "headline lines", `[...document.querySelectorAll("h1 .line")]
-			.filter(l => l.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
-			t.Errorf("headline lines wrap at %s: %q", vp.name, wrapped)
+	if !vp.mobile { // at rest each of the three lines is whole on the projector
+		if wrapped := eval[[]string](p, "ticker lines", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")]
+			.filter(l => l.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
+			t.Errorf("ticker lines wrap at %s: %q", vp.name, wrapped)
 		}
 	}
-	// The invite request button sits inside the share window and fits its width.
+	// The invite request button sits inside the share window and fits its width. On a phone the closed door
+	// has room for one button, and the first step behind it asks.
+	if vp.mobile {
+		behindDoor(p, "share")
+	}
 	if got := eval[string](p, "invite request", `(() => {
 		const w = document.querySelector("#share-your-computer");
-		const a = w && w.querySelector('a.button[href^="mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request"]');
+		const a = w && [...w.querySelectorAll('a.btn[href^="mailto:compute@communitytokens.org?subject=Community%20Tokens%20invite%20request"]')].find((el) => el.checkVisibility());
 		if (!a) return "missing";
 		const r = a.getBoundingClientRect(), b = w.getBoundingClientRect();
 		if (r.width === 0 || r.height === 0) return "hidden";
@@ -654,20 +669,23 @@ func walk(t *testing.T, vp viewport) {
 	})()`); got != "Request an invite code" {
 		t.Errorf("invite request button at %s: %s", vp.name, got)
 	}
-	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Compute provider: share your computer|AI user: get an API key" {
-		t.Errorf("form window titles %q", got)
+	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Share your computer|Get an API key" {
+		t.Errorf("form titles %q", got)
 	}
 	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Compute provider=#share-your-computer|AI user=#get-an-api-key" {
 		t.Errorf("nav %q", got)
 	}
 	p.snap("page-top", "")
-	p.snap("header", "header.site-head")
-	p.snap("hero", "section.hero")
+	p.snap("header", "header.headbar")
+	p.snap("night", ".night")
+	p.snap("shelf", "#community-showcase")
 	p.snap("how-it-works", "#how-it-works")
-	p.snap("roles", ".roles")
-	p.snap("share-form", "#share-your-computer")
 	p.snap("get-an-api-key", "#get-an-api-key")
-	p.snap("centre", "#compute-community-centre")
+	if !vp.mobile {
+		behindDoor(p, "share")
+	}
+	p.snap("share-form", "#share-your-computer")
+	p.snap("join", "#join-the-community")
 	p.snap("footer", "footer")
 
 	// ---- The dashboard, empty ----
@@ -740,6 +758,7 @@ func walk(t *testing.T, vp viewport) {
 	// command masks it whatever Show said, since the form may be scrolled back into view.
 	const inviteState = `[document.querySelector("#invite").type, document.querySelector("#invite-show")?.getAttribute("aria-pressed"),
 		document.querySelector("#invite-show")?.textContent].join(" ")`
+	p.next()
 	p.typeInto("#invite", invite)
 	if got := eval[string](p, "the invite field", inviteState); got != "password false Show" {
 		t.Errorf("invite field %q, want password false Show", got)
@@ -753,6 +772,7 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Show changed the invite")
 		}
 	}
+	p.next()
 	p.typeInto("#box", box)
 	p.typeInto("#display-name", "Studio laptop")
 	p.do("type the location", chromedp.SetValue(chromedp.CSS("#location"), place))
@@ -762,7 +782,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("invite field after Get the command %q, want password false Show", got)
 	}
 	command := p.text("#command")
-	prefix := "curl -fsSL " + s.origin + "/install.sh | sh -s -- "
+	prefix := "curl -fsSL " + s.origin + "/install.sh | CT_SERVER=" + s.origin + " sh -s -- "
 	code, ok := strings.CutPrefix(command, prefix)
 	if !ok || code == "" || strings.ContainsAny(code, " ;|&") {
 		t.Fatalf("command %q, want %q followed by the code", command, prefix)
@@ -950,7 +970,7 @@ func walk(t *testing.T, vp viewport) {
 	}
 	d.wait("the badges on the card", `[...document.querySelectorAll("`+card+` .badge-row a")].map((a) => a.hash).join(" ") === `+jsString(badgeRow()), 3*live)
 	cardText := d.text(card)
-	for _, want := range []string{"Studio laptop", "Online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
+	for _, want := range []string{"Studio laptop", "Box: online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
 		"Ollama", model + " (56.8B, nvfp4, context 1,048,576, model maximum)", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
 		"Get an API key on the home page to try this box."} {
 		if !strings.Contains(cardText, want) {
@@ -963,6 +983,9 @@ func walk(t *testing.T, vp viewport) {
 		}
 	}
 	// The title is the producer's declared display name, tagged as the other declared fields are.
+	if got := eval[string](d, "the title's link", `document.querySelector("`+card+` .card-title a")?.getAttribute("href") || ""`); got != "/hero/sevslaptop" {
+		t.Errorf("the card's title links to %q, want the box's hero profile", got)
+	}
 	if got := d.text(card + " .card-title"); got != "Studio laptop declared" {
 		t.Errorf("card title %q, want Studio laptop with its declared tag", got)
 	}
@@ -986,6 +1009,7 @@ func walk(t *testing.T, vp viewport) {
 	if got := d.text(`[data-stat="keys_today"]`); got != "0" {
 		t.Errorf("keys issued today %q before the first key, want 0", got)
 	}
+	behindDoor(p, "key")
 	p.click("#key-button")
 	p.wait("the notice reminder", `document.querySelector("#key-message").textContent.includes("accept the notice")`, 5*time.Second)
 	p.click("#accept")
@@ -1266,7 +1290,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("offline screen fill %q, want grey rgb(64, 64, 64)", got)
 	}
 	d.wait("the card offline", `document.querySelector("`+card+`")?.dataset.status === "offline"`, 3*live)
-	if got := d.text(card + " .status"); got != "Offline" {
+	if got := d.text(card + " .status"); got != "Box: offline" {
 		t.Errorf("status label %q", got)
 	}
 	d.wait("the offline line", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.endsWith(`+jsString(box+" · "+place+" offline")+`)) &&
@@ -1285,9 +1309,12 @@ func walk(t *testing.T, vp viewport) {
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, second"}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	behindDoor(p, "share")
 	p.click("#share-another")
 	p.do("empty the location", chromedp.Evaluate[chromedp.Void](`document.querySelector("#location").value = ""`))
+	p.next()
 	p.typeInto("#invite", strings.TrimSpace(inv.String()))
+	p.next()
 	p.click("#start-button")
 	p.wait("the taken note", `!document.querySelector("#taken").hidden`, 10*time.Second)
 	if got := p.text("#taken .note"); got != "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." {
@@ -1514,14 +1541,22 @@ func checkIsolated(t *testing.T, p *tab, name, place string) {
 // scroll, and every control has a name.
 func checkPage(t *testing.T, p *tab) {
 	t.Helper()
+	// The landing page has the look of the showcase, with its font.
+	font, least := "Pixelify Sans normal", 20.0
+	if run(p, "the page's look", chromedp.Evaluate[bool](atNight)) {
+		font = "Pixelify CT normal"
+		if run(p, "the showcase", chromedp.Evaluate[bool](`/^\/(showcase|sysop)/.test(location.pathname)`)) {
+			least = 16
+		}
+	}
 	fonts := run(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, "") + " " + f.style)`))
-	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans normal") {
-		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
+	if !strings.Contains(strings.Join(fonts, ","), font) {
+		t.Errorf("fonts loaded %q, want %s", fonts, font)
 	}
 	size := run(p, "body font size", chromedp.Evaluate[float64](`parseFloat(getComputedStyle(document.body).fontSize)`))
-	if p.vp.width >= 1920 && size < 20 {
-		t.Errorf("body text %.1f px at %d wide, want at least 20", size, p.vp.width)
+	if p.vp.width >= 1920 && size < least {
+		t.Errorf("body text %.1f px at %d wide, want at least %.0f", size, p.vp.width, least)
 	}
 	if p.vp.mobile {
 		if size < 16 {
@@ -1537,7 +1572,7 @@ func checkPage(t *testing.T, p *tab) {
 			t.Errorf("the page lays out %d px wide on a %d px phone: something is too wide", w, p.vp.width)
 		}
 		cols := run(p, "grid columns", chromedp.Evaluate[[]string](
-			`[".cards", ".steps", ".fields", ".hero", ".dash-grid", ".centre .window-body"].filter(s => document.querySelector(s))
+			`[".cards", ".dash-grid", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility())
 				.map(s => s + ": " + getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
 		for _, c := range cols {
 			if _, v, _ := strings.Cut(c, ": "); strings.Contains(strings.TrimSpace(v), " ") {
@@ -1548,7 +1583,11 @@ func checkPage(t *testing.T, p *tab) {
 	checkNames(t, p)
 }
 
-// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px.
+// atNight tells whether a page has the look of the showcase, whose pages all have a taskbar of their own.
+const atNight = `document.querySelector("nav.task") !== null`
+
+// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px, or 16 px in the
+// showcase.
 func checkTextSizes(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.width < 1920 {
@@ -1558,10 +1597,10 @@ func checkTextSizes(t *testing.T, p *tab) {
 		.filter(el => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()))
 		.filter(el => el.getClientRects().length && !el.closest(".visually-hidden, [hidden], template, .skip"))
 		.map(el => [el, parseFloat(getComputedStyle(el).fontSize)])
-		.filter(([, size]) => size < 20)
+		.filter(([, size]) => size < (location.pathname.startsWith("/showcase") ? 16 : 20))
 		.map(([el, size]) => el.tagName.toLowerCase() + "." + (el.className.baseVal ?? el.className) + " " + JSON.stringify(el.textContent.trim().slice(0, 30)) + " " + size + "px")`))
 	if len(small) > 0 {
-		t.Errorf("text under 20 px at %d wide: %q", p.vp.width, small)
+		t.Errorf("text too small at %d wide: %q", p.vp.width, small)
 	}
 }
 
@@ -1612,7 +1651,7 @@ func checkFits(t *testing.T, p *tab) {
 		const caption = document.querySelector("#thr-figures").getBoundingClientRect();
 		if (axis.bottom > caption.top + 0.5) out.push("the throughput axis runs into its figures");
 		for (const text of document.querySelectorAll("#net-svg text")) {
-			if (!text.textContent) continue;
+			if (!text.textContent || !shown(text)) continue; // the map draws the world or a gateway, and hides the other
 			const r = text.getBoundingClientRect();
 			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
 				out.push("network label outside the drawing: " + text.textContent);
@@ -1663,7 +1702,7 @@ func checkCode(t *testing.T, p *tab) {
 // aria-label or its own text.
 func checkNames(t *testing.T, p *tab) {
 	t.Helper()
-	unnamed := run(p, "control names", chromedp.Evaluate[[]string](`[...document.querySelectorAll("button, input, select, textarea, a[href]")]
+	unnamed := run(p, "control names", chromedp.Evaluate[[]string](`[...document.querySelectorAll("button, input:not([type=hidden]), select, textarea, a[href]")]
 		.filter(el => !(el.closest("template")))
 		.filter(el => {
 			const label = el.labels && el.labels.length ? el.labels[0].textContent.trim() : "";

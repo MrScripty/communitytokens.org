@@ -9,6 +9,8 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -16,7 +18,7 @@ import (
 )
 
 // Frame is one message on the agent connection. T is one of:
-// hello welcome req head body end error cancel ping pong loaded.
+// hello welcome req head body end error cancel ping pong loaded notice.
 type Frame struct {
 	T      string            `json:"t"`
 	ID     uint64            `json:"id,omitempty"`
@@ -31,6 +33,23 @@ type Frame struct {
 	// Loaded names the shared models the engine has loaded, in card order; loaded only, and empty
 	// when none is. The gateway keeps it in memory to route "auto" and shows it on no page.
 	Loaded []string `json:"loaded,omitempty"`
+	// Notice carries a gateway-to-agent update or operator message on "welcome" (advisory) or on a
+	// dedicated "notice" frame (live broadcast or unsupported-version refusal before closing).
+	Notice *Notice `json:"notice,omitempty"`
+}
+
+// Notice is a gateway-to-agent message explaining an available update, an unsupported agent
+// version, or another operator notice so box providers and supervisors know why a node cannot
+// serve and how to update.
+type Notice struct {
+	Level          string `json:"level"`                     // "info", "advisory", or "required"
+	Code           string `json:"code,omitempty"`            // e.g. "update_available", "unsupported_version", "gateway_notice"
+	CurrentVersion string `json:"current_version,omitempty"` // agent version reported in hello
+	MinVersion     string `json:"min_version,omitempty"`     // minimum supported version when enforced
+	LatestVersion  string `json:"latest_version,omitempty"`  // newest published agent version
+	Message        string `json:"message"`                   // human-readable explanation
+	UpdateCommand  string `json:"update_command,omitempty"`  // recommended command to update
+	DocsURL        string `json:"docs_url,omitempty"`        // optional release or update link
 }
 
 // Timing is the agent's own clock on one call, carried on its end frame: milliseconds from when
@@ -131,16 +150,43 @@ type Card struct {
 }
 
 type Hardware struct {
-	Chip     string
-	MemoryGB int
-	GPU      string
-	GPUCores int
-	OS       string
-	Arch     string
+	Chip               string
+	MemoryGB           int
+	GPU                string
+	GPUCores           int
+	OS                 string
+	Arch               string
+	MemoryArchitecture string `json:"memory_architecture,omitempty"` // "unified" or "discrete"
+	GPUVendor          string `json:"gpu_vendor,omitempty"`          // "apple", "nvidia", "amd", "intel"
+	GPUCount           int    `json:"gpu_count,omitempty"`           // number of detected GPUs
+	GPUVRAMGB          int    `json:"gpu_vram_gb,omitempty"`         // total discrete GPU VRAM in GB
+	GPUAllocatableGB   int    `json:"gpu_allocatable_gb,omitempty"`  // detected GPU memory limit in GB: discrete VRAM, or the limit a Mac's owner set; 0 when none was
 }
 
+// nvidiaErrors open the lines nvidia-smi prints in place of a list of GPUs.
+var nvidiaErrors = []string{"no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version",
+	"unable to determine the device handle"}
+
+// NVIDIAError reports whether a line of nvidia-smi's output is one of its errors in place of a GPU.
+// Agents up to 0.1.21 sent such a line on the card as a GPU's name.
+func NVIDIAError(line string) bool {
+	line = strings.ToLower(strings.TrimSpace(line))
+	return slices.ContainsFunc(nvidiaErrors, func(e string) bool { return strings.HasPrefix(line, e) })
+}
+
+// The values of EngineInfo.Name that detection gives. A server that names itself in its Server
+// header keeps that name.
+const (
+	EngineOllama   = "Ollama"
+	EngineLMStudio = "LM Studio"
+	EngineVLLM     = "vLLM"
+	EngineLlama    = "llama.cpp llama-server"
+	EngineStrata   = "Strata"
+	EngineGeneric  = "OpenAI-compatible server"
+)
+
 type EngineInfo struct {
-	Name    string
+	Name    string // one of the Engine constants, or a server's own name
 	Version string
 	BaseURL string
 }
@@ -155,10 +201,23 @@ type Model struct {
 	ContextLength int
 	ContextLabel  string `json:"context_label,omitempty"`
 	// ThinkOff holds JSON fields the gateway merges into a chat request for this model when the
-	// caller sets neither think nor reasoning_effort, e.g. {"think":false} for Qwen4 on Ollama. On
+	// caller does not ask for thinking, e.g. {"think":false} for Qwen4 on Ollama. On
 	// Ollama the agent serves such a model through its native chat with thinking off.
 	ThinkOff json.RawMessage `json:"think_off,omitempty"`
+	// ThinkSwitch is what turns this model's thinking off on an engine other than Ollama, as the
+	// agent found it by asking the engine: one of the Switch constants. Empty, or a value the
+	// gateway does not know, means nobody knows; the gateway then goes by the engine and the name.
+	ThinkSwitch string `json:"think_switch,omitempty"`
 }
+
+// The values of Model.ThinkSwitch.
+const (
+	SwitchEnableThinking = "enable_thinking" // the chat template reads the variable enable_thinking
+	SwitchThinking       = "thinking"        // the chat template reads the variable thinking
+	SwitchEffort         = "effort"          // the engine reads reasoning_effort "none"
+	SwitchNone           = "none"            // the model has no switch: it never reasons, or the agent cannot tell that it always does
+	SwitchAlways         = "always"          // the model reasons on every call and has no switch
+)
 
 // ModelKeyOnce reports whether a chat request body is a JSON object with at most one top-level key
 // that matches "model" without regard to case, spelled exactly "model". Ollama decodes keys
@@ -299,4 +358,17 @@ func DecodeFrame(b []byte) (Frame, error) {
 	var f Frame
 	err := json.Unmarshal(b, &f)
 	return f, err
+}
+
+// RetryAfter returns value, a Retry-After header, when status is 503 or 429 and value is whole
+// seconds (RFC 9110 delta-seconds) of at most 10 digits, and "" otherwise (#298). The agent copies
+// it into a head frame, and the gateway reads it from one; an HTTP date stays out of both.
+func RetryAfter(status int, value string) string {
+	if status != http.StatusServiceUnavailable && status != http.StatusTooManyRequests {
+		return ""
+	}
+	if value == "" || len(value) > 10 || strings.Trim(value, "0123456789") != "" {
+		return ""
+	}
+	return value
 }

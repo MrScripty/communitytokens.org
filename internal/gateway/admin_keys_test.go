@@ -20,6 +20,7 @@ func (e *gwEnv) dumpTables() string {
 // unknown key, a label two keys share (naming both ids) and an owner key that rotate-owner-key
 // retired, each changing no row. The owner key of a released box enables as a consumer key.
 func TestAdminEnableKey(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	if !strings.Contains(AdminUsage, "\n  enable-key ID ") {
 		t.Errorf("AdminUsage lacks enable-key:\n%s", AdminUsage)
@@ -135,6 +136,7 @@ func mustBox(t *testing.T, e *gwEnv, name string) store.Box {
 // rows by box and status. It prints no hash, address, note or secret, refuses an unknown key and a
 // shared label, and changes no table.
 func TestAdminKeyInfo(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC))
 	e := newGatewayEnv(t, fc)
 	if !strings.Contains(AdminUsage, "\n  key-info ID ") {
@@ -144,9 +146,10 @@ func TestAdminKeyInfo(t *testing.T) {
 	e.enroll("bob", testCard("bob-host"), "")
 	const secret = "ctk_in1234secretsecretsecretsecret"
 	created := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	expires := created.Add(24 * time.Hour)
 	for _, k := range []store.Key{
 		{ID: "key_info1", Label: "in1234", Hash: hashSecret(secret), CreatedAt: created, IP: "203.0.113.5", Note: "my phone"},
-		{ID: "key_other", Label: "ot5678", Hash: hashSecret("ctk_ot5678"), CreatedAt: created},
+		{ID: "key_other", Label: "ot5678", Hash: hashSecret("ctk_ot5678"), CreatedAt: created, ExpiresAt: &expires},
 		{ID: "key_dup_one", Label: "dup999", Hash: hashSecret("ctk_dup999one"), CreatedAt: created},
 		{ID: "key_dup_two", Label: "dup999", Hash: hashSecret("ctk_dup999two"), CreatedAt: created},
 	} {
@@ -184,6 +187,9 @@ bob                       200        2
 	}
 	if again := e.mustAdmin("key-info", "key_info1"); again != out {
 		t.Errorf("key-info by id printed:\n%s\nwant the same as by label:\n%s", again, out)
+	}
+	if out := e.mustAdmin("key-info", "key_other"); !strings.Contains(out, "\nexpires    2026-12-15T18:00:00Z\n") {
+		t.Errorf("key-info on a session key printed:\n%s", out)
 	}
 	for _, hidden := range []string{hashSecret(secret), secret, "203.0.113.5", "my phone"} {
 		if strings.Contains(out, hidden) {
@@ -238,6 +244,7 @@ bob                       200        2
 // It prints the 20 busiest and a count of the rest, refuses a DAYS that is not a whole number of 1
 // or more, and changes no table.
 func TestAdminTopKeys(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
 	e := newGatewayEnv(t, fc)

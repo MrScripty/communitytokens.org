@@ -4,13 +4,19 @@
 #
 #   curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE
 #
+# To update an already-installed ct-agent binary in one command without re-enrolling:
+#
+#   curl -fsSL https://communitytokens.org/install.sh | sh -s -- --update
+#
 # It downloads ct-agent for this system and SHA256SUMS into ~/.communitytokens/bin, checks the
 # agent against SHA256SUMS, then runs `ct-agent enroll CODE` and `ct-agent run`. It needs no
 # administrator rights and writes only inside ~/.communitytokens. To serve again later, run
-# ~/.communitytokens/bin/ct-agent run. When a ct-agent run is already serving this computer's box,
-# it takes the new enrollment from the configuration, and the run here says so and exits 0.
+# ~/.communitytokens/bin/ct-agent run. When a ct-agent run is already serving this computer's box
+# on this gateway, it takes the new enrollment from the configuration, and the run here says so and
+# exits 0. When it serves another box or gateway, or is too old to say which gateway, it stays there:
+# the run here prints the commands that restart the agent and exits 1.
 #
-# CT_SERVER changes the server for local tests: https://HOST[:PORT], or http://127.0.0.1:PORT.
+# CT_SERVER names another gateway: https://HOST[:PORT], or http://127.0.0.1:PORT in local tests.
 #
 # Everything happens in main, called on the last line, so a download cut short runs nothing.
 
@@ -22,15 +28,6 @@ fail() {
 }
 
 main() {
-	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
-		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from https://communitytokens.org: it ends with the code."
-	fi
-	code=$1
-	case ${code} in
-	-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from https://communitytokens.org again." ;;
-	*) ;;
-	esac
-
 	server=${CT_SERVER:-https://communitytokens.org}
 	server=${server%/}
 	case ${server} in
@@ -53,12 +50,26 @@ main() {
 	*) ;;
 	esac
 
+	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from ${server}: it ends with the code."
+	fi
+	mode=enroll
+	code=$1
+	if [ "${code}" = "--update" ]; then
+		mode=update
+	else
+		case ${code} in
+		-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from ${server} again." ;;
+		*) ;;
+		esac
+	fi
+
 	system=$(uname -s)
 	machine=$(uname -m)
 	case ${system} in
 	Darwin) os=darwin ;;
 	Linux) os=linux ;;
-	MINGW* | MSYS* | CYGWIN*) fail "ct-agent runs on Windows from the steps in the README, https://github.com/economyofwisdom/communitytokens.org#share-from-windows; install.sh is for macOS and Linux." ;;
+	MINGW* | MSYS* | CYGWIN*) fail "install.sh is for macOS and Linux; ct-agent runs on Windows from the steps at https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/windows.md: set \$server to ${server} there." ;;
 	*) fail "ct-agent runs on macOS and Linux; this system reports ${system}." ;;
 	esac
 	case ${machine} in
@@ -108,6 +119,39 @@ main() {
 	fi
 
 	chmod 0755 "${tmp}/${file}"
+	if [ "${mode}" = update ]; then
+		if ! ver=$("${tmp}/${file}" version 2>&1); then
+			fail "the downloaded ${file} failed its version check, so nothing was installed."
+		fi
+		mv -f "${tmp}/${file}" "${dir}/ct-agent"
+		mv -f "${tmp}/SHA256SUMS" "${dir}/SHA256SUMS"
+		rm -rf "${tmp}"
+		trap - EXIT INT TERM
+		printf 'Updated %s in ~/.communitytokens/bin, checked against SHA256SUMS.\n' "${ver:-ct-agent}"
+		restarted=0
+		if [ "${os}" = darwin ] && [ -f "${HOME}/Library/LaunchAgents/org.communitytokens.agent.plist" ] && command -v launchctl >/dev/null 2>&1; then
+			uid=$(id -u)
+			if launchctl print "gui/${uid}/org.communitytokens.agent" >/dev/null 2>&1; then
+				if launchctl kickstart -k "gui/${uid}/org.communitytokens.agent" >/dev/null 2>&1; then
+					printf 'Restarted launchd service org.communitytokens.agent.\n'
+					restarted=1
+				fi
+			fi
+		elif [ "${os}" = linux ] && [ -f "${HOME}/.config/systemd/user/ct-agent.service" ] && command -v systemctl >/dev/null 2>&1; then
+			if systemctl --user is-active --quiet ct-agent.service >/dev/null 2>&1; then
+				if systemctl --user restart ct-agent.service >/dev/null 2>&1; then
+					printf 'Restarted systemd user service ct-agent.service.\n'
+					restarted=1
+				fi
+			fi
+		fi
+		if [ "${restarted}" -eq 0 ] && [ -f "${HOME}/.communitytokens/config.json.lock" ]; then
+			"${dir}/ct-agent" stop </dev/null || true
+			printf 'Start serving again with: ~/.communitytokens/bin/ct-agent run\n'
+		fi
+		printf 'Future updates: ~/.communitytokens/bin/ct-agent update\n'
+		return 0
+	fi
 	mv -f "${tmp}/${file}" "${dir}/ct-agent"
 	mv -f "${tmp}/SHA256SUMS" "${dir}/SHA256SUMS"
 	rm -rf "${tmp}"

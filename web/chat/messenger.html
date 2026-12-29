@@ -10,6 +10,7 @@
 <link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
 <link rel="stylesheet" href="/_/messenger.css">
 <script src="/_/messenger.js"></script>
+<script src="/_/presence.js" defer></script>
 <script src="/_/window-buttons.js" defer></script>
 </head>
 <body>
@@ -43,6 +44,7 @@
           <label for="key">Key:</label>
           <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_">
           <button id="key-use" class="btn btn-sm" type="button">Use key</button>
+          <button id="key-cancel" class="btn btn-sm" type="button" hidden>Back</button>
           <a id="get-key" href="/#get-an-api-key">Get a key</a>
         </div>
         <div class="key" id="key-held" hidden>
@@ -52,13 +54,69 @@
         <button id="options-toggle" class="btn btn-sm" type="button" aria-expanded="false" aria-controls="options-panel">Options</button>
       </div>
       <p id="key-note" class="key-note" role="status"></p>
-      <div id="options-panel" class="options-panel" hidden>
-        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
-        <div class="options-row">
-          <label class="options-check"><input id="voice-auto-send" type="checkbox"> Auto-send voice after transcription</label>
-          <p class="options-tip">Tip: ask in plain English to create an image or video, or use the Image, Video, Photo, and Voice buttons below.</p>
+      <div id="options-panel" class="options-panel" role="dialog" aria-labelledby="options-dialog-title" hidden>
+        <div class="options-titlebar">
+          <strong id="options-dialog-title">Options</strong>
+          <button id="options-close" class="options-close-btn" type="button" aria-label="Close Options">×</button>
         </div>
-        <div class="options-files">
+        <div class="options-tabs" role="tablist" aria-label="Options sections">
+          <button id="opt-tab-all" type="button" class="options-tab" role="tab" data-opt-tab="all" aria-selected="true" aria-controls="options-body">All</button>
+          <button id="opt-tab-voice" type="button" class="options-tab" role="tab" data-opt-tab="voice" aria-selected="false" aria-controls="options-body">Voice &amp; Mode</button>
+          <button id="opt-tab-identity" type="button" class="options-tab" role="tab" data-opt-tab="identity" aria-selected="false" aria-controls="options-body">Identity &amp; Persona</button>
+          <button id="opt-tab-files" type="button" class="options-tab" role="tab" data-opt-tab="files" aria-selected="false" aria-controls="options-body">Portable Files</button>
+        </div>
+        <div id="options-body" class="options-body" role="tabpanel" aria-labelledby="opt-tab-all">
+        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
+        <div class="options-row" data-opt-section="voice">
+          <label class="options-check"><input id="advanced-mode-check" type="checkbox"> Show advanced compose buttons</label>
+          <label class="options-voice" for="tts-voice"><span>Voice:</span>
+            <select id="tts-voice">
+              <option value="bm_george" selected>George (British male)</option>
+              <option value="bm_lewis">Lewis (British male)</option>
+              <option value="bm_daniel">Daniel (British male)</option>
+              <option value="bm_fable">Fable (British male)</option>
+              <option value="bf_emma">Emma (British female)</option>
+              <option value="bf_alice">Alice (British female)</option>
+              <option value="af_heart">Heart (American female)</option>
+              <option value="am_michael">Michael (American male)</option>
+              <option value="alloy">Alloy (default)</option>
+            </select>
+          </label>
+          <label class="options-check"><input id="voice-auto-send" type="checkbox"> Auto-send voice after transcription</label>
+          <p class="options-tip">Tip: switch between Text and Voice below, or open Advanced for photo, image, video, and audio file tools.</p>
+        </div>
+        <div id="identity-panel" class="identity-panel" data-opt-section="identity">
+          <div class="identity-head">
+            <strong>Assistant Personalization &amp; Identity Anchor</strong>
+            <span class="identity-hint">Decouples the assistant display name from the speech voice and model.</span>
+          </div>
+          <div class="persona-grid">
+            <label class="persona-field"><span>Assistant display name</span><input id="assistant-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Harrison"></label>
+            <label class="persona-field"><span>Your name (optional)</span><input id="user-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. April"></label>
+          </div>
+          <div class="identity-template-row">
+            <label class="options-voice" for="identity-template"><span>Identity Anchor example:</span>
+              <select id="identity-template">
+                <option value="">Custom (none)</option>
+                <option value="harrison">Harrison v1.0 (Identity Anchor)</option>
+                <option value="welcome">Welcoming Companion (Accessible Voice Intro)</option>
+              </select>
+            </label>
+            <button id="identity-load-example" class="btn btn-sm" type="button">Load example</button>
+          </div>
+          <label class="persona-field"><span>Identity Anchor prompt (optional)</span><textarea id="identity-anchor" rows="4" maxlength="4000" placeholder="Define conversational persona, human collaborator, and transparency boundaries."></textarea></label>
+          <div class="identity-checks">
+            <label class="options-check"><input id="identity-use-prompt" type="checkbox" checked> Use display name in identity prompt</label>
+            <label class="options-check"><input id="identity-remember" type="checkbox"> Remember my preferences on this device</label>
+          </div>
+          <div class="identity-actions">
+            <button id="identity-apply-close" class="btn btn-sm btn-go" type="button">Apply &amp; Close</button>
+            <button id="identity-apply" class="btn btn-sm" type="button">Apply</button>
+            <button id="identity-reset" class="btn btn-sm" type="button">Reset</button>
+            <span id="identity-status" class="persona-status" role="status"></span>
+          </div>
+        </div>
+        <div class="options-files" data-opt-section="files">
           <span class="options-files-label">Portable files:</span>
           <button id="save-chat" class="btn btn-sm" type="button" title="Save this conversation as a resumable JSON file (API key omitted)">Save chat (.json)</button>
           <button id="export-md" class="btn btn-sm" type="button" title="Export a readable Markdown transcript with Hero Box provenance">Export (.md)</button>
@@ -68,7 +126,7 @@
           <button id="import-persona" class="btn btn-sm" type="button" title="Import a portable persona file as a tab contact">Import persona</button>
           <input id="import-persona-file" type="file" accept=".json,application/json" aria-label="Import a portable persona JSON file" hidden>
         </div>
-        <div id="persona-editor" class="persona-editor" hidden>
+        <div id="persona-editor" class="persona-editor" data-opt-section="files" hidden>
           <div class="persona-editor-head">
             <strong>Export Portable Persona (.persona.json)</strong>
             <button id="persona-close" class="btn btn-sm" type="button">Close</button>
@@ -86,6 +144,14 @@
           <label class="persona-field"><span>System prompt</span><textarea id="persona-system" rows="2" placeholder="Click Generate from chat to synthesize from this conversation, or write instructions."></textarea></label>
           <label class="persona-field"><span>Reconstructed context summary (reconstructed context, not retained memory)</span><textarea id="persona-summary" rows="3" placeholder="Click Generate from chat to summarize the conversation, or write your own."></textarea></label>
           <label class="options-check"><input id="persona-guardrails" type="checkbox" checked> Include persona integrity guardrails (transparency about the seam)</label>
+        </div>
+        </div>
+        <div class="options-footer">
+          <span class="options-footer-hint">Press Esc to close</span>
+          <div class="options-footer-btns">
+            <button id="options-ok" class="btn btn-sm btn-go" type="button">OK</button>
+            <button id="options-cancel" class="btn btn-sm" type="button">Cancel</button>
+          </div>
         </div>
       </div>
     </div>
@@ -110,7 +176,7 @@
             <span class="contact-runs" data-f="runs"></span>
           </button></li>
           <li><button class="contact" type="button" data-preset="research" aria-pressed="false">
-            <img src="/_/img/logo-128.png" alt="" width="64" height="64">
+            <img src="/_/img/wizard-128.png" alt="" width="64" height="64">
             <span class="contact-name">Research Assistant</span>
             <span class="contact-runs" data-f="runs"></span>
           </button></li>
@@ -128,6 +194,7 @@
           <div class="chat-who">
             <div class="chat-who-line">
               <h2 id="chat-name">Creative Assistant</h2>
+              <button id="identity-badge" class="identity-badge" type="button" title="Edit Assistant Personalization &amp; Identity Anchor" hidden>Identity · Edit</button>
               <p id="chat-runs"></p>
             </div>
             <p id="chat-caps" class="cap-badges" hidden></p>
@@ -155,7 +222,7 @@
         </div>
         <div id="quick-start" class="quick-start" role="region" aria-labelledby="quick-start-title" hidden>
           <h3 id="quick-start-title">Start Public AI Chat</h3>
-          <p class="quick-start-notice">Prompts run on a volunteer's computer, which can read them. Do not send personal or confidential information. Fair-use limits apply; token counts alone are logged. Your browser session lasts 24 hours.</p>
+          <p class="quick-start-notice">Prompts run on a volunteer's computer, which can read them. Do not send personal or confidential information. Fair-use limits apply; token counts alone are logged. Your browser session lasts 24 hours. See the <a href="/security#community-rules">Community Rules</a>.</p>
           <div class="quick-start-persist">
             <label class="quick-start-remember">
               <input id="quick-start-remember" type="checkbox" checked aria-describedby="quick-start-warning">
@@ -180,31 +247,48 @@
               <span id="rec-status">Recording voice · 0 s</span>
               <button id="rec-cancel" class="btn btn-sm" type="button">Cancel</button>
             </div>
-            <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Ask anything, say 'create image' or 'create video', or paste a photo."></textarea>
+            <div id="voice-stage" class="voice-stage" role="region" aria-label="Hands-free voice chat" hidden>
+              <p id="voice-stage-status" class="voice-stage-status" role="status">Tap to start hands-free voice chat</p>
+              <p id="voice-stage-engine" class="voice-stage-engine">Underlying voice: George · Kokoro</p>
+              <div class="voice-stage-controls">
+                <button id="voice-talk-btn" class="btn btn-go voice-talk-btn" type="button">Start talking</button>
+                <button id="voice-pause-btn" class="btn btn-sm" type="button" hidden>Pause</button>
+                <button id="voice-to-text-btn" class="btn btn-sm" type="button">Back to text</button>
+              </div>
+              <p id="voice-stage-sub" class="voice-stage-sub">Speak naturally: pauses auto-transcribe, send, and answer aloud with George.</p>
+            </div>
+            <textarea id="message" rows="2" role="combobox" aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="false" aria-haspopup="listbox" placeholder="Ask anything, or switch to Voice for hands-free talking."></textarea>
+            <input id="image-file" type="file" accept="image/*" multiple aria-label="Attach an image for vision chat" hidden>
+            <input id="audio-file" type="file" accept="audio/*" aria-label="Choose an audio file to transcribe" hidden>
             <div class="compose-bar">
               <div class="compose-media">
-                <button id="image-pick" class="btn btn-sm btn-media" type="button" title="Attach or drop a photo for vision chat">
-                  <svg class="media-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                    <rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                    <circle cx="5.5" cy="6" r="1.25" fill="currentColor"/>
-                    <path d="M2.5 12l3.5-3.5 2.5 2.2 2.2-2.2 2.8 3.5H2.5z" fill="currentColor"/>
-                  </svg>
-                  <span>Photo</span>
-                </button>
-                <input id="image-file" type="file" accept="image/*" multiple aria-label="Attach an image for vision chat" hidden>
-                <button id="mode-image" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate an image with the community pool">Image</button>
-                <button id="mode-video" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate a video with a community video box">Video</button>
-                <button id="mic" class="btn btn-sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
-                  <svg class="mic-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
-                    <rect x="6" y="1" width="4" height="8" rx="2" fill="currentColor"/>
-                    <path d="M4 7v1a4 4 0 0 0 8 0V7h-1.5v1a2.5 2.5 0 0 1-5 0V7H4zm3.25 5.9V14H5v1.5h6V14H8.75v-1.1h-1.5z" fill="currentColor"/>
-                  </svg>
-                  <span id="mic-label">Voice</span>
-                </button>
-                <button id="audio-pick" class="btn btn-sm" type="button">Audio file</button>
-                <input id="audio-file" type="file" accept="audio/*" aria-label="Choose an audio file to transcribe" hidden>
+                <div class="chat-mode-switch" role="group" aria-label="Chat mode">
+                  <button id="chat-mode-text" class="btn btn-sm btn-mode" type="button" aria-pressed="true">Text</button>
+                  <button id="chat-mode-voice" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Hands-free voice chat: talk, auto-send, and hear answers aloud">Voice</button>
+                </div>
+                <div id="compose-advanced" class="compose-advanced" hidden>
+                  <button id="image-pick" class="btn btn-sm btn-media" type="button" title="Attach or drop a photo for vision chat">
+                    <svg class="media-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                      <rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                      <circle cx="5.5" cy="6" r="1.25" fill="currentColor"/>
+                      <path d="M2.5 12l3.5-3.5 2.5 2.2 2.2-2.2 2.8 3.5H2.5z" fill="currentColor"/>
+                    </svg>
+                    <span>Photo</span>
+                  </button>
+                  <button id="mode-image" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate an image with the community pool">Image</button>
+                  <button id="mode-video" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate a video with a community video box">Video</button>
+                  <button id="mic" class="btn btn-sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
+                    <svg class="mic-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+                      <rect x="6" y="1" width="4" height="8" rx="2" fill="currentColor"/>
+                      <path d="M4 7v1a4 4 0 0 0 8 0V7h-1.5v1a2.5 2.5 0 0 1-5 0V7H4zm3.25 5.9V14H5v1.5h6V14H8.75v-1.1h-1.5z" fill="currentColor"/>
+                    </svg>
+                    <span id="mic-label">Dictate</span>
+                  </button>
+                  <button id="audio-pick" class="btn btn-sm" type="button">Audio file</button>
+                </div>
               </div>
               <div class="compose-actions">
+                <button id="advanced-toggle" class="btn btn-sm" type="button" aria-pressed="false" title="Show advanced photo, image, video, and audio controls">Advanced</button>
                 <button id="ask-ai" class="btn btn-sm" type="button" hidden>Ask AI</button>
                 <button id="send" class="btn btn-go compose-submit" type="button" title="Send message (Enter)">Send</button>
                 <button id="stop" class="btn btn-stop compose-submit" type="button" disabled hidden title="Stop response">Stop</button>
@@ -233,6 +317,7 @@
         <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
       </div>
     </details>
+    <p class="human"><span>AI answers here. To reach a person: </span><a href="/sysop" data-human target="_blank" rel="noopener noreferrer">Message the Sysop</a></p>
   </footer>
 </main>
 </body>

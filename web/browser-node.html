@@ -12,6 +12,7 @@
 <link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
 <link rel="stylesheet" href="/style.css">
 <script src="/common.js" defer></script>
+<script src="/presence.js" defer></script>
 <script type="module" src="/browser-node.js" defer></script>
 <script src="/window-buttons.js" defer></script>
 </head>
@@ -56,7 +57,8 @@
         <li><a href="/showcase">Showcase</a></li>
         <li><a href="/badges">Badges</a></li>
         <li><a href="/leaderboard">Leaderboard</a></li>
-        <li><a href="/donate">Support</a></li>
+        <li><a href="/hero">Heroes</a></li>
+        <li class="aid"><a href="/donate">Support Public AI</a><a href="/sysop" title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
       </ul>
     </nav>
   </div>
@@ -108,7 +110,7 @@
               <option value="Qwen3.5-9B-q4f16_1-MLC">Qwen 3.5 9B (WebGPU + WASM · ~6.4 GB VRAM)</option>
             </optgroup>
             <optgroup label="Built-in &amp; CPU WebAssembly fallbacks">
-              <option value="browser-ai">Browser built-in on-device AI (0 MB download, Chrome/Edge)</option>
+              <option value="browser-ai">Browser built-in on-device AI (Chrome/Edge, which may download its model first)</option>
               <option value="stories15M-wasm">TinyStories 15M CPU fallback (WebAssembly only · 60 MB)</option>
               <option value="local-bin-wasm">Load local Llama2 .bin + tokenizer.bin from disk (CPU WASM)</option>
             </optgroup>
@@ -164,7 +166,7 @@
       <p id="bn-share-status" class="message" role="status"></p>
       <p id="bn-endpoint-line" class="hint" hidden></p>
       <div class="bn-log-wrap">
-        <p class="label">Session activity (metadata only; prompts stay private)</p>
+        <p class="label">Session activity (metadata only)</p>
         <ol id="bn-log" class="bn-log"></ol>
       </div>
     </div>
@@ -195,7 +197,7 @@
       <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
     </picture>
     <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a> · <a href="/sysop">Message the Sysop</a>, our human team</p>
       <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
       <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
     </div>

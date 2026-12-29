@@ -1,0 +1,181 @@
+{{/* What the landing page, the shelves and the page of each entry share. The server writes them (showcase_page.go). */}}
+
+{{define "icons"}}
+<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
+{{end}}
+
+{{define "top"}}
+<a class="skip" href="#main">Skip to the content</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+<header class="window top">
+  <a class="home" href="{{.}}"><img src="/img/logo.webp" width="36" height="36" alt=""><span>Community Tokens <b>Showcase</b></span></a>
+  {{template "head-menu" ""}}
+</header>
+{{end}}
+
+{{/* The menu in the head, with its fold behind the Menu button, and the way to give. The data is the address
+of the page that it stands on. The two in the last item stay in sight where the rest folds. */}}
+{{define "head-menu"}}<nav class="pages" aria-label="Pages">
+    <ul>
+      <li><a href="/dashboard">Dashboard</a></li>
+      <li><a href="/messenger">Messenger</a></li>
+      <li>{{if eq . "/sysop"}}<a href="/showcase">Showcase</a>{{else}}<a href="/badges">Badges</a>{{end}}</li>
+      <li><a href="/leaderboard">Leaderboard</a></li>
+      <li><a href="/hero">Heroes</a></li>
+      <li><a href="/#share-your-computer">Share your computer</a></li>
+      <li class="aid"><a href="/donate">Support Public AI</a><a href="/sysop"{{if eq . "/sysop"}} aria-current="page"{{end}} title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
+    </ul>
+  </nav>
+  <button type="button" class="btn menu-door" popovertarget="menu">Menu</button>
+  <a class="donate-head" href="/donate" aria-label="Donate">
+    <picture>
+      <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
+      <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate" loading="lazy">
+    </picture>
+  </a>{{end}}
+
+{{/* The foot of a page of the showcase, whose address is the data as for the menu. */}}
+{{define "street"}}
+<div class="ground" aria-hidden="true">
+  <i class="glow left"></i><i class="glow right"></i>
+  <img class="lamp left" src="/img/showcase/lamppost.webp" width="48" height="208" alt="">
+  <img class="lamp right" src="/img/showcase/lamppost.webp" width="48" height="208" alt="">
+  <img class="pet bear" src="/img/showcase/cast-bear.webp" width="96" height="84" alt="" loading="lazy">
+  <img class="pet late robot" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
+  <img class="pet later frog" src="/img/showcase/cast-frog.webp" width="96" height="84" alt="" loading="lazy">
+</div>
+<footer class="road">
+  <div class="in">
+    <img src="/img/economyofwisdom-logo.webp" width="180" height="180" alt="Economy of Wisdom Foundation logo" loading="lazy">
+    <div>
+      <p>An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a> · <a href="/sysop">Message the Sysop</a>, our human team</p>
+      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
+      {{template "map-credits"}}
+      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+    </div>
+  </div>
+</footer>
+{{template "menu" .}}
+{{end}}
+
+{{/* Where the pictures of the cities come from. */}}
+{{define "map-credits"}}<p>Map data of the cities © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Contains information licensed under the <a href="https://opendata.vancouver.ca/pages/licence/">Open Government Licence – Vancouver</a>. Terrain: <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</p>{{end}}
+
+{{/* The Start menu. The data is the address of the page that it stands on, where that is in the menu. */}}
+{{define "menu"}}
+<nav class="menu win" id="menu" aria-label="Start menu" popover>
+  <p class="menu-side" aria-hidden="true"><span>Community Tokens</span></p>
+  <div>
+    <ul>
+      <li><a href="/" autofocus{{if eq . "/"}} aria-current="page"{{end}}>Home</a></li>
+      <li><a href="/#how-it-works">How it works</a></li>
+      <li><a href="/#share-your-computer">Share your computer</a></li>
+      <li><a href="/dashboard">Dashboard</a></li>
+      <li><a href="/messenger">Messenger</a></li>
+      <li><a href="/showcase"{{if eq . "/showcase"}} aria-current="page"{{end}}>Showcase</a></li>
+      <li><a href="/badges">Badges</a></li>
+      <li><a href="/leaderboard">Leaderboard</a></li>
+      <li><a href="/hero">Heroes</a></li>
+      <li><a href="/security">Security</a></li>
+      <li><a href="/donate">Support Public AI</a></li>
+      <li><a href="/sysop"{{if eq . "/sysop"}} aria-current="page"{{end}}><span>Message the Sysop<small>Contact our human team</small></span></a></li>
+    </ul>
+    {{template "calm"}}
+  </div>
+</nav>
+{{end}}
+
+{{define "calm"}}<button type="button" class="calm needs-js" aria-pressed="false"><img src="/img/showcase/icon-pause.svg" width="16" height="16" alt=""><span>Pause motion</span></button>{{end}}
+
+{{define "start"}}
+  <button type="button" class="btn start" popovertarget="menu"><img src="/img/logo.webp" width="28" height="28" alt=""><span>Start</span></button>
+  <span class="cut" aria-hidden="true"></span>
+{{end}}
+
+{{define "tray"}}
+  <div class="tray needs-js">
+    {{template "calm"}}
+    <span class="set" aria-hidden="true"><i class="pc sign-pc"></i><i class="pc sign-mac"></i><i class="pc sign-pc"></i><i class="pc sign-station"></i><i class="pc sign-mac"></i></span>
+    <span class="awake" id="awake" hidden></span>
+    <span id="clock"></span>
+  </div>
+{{end}}
+
+{{/* The lime strip of an entry, whose two lines are the data. */}}
+{{define "strip"}}<span class="lime"><i class="pc sign-pc lit"></i><span>{{index . 0}} <br>{{index . 1}}</span></span>{{end}}
+
+{{define "box"}}<span class="box{{with .Object}} as-{{.}}{{end}}" aria-hidden="true"><span class="cube"><span class="lean">{{if eq .Object "record"}}<span class="face disc"></span>{{end}}<span class="face lid"></span><span class="face spine"><b{{if .Guest}} dir="auto"{{end}}>{{.Title}}</b>{{if .Pool}}<i class="lime"></i>{{end}}</span><span class="face cover{{if not .Pool}} plain{{end}}{{if .Guest}} sent{{end}}">
+      {{- if .Guest}}<img src="{{.Cover}}" srcset="{{.CoverSet}}" sizes="{{.Sizes}}" width="720" height="960" alt=""{{if .Later}} loading="lazy"{{end}}>{{else}}{{with .Cover}}<img src="{{.}}" srcset="{{$.CoverSet}}" sizes="{{$.Sizes}}" width="320" height="400" alt=""{{if $.Later}} loading="lazy"{{end}}>{{end}}{{end}}<span class="shine"></span>{{if .Pool}}{{template "strip" .StripWords}}{{end}}</span>
+      {{- if and .Later (eq .Name "bear-bunny-lizard")}}<span class="napper"></span>{{end}}</span></span><span class="on-wall"></span><span class="on-wood"></span>{{if .Pool}}<span class="halo"></span>{{end}}</span>{{end}}
+
+{{define "slot"}}
+<li class="slot" data-entry="{{.Name}}" data-kind="{{.Kind}}" data-shelf="{{.Category.Shelf}}">
+  <span class="board"></span>
+  {{template "box" .}}
+  {{- if eq .Name "battlehorn"}}<i class="pc sign-pc lit prop"></i>{{end}}
+  <div class="tag">
+    <h3><a href="/showcase/{{.Name}}">{{.Title}}</a></h3>
+    <a class="btn go soft" href="{{.Address}}" target="_blank" rel="noopener noreferrer"><img src="/img/showcase/icon-play-lime.svg" width="18" height="18" alt="">{{.Verb}}<span class="visually-hidden"> {{.Title}}, opens in a new tab</span></a>
+    <p><span class="wide">{{.Line}}</span><span class="slim">{{or .Brief .Line}}</span>{{if .Pool}}<span class="visually-hidden">{{range .StripWords}} {{.}}{{end}}.</span>{{end}}</p>
+    {{- with .Note}}<p class="heed">{{.}}</p>{{end}}
+    {{- with .On}}<p class="on">{{with $.Signs}}<i class="pc sign-{{index . 0}} lit" aria-hidden="true"></i>{{end}}<span><span class="visually-hidden">Thinks on: </span>{{.}}</span></p>{{end}}
+  </div>
+</li>
+{{end}}
+
+{{/* The empty box. The whole of it is one link to the window for makers, whose address is the data. */}}
+{{define "room"}}
+<li class="slot room-for" data-kind="room" data-shelf="room">
+  <span class="board"></span>
+  <span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"></span><span class="face cover"><span class="blank"><i class="plus"></i><span id="room-for">Your creation here</span></span><span class="how-to">Send us the link</span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
+  <div class="tag">
+    <h3><a href="{{.}}">Create living worlds<span class="visually-hidden">, and add yours here</span></a></h3>
+    <span class="btn soft" aria-hidden="true">Add yours</span>
+    <p><span class="wide">It stays on your own site. Send us the link, and we look at it and set it up here.</span><span class="slim">It stays on your site. Send us the link.</span></p>
+  </div>
+</li>
+{{end}}
+
+{{/* The empty book, which stands behind the last of the books. */}}
+{{define "room-book"}}
+<li class="slot room-for" data-kind="room" data-shelf="room">
+  <span class="board"></span>
+  <span class="box as-book" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"></span><span class="face cover"><span class="blank"><i class="plus"></i><span>Your book here</span></span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
+  <div class="tag">
+    <h3><a href="{{.}}">Room for yours<span class="visually-hidden">, add your book</span></a></h3>
+    <p>A novel, a comic, a blog. It stays on your site, and we link to it.</p>
+  </div>
+</li>
+{{end}}
+
+{{/* The name of a site, which breaks between its parts. */}}
+{{define "host"}}{{range $i, $part := .}}{{if $i}}.<wbr>{{end}}{{$part}}{{end}}{{end}}
+
+{{/* The box of another maker, and its card: the title over the whole width, then the site beside Play. */}}
+{{define "guest"}}
+<li class="slot guest" data-entry="{{.Name}}" data-kind="{{.Kind}}" data-shelf="{{.Category.Shelf}}" data-side="{{.BoxSide}}">
+  <span class="board"></span>
+  {{template "box" .}}
+  <div class="tag">
+    <h3><a href="/showcase/{{.Name}}"><bdi>{{.Title}}</bdi></a></h3>
+    <p class="line"><bdi>{{.Line}}</bdi>{{if .Pool}}<span class="visually-hidden">{{range .StripWords}} {{.}}{{end}}.</span>{{end}}</p>
+    <div class="till">
+      <p class="site"><span class="visually-hidden">Opens on another site: </span>{{template "host" .Site}}</p>
+      {{if .Paid}}<p class="costs">Costs money</p>{{end}}
+    </div>
+    <a class="btn go soft" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow"><img src="/img/showcase/icon-{{.Category.Sign}}-lime.svg" width="18" height="18" alt="">{{.Verb}}<span class="visually-hidden"> <bdi>{{.Title}}</bdi>, opens in a new tab</span></a>
+  </div>
+</li>
+{{end}}
+
+{{/* Who made the boxes on the landing page, in a long form and a short one. */}}
+{{define "credits"}}<p class="makers"><span class="wide">By {{.Maker}}.{{range .With}} {{template "names" .Titles}} with {{.Who}}.{{end}}{{range .Others}} <bdi>{{.Title}}</bdi> by <bdi>{{.By}}</bdi>.{{end}}</span> <span class="slim">By {{.Maker}}{{range .With}}, {{.Many}} of them with {{.Who}}{{end}}.{{with .Rest}} Others by {{template "names" .}}.{{end}}</span></p>{{end}}
+
+{{define "names"}}{{range $i, $name := .}}{{if $i}}{{if last $i $}} and {{else}}, {{end}}{{end}}<bdi>{{$name}}</bdi>{{end}}{{end}}
+
+{{/* What everybody accepts who gets a key, on the landing page and in the form for makers. */}}
+{{define "key-notice"}}Your prompts are processed on the producer's own computer, which can read them. Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.{{end}}

@@ -10,9 +10,12 @@
 <link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
 <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
 <link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
+<link rel="stylesheet" href="/network-map.css">
 <link rel="stylesheet" href="/style.css">
 <script src="/common.js"></script>
+<script src="/network-map.js"></script>
 <script src="/dashboard.js"></script>
+<script src="/presence.js" defer></script>
 <script src="/window-buttons.js" defer></script>
 </head>
 <body>
@@ -57,7 +60,8 @@
         <li><a class="button" href="/showcase">Showcase</a></li>
         <li><a class="button" href="/badges">Badges</a></li>
         <li><a class="button" href="/leaderboard">Leaderboard</a></li>
-        <li><a class="button" href="/donate">Support</a></li>
+        <li><a class="button" href="/hero">Heroes</a></li>
+        <li class="aid"><a class="button" href="/donate">Support Public AI</a><a class="button" href="/sysop" title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
       </ul>
     </nav>
   </div>
@@ -101,11 +105,19 @@
     </span>
   </div>
   <div class="window-body">
-    <div id="net" class="net screen-body">
+    <a class="skip net-skip" href="#compute-you-can-use">Skip the map: each box of this gateway has a card with its status and Hero Profile</a>
+    <div id="net" class="net screen-body" role="group" tabindex="0" aria-label="Map of gateways. Arrow keys move it, plus and minus zoom, 0 goes home.">
       <svg id="net-svg" role="img" aria-labelledby="network-title net-summary"></svg>
     </div>
     <div class="legend">
-      <p><span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span><span><span class="key-dot wasm" aria-hidden="true"></span>Vouched browser tab</span></p>
+      <div id="net-controls" class="net-controls">
+        <button type="button" id="net-in" aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" id="net-out" aria-label="Zoom out" title="Zoom out">−</button>
+        <button type="button" id="net-home" aria-label="Home: this gateway" title="Home: this gateway"><svg viewBox="0 0 11 11" aria-hidden="true"><path d="M5 0h1v1h1v1h1v1h1v1h1v1h1v1H9v5H7V8H4v3H2V6H0V5h1V4h1V3h1V2h1V1h1z"/></svg></button>
+        <select id="net-go" aria-label="Go to a gateway"><option value="">Go to</option></select>
+        <a id="net-visit" class="button" target="_blank" rel="noopener noreferrer" hidden>Visit</a>
+      </div>
+      <p class="legend-keys"><span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span><span><span class="key-dot wasm" aria-hidden="true"></span>Vouched browser tab</span></p>
       <p id="net-places">Places are as each producer declared them.</p>
     </div>
     <p id="net-summary" class="visually-hidden"></p>
@@ -210,13 +222,30 @@
       <picture data-mascot="bunny"><source type="image/webp" srcset="/img/bunny.webp"><img src="/img/bunny.png" width="280" height="280" alt="Pixel bunny mascot, saying the line above"></picture>
       <picture data-mascot="bear"><source type="image/webp" srcset="/img/bear.webp"><img src="/img/bear.png" width="280" height="280" alt="Pixel bear mascot"></picture>
       <picture data-mascot="critter"><source type="image/webp" srcset="/img/critter.webp"><img src="/img/critter.png" width="280" height="280" alt="Pixel critter mascot"></picture>
-      <picture data-mascot="wizard"><source type="image/webp" srcset="/img/wizard.webp"><img src="/img/wizard.png" width="280" height="280" alt="Pixel bearded wizard lizard mascot"></picture>
+      <picture data-mascot="wizard"><source type="image/webp" srcset="/img/wizard.webp"><img src="/img/wizard.png" width="280" height="280" alt="Pixel wizard lizard mascot"></picture>
     </div>
     <p id="mascot-line" class="mascot-line">Community Compute, Powered by People</p>
   </div>
 </section>
 
 </div>
+
+<section id="people-window" class="window" aria-labelledby="people-title">
+  <div class="titlebar">
+    <h2 id="people-title">People online</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize People online"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize People online"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close People online"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <p class="lede">The people behind the boxes, while they choose to show that they are here. Their boxes can work without them.</p>
+    <p id="people-empty" class="empty">Waiting for the list.</p>
+    <ul id="people" class="people-list" aria-labelledby="people-title"></ul>
+    <p class="hint">Do you share a box? Its <a href="/hero">Hero Profile</a> has the switch, under YourBox.exe.</p>
+  </div>
+</section>
 
 <section id="compute-you-can-use" class="window" aria-labelledby="compute-title">
   <div class="titlebar">
@@ -235,6 +264,22 @@
     <p id="cards-error" class="message" role="status"></p>
     <p id="cards-empty" class="empty" hidden>A card appears here when a producer shares a computer.</p>
     <div id="cards" class="cards"></div>
+  </div>
+</section>
+
+<section id="constellation-window" class="window" aria-labelledby="constellation-title">
+  <div class="titlebar">
+    <h2 id="constellation-title">Constellation of Gateways</h2>
+    <span class="title-buttons">
+      <button type="button" class="tb-min" aria-label="Minimize Constellation of Gateways"><span></span></button>
+      <button type="button" class="tb-max" aria-label="Maximize Constellation of Gateways"><span></span></button>
+      <button type="button" class="tb-close" aria-label="Close Constellation of Gateways"><span></span></button>
+    </span>
+  </div>
+  <div class="window-body">
+    <p class="lede">Independent community gateways run by local stewards that enrolled at <code>gateway.<span data-site-host>communitytokens.org</span></code> and opted in to share live capacity here.</p>
+    <p id="constellation-summary" class="keyline" role="status">Loading community gateways...</p>
+    <div id="constellation-list" class="constellation-grid"></div>
   </div>
 </section>
 
@@ -305,7 +350,7 @@
       <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
     </picture>
     <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a> · <a href="/sysop">Message the Sysop</a>, our human team</p>
       <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
       <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
     </div>
@@ -357,10 +402,13 @@
   <article class="card">
     <header class="card-head">
       <div class="card-titles">
-        <h3 class="card-title"><bdi data-f="title"></bdi> <span class="src">declared</span></h3>
+        <h3 class="card-title"><a data-f="profile"><bdi data-f="title"></bdi></a> <span class="src">declared</span></h3>
         <p class="card-box" data-f="box"></p>
       </div>
-      <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
+      <div class="card-statuses">
+        <p class="status"><span class="dot" aria-hidden="true"></span><span data-f="status"></span></p>
+        <p class="status owner" data-f="owner" hidden><span class="dot" aria-hidden="true"></span><span data-f="owner-status"></span></p>
+      </div>
     </header>
     <p class="card-desc" data-f="description" dir="auto"></p>
     <p class="card-seen" data-f="seen"></p>
@@ -380,7 +428,7 @@
     <div class="card-links">
       <a class="button go" data-f="chat">Chat</a>
       <button type="button" data-f="vouch">Vouch</button>
-      <button type="button" data-f="invite" data-idle="Copy invite link">Copy invite link</button>
+      <a class="button" data-f="invite">Invite a friend</a>
     </div>
     <form class="try" data-f="try" novalidate>
       <h4>Try it</h4>

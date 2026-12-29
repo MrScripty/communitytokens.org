@@ -1,8 +1,10 @@
 package web
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -62,13 +64,12 @@ func TestSecurityPageCopy(t *testing.T) {
 		"127.0.0.1",
 		"--allow-tools",
 		"ADR 0012",
-		// Q2: local model boundaries, --vouched-only, Ctrl-C, --slots, disable-box, NSFC + #173
+		// Q2: local model boundaries, --vouched-only, Ctrl-C, --slots, disable-box, the NSFC tool checks
 		"--vouched-only",
 		"Ctrl-C",
 		"--slots",
 		"disable-box",
 		"NSFC",
-		"#173",
 		// Q3: exact prompt-handling wording, ADR 0029 (Proposed), ledger fields, Showcase, Co-Create rooms, /browser-node CSP & Cache Storage
 		"The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The producer's computer can read your prompt.",
 		"ADR 0029",
@@ -81,6 +82,22 @@ func TestSecurityPageCopy(t *testing.T) {
 		"hf.co",
 		"raw.githubusercontent.com",
 		"Cache Storage",
+		// Q3: what an entry for the showcase keeps, who sees it and for how long (ADR 0078)
+		"What makers send",
+		"the id of your key",
+		"the network address that you sent it from while it waits",
+		"its picture goes within 30 minutes and its text 30 days later",
+		"The steward can take an answer back in that time.",
+		"When you change it or take it down yourself, its picture goes at once.",
+		"A mail tells the steward what you typed, but for how you made it. It goes through a mail service of Amazon.",
+		"One that we send back to you stays, with its picture, until you change it or take it down, or we decline it.",
+		"The entry's name, its state and the times of sending and deciding stay with the id of your key",
+		"up to 407 days",
+		// Q3: what the front page shows of a shared computer (ADR 0083)
+		"The front page shows every shared computer:",
+		"its name and place as you typed them, the kind of computer, whether it is online, and what it did here",
+		"Those that have answered a call take turns as hero of the day.",
+		"To have yours left off, write to sysop@communitytokens.org",
 		// Q4: scheduling #229
 		"#229",
 		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, federated gateways #55, #167
@@ -103,8 +120,131 @@ func TestSecurityPageCopy(t *testing.T) {
 	if !strings.Contains(index, `<li><a href="/security">Security</a></li>`) {
 		t.Error("index.html nav lacks a link to /security")
 	}
-	shareSec := regexp.MustCompile(`(?s)<section id="share-your-computer".*?</section>`).FindString(index)
+	shareSec := regexp.MustCompile(`(?s)<section class="door" id="share-your-computer".*?</section>`).FindString(index)
 	if !strings.Contains(shareSec, `href="/security"`) {
 		t.Error("index.html #share-your-computer lacks a link to /security")
+	}
+	keySec := regexp.MustCompile(`(?s)<section class="door" id="get-an-api-key".*?</section>`).FindString(index)
+	if !strings.Contains(keySec, `href="/security#community-rules"`) {
+		t.Error("index.html #get-an-api-key lacks a link to /security#community-rules")
+	}
+	messenger := readChat(t, "messenger.html")
+	if !strings.Contains(messenger, `href="/security#community-rules"`) {
+		t.Error("messenger.html quick-start lacks a link to /security#community-rules")
+	}
+	for _, want := range []string{
+		"Community Rules &amp; Acceptable Use",
+		"prior written authorization",
+		"Your activity is your responsibility",
+		"#381",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html Community Rules lacks %q", want)
+		}
+	}
+}
+
+// TestCommunityRules: the Community Rules stay five rules, name each subject issue #173 lists and
+// what they cover, and the README links to them.
+func TestCommunityRules(t *testing.T) {
+	rules := regexp.MustCompile(`(?s)<article id="community-rules".*?</article>`).FindString(read(t, "security.html"))
+	if rules == "" {
+		t.Fatal("security.html lacks the Community Rules")
+	}
+	if n := strings.Count(rules, "<li><strong>"); n != 5 || !strings.Contains(rules, "five plain rules") {
+		t.Errorf("the Community Rules hold %d rules, want five and the words that say so", n)
+	}
+	text := strings.ToLower(visible(rules))
+	for _, c := range []struct{ subject, want string }{
+		{"child sexual abuse material", "child sexual abuse material"},
+		{"other exploitation", "exploitation of people"},
+		{"scanning third parties", "scanning"},
+		{"attacking third parties", "breaking into other people's computers, sites or networks"},
+		{"denial of service", "denial of service"},
+		{"scraping abuse", "abusive scraping"},
+		{"collecting passwords", "other people's passwords"},
+		{"collecting keys", "keys or sign-in details"},
+		{"publishing private details", "publishing someone's private details"},
+		{"calls to models", "models"},
+		{"shared browser tabs", "browser tabs"},
+		{"community tools", "community tools"},
+		{"Execution Nodes", "execution nodes"},
+	} {
+		if !strings.Contains(text, c.want) {
+			t.Errorf("the Community Rules do not name %s: want %q", c.subject, c.want)
+		}
+	}
+
+	readme, err := os.ReadFile("../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "https://communitytokens.org/security#community-rules") {
+		t.Error("README.md lacks a link to the Community Rules")
+	}
+}
+
+// TestSecurityPageOnVisits: the page says who counts the visits, what Google hears, what stays here and how
+// to be left out (ADR 0087).
+func TestSecurityPageOnVisits(t *testing.T) {
+	text := visible(read(t, "security.html"))
+	for _, want := range []string{
+		"Counting visits:", "Google Analytics", "the page's public address and title", "whether an invite link brought you",
+		"your network address, browser, system, language and screen size", "your country and city",
+		"Your keys, invites, questions, answers and whatever you type stay out of it",
+		"leaves no cookie", "cookies that it holds from Google's own sites", "2 or 14 months", "in the United States and elsewhere",
+		"Global Privacy Control or Do Not Track", "googletagmanager.com", "This gateway does so now.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
+	// Google's terms ask for this link, and the page says so of itself on a gateway that counts.
+	html := read(t, "security.html")
+	for _, want := range []string{`href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer"`,
+		`<span id="visits-now" hidden>This gateway does so now.</span>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("security.html lacks %s", want)
+		}
+	}
+}
+
+// TestNoPromiseOfPromptChecks: the pages promise only what is built. The gateway checks the
+// arguments of community tool calls and judges no prompt text, so the security page says that, and
+// no page or script promises checks on prompts (ADR 0074).
+func TestNoPromiseOfPromptChecks(t *testing.T) {
+	text := visible(read(t, "security.html"))
+	for _, want := range []string{
+		"The gateway does not judge the text of prompts",
+		"checks run on calls to community tools",
+		"they hold no list of subjects",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
+	promise := regexp.MustCompile(`(?i)#173\b|checks (across|on|of) (general |all |your )?prompts|(screens?|filters?|moderates?) (general |all |your )?prompts`)
+	seen := 0
+	for _, dir := range []fs.FS{files, chatFiles} {
+		err := fs.WalkDir(dir, ".", func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || strings.HasPrefix(p, "vendor/") || !strings.HasSuffix(p, ".html") && !strings.HasSuffix(p, ".js") {
+				return err
+			}
+			b, err := fs.ReadFile(dir, p)
+			if err != nil {
+				return err
+			}
+			seen++
+			if m := promise.Find(b); m != nil {
+				t.Errorf("%s promises checks on prompt text: %q", p, m)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seen < len(pages) {
+		t.Errorf("read %d pages and scripts, fewer than the %d pages", seen, len(pages))
 	}
 }

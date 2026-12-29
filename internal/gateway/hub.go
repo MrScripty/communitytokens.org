@@ -31,6 +31,15 @@ var (
 	errTooSlow     = errors.New("consumer too slow")
 )
 
+// leftError is ctx's error for a call whose caller left after the box granted its slot and before
+// Do returned. slotAt is the hub's time for the slot, which the row's blame needs (Proxy.relayBlame).
+type leftError struct {
+	error
+	slotAt time.Time
+}
+
+func (e *leftError) Unwrap() error { return e.error }
+
 // AgentError is an error the agent reported for one request.
 type AgentError struct{ Msg string }
 
@@ -64,6 +73,12 @@ type Hub struct {
 	VideoTotal   time.Duration // longest /v1/videos request, counted from when it is relayed (0 falls back to Total)
 	SendTimeout  time.Duration // deadline for each frame written to an agent
 	CardEvery    time.Duration // a hello after a connection's first replaces the box's card at most this often
+	// Version policy for connecting agents (ADR 0044). Empty MinAgentVersion accepts every version.
+	MinAgentVersion     string
+	LatestAgentVersion  string
+	LatestAgentRevision string
+	UpdateReason        string
+	UpdateURL           string
 	// After fires after d on the hub's clock. It drives the queue wait and the heartbeat, so tests
 	// can pair it with the now func passed to NewHub.
 	After func(d time.Duration) <-chan time.Time
@@ -76,8 +91,12 @@ type Hub struct {
 	logf   func(format string, args ...any) // the hub's lines on agent connections; log.Printf outside tests
 	nextID atomic.Uint64
 	// checkBadges checks a box's rule badges after something they count has changed for it; NewGateway
-	// sets it to Gateway.checkBadges before the gateway serves. Nil checks nothing.
-	checkBadges func(ctx context.Context, box string)
+	// sets it to Gateway.checkBadges before the gateway serves; sweep says the sweep is asking. Nil
+	// checks nothing.
+	checkBadges func(ctx context.Context, box string, sweep bool)
+	// pickHero has the day's hero picked at the end of each sweep; NewGateway sets it to Gateway.pickHero.
+	// Nil picks none.
+	pickHero func(ctx context.Context)
 
 	conns connSet       // agent connections, and ServeAgent handlers, heartbeats and the badge sweep
 	quit  chan struct{} // closed by Close, which ends the badge sweep
@@ -228,6 +247,17 @@ func (h *Hub) models(box string) []proto.Model {
 	return nil
 }
 
+// modelsAndEngine returns the models box's agent shares and the engine that serves them, both
+// from the card in its latest hello.
+func (h *Hub) modelsAndEngine(box string) ([]proto.Model, proto.EngineInfo) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b := h.boxes[box]; b != nil && b.card != nil {
+		return slices.Clone(b.card.Models), b.card.Engine
+	}
+	return nil, proto.EngineInfo{}
+}
+
 // capabilities returns the normalized endpoint capabilities from box's latest hello card.
 func (h *Hub) capabilities(box string) []string {
 	h.mu.Lock()
@@ -369,11 +399,11 @@ func (h *Hub) setLoaded(ac *agentConn, names []string) {
 // checkBox has the gateway check box's rule badges.
 func (h *Hub) checkBox(ctx context.Context, box string) {
 	if h.checkBadges != nil {
-		h.checkBadges(ctx, box)
+		h.checkBadges(ctx, box, false)
 	}
 }
 
-// sweepBadges checks every box's rule badges once.
+// sweepBadges checks every box's rule badges once, and has the day's hero picked.
 func (h *Hub) sweepBadges(ctx context.Context) {
 	boxes, err := h.st.ListBoxes(ctx)
 	if err != nil {
@@ -381,7 +411,12 @@ func (h *Hub) sweepBadges(ctx context.Context) {
 		return
 	}
 	for _, b := range boxes {
-		h.checkBox(ctx, b.Name)
+		if h.checkBadges != nil {
+			h.checkBadges(ctx, b.Name, true)
+		}
+	}
+	if h.pickHero != nil {
+		h.pickHero(ctx)
 	}
 }
 
@@ -516,8 +551,21 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		_ = ac.ws.Close(websocket.StatusPolicyViolation, "expected hello with a card")
 		return
 	}
+	notice, closeReason, unsupported := h.evaluateAgentVersion(hello.Card.AgentVersion)
+	if unsupported {
+		if versionAtLeast(hello.Card.AgentVersion, noticeFrameSince) && notice != nil {
+			_ = h.send(ctx, ac, proto.Frame{T: "notice", Notice: notice})
+		}
+		_ = ac.ws.Close(websocket.StatusPolicyViolation, closeReason)
+		h.logf("box %s: refused unsupported ct-agent %q (min %s)", box.Name, hello.Card.AgentVersion, h.MinAgentVersion)
+		return
+	}
 	h.setCard(ctx, box.Name, hello.Card, true)
-	if err := h.send(ctx, ac, proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}); err != nil {
+	welcome := proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}
+	if notice != nil {
+		welcome.Notice = notice
+	}
+	if err := h.send(ctx, ac, welcome); err != nil {
 		return
 	}
 	connected := h.now()
@@ -792,7 +840,7 @@ func (h *Hub) do(ctx context.Context, box string, owner, stream bool, req proto.
 			return nil, ErrTimeout
 		case <-ctx.Done():
 			s.Close()
-			return nil, ctx.Err()
+			return nil, &leftError{ctx.Err(), slotAt}
 		}
 	}
 }

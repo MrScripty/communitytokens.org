@@ -83,7 +83,7 @@ func TestDonatePage(t *testing.T) {
 		`alt="Give the gift of compute: contribute compute power to Public AI"`,
 		`<a class="donate-gift" href="/#share-your-computer"`,
 		`<a class="donate-go" data-donate target="_blank" rel="noopener noreferrer" hidden aria-label="Donate">`,
-		`<p class="donate-mail" data-donate-fallback hidden>To give now, email <a href="mailto:sev@economyofwisdom.com">sev@economyofwisdom.com</a>.</p>`,
+		`<p class="donate-mail" data-donate-fallback hidden>To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a>.</p>`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
 			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
 		`An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
@@ -118,10 +118,11 @@ func TestDonatePage(t *testing.T) {
 	}
 }
 
-// TestDonateHeadButton: index.html and dashboard.html carry April's DONATE image as a link to
-// /donate in the site head, always shown, and no Donate button that waits for a payment link.
+// TestDonateHeadButton: index.html, dashboard.html, the showcase and the page of an entry carry April's
+// DONATE image as a link to /donate in the site head, always shown, and no Donate button that waits for
+// a payment link. On a phone the head of the showcase has no room for it, and its menu leads there.
 func TestDonateHeadButton(t *testing.T) {
-	for _, page := range []string{"index.html", "dashboard.html"} {
+	for _, page := range []string{"index.html", "dashboard.html", "showcase.html", "entry.html"} {
 		html := squash(read(t, page))
 		head := regexp.MustCompile(`(?s)<header\b.*?</header>`).FindString(html)
 		re := regexp.MustCompile(`<a class="donate-head" href="/donate" aria-label="Donate">.*?alt="Donate".*?</a>`)
@@ -154,23 +155,5 @@ func TestSiteInfoFallback(t *testing.T) {
 	}
 	if !strings.Contains(js, "header a.donate-head") {
 		t.Error("common.js should point header a.donate-head directly to Stripe when donate_url is set")
-	}
-}
-
-// TestNavSupportLink verifies every page's navigation bar links to /donate ("Support").
-func TestNavSupportLink(t *testing.T) {
-	for page, want := range map[string]string{
-		"index.html":       `<li><a href="/donate">Support</a></li>`,
-		"dashboard.html":   `<li><a class="button" href="/donate">Support</a></li>`,
-		"badges.html":      `<li><a href="/donate">Support</a></li>`,
-		"leaderboard.html": `<li><a href="/donate">Support</a></li>`,
-		"showcase.html":    `<li><a href="/donate">Support</a></li>`,
-		"hero.html":        `<li><a href="/donate">Support</a></li>`,
-		"security.html":    `<li><a href="/donate">Support</a></li>`,
-		"donate.html":      `<li><a href="/donate" aria-current="page">Support</a></li>`,
-	} {
-		if !strings.Contains(read(t, page), want) {
-			t.Errorf("%s lacks Support nav link %q", page, want)
-		}
 	}
 }

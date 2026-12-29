@@ -1,0 +1,339 @@
+/* The look of the map of boxes that network-map.js draws, on the dashboard and on the home page. Each page
+   gives the drawing its size, and links this sheet before its own. The sheet names its colours itself, so it
+   stands beside any other. A rule that colours a text names its ground in an "on:" note, as in style.css. */
+
+.net,
+.key-dot {
+  --map-lime: #39ff14;
+  --map-gold: #f0c000;
+  --map-night: #000020;
+  --map-white: #ffffff;
+  --map-light: #dfdfdf;
+  --map-dim: #a8a8a8;
+  --map-grey: #c0c0c0;
+  --map-shade: #808080;
+  --map-dark: #404040;
+  --map-black: #000000;
+  /* The computers with faces: their case, lit, plain and shaded, and the same with the box offline. */
+  --map-edge: #05051a;
+  --map-lit: #fbf5de;
+  --map-case: #d8cfb4;
+  --map-low: #a0967a;
+  --map-off-lit: #757a99;
+  --map-off-case: #5b5f7c;
+  --map-off-low: #434764;
+  --map-off-glass: #10143a;
+  --map-off-ink: #7f86b8;
+  --map-off-text: #aab0d2;
+  --map-shine: #b9ff9f;
+  --map-ink: #05230a;
+  --map-tongue: #c22a4e;
+}
+
+/* The drawing fills its box and never sizes it: an SVG sized by its own viewBox would feed the
+   size it was drawn at back into the layout, so one odd measurement could stick. */
+.net {
+  position: relative;
+  /* One finger scrolls the page; two move the map (network-map.js). */
+  touch-action: pan-x pan-y;
+  cursor: grab;
+}
+
+.net.dragging {
+  cursor: grabbing;
+}
+
+.net svg {
+  -webkit-user-select: none;
+  user-select: none;
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.net-label {
+  font-family: var(--body);
+  font-size: 1rem;
+  font-weight: 700;
+  white-space: pre;
+  fill: var(--map-white);
+  /* on: --map-night */
+  /* A night-coloured edge round each letter keeps a link that runs under a label from cutting it. */
+  stroke: var(--map-night);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+
+.net-label.place {
+  font-weight: 400;
+  fill: var(--map-light);
+  /* on: --map-night */
+}
+
+.node[data-status="offline"] .net-label {
+  fill: var(--map-dim);
+  /* on: --map-night */
+}
+
+.link {
+  stroke: var(--map-lime);
+  stroke-width: 3;
+  fill: none;
+}
+
+.link[data-status="offline"] {
+  stroke: var(--map-shade);
+  stroke-dasharray: 6 6;
+}
+
+.link[data-kind="wasm-tab"] {
+  stroke: var(--map-gold);
+  stroke-dasharray: 4 4;
+}
+
+.link.serving {
+  stroke-width: 6;
+  stroke-dasharray: 10 6;
+}
+
+/* A box is a link to its Hero Profile, drawn as before. */
+.node {
+  text-decoration: none;
+}
+
+.node[href] {
+  cursor: pointer;
+}
+
+.node .hit {
+  fill: transparent;
+}
+
+@media (hover: hover) {
+  .node[href]:hover .net-label {
+    text-decoration: underline;
+  }
+}
+
+.node .px-o {
+  fill: var(--map-black);
+}
+
+.node .px-g {
+  fill: var(--map-grey);
+}
+
+.node .screen {
+  fill: var(--map-lime);
+}
+
+.node[data-status="offline"] .screen {
+  fill: var(--map-dark);
+}
+
+.node[data-status="offline"] .px-g {
+  fill: var(--map-shade);
+}
+
+.node[data-kind="wasm-tab"] .screen {
+  fill: var(--map-gold);
+}
+
+.node[data-kind="wasm-tab"] .net-label {
+  fill: var(--map-gold);
+  /* on: --map-night */
+}
+
+.node.serving .screen,
+.node[data-status="online"].flash .screen {
+  fill: var(--map-white);
+}
+
+/* ---- The computers with faces, on a map that stands alone ---- */
+
+.faces .edge {
+  fill: var(--map-edge);
+}
+
+.faces .lit {
+  fill: var(--map-lit);
+}
+
+.faces .case {
+  fill: var(--map-case);
+}
+
+.faces .low {
+  fill: var(--map-low);
+}
+
+.faces .glass {
+  fill: var(--map-lime);
+}
+
+.faces .light,
+.faces .node[data-face="open"] .glass {
+  fill: var(--map-shine);
+}
+
+.faces .ink {
+  fill: var(--map-ink);
+}
+
+.faces .tongue {
+  fill: var(--map-tongue);
+}
+
+.faces .node[data-face="open"] .screen {
+  fill: var(--map-lime);
+}
+
+.faces .node[data-kind="wasm-tab"] :is(.glass, .screen) {
+  fill: var(--map-gold);
+}
+
+.faces .node[data-kind="wasm-tab"] .light,
+.faces .node[data-kind="wasm-tab"][data-face="open"] .glass {
+  fill: var(--map-lit);
+}
+
+.faces .node[data-status="offline"] .lit {
+  fill: var(--map-off-lit);
+}
+
+.faces .node[data-status="offline"] .case {
+  fill: var(--map-off-case);
+}
+
+.faces .node[data-status="offline"] .low {
+  fill: var(--map-off-low);
+}
+
+.faces .node[data-status="offline"] :is(.glass, .light, .screen) {
+  fill: var(--map-off-glass);
+}
+
+.faces .node[data-status="offline"] .ink {
+  fill: var(--map-off-ink);
+}
+
+.faces .node[data-status="offline"] .net-label {
+  fill: var(--map-off-text);
+  /* on: --map-night */
+}
+
+.faces .link[data-status="offline"] {
+  stroke: var(--map-off-lit);
+}
+
+/* ---- The key under the drawing ---- */
+
+.legend-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+}
+
+.key-dot {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-right: 0.35rem;
+  vertical-align: -0.1rem;
+  border: 2px solid var(--map-black);
+  background: var(--map-lime);
+  /* no text */
+}
+
+.key-dot.off {
+  background: var(--map-shade);
+  /* no text */
+}
+
+.key-dot.wasm {
+  background: var(--map-gold);
+  /* no text */
+}
+
+/* The key to a drawing with faces, whose sleepers have a case of their own colour. */
+#net-key .key-dot.off {
+  background: var(--map-off-case);
+  /* no text */
+}
+
+/* The drawing keeps its colours where the visitor's own replace the page's, and so does its key. */
+@media (forced-colors: active) {
+  .net,
+  .key-dot {
+    forced-color-adjust: none;
+  }
+}
+
+/* ---- Motion ---- */
+
+/* The page's pause, the class "still" on the root element, ends all of it. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.still) .node.serving .screen,
+  :root:not(.still) .node[data-status="online"].flash .screen {
+    animation: blink 0.5s steps(2, jump-none) infinite;
+  }
+
+  :root:not(.still) .link.serving {
+    animation: net-flow 0.6s linear infinite;
+  }
+
+  /* A computer that smiles closes its eyes for a moment. Three lengths and five starts give each of
+     the fifteen computers in a row a time of its own. */
+  :root:not(.still) .in-sight .eyes {
+    animation: net-eyes 5.3s steps(1) infinite;
+  }
+
+  :root:not(.still) .in-sight .node:nth-child(3n + 1) .eyes {
+    animation-duration: 6.7s;
+  }
+
+  :root:not(.still) .in-sight .node:nth-child(3n + 2) .eyes {
+    animation-duration: 8.3s;
+  }
+
+  :root:not(.still) .in-sight .node:nth-child(5n + 1) .eyes {
+    animation-delay: -1.1s;
+  }
+
+  :root:not(.still) .in-sight .node:nth-child(5n + 2) .eyes {
+    animation-delay: -3.7s;
+  }
+
+  :root:not(.still) .in-sight .node:nth-child(5n + 3) .eyes {
+    animation-delay: -2.3s;
+  }
+
+  :root:not(.still) .in-sight .node:nth-child(5n + 4) .eyes {
+    animation-delay: -4.6s;
+  }
+
+  @keyframes blink {
+    50% {
+      opacity: 0.2;
+    }
+  }
+
+  @keyframes net-flow {
+    to {
+      stroke-dashoffset: -16;
+    }
+  }
+
+  @keyframes net-eyes {
+    0% {
+      opacity: 0;
+    }
+    3%,
+    100% {
+      opacity: 1;
+    }
+  }
+}

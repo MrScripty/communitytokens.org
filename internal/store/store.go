@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -13,11 +14,19 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db   *sql.DB
+	live liveShelf // the live showcase entries, as last read (entries.go)
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', used_at INTEGER);
+CREATE TABLE IF NOT EXISTS owner_invites (
+  code TEXT PRIMARY KEY, inviter TEXT NOT NULL, inviter_since INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ended_at INTEGER, used_at INTEGER, box TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS owner_invites_inviter ON owner_invites(inviter);
+CREATE INDEX IF NOT EXISTS owner_invites_box ON owner_invites(box);
 CREATE TABLE IF NOT EXISTS enrollments (
   code TEXT PRIMARY KEY, box TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   browser_secret_hash TEXT NOT NULL DEFAULT '', redeem_secret_hash TEXT NOT NULL DEFAULT '',
@@ -32,7 +41,8 @@ CREATE TABLE IF NOT EXISTS boxes (
   machine_id TEXT NOT NULL DEFAULT '', card_json TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
-  referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0);
+  referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0,
+  health_since INTEGER NOT NULL DEFAULT 0, invites_off INTEGER NOT NULL DEFAULT 0, feature_off INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
@@ -47,7 +57,8 @@ CREATE TABLE IF NOT EXISTS usage (
   test INTEGER NOT NULL DEFAULT 0 CHECK (test IN (0,1)),
   media_kind TEXT NOT NULL DEFAULT '', media_unit TEXT NOT NULL DEFAULT '', media_qty REAL, equivalent_tokens INTEGER,
   queue_ms INTEGER, sent_ms INTEGER, first_byte_ms INTEGER, first_reasoning_ms INTEGER, first_content_ms INTEGER,
-  last_byte_ms INTEGER, streamed INTEGER, agent_engine_sent_ms INTEGER, agent_engine_first_byte_ms INTEGER);
+  last_byte_ms INTEGER, streamed INTEGER, agent_engine_sent_ms INTEGER, agent_engine_first_byte_ms INTEGER,
+  box_fault INTEGER, abandoned INTEGER NOT NULL DEFAULT 0, work TEXT);
 CREATE INDEX IF NOT EXISTS usage_box_ts ON usage(box, ts);
 CREATE INDEX IF NOT EXISTS keys_hash ON keys(hash);
 CREATE INDEX IF NOT EXISTS boxes_token_hash ON boxes(token_hash);
@@ -56,10 +67,16 @@ CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)
 CREATE INDEX IF NOT EXISTS keys_ip ON keys(ip, created_at);
 CREATE INDEX IF NOT EXISTS keys_label ON keys(label);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE TABLE IF NOT EXISTS relay_failures (
+  ts INTEGER NOT NULL, box TEXT NOT NULL, model TEXT NOT NULL, after_event INTEGER, work TEXT);
+CREATE INDEX IF NOT EXISTS relay_failures_ts ON relay_failures(ts);
 CREATE TABLE IF NOT EXISTS badge_awards (
   box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
   source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
   PRIMARY KEY (box, badge));
+CREATE TABLE IF NOT EXISTS hero_days (
+  day TEXT NOT NULL, box TEXT NOT NULL, picked_at INTEGER NOT NULL, PRIMARY KEY (day, box));
+CREATE INDEX IF NOT EXISTS hero_days_box ON hero_days(box, picked_at);
 CREATE TABLE IF NOT EXISTS vouches (
   subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key','node')),
   subject_id TEXT NOT NULL,
@@ -84,6 +101,21 @@ CREATE TABLE IF NOT EXISTS showcases (
   updated_at INTEGER NOT NULL,
   html TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS showcases_updated ON showcases(updated_at DESC);
+CREATE TABLE IF NOT EXISTS showcase_entries (
+  revision TEXT PRIMARY KEY, name TEXT NOT NULL, key_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('game','app')),
+  title TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+  made_by TEXT NOT NULL DEFAULT '', made TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL CHECK (state IN ('waiting','live','ask','declined','removed','replaced')),
+  reason TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
+  pool INTEGER NOT NULL DEFAULT 0 CHECK (pool IN (0,1)), paid INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0,1)),
+  claims_pool INTEGER NOT NULL DEFAULT 0 CHECK (claims_pool IN (0,1)),
+  cover_type TEXT NOT NULL DEFAULT '', sent_at INTEGER NOT NULL, decided_at INTEGER NOT NULL DEFAULT 0,
+  category TEXT NOT NULL DEFAULT '', trailer TEXT NOT NULL DEFAULT '', shop TEXT NOT NULL DEFAULT '', cover BLOB);
+CREATE INDEX IF NOT EXISTS showcase_entries_name ON showcase_entries(name);
+CREATE INDEX IF NOT EXISTS showcase_entries_key ON showcase_entries(key_id, sent_at);
+CREATE UNIQUE INDEX IF NOT EXISTS showcase_entries_waiting ON showcase_entries(name) WHERE state='waiting';
+CREATE UNIQUE INDEX IF NOT EXISTS showcase_entries_live ON showcase_entries(name) WHERE state='live';
 CREATE TABLE IF NOT EXISTS browser_tabs (
   id TEXT PRIMARY KEY,
   key_id TEXT NOT NULL,
@@ -116,6 +148,29 @@ CREATE TABLE IF NOT EXISTS tool_refusals (
 CREATE TABLE IF NOT EXISTS nsfc_refusals (
   key_id TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS nsfc_refusals_key ON nsfc_refusals(key_id, at);
+CREATE TABLE IF NOT EXISTS gateway_invites (
+  code TEXT PRIMARY KEY,
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  used_at INTEGER,
+  gateway_id TEXT NOT NULL DEFAULT '',
+  public_url TEXT NOT NULL DEFAULT '',
+  approved_id TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS constellation_gateways (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  public_url TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '',
+  public_key TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  opt_in_dashboard INTEGER NOT NULL DEFAULT 0 CHECK (opt_in_dashboard IN (0,1)),
+  open_to_members INTEGER NOT NULL DEFAULT 1 CHECK (open_to_members IN (0,1)),
+  disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)),
+  enrolled_at INTEGER NOT NULL,
+  last_heartbeat_at INTEGER,
+  heartbeat_json TEXT NOT NULL DEFAULT '',
+  heartbeat_sig TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS constellation_gateways_token_hash ON constellation_gateways(token_hash);
 `
 
 // addedColumns are the columns added after the first schema, as (table, column, definition).
@@ -131,7 +186,7 @@ var addedColumns = [][3]string{
 	{"enrollments", "location", "TEXT"},                            // the location declared at start; NULL when none was given
 	{"boxes", "location", "TEXT NOT NULL DEFAULT ''"},              // the location its producer declared; "" when none
 	{"boxes", "title", "TEXT NOT NULL DEFAULT ''"},                 // the player class the admin set for the leaderboard; "" when none
-	{"usage", "media_kind", "TEXT NOT NULL DEFAULT ''"},            // image, speech, transcription, or "" for text chat
+	{"usage", "media_kind", "TEXT NOT NULL DEFAULT ''"},            // image, video, speech, transcription, or "" for text chat
 	{"usage", "media_unit", "TEXT NOT NULL DEFAULT ''"},            // image, second, character, or ""
 	{"usage", "media_qty", "REAL"},                                 // factual measured media count or duration; NULL when absent
 	{"usage", "equivalent_tokens", "INTEGER"},                      // disclosed equivalent token count for media rows without engine tokens
@@ -139,7 +194,14 @@ var addedColumns = [][3]string{
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
 	{"boxes", "switched_off", "INTEGER NOT NULL DEFAULT 0"},        // 1 while the steward has the box switched off (box-off); box-on sets 0
-	// A relayed call's per-hop marks (Hops), for admin timings alone; NULL when unknown.
+	{"boxes", "invites_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has taken the box's right to make invites (invites-off)
+	{"boxes", "feature_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has the box off the front page (feature-off); feature-on sets 0
+	// What a maker chose since the showcase takes more than games and apps (entries.go).
+	{"showcase_entries", "category", "TEXT NOT NULL DEFAULT ''"}, // the word of the category; "" on a row of an older gateway, whose kind has it
+	{"showcase_entries", "trailer", "TEXT NOT NULL DEFAULT ''"},  // a link to a trailer or a video; "" when none
+	{"showcase_entries", "shop", "TEXT NOT NULL DEFAULT ''"},     // a link to where one buys or borrows it; "" when none
+	// A relayed call's per-hop marks (Hops), for admin timings (HopTimings) and the boxes' health
+	// record (BoxHealth) alone; NULL when unknown.
 	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
 	{"usage", "sent_ms", "INTEGER"},                    // the request frame went to the agent
 	{"usage", "first_byte_ms", "INTEGER"},              // the first body frame came back
@@ -149,7 +211,16 @@ var addedColumns = [][3]string{
 	{"usage", "streamed", "INTEGER"},                   // 1 for a server-sent event stream, 0 for one body
 	{"usage", "agent_engine_sent_ms", "INTEGER"},       // the agent sent the request to the engine, in ms from its req frame
 	{"usage", "agent_engine_first_byte_ms", "INTEGER"}, // the engine's first answer byte reached the agent
-	{"keys", "expires_at", "INTEGER"},                  // Unix seconds when a session key expires; NULL for permanent keys
+	{"usage", "box_fault", "INTEGER"},                  // 1 when the call failed through the box, 0 when not; NULL on older rows (health.go)
+	// The rest of a box's health record (health.go), beside box_fault.
+	{"usage", "abandoned", "INTEGER NOT NULL DEFAULT 0"},           // 1 when the caller left a chat after a long wait with no answer
+	{"boxes", "health_since", "INTEGER NOT NULL DEFAULT 0"},        // Unix seconds of the last box-health-reset; later calls alone count
+	{"usage", "work", "TEXT"},                                      // the kind of work the call asked for, by its endpoint: chat, images, speech, transcriptions or videos; NULL on older rows
+	{"relay_failures", "work", "TEXT"},                             // the same for a covered failure
+	{"relay_failures", "after_event", "INTEGER"},                   // the journal's newest id when the failure was noted: its place among the calls (performance.go)
+	{"keys", "expires_at", "INTEGER"},                              // Unix seconds when a session key expires; NULL for permanent keys
+	{"gateway_invites", "public_url", "TEXT NOT NULL DEFAULT ''"},  // the one origin the invite enrolls; "" takes the address it is used with
+	{"gateway_invites", "approved_id", "TEXT NOT NULL DEFAULT ''"}, // the one gateway id the invite enrolls; "" takes the id it is used with
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -157,13 +228,15 @@ var addedColumns = [][3]string{
 // busy_timeout and foreign_keys are in the DSN, so every pooled connection gets them, and so does
 // the admin CLI, a second process on the same file. _txlock=immediate makes a transaction take the
 // write lock at BEGIN, where busy_timeout applies, so it waits for the other process instead of
-// failing when a read inside it would later upgrade to a write.
+// failing when a read inside it would later upgrade to a write. secure_delete writes zeros over what
+// a delete or an update drops: SQLite otherwise leaves the old bytes in the file until it needs the
+// room, and a backup copies them.
 //
 // The migrations run in one transaction: a second process opening the database at the same moment
 // waits at BEGIN and then finds every table, column and index made, and a fresh database is
 // written once.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=secure_delete(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +261,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
+	if _, err := tx.ExecContext(ctx, schema+deskSchema); err != nil {
 		return err
 	}
 	for _, c := range addedColumns {
@@ -196,7 +269,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
-	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects} {
+	for _, m := range []func(context.Context, *sql.Tx) error{migrateEvents, migrateEventKinds, migrateEventIndexes, migrateVouchSubjects, migrateFailurePlaces} {
 		if err := m(ctx, tx); err != nil {
 			return err
 		}
@@ -258,7 +331,7 @@ func addColumn(ctx context.Context, tx *sql.Tx, table, column, def string) error
 func (s *Store) Close() error { return s.db.Close() }
 
 // Box is one enrolled computer. Location is the place its producer declared at enrollment, "" when none.
-// ReferredBy is the box whose invite link referred this box at its initial enrollment, "" when none.
+// ReferredBy is the box whose owner's invite or link brought this box at its first enrollment, "" when none.
 // SwitchedOff is true while the gateway steward has the box switched off (admin box-off).
 type Box struct {
 	Name, DisplayName, Description, OwnerKeyID, TokenHash, MachineID, CardJSON string
@@ -266,6 +339,8 @@ type Box struct {
 	Disabled                                                                   bool
 	Location, Title, ReferredBy                                                string
 	SwitchedOff                                                                bool
+	HealthSince                                                                int64 // Unix seconds of the last box-health-reset; 0 for never
+	FeatureOff                                                                 bool  // the steward took the box off the front page (admin feature-off)
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -305,10 +380,14 @@ type Usage struct {
 	MediaQty         *float64
 	EquivalentTokens *int
 	Hops             Hops
+	BoxFault         *bool  // the call failed through the box, as the gateway judged it; for the operator alone (BoxHealth)
+	Work             string // the kind of work the call asked for, a proto capability; "" when unknown; for the boxes' scores alone
+	Abandoned        bool   // the caller left a chat after a long wait with no answer; for the operator alone (BoxHealth)
 }
 
-// Hops are one relayed call's per-hop timings, counts of milliseconds for the operator alone
-// (admin timings), each nil when unknown. The gateway's marks count from the call's arrival on
+// Hops are one relayed call's per-hop timings, counts of milliseconds each nil when unknown. No
+// public view reads them: admin timings does (HopTimings), and so does the health record behind
+// admin box-health and the pool's order (BoxHealth). The gateway's marks count from the call's arrival on
 // the gateway's clock. The agent's count from when its req frame arrived, on the agent's clock,
 // so the two clocks need not agree; an agent older than these marks sends none.
 type Hops struct {
@@ -333,18 +412,18 @@ func nullBool(p *bool) any {
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
-location,referred_by,switched_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
-		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy, b.SwitchedOff)
+location,referred_by,switched_off,feature_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
+		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy, b.SwitchedOff, b.FeatureOff)
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since,feature_off`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince, &b.FeatureOff)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -539,12 +618,12 @@ func (s *Store) InsertUsage(ctx context.Context, u Usage) error {
 	defer func() { _ = tx.Rollback() }()
 	h := u.Hops
 	if _, err := tx.ExecContext(ctx, `INSERT INTO usage(id,ts,box,key_id,model,prompt_tokens,completion_tokens,ttft_ms,duration_ms,status,test,media_kind,media_unit,media_qty,equivalent_tokens,
-queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
+queue_ms,sent_ms,first_byte_ms,first_reasoning_ms,first_content_ms,last_byte_ms,streamed,agent_engine_sent_ms,agent_engine_first_byte_ms,box_fault,abandoned,work)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))`, u.ID, u.TS.Unix(), u.Box, u.KeyID, u.Model, nullInt(u.PromptTokens),
 		nullInt(u.CompletionTokens), nullInt(u.TTFTMS), u.DurationMS, u.Status, u.Test,
 		u.MediaKind, u.MediaUnit, nullFloat(u.MediaQty), nullInt(u.EquivalentTokens),
 		nullInt(h.QueueMS), nullInt(h.SentMS), nullInt(h.FirstByteMS), nullInt(h.FirstReasoningMS), nullInt(h.FirstContentMS),
-		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS)); err != nil {
+		nullInt(h.LastByteMS), nullBool(h.Streamed), nullInt(h.AgentEngineSentMS), nullInt(h.AgentEngineFirstByteMS), nullBool(u.BoxFault), u.Abandoned, u.Work); err != nil {
 		return err
 	}
 	finished := u.TS.Add(time.Duration(u.DurationMS) * time.Millisecond)
@@ -673,7 +752,7 @@ type Enrollment struct {
 	ConfirmHash                         string
 	ConfirmTries                        int
 	Location                            *string
-	ReferredBy                          string
+	ReferredBy                          string // the box in the link; "" with an owner's invite, which says itself who made it
 }
 
 func (s *Store) InsertEnrollment(ctx context.Context, e Enrollment) error {
@@ -781,12 +860,14 @@ type Confirm struct {
 // that same box (its Proof is the box's owner key id); the box keeps its created time, usage and
 // owner key unchanged, takes the new card, and its token is cleared until the agent collects a new
 // one. An uninvited re-enrollment (empty invite) requires an existing, enabled box whose owner key
-// is enabled and matches Proof. Either way the box records the enrollment, so only this
-// enrollment's agent collects the next token. An empty display name keeps the box's own, or on a
-// new box is the box name. The enrollment's location replaces the box's; a nil one keeps it (none
-// on a new box). It returns the owner key id and whether c.OwnerKey was issued.
-// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this
-// box), ErrBoxDisabled, ErrKeyDisabled.
+// is enabled and matches Proof. An owner's invite makes a new box, which it refers to the box that
+// made it whatever the enrollment says; for a taken name it counts as none and stays open. Either
+// way the box records the enrollment, so only this enrollment's agent collects the next token. An
+// empty display name keeps the box's own, or on a new box is the box name. The enrollment's location
+// replaces the box's; a nil one keeps it (none on a new box). It returns the owner key id and
+// whether c.OwnerKey was issued.
+// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrInviteEnded, ErrInvitesOff,
+// ErrInvitesToday, ErrNameTaken (no proof for this box), ErrBoxDisabled, ErrKeyDisabled.
 func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -804,7 +885,13 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 	if state != "redeemed" || exp <= c.Now.Unix() {
 		return "", false, ErrStale
 	}
+	var inviter string // the box whose owner made the invite; "" for the steward's
 	if invite != "" {
+		if inviter, err = inviterOf(ctx, tx, invite, c.Now); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", false, err
+		}
+	}
+	if invite != "" && inviter == "" {
 		if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
 			if errors.Is(err, ErrStale) {
 				return "", false, ErrInviteUsed
@@ -827,8 +914,12 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 		if display == "" {
 			display = box
 		}
-		ref := ""
-		if referredBy != "" && referredBy != box {
+		ref := inviter
+		if inviter != "" {
+			if err := useOwnerInvite(ctx, tx, invite, box, c.Now); err != nil {
+				return "", false, err
+			}
+		} else if referredBy != "" && referredBy != box {
 			var disabled bool
 			rerr := tx.QueryRowContext(ctx, `SELECT disabled FROM boxes WHERE name=?`, referredBy).Scan(&disabled)
 			if rerr == nil && !disabled {
@@ -849,7 +940,8 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	if err != nil {
 		return "", false, err
 	}
-	if invite == "" && boxDisabled {
+	invited := invite != "" && inviter == ""
+	if !invited && boxDisabled {
 		return "", false, ErrBoxDisabled
 	}
 	if proof == "" || proof != ownerID {
@@ -858,7 +950,7 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	issued := false
 	var keyDisabled bool
 	if err := tx.QueryRowContext(ctx, `SELECT disabled FROM keys WHERE id=?`, ownerID).Scan(&keyDisabled); errors.Is(err, sql.ErrNoRows) {
-		if invite == "" {
+		if !invited {
 			return "", false, ErrKeyDisabled
 		}
 		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
@@ -867,7 +959,7 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 		ownerID, issued = k.ID, true
 	} else if err != nil {
 		return "", false, err
-	} else if invite == "" && keyDisabled {
+	} else if !invited && keyDisabled {
 		return "", false, ErrKeyDisabled
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
@@ -996,14 +1088,21 @@ func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
 	return k, nil
 }
 
-// DisableBox disables a box: its agent is turned away, and its card, ledger rows and activity are
-// hidden. sql.ErrNoRows if unknown.
+// DisableBox disables a box: its agent is turned away, its card, ledger rows and activity are
+// hidden, and its open invites end. sql.ErrNoRows if unknown.
 func (s *Store) DisableBox(ctx context.Context, name string) error {
-	err := changed(s.db.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name))
-	if errors.Is(err, ErrStale) {
-		return sql.ErrNoRows
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() { _ = tx.Rollback() }()
+	if err := noRows(tx.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name)); err != nil {
+		return err
+	}
+	if err := endInvites(ctx, tx, name, time.Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetBoxSwitchedOff records whether the gateway steward has the box switched off. Its row, card
@@ -1058,7 +1157,7 @@ type CountedTotal struct {
 	Tokens int64
 }
 
-// CountedTotals returns CountedTotal for every box with a counted call, as CountedCalls counts
+// CountedTotals returns CountedTotal for every box with a counted call, as CountedPage counts
 // them: served (2xx), not test rows, made with a key other than the box's own owner key, and made
 // since the box was created.
 func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, error) {
@@ -1078,7 +1177,7 @@ func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, err
 // RotateOwnerKey replaces an active box's owner key in one transaction: inserts the new owner key,
 // disables every previous owner key of the box (keeping owner_box set so historical self-calls stay
 // excluded from consumer totals and consumer key counts), points boxes.owner_key_id at the new key,
-// and expires any unconfirmed enrollment proven with the old owner key. Badges, box token, ledger
+// ends the box's open invites, and expires any unconfirmed enrollment proven with the old owner key. Badges, box token, ledger
 // rows and vouches given stay intact. Returns sql.ErrNoRows if unknown or ErrBoxDisabled if disabled.
 func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1112,13 +1211,20 @@ func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string,
 			return "", err
 		}
 	}
+	if err := endInvites(ctx, tx, name, k.CreatedAt); err != nil { // whoever had the old key may have made some
+		return "", err
+	}
 	return oldKeyID, tx.Commit()
 }
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
 // the ledger; its owner key loses owner priority and its connection history goes, with its online
-// and offline events; its badge awards go, revoked ones included, with their events. Every open
-// enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected.
+// and offline events; its badge awards go, revoked ones included, with their events, and so do its days
+// as hero. Every open
+// enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected. Its
+// open invites end, and the name's next holder has none of them. Its published showcases stay as they
+// are and move to its owner key, an ordinary key from here on, so the next holder of the name cannot
+// change them.
 // sql.ErrNoRows if unknown.
 func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1126,6 +1232,54 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := releaseBox(ctx, tx, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LeaveBox is ReleaseBox for a producer who proved the box's owner key and box token. In the
+// transaction that deletes the box it checks that the box still has the key ownerKeyID and the token
+// that hashes to tokenHash, and that neither the box nor the key is disabled, so a re-enrollment that
+// lands after the proof keeps its box. sql.ErrNoRows when any of that no longer holds.
+func (s *Store) LeaveBox(ctx context.Context, name, ownerKeyID, tokenHash string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM boxes b JOIN keys k ON k.id=b.owner_key_id
+WHERE b.name=? AND b.owner_key_id=? AND b.token_hash=? AND b.token_hash<>'' AND b.disabled=0 AND k.disabled=0)`,
+		name, ownerKeyID, tokenHash).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return sql.ErrNoRows
+	}
+	if err := releaseBox(ctx, tx, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// BoxLeft reports whether no box is called name now and tokenHash is the hash of a token that a box
+// of that name once had: a box that left, or that the operator released.
+func (s *Store) BoxLeft(ctx context.Context, name, tokenHash string) (bool, error) {
+	var left bool
+	err := s.db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM boxes WHERE name=?)
+AND EXISTS(SELECT 1 FROM enrollments WHERE box=? AND box_token_hash=? AND box_token_hash<>'')`, name, name, tokenHash).Scan(&left)
+	return left, err
+}
+
+// releaseBox does ReleaseBox's work in tx.
+func releaseBox(ctx context.Context, tx *sql.Tx, name string) error {
+	// Ahead of the box's row, which holds the owner key.
+	if _, err := tx.ExecContext(ctx, `UPDATE showcases SET owner_box='',
+owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_key_id<>''), ?) WHERE owner_id=?`,
+		ShowcaseOwnerKey, name, showcaseOwnerReleased+name, ShowcaseOwnerBox+name); err != nil {
+		return err
+	}
 	if err := changed(tx.ExecContext(ctx, `DELETE FROM boxes WHERE name=?`, name)); err != nil {
 		if errors.Is(err, ErrStale) {
 			return sql.ErrNoRows
@@ -1141,6 +1295,9 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM badge_awards WHERE box=?`, name); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM hero_days WHERE box=?`, name); err != nil { // the name's next holder has had no turn
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?,?)`, name, EventBoxOnline, EventBoxOffline,
 		EventBadgeAwarded); err != nil {
 		return err
@@ -1149,12 +1306,13 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE vouches SET revoked_at=? WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
-		time.Now().UTC().Unix(), VouchSubjectBox, name, name); err != nil {
+	if err := endInvites(ctx, tx, name, time.Now()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	_, err := tx.ExecContext(ctx,
+		`UPDATE vouches SET revoked_at=? WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
+		time.Now().UTC().Unix(), VouchSubjectBox, name, name)
+	return err
 }
 
 func (s *Store) SetSetting(ctx context.Context, name, value string) error {
@@ -1336,6 +1494,19 @@ FROM usage u JOIN boxes b ON b.name=u.box WHERE u.box=? AND u.status BETWEEN 200
 	sqlBoxConnStats = `SELECT COALESCE(SUM(COALESCE(disconnected_at, ?) - connected_at),0), MAX(disconnected_at)
 FROM connections WHERE box=?`
 )
+
+// ConnectedBoxes names the boxes with an open connection.
+func (s *Store) ConnectedBoxes(ctx context.Context) (map[string]bool, error) {
+	var names []string
+	if err := scanRows(ctx, s.db, scanString(&names), `SELECT DISTINCT box FROM connections WHERE disconnected_at IS NULL`); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = true
+	}
+	return out, nil
+}
 
 // ConnStats sums a box's connection history.
 type ConnStats struct {
@@ -1797,6 +1968,10 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 	return out, nil
 }
 
+// sqlOthersKey holds for a row u of box b made with a key other than the box's own: its owner key and
+// the ones that key replaced.
+const sqlOthersKey = `u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)`
+
 // The calls that count toward a box's rule badges: served (2xx), not test rows, made with a key
 // other than the box's own owner key, and made since the box was created, so a released name's
 // calls count for nothing on the box that takes the name next. Each goes by the journal's time for
@@ -1805,73 +1980,101 @@ func (s *Store) AwardsAll(ctx context.Context) (map[string][]Award, error) {
 // the whole-second start plus the duration, as far as the records show. events_box_kind_ts finds
 // the box's calls in that order.
 const (
-	sqlCounted = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.box=? AND e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
+	// sqlCountedRow says a usage row u counts for its box b.
+	sqlCountedRow = `u.status BETWEEN 200 AND 299 AND u.test=0
+AND ` + sqlOthersKey + `
 AND u.ts>=b.created_at`
-	// sqlCountedEveryBox is sqlCounted for all boxes at once, with no box to bind.
+	// sqlCountedEveryBox is every box's counted calls.
 	sqlCountedEveryBox = `FROM events e JOIN usage u ON u.id=e.ref JOIN boxes b ON b.name=e.box
-WHERE e.kind='call' AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
-AND u.ts>=b.created_at`
-	sqlCountedCalls   = `SELECT COUNT(*), MIN(e.ts) ` + sqlCounted
-	sqlNthCountedCall = `SELECT e.ts ` + sqlCounted + ` ORDER BY e.ts, e.id LIMIT 1 OFFSET ?`
+WHERE e.kind='call' AND ` + sqlCountedRow
+	// sqlCountedPage and sqlPageEnd walk one box's calls in the order they finished. INDEXED BY holds
+	// the walk to the box's own index, where the planner can choose every box's calls by time.
+	sqlCountedPage = `SELECT e.id, e.ts, u.media_kind FROM events e INDEXED BY events_box_kind_ts CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=e.box
+WHERE e.box=? AND e.kind='call' AND ` + sqlCountedRow + `
+AND e.ts BETWEEN ? AND ? AND (e.ts,e.id)>(?,?) AND (e.ts,e.id)<=(?,?) AND e.id<=? ORDER BY e.ts, e.id`
+	sqlPageEnd = `SELECT ts, id FROM events WHERE box=? AND kind='call' AND ts>=? AND (ts,id)>(?,?) ORDER BY ts, id LIMIT 1 OFFSET ?`
+	// sqlCountedSince reads the journal by id. NOT INDEXED keeps the planner from the box's own index,
+	// which would walk the box's whole history.
+	sqlCountedSince = `SELECT e.id, e.ts, u.media_kind FROM events e NOT INDEXED CROSS JOIN usage u ON u.id=e.ref CROSS JOIN boxes b ON b.name=e.box
+WHERE e.id>? AND e.id<=? AND e.box=? AND e.kind='call' AND ` + sqlCountedRow + ` ORDER BY e.id`
 )
 
-// CountedCalls counts the calls that count toward box's rule badges, and returns when the n-th and
-// the first of them finished; each is nil when there are not that many.
-func (s *Store) CountedCalls(ctx context.Context, box string, n int) (count int, nth *time.Time, first *time.Time, err error) {
-	var earliest sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, sqlCountedCalls, box).Scan(&count, &earliest); err != nil {
-		return 0, nil, nil, err
-	}
-	if earliest.Valid {
-		t := time.UnixMilli(earliest.Int64).UTC()
-		first = &t
-	}
-	if n < 1 || count < n {
-		return count, nil, first, nil
-	}
-	var ms int64
-	if err := s.db.QueryRowContext(ctx, sqlNthCountedCall, box, n-1).Scan(&ms); err != nil {
-		return 0, nil, nil, err
-	}
-	t := time.UnixMilli(ms).UTC()
-	return count, &t, first, nil
+// CountedCall is a call that counts toward its box's rule badges: when it finished, and its media
+// kind, "" for a chat.
+type CountedCall struct {
+	ID        int64
+	Finished  time.Time
+	MediaKind string
 }
 
-const sqlActivatedReferrals = `SELECT MIN(e.ts) AS first_ts
-FROM boxes r
-JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0 AND substr(b.name,1,5)<>'test-' AND b.created_at>=r.created_at
-JOIN events e ON e.box=b.name AND e.kind='call'
-JOIN usage u ON u.id=e.ref
-WHERE r.name=? AND u.status BETWEEN 200 AND 299 AND u.test=0
-AND u.key_id<>b.owner_key_id AND NOT EXISTS (SELECT 1 FROM keys ok WHERE ok.id=u.key_id AND ok.owner_box=b.name)
-AND u.ts>=b.created_at
-GROUP BY b.name
-ORDER BY first_ts, b.name`
+// JournalPos is a place in a box's calls, in the order they finished. Its zero value is before the
+// first.
+type JournalPos struct{ TS, ID int64 }
 
-// ActivatedReferrals counts the enabled, non-test boxes referred by referrer (created at or after
-// referrer was created, excluding self-referrals) that have answered at least one counted call, and
-// returns when the n-th such box finished its first counted call (nil when fewer than n have).
-func (s *Store) ActivatedReferrals(ctx context.Context, referrer string, n int) (int, *time.Time, error) {
-	var times []time.Time
-	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+func scanCounted(out *[]CountedCall) func(*sql.Rows) error {
+	return func(rows *sql.Rows) error {
+		var c CountedCall
 		var ms int64
-		if err := rows.Scan(&ms); err != nil {
+		if err := rows.Scan(&c.ID, &ms, &c.MediaKind); err != nil {
 			return err
 		}
-		times = append(times, time.UnixMilli(ms).UTC())
+		c.Finished = time.UnixMilli(ms).UTC()
+		*out = append(*out, c)
 		return nil
-	}, sqlActivatedReferrals, referrer)
+	}
+}
+
+// LastEventID is the journal's highest id, 0 when it is empty.
+func (s *Store) LastEventID(ctx context.Context) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM events`).Scan(&id)
+	return id, err
+}
+
+// CountedPage walks up to limit of box's calls after pos, in the order they finished, and returns
+// those that count and have an id up to upTo, where the page ended, and whether there may be more.
+func (s *Store) CountedPage(ctx context.Context, box string, pos JournalPos, upTo int64, limit int) (calls []CountedCall, end JournalPos, more bool, err error) {
+	end, more = JournalPos{math.MaxInt64, math.MaxInt64}, true
+	err = s.db.QueryRowContext(ctx, sqlPageEnd, box, pos.TS, pos.TS, pos.ID, limit-1).Scan(&end.TS, &end.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		more, err = false, nil // the calls left are fewer than a page
+	}
 	if err != nil {
-		return 0, nil, err
+		return nil, pos, false, err
 	}
-	if n < 1 || len(times) < n {
-		return len(times), nil, nil
-	}
-	t := times[n-1]
-	return len(times), &t, nil
+	err = scanRows(ctx, s.db, scanCounted(&calls), sqlCountedPage, box, pos.TS, end.TS, pos.TS, pos.ID, end.TS, end.ID, upTo)
+	return calls, end, more, err
+}
+
+// CountedSince returns box's counted calls that the journal took after the id after, up to upTo.
+func (s *Store) CountedSince(ctx context.Context, box string, after, upTo int64) ([]CountedCall, error) {
+	var out []CountedCall
+	err := scanRows(ctx, s.db, scanCounted(&out), sqlCountedSince, after, upTo, box)
+	return out, err
+}
+
+// Friend is a box that joined through another's invite link.
+type Friend struct {
+	Name      string
+	CreatedAt time.Time
+}
+
+// Friends returns the boxes referrer brought in: enabled, no test box, and created at or after
+// referrer was, by name. A box never counts as its own friend.
+func (s *Store) Friends(ctx context.Context, referrer string) ([]Friend, error) {
+	var out []Friend
+	err := scanRows(ctx, s.db, func(rows *sql.Rows) error {
+		var f Friend
+		var created int64
+		if err := rows.Scan(&f.Name, &created); err != nil {
+			return err
+		}
+		f.CreatedAt = time.Unix(created, 0).UTC()
+		out = append(out, f)
+		return nil
+	}, `SELECT b.name, b.created_at FROM boxes r JOIN boxes b ON b.referred_by=r.name AND b.name<>r.name AND b.disabled=0
+AND substr(b.name,1,5)<>'test-' AND b.created_at>=r.created_at WHERE r.name=? ORDER BY b.name`, referrer)
+	return out, err
 }
 
 // OnlineSeconds sums box's connection durations, an open connection counted up to now, and returns
@@ -1915,6 +2118,36 @@ func (s *Store) OnlineSeconds(ctx context.Context, box string, threshold time.Du
 		open += e.delta
 	}
 	return total.Seconds(), reached, nil
+}
+
+// Span is a period of time from From up to To.
+type Span struct{ From, To time.Time }
+
+// OnlineSpans returns the periods box was connected up to now, oldest first: connections that overlap
+// or touch are one period, and an open connection ends at now.
+func (s *Store) OnlineSpans(ctx context.Context, box string, now time.Time) ([]Span, error) {
+	cs, err := s.ListConnections(ctx, box)
+	if err != nil {
+		return nil, err
+	}
+	var out []Span
+	for _, c := range cs { // in the order they opened
+		off := now
+		if c.DisconnectedAt != nil && c.DisconnectedAt.Before(now) {
+			off = *c.DisconnectedAt
+		}
+		if !off.After(c.ConnectedAt) {
+			continue
+		}
+		if n := len(out); n > 0 && !c.ConnectedAt.After(out[n-1].To) {
+			if off.After(out[n-1].To) {
+				out[n-1].To = off
+			}
+			continue
+		}
+		out = append(out, Span{c.ConnectedAt, off})
+	}
+	return out, nil
 }
 
 // RecordBrowserTab records an authenticated vouched browser tab session so aggregate tab counts

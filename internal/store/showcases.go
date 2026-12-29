@@ -11,6 +11,15 @@ import (
 // another box or key.
 var ErrShowcaseOwner = errors.New("showcase belongs to another publisher")
 
+// A showcase's OwnerID is one of these prefixes and a name: the box whose owner key published it, or
+// the id of the ordinary key that did. ReleaseBox moves a box's showcases to the key that owned it,
+// or to showcaseOwnerReleased when the box had none, which no caller matches.
+const (
+	ShowcaseOwnerBox      = "box:"
+	ShowcaseOwnerKey      = "key:"
+	showcaseOwnerReleased = "released:"
+)
+
 // Showcase is a user-published community portfolio persisted across gateway restarts.
 type Showcase struct {
 	ID         string
@@ -29,9 +38,9 @@ type Showcase struct {
 	HTML       string
 }
 
-// UpsertShowcase inserts or updates s and keeps at most maxRows most recent showcases in SQLite.
-// If another owner_id already owns s.ID, returns ErrShowcaseOwner without modifying the database.
-func (s *Store) UpsertShowcase(ctx context.Context, sc Showcase, maxRows int) error {
+// UpsertShowcase inserts or updates sc in SQLite, keeping every published showcase.
+// If another owner_id already owns sc.ID, returns ErrShowcaseOwner without modifying the database.
+func (s *Store) UpsertShowcase(ctx context.Context, sc Showcase) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -67,15 +76,6 @@ ON CONFLICT(id) DO UPDATE SET
 		sc.UpdatedAt.UnixNano(), sc.HTML)
 	if err != nil {
 		return err
-	}
-	if maxRows > 0 {
-		_, err = tx.ExecContext(ctx, `
-DELETE FROM showcases WHERE id NOT IN (
-  SELECT id FROM showcases ORDER BY updated_at DESC LIMIT ?
-)`, maxRows)
-		if err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }

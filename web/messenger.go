@@ -26,9 +26,9 @@ var chatTypes = map[string]string{
 }
 
 // Chat serves the messenger: the page at / (a box host's address) and /messenger (on the site),
-// and each other file at /_/<name>, the site's window-buttons.js among them. Every other path is
-// 404. The gateway decides which hosts and paths reach it. Each file carries an ETag, so a reload
-// revalidates without downloading again.
+// and each other file at /_/<name>, the site's window-buttons.js, presence.js and visits.js among them. Every other path is
+// 404. The gateway decides which hosts and paths reach it, and gives the page of a box that box's own
+// preview (As). Each file carries an ETag, so a reload revalidates without downloading again.
 func Chat() http.Handler {
 	byPath := map[string]file{}
 	err := fs.WalkDir(chatFiles, "chat", func(name string, d fs.DirEntry, err error) error {
@@ -55,13 +55,15 @@ func Chat() http.Handler {
 	if err != nil {
 		panic(err) // the files are compiled in; a failure here is a build error
 	}
-	// The window buttons' script is one file for every page. A box host's page loads only from
-	// its own host, so the messenger serves it beside its own script.
-	shared, err := fs.ReadFile(files, "window-buttons.js")
-	if err != nil {
-		panic(err) // compiled in, as above
+	// The scripts of the window buttons, of the owner's status and of the visits are one file each for
+	// every page. A box host's page loads only from its own host, so the messenger serves them beside its own script.
+	for _, name := range []string{"window-buttons.js", "presence.js", "visits.js"} {
+		shared, err := fs.ReadFile(files, name)
+		if err != nil {
+			panic(err) // compiled in, as above
+		}
+		byPath["/_/"+name] = newFile(shared, chatTypes[".js"])
 	}
-	byPath["/_/window-buttons.js"] = newFile(shared, chatTypes[".js"])
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, ok := byPath[r.URL.Path]
 		if !ok {
@@ -72,6 +74,9 @@ func Chat() http.Handler {
 			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
+		}
+		if r.URL.Path == "/" || r.URL.Path == "/messenger" {
+			f = withPreview(r, f, "/messenger")
 		}
 		h := w.Header()
 		h.Set("Content-Type", f.ctype)

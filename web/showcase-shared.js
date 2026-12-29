@@ -1,0 +1,178 @@
+// What the landing page, the shelves and the page of each entry share: the pause of all motion, which is
+// remembered, the rest of what nobody sees, the boxes that lean towards the pointer, and the taskbar with
+// its Start menu, its marks, its clock and the count of computers that are awake.
+"use strict";
+
+(function () {
+  const root = document.documentElement;
+  const all = (sel) => [...document.querySelectorAll(sel)];
+  root.classList.add("js"); // shows what works with a script alone
+
+  // ---- Pause motion ----
+
+  const PAUSED = "ct.showcase.paused.v1";
+
+  // kept tells whether the pause was on when this browser last showed the showcase.
+  function kept() {
+    try {
+      return window.localStorage.getItem(PAUSED) === "1";
+    } catch (e) {
+      return false; // the browser keeps nothing, so a pause lasts for this page
+    }
+  }
+
+  function keep(on) {
+    try {
+      if (on) {
+        window.localStorage.setItem(PAUSED, "1");
+      } else {
+        window.localStorage.removeItem(PAUSED);
+      }
+    } catch (e) {
+      // as above
+    }
+  }
+
+  // The name of the switch stays the same, and pressed means that motion is paused.
+  function pause(on) {
+    root.classList.toggle("still", on);
+    for (const b of all(".calm")) {
+      b.setAttribute("aria-pressed", String(on));
+    }
+  }
+
+  pause(kept());
+  for (const b of all(".calm")) {
+    b.addEventListener("click", () => {
+      const on = !root.classList.contains("still");
+      pause(on);
+      keep(on);
+    });
+  }
+
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  // rests tells whether everything stands still now: the visitor paused it, takes no motion, or is away.
+  const rests = () => calm.matches || root.classList.contains("still") || document.hidden;
+
+  // What nobody sees stands still.
+  const seen = new IntersectionObserver((list) => {
+    for (const e of list) {
+      e.target.classList.toggle("away", !e.isIntersecting);
+    }
+  }, { rootMargin: "40px" });
+
+  function rest(els) {
+    for (const el of els) {
+      seen.observe(el);
+    }
+  }
+
+  rest(all(".hero, .roof, .slot, .bulbs, .pane, .ground, .stage, .plate, .cast, .way, .shots figure"));
+
+  // ---- Boxes ----
+
+  // lean turns each box a little towards the pointer, and marks the box that somebody opens, so that it
+  // moves to its place on the next page. The lift is in the style sheet, on an outer part.
+  function lean(slots) {
+    const moves = window.matchMedia("(hover: hover)").matches;
+    for (const slot of slots) {
+      const part = slot.querySelector(".lean");
+      if (!part) {
+        continue;
+      }
+      const link = slot.querySelector("h3 a");
+      link.addEventListener("click", () => slot.querySelector(".cover").classList.toggle("is-picked", !link.hash)); // the empty box stays on this page
+      if (!moves) {
+        continue;
+      }
+      const turn = (y, x) => part.animate({ transform: "rotateY(" + y.toFixed(1) + "deg) rotateX(" + x.toFixed(1) + "deg)" },
+        { duration: 200, easing: "ease-out", fill: "forwards" });
+      slot.addEventListener("pointermove", (e) => {
+        if (rests()) {
+          return;
+        }
+        const r = slot.getBoundingClientRect();
+        turn((0.5 - (e.clientX - r.left) / r.width) * 18, (0.5 - (e.clientY - r.top) / r.height) * 8);
+      });
+      slot.addEventListener("pointerleave", () => turn(0, 0));
+    }
+  }
+
+  if (!document.body.classList.contains("entry")) {
+    window.addEventListener("pageshow", () => { // back from a box's page, no box is picked
+      for (const c of all(".is-picked")) {
+        c.classList.remove("is-picked");
+      }
+    });
+  }
+  lean(all(".slot"));
+
+  // ---- The taskbar ----
+
+  // One menu has two doors, Start and the Menu button in the head, and opens beside the one pressed.
+  const menu = document.getElementById("menu");
+  for (const door of all('[popovertarget="menu"]')) {
+    door.addEventListener("click", () => menu.classList.toggle("from-top", door.classList.contains("menu-door")));
+  }
+
+  // The button of the part that is in front is pressed in. After the end of the last part, none is.
+  const parts = all('.task .parts a[href^="#"]').map((a) => ({ a: a, part: document.getElementById(a.hash.slice(1)) })).filter((p) => p.part);
+
+  function mark() {
+    const line = window.innerHeight * 0.45;
+    const there = parts.map((p) => ({ a: p.a, r: p.part.getBoundingClientRect() })).filter((p) => p.r.height > 0);
+    const begun = there.filter((p) => p.r.top <= line);
+    let best = begun.reduce((b, p) => (b && b.r.top >= p.r.top ? b : p), null);
+    if (best && begun.length === there.length && best.r.bottom <= line) {
+      best = null;
+    } else if (!best) {
+      best = parts[0];
+    }
+    for (const p of parts) {
+      p.a.setAttribute("aria-current", String(!!best && p.a === best.a));
+    }
+  }
+
+  mark();
+  window.addEventListener("scroll", mark, { passive: true });
+  window.addEventListener("resize", mark);
+
+  const clock = document.getElementById("clock");
+  const tick = () => window.CT.setText(clock, new Date().toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" }));
+  tick();
+  window.setInterval(tick, 10000);
+
+  // The little computers light up in turn. They are a drawing; the count beside them is the gateway's.
+  const small = all(".tray .pc");
+  let lit = 0;
+  function wink() {
+    lit = (lit + 1 + Math.floor(Math.random() * (small.length - 1))) % small.length;
+    small.forEach((c, n) => c.classList.toggle("lit", n === lit || n === (lit + 2) % small.length));
+  }
+  wink();
+  window.setInterval(() => {
+    if (!rests()) {
+      wink();
+    }
+  }, 3500);
+
+  // awake shows the gateway's count of boxes online, and hides one that it did not give.
+  function awake(n) {
+    const el = document.getElementById("awake");
+    el.hidden = !Number.isInteger(n) || n < 0;
+    if (!el.hidden) {
+      window.CT.setText(el, window.CT.plural(n, "computer", "computers") + " awake");
+    }
+  }
+
+  // The landing page reads the count for its map, and the site's settings too, and hands the count on.
+  if (!document.querySelector("[data-net-figure]")) {
+    window.CT.poller(async () => {
+      const r = await window.CT.call("GET", "/api/stats");
+      awake(r.ok && r.data ? r.data.boxes_online : null);
+    }, 60000).start();
+    window.CT.siteInfo();
+  }
+
+  window.CTShowcase = { rests: rests, rest: rest, lean: lean, awake: awake, mark: mark };
+})();

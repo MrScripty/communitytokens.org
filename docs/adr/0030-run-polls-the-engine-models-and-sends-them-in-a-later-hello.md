@@ -4,6 +4,9 @@
 
 Proposed
 
+Amended 2026-12-26: on LM Studio a rescan also sends a context that changed
+(ADR 0050, "What the agent reports").
+
 ## Context
 
 `ct-agent run` reads the engine's models once, when it starts. It shares the

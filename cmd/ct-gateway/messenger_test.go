@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +42,15 @@ func TestMessengerPage(t *testing.T) {
 			t.Errorf("%s: %d %q %.120s", name, r.Code, r.Header().Get("Content-Type"), r.Body)
 		}
 	}
-	if box.Body.String() != site.Body.String() {
+	// Each head has the tags of its own preview (ADR 0080), and the rest is one page.
+	untagged := func(r *httptest.ResponseRecorder) string {
+		return regexp.MustCompile(`<meta (?:property="og|name="twitter):[^>]*>\n`).ReplaceAllString(r.Body.String(), "")
+	}
+	if untagged(box) != untagged(site) {
 		t.Error("the box host and the site serve different pages")
+	}
+	if !strings.Contains(box.Body.String(), `<meta property="og:title" content="Ask sevslaptop a question">`) {
+		t.Error("the box host's page does not name the box in its preview")
 	}
 	if csp := box.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self';") || strings.Contains(csp, "*.") {
 		t.Errorf("box host CSP %q", csp)

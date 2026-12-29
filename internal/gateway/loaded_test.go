@@ -21,6 +21,7 @@ import (
 // card; where no chat model's count is known, the first in card order, as before. A loaded media
 // model is no chat model, and the other endpoints pick as they did.
 func TestAutoPrefersLoadedThenSmallestChatModel(t *testing.T) {
+	t.Parallel()
 	m := func(name, params string) proto.Model { return proto.Model{Name: name, Parameters: params} }
 	big, small := m("qwen4-64k:latest", "56.8B"), m("qwen3.5:4b", "4.5B")
 	tiny, unknownA, unknownB := m("qwen2.5:0.5b", "494.03M"), m("mystery-a", ""), m("mystery-b", "")
@@ -76,6 +77,8 @@ func TestAutoPrefersLoadedThenSmallestChatModel(t *testing.T) {
 // box whose card lists 20000 models allocate under 256 KiB in all, where building that set for each
 // frame would take megabytes. A later report still counts the card's names, and a frame from a
 // connection the box no longer uses still counts for nothing.
+//
+// Serial: it counts the process's allocations.
 func TestLoadedFrameCost(t *testing.T) {
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) { g.hub.PingEvery = 0 })
@@ -140,6 +143,7 @@ var loadKeyRE = regexp.MustCompile(`"[a-z_]*(load|expir|warm|size_vram|resident|
 // report, and none carries a key for load state. A report from a connection that has ended counts
 // for nothing.
 func TestLoadedReportStaysPrivate(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {
 		g.hub.PingEvery = 0
@@ -164,7 +168,7 @@ func TestLoadedReportStaysPrivate(t *testing.T) {
 		if body != "" {
 			r.Header.Set("Content-Type", "application/json")
 		}
-		if strings.HasPrefix(path, "/v1/") {
+		if strings.HasPrefix(path, "/v1/") || strings.HasPrefix(path, "/api/pool/") {
 			r.Header.Set("Authorization", "Bearer "+key)
 		}
 		if path == "/mcp" {
@@ -196,6 +200,7 @@ func TestLoadedReportStaysPrivate(t *testing.T) {
 		{"GET", apex, "/api/leaderboard", ""},
 		{"GET", apex, "/api/activity", ""},
 		{"GET", apex, "/api/ledger", ""},
+		{"GET", apex, "/api/pool/order?kind=chat", ""},
 		{"GET", boxHost, "/_/status", ""},
 		{"GET", boxHost, "/v1/models", ""},
 		{"GET", gwHost, "/v1/models", ""},

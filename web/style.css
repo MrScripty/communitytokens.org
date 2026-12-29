@@ -34,6 +34,7 @@
   --green-light: #b8ffa8;
   --green-dark: #178a00;
   --night: #000020;
+  --land: #163d66;
   --dim: #a8a8a8;
   /* Badge themes, from the frames of Ryan's mock-up badges. tools/cmd/badges fills a badge's
      face with purple, teal, cobalt or black and sets its label in white on it. Gold draws EoW
@@ -68,16 +69,8 @@ html {
   html {
     scroll-behavior: smooth;
   }
-  .pulse,
   .cursor {
     animation: blink 1.2s steps(2, jump-none) infinite;
-  }
-  .node.serving .screen,
-  .node[data-status="online"].flash .screen {
-    animation: blink 0.5s steps(2, jump-none) infinite;
-  }
-  .link.serving {
-    animation: flow 0.6s linear infinite;
   }
   .bubble::after {
     transition: left 0.2s steps(4, end);
@@ -88,11 +81,6 @@ html {
   @keyframes blink {
     50% {
       opacity: 0.2;
-    }
-  }
-  @keyframes flow {
-    to {
-      stroke-dashoffset: -16;
     }
   }
   @keyframes mascot-talk {
@@ -210,6 +198,27 @@ a {
 
 .skip:focus {
   top: 1rem;
+}
+
+/* The way past the dashboard's map stands on it while it has the focus. */
+#network-window .window-body {
+  position: relative;
+}
+
+.net-skip {
+  left: 1.6rem;
+  right: 1.6rem;
+  clip-path: inset(50%);
+}
+
+.window .net-skip {
+  color: var(--black);
+  /* on: --green */
+}
+
+.net-skip:focus {
+  top: 1.6rem;
+  clip-path: none;
 }
 
 .page {
@@ -473,6 +482,29 @@ html.has-taskbar .window.is-max {
   bottom: var(--taskbar);
 }
 
+/* The bar on every page of someone who shares that they are here (presence.js) */
+.presence-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  padding: 0.4rem clamp(0.7rem, 1.4vw, 1.1rem);
+  background: var(--white);
+  color: var(--black);
+  border-top: 2px solid var(--dark);
+}
+
+.presence-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.presence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .panel {
   border: 2px solid;
   border-color: var(--shade) var(--white) var(--white) var(--shade);
@@ -532,27 +564,11 @@ html.has-taskbar .window.is-max {
   overflow-wrap: anywhere;
 }
 
-.tagline {
-  font-family: var(--pixel);
-  font-weight: 500;
-  font-size: clamp(1.15rem, 1.9vw, 1.6rem);
-  line-height: 1.25;
-  margin-top: 0.35rem;
-}
-
-.tagline span {
-  white-space: nowrap;
-}
-
 @media (min-width: 1024px) {
   /* Capped by the head's text column, which stops growing with the window, so the line fits
      the column on any screen. It wraps only between the three phrases. */
   .site-head .window-body > div {
     container-type: inline-size;
-  }
-
-  .tagline {
-    font-size: min(clamp(1rem, 1.45vw, 1.6rem), 2.7cqi);
   }
 }
 
@@ -580,7 +596,7 @@ html.has-taskbar .window.is-max {
   border-color: var(--shade);
   display: flex;
   flex-wrap: wrap;
-  gap: 0.2rem clamp(0.65rem, 1.05vw, 1.05rem);
+  gap: 0.2rem 0.55rem; /* every menu on one line from 1200 to 1920 px: TestMenuOnOneLine */
 }
 
 .menubar a {
@@ -597,129 +613,63 @@ html.has-taskbar .window.is-max {
   text-decoration: underline;
 }
 
-/* Hero */
+.menubar {
+  align-items: center;
+}
 
-.hero {
+/* The two for giving and for help, one above the other at the end of the row. Where the row breaks they take a
+   line of their own, and the second says whom one reaches. */
+.menubar .aid {
   display: grid;
-  gap: clamp(1rem, 2.5vw, 2rem);
-  align-items: start;
+  margin: -0.2rem 0 0 auto;
+  padding-left: 0.4rem;
+  border-left: 2px solid var(--shade);
 }
 
-@media (min-width: 1000px) {
-  .hero {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-    grid-template-areas:
-      "head head"
-      "art side";
-  }
-  .hero h1 {
-    grid-area: head;
-  }
-  .hero-art {
-    grid-area: art;
-  }
-  .hero-side {
-    grid-area: side;
-  }
-  .hero-side .buttons {
-    flex-direction: column;
-    align-items: stretch;
-  }
+.menubar .aid a {
+  padding: 0.1rem 0;
+  line-height: 1.35;
 }
 
-/* Each of the headline's three lines stays on one line on a 1920 projector. */
-.hero h1 {
-  font-size: clamp(1.9rem, 2.5vw, 2.45rem);
-  font-weight: 500;
-  line-height: 1.2;
-  color: var(--white);
-  /* on: --cobalt */
-}
-
-.hero h1 .line {
-  display: block;
-}
-
-.hero h1 .line + .line {
-  margin-top: 0.3em;
-}
-
-.hero h1 .year {
-  font-family: var(--term);
-  font-weight: 400;
-  font-size: 1.3em;
-  line-height: 1;
-  color: var(--green);
-  /* on: --cobalt */
-}
-
-/* The headline scrolls on one line, right to left like a ticker, as a CSS animation. The track holds the three
-   sentences twice (the second run is aria-hidden) and slides half its width, so the loop has no
-   seam. It pauses on hover and while it holds the keyboard focus. Under reduced motion the track
-   does not move: the copy is hidden and the three sentences are static text that wraps. */
-.hero h1.ticker {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.hero h1 .ticker-run:last-child {
+.aid small {
   display: none;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .hero h1.ticker {
-    overflow: hidden;
-    white-space: nowrap;
-  }
-
-  .hero h1 .ticker-track {
+@media (max-width: 1199px) {
+  .menubar .aid {
+    flex: 1 0 100%;
     display: flex;
-    width: max-content;
-    animation: ticker 28s linear infinite;
+    flex-wrap: wrap;
+    align-items: start;
+    gap: 0.3rem 1.4rem;
+    margin: 0.2rem 0 0;
+    padding: 0.4rem 0 0;
+    border: 0;
+    border-top: 1px solid var(--shade);
   }
 
-  /* About 70 px a second: the track is about 64 em wide, and the type grows with the screen. */
-  @media (min-width: 1200px) {
-    .hero h1 .ticker-track {
-      animation-duration: 36s;
-    }
-  }
-
-  @media (min-width: 1600px) {
-    .hero h1 .ticker-track {
-      animation-duration: 44s;
-    }
-  }
-
-  .hero h1 .ticker-run,
-  .hero h1 .ticker-run:last-child {
+  .aid small {
     display: block;
-    flex: none;
+    font: 1rem/1.3 var(--body);
+  }
+}
+
+/* The longest menus, with ten pages before the two, fill the row here, so the two take a line of their own. */
+@media (min-width: 1200px) and (max-width: 1279px), (min-width: 1900px) {
+  .menubar:has(> li:nth-child(11)) .aid {
+    flex: 1 0 100%;
+    display: flex;
+    align-items: start;
+    gap: 1.4rem;
+    margin: 0.2rem 0 0;
+    padding: 0.4rem 0 0;
+    border: 0;
+    border-top: 1px solid var(--shade);
   }
 
-  .hero h1 .line,
-  .hero h1 .tick {
-    display: inline-block;
-    padding-right: 2.5em;
-  }
-
-  .hero h1 .line + .line {
-    margin-top: 0;
-  }
-
-  .hero h1.ticker:hover .ticker-track,
-  .hero h1.ticker:focus-within .ticker-track,
-  .hero h1.ticker:focus-visible .ticker-track {
-    animation-play-state: paused;
-  }
-
-  @keyframes ticker {
-    from {
-      transform: translateX(0);
-    }
-    to {
-      transform: translateX(-50%);
-    }
+  .menubar:has(> li:nth-child(11)) small {
+    display: block;
+    font: 1rem/1.3 var(--body);
   }
 }
 
@@ -727,27 +677,6 @@ html.has-taskbar .window.is-max {
   display: flex;
   flex-wrap: wrap;
   gap: 0.7rem;
-}
-
-.hero-paths {
-  flex-direction: column;
-  align-items: stretch;
-}
-
-.hero-secondary {
-  margin-top: 0.65rem;
-  gap: 0.5rem;
-}
-
-.hero-side .button {
-  font-size: 1.25rem;
-  min-height: 3.2rem;
-}
-
-.hero-side .hero-secondary .button {
-  font-size: 1rem;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.75rem;
 }
 
 .mascots {
@@ -759,10 +688,6 @@ html.has-taskbar .window.is-max {
 
 .mascots img {
   width: clamp(3.6rem, 6.2vw, 6.2rem);
-}
-
-.hero-art .window-body {
-  padding: 0;
 }
 
 /* Buttons */
@@ -845,22 +770,6 @@ button:disabled {
 
 /* Fields */
 
-.fields {
-  display: grid;
-  gap: 1rem;
-}
-
-@media (min-width: 720px) {
-  .fields.four {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-  }
-
-  .field.full {
-    grid-column: 1 / -1;
-  }
-}
-
 .field {
   display: grid;
   gap: 0.3rem;
@@ -900,36 +809,15 @@ input[aria-invalid="true"] {
   border-color: var(--error);
 }
 
-#confirm-code {
-  font-family: var(--term);
-  font-size: 1.6rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  max-width: 14rem;
-  padding: 0.1rem 0.6rem;
-}
-
-.addr {
-  display: inline-block;
-  max-width: 100%;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
 .message {
   font-weight: 700;
 }
 
 .message.error,
-.try-meta.error,
-.warn {
+.try-meta.error {
   color: var(--error);
   font-weight: 700;
   /* on: --grey */
-}
-
-.message.strong {
-  font-size: 1.15rem;
 }
 
 .note {
@@ -960,69 +848,6 @@ input[aria-invalid="true"] {
   border-color: var(--dark) var(--white) var(--white) var(--dark);
 }
 
-.inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.75rem;
-}
-
-.inline-form .field {
-  flex: 1 1 18rem;
-}
-
-/* A masked field with its Show button beside it. */
-.secret-field {
-  display: flex;
-  gap: 0.4rem;
-  min-width: 0;
-}
-
-.secret-field input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.secret-field button {
-  flex: none;
-}
-
-.taken {
-  display: grid;
-  gap: 0.75rem;
-}
-
-.waiting h3 {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.pulse {
-  width: 0.8rem;
-  height: 0.8rem;
-  background: var(--navy);
-  flex: none;
-  /* no text */
-}
-
-.confirm {
-  display: grid;
-  gap: 0.35rem;
-}
-
-.confirm-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin-top: 0.3rem;
-}
-
-.flow {
-  display: grid;
-  gap: var(--gap);
-}
-
 .link-row {
   display: flex;
   flex-wrap: wrap;
@@ -1038,21 +863,6 @@ input[aria-invalid="true"] {
   gap: 0.6rem;
   align-items: start;
   margin: 0;
-}
-
-.cmd-code {
-  overflow-wrap: anywhere;
-}
-
-@media (min-width: 700px) {
-  .cmd-code {
-    white-space: nowrap;
-  }
-}
-
-.once {
-  display: grid;
-  gap: 0.6rem;
 }
 
 .code {
@@ -1074,13 +884,6 @@ input[aria-invalid="true"] {
 
 pre.code code {
   font: inherit;
-}
-
-.copy-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: start;
 }
 
 @media (max-width: 600px) {
@@ -1133,25 +936,6 @@ pre.code code {
   gap: 0.2rem;
 }
 
-/* The Compute Community Centre for the People */
-
-.centre .window-body {
-  align-items: center;
-}
-
-@media (min-width: 900px) {
-  .centre .window-body {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-    gap: 1.6rem;
-  }
-}
-
-.centre-text {
-  display: grid;
-  gap: 1rem;
-  align-content: start;
-}
-
 /* Footer */
 
 .site-foot .window-body {
@@ -1162,30 +946,6 @@ pre.code code {
 
 .site-foot .eow {
   width: 4.5rem;
-}
-
-/* The landing page's footer: the Foundation's logo, then the partner's (ADR 0027). */
-.foot-logos {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-}
-
-/* The partner's logo is set type on its navy square: scaled smoothly, as its owner drew it. */
-.site-foot .partner-logo {
-  width: 4.5rem;
-  image-rendering: auto;
-}
-
-@media (max-width: 599px) {
-  .foot-logos {
-    flex-direction: column;
-  }
-}
-
-/* Keeps a name such as BC + AI on one line. */
-.nowrap {
-  white-space: nowrap;
 }
 
 .foot-text {
@@ -1243,6 +1003,20 @@ pre.code code {
   flex-wrap: wrap;
   gap: 0.45rem;
   justify-content: start;
+}
+
+/* The buttons of a row are as high as the one with two lines. */
+.dash-head nav li:not(.aid) {
+  display: grid;
+}
+
+.dash-head .aid {
+  display: contents;
+}
+
+.dash-head .aid .button {
+  flex-direction: column;
+  gap: 0.1rem;
 }
 
 .title-status {
@@ -1440,143 +1214,181 @@ pre.code code {
   grid-template-rows: minmax(0, 1fr) auto;
 }
 
-/* The drawing fills its box and never sizes it: an SVG sized by its own viewBox would feed the
-   size it was drawn at back into the layout, so one odd measurement could stick. */
+/* The dashboard's map; network-map.css has the look of the drawing. */
 .net {
   min-height: 22rem;
-  position: relative;
-}
-
-.net svg {
-  display: block;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
 }
 
 .net-empty {
   font-weight: 700;
 }
 
-.net-label {
-  font-family: var(--body);
-  font-size: 1rem;
-  font-weight: 700;
-  white-space: pre;
-  fill: var(--white);
-  /* on: --night */
-  /* A night-coloured edge round each letter keeps a link that runs under a label from cutting it. */
-  stroke: var(--night);
-  stroke-width: 4px;
-  stroke-linejoin: round;
-  paint-order: stroke;
+/* The world: the land, the strip for gateways that declare no place, and each gateway's mark. */
+.land {
+  fill: var(--land);
 }
 
-.net-label.place {
-  font-weight: 400;
-  fill: var(--light);
-  /* on: --night */
-}
-
-.node[data-status="offline"] .net-label {
-  fill: var(--dim);
-  /* on: --night */
-}
-
-.link {
-  stroke: var(--green);
-  stroke-width: 3;
-  fill: none;
-}
-
-.link[data-status="offline"] {
+.beside {
+  fill: var(--night);
   stroke: var(--shade);
-  stroke-dasharray: 6 6;
+  stroke-width: 2;
 }
 
-.link[data-kind="wasm-tab"] {
-  stroke: var(--gold);
-  stroke-dasharray: 4 4;
+/* A heartbeat between two gateways. It never moves: calls do not travel on it. */
+.beat {
+  stroke: var(--light);
+  stroke-width: 2;
+  stroke-dasharray: 3 7;
 }
 
-.link.serving {
-  stroke-width: 6;
-  stroke-dasharray: 10 6;
+/* From a gateway's declared place to its mark, where the marks had to stand apart. */
+.lead {
+  stroke: var(--white);
+  stroke-width: 2;
 }
 
-.node .px-o {
-  fill: var(--black);
-}
-
-.node .px-g {
-  fill: var(--grey);
-}
-
-.node .screen {
+.dot {
   fill: var(--green);
 }
 
-.node[data-status="offline"] .screen {
-  fill: var(--dark);
+.gw-mark {
+  cursor: pointer;
 }
 
-.node[data-status="offline"] .px-g {
-  fill: var(--shade);
-}
-
-.node[data-kind="wasm-tab"] .screen {
-  fill: var(--gold);
-}
-
-.node[data-kind="wasm-tab"] .net-label {
-  fill: var(--gold);
-}
-
-.node.serving .screen,
-.node[data-status="online"].flash .screen {
+.gw-mark .net-label,
+.gw-mark .net-label.place {
+  /* the ground is the sea or the land */
   fill: var(--white);
+  /* on: --night --land */
+}
+
+.gw-mark[data-status="offline"] .net-label,
+.cluster[data-status="offline"] .net-label {
+  fill: var(--dim);
+  /* on: --night --land */
+}
+
+.gw-mark[data-status="offline"] image,
+.cluster[data-status="offline"] image {
+  filter: grayscale(1);
 }
 
 .legend {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.1rem;
 }
 
-.legend p:first-child {
+/* The map's controls stand under the drawing, on a row of their own, so they take no room from the
+   computers and their labels. */
+.net-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.2rem 1.2rem;
+  gap: 0.15rem;
+  margin-bottom: 0.4rem;
+}
+
+.net-controls button,
+.net-controls select,
+.net-controls a.button {
+  min-height: 2.4rem;
+  height: 2.4rem;
+  padding: 0 0.3rem;
+  border-width: 2px;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.net-controls button {
+  flex: none;
+  width: 2.4rem;
+  font-family: var(--body);
+  font-weight: 700;
+}
+
+.net-controls button[aria-disabled="true"] {
+  color: var(--muted);
+  border-color: var(--shade);
+  /* on: --grey --green */
+}
+
+.net-controls button svg {
+  display: block;
+  margin: auto;
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: currentColor;
+  shape-rendering: crispEdges;
+}
+
+.net-controls select {
+  flex: 0 1 16rem;
+  min-width: 0;
+  width: 16rem;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.net-controls a.button {
+  flex: none;
+}
+
+@media (min-width: 600px) {
+  .net-controls button,
+  .net-controls select,
+  .net-controls a.button {
+    min-height: 1.75rem;
+    height: 1.75rem;
+  }
+  .net-controls button {
+    width: 1.75rem;
+  }
+}
+
+/* On the projector they share the keys' row and keep to its height, so the drawing keeps its own. */
+@media (min-width: 1700px) {
+  .legend {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .legend-keys {
+    grid-row: 1;
+    grid-column: 1;
+    column-gap: 1rem;
+  }
+  .net-controls {
+    grid-row: 1;
+    grid-column: 2;
+    margin: 0;
+  }
+  #net-places {
+    grid-column: 1 / 3;
+  }
+  .net-controls button,
+  .net-controls select,
+  .net-controls a.button {
+    min-height: 1.4rem;
+    height: 1.4rem;
+  }
+  .net-controls button {
+    width: 1.6rem;
+  }
+  /* With the link to a peer beside it the list gives up the link's width. */
+  .net-controls select {
+    --list: clamp(7.3rem, 7.3rem + (100vw - 1700px) * 0.1, 8.4rem);
+    flex: none;
+    width: calc(var(--list) + 2.8rem);
+  }
+  .net-controls:has(a.button:not([hidden])) select {
+    width: var(--list);
+  }
 }
 
 /* On a wide screen the places under the drawing keep to one line, so the drawing keeps its
-   height; layoutNetwork in dashboard.js lists what fits and counts the rest. */
+   height; placesLine in network-map.js lists what fits and counts the rest. */
 @media (min-width: 1200px) {
   #net-places {
     white-space: nowrap;
     overflow: hidden;
   }
-}
-
-.key-dot {
-  display: inline-block;
-  width: 0.9rem;
-  height: 0.9rem;
-  margin-right: 0.35rem;
-  vertical-align: -0.1rem;
-  border: 2px solid var(--black);
-  background: var(--green);
-  /* no text */
-}
-
-.key-dot.off {
-  background: var(--shade);
-  /* no text */
-}
-
-.key-dot.wasm {
-  background: var(--gold);
-  /* no text */
 }
 
 .console {
@@ -1874,6 +1686,13 @@ pre.code code {
   overflow-wrap: anywhere;
 }
 
+/* The title links to the box's hero profile. */
+.card-title a {
+  color: inherit;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.15em;
+}
+
 /* The title's declared tag, at the size of the tags on the card's facts. */
 .card-title .src {
   font-size: 1rem;
@@ -1946,6 +1765,83 @@ pre.code code {
   /* no text */
 }
 
+/* The box's status and, when its owner shares one, the owner's own beside it. The owner's keeps its
+   own colours whatever the box does. */
+.card-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.card[data-status] .status.owner[data-owner="online"] {
+  background: var(--green);
+  color: var(--black);
+  border-color: var(--online);
+}
+
+.card[data-status] .status.owner[data-owner="away"] {
+  background: var(--light);
+  color: var(--black);
+  border-color: var(--dark);
+}
+
+.card[data-status] .status.owner[data-owner="online"] .dot {
+  background: var(--black);
+  /* no text */
+}
+
+.card[data-status] .status.owner[data-owner="away"] .dot {
+  background: var(--light);
+  /* no text */
+}
+
+/* People online, on the dashboard */
+
+.people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.people-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.6rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  background: var(--white);
+  color: var(--black);
+  border: 2px solid var(--dark);
+  overflow-wrap: anywhere;
+}
+
+.people-list li > span {
+  min-width: 0;
+}
+
+.people-list .dot {
+  flex: none;
+  width: 0.9em;
+  height: 0.9em;
+  border: 0.16em solid var(--black);
+  background: var(--white);
+  /* no text */
+}
+
+.people-list li[data-owner="online"] .dot {
+  background: var(--green);
+  /* no text */
+}
+
+.people-status {
+  font-weight: 700;
+}
+
 .card-links {
   display: flex;
   flex-wrap: wrap;
@@ -1975,6 +1871,31 @@ pre.code code {
   height: 31px;
   max-width: none;
   image-rendering: pixelated;
+}
+
+/* What stands for the badges a card or a row has no room for */
+.badge-row .badge-more,
+.hero-dir-badges .badge-more {
+  display: inline-flex;
+  align-items: center;
+  height: 31px;
+  padding: 0 0.6rem;
+  font-family: var(--pixel);
+  background: var(--light);
+  color: var(--navy);
+  border: 2px solid;
+  border-color: var(--white) var(--shade) var(--shade) var(--white);
+  white-space: nowrap;
+}
+
+.lb-badges .badge-more {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  font-family: var(--pixel);
+  color: var(--white);
+  /* on: --night */
 }
 
 .hero-stickers {
@@ -2282,33 +2203,39 @@ td.none {
    screen, every window takes the height its content needs. Last in the file, so these win over
    the rules above.
    The first screen is the header (row 1) and the live windows (row 2). <main> holds the live
-   windows, the cards, the browser tabs and the ledger, so it spans rows 2 to 5 as a subgrid, and an
-   empty box (.dash::before) spanning rows 1 and 2 at the screen's height makes row 2 take what the
-   header leaves. */
+   windows, the people, the cards, the gateways, the browser tabs and the ledger, so it spans rows 2 to 7 as a
+   subgrid: one window more than its rows would lie on top of the last. An empty box
+   (.dash::before) spanning rows 1 and 2 at the screen's height makes row 2 take what the header
+   leaves. */
 @media (min-width: 1700px) and (min-height: 1040px) {
   .dash-grid {
     grid-template-rows: auto minmax(15rem, 1fr) auto;
   }
   .dash {
-    grid-template-rows: auto minmax(auto, 1fr) auto auto auto auto;
+    grid-template-rows: auto minmax(auto, 1fr) auto auto auto auto auto auto;
   }
   .dash::before {
     content: "";
     grid-row: 1 / 3;
     grid-column: 1;
-    min-height: calc(100vh - 24px);
+    min-height: calc(100vh - 24px + var(--bar, 0px));
+  }
+  /* An owner who shares their status has the bar in the head. The windows keep their heights and end
+     that much lower. */
+  .dash:has(.presence-bar:not([hidden])) {
+    --bar: 3.7rem;
   }
   .dash-head {
     grid-row: 1;
     grid-column: 1;
   }
   .dash-main {
-    grid-row: 2 / 6;
+    grid-row: 2 / 8;
     grid-column: 1;
     grid-template-rows: subgrid;
   }
   .dash > .site-foot {
-    grid-row: 6;
+    grid-row: 8;
     grid-column: 1;
   }
   .dash-grid .window,
@@ -2341,7 +2268,7 @@ td.none {
      under the head trade 1.1rem of padding above and below for 0.5rem, and the network row's
      floor falls by the same 1.2rem, so the drawing keeps the height it has at the floor. */
   html.has-taskbar .dash::before {
-    min-height: calc(100vh - 24px - var(--taskbar));
+    min-height: calc(100vh - 24px - var(--taskbar) + var(--bar, 0px));
   }
   html.has-taskbar .dash-grid {
     grid-template-rows: auto minmax(13.8rem, 1fr) auto;
@@ -2456,7 +2383,9 @@ td.none {
     grid-column: 4;
     grid-row: 1;
   }
-  .dash-head nav ul {
+  .dash-head nav ul { /* a toolbar of two rows, no higher than the heading beside it */
+    display: grid;
+    grid-template-columns: repeat(5, auto);
     gap: 0.15rem;
   }
   .dash-head .button {
@@ -2467,6 +2396,18 @@ td.none {
   }
   .dash-head .window-body > .donate-head img {
     height: 28px;
+  }
+  .dash-head nav .button {
+    width: 100%;
+  }
+}
+
+/* On a projector the two rows are lower, so the network drawing keeps its height. */
+@media (min-width: 1920px) {
+  .dash-head nav .button {
+    min-height: 1.78rem;
+    padding-block: 0.1rem;
+    line-height: 1.1;
   }
 }
 
@@ -2908,160 +2849,6 @@ td.none {
   }
 }
 
-/* How it works */
-
-.steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--gap);
-}
-
-@media (min-width: 620px) {
-  .steps {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1100px) {
-  .steps {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.steps li {
-  display: grid;
-  gap: 0.6rem;
-  align-content: start;
-  border: 2px solid;
-  border-color: var(--shade) var(--white) var(--white) var(--shade);
-  padding: 0.9rem;
-}
-
-.steps img {
-  width: 6.25rem;
-}
-
-#how-it-works {
-  margin-top: var(--gap);
-}
-
-/* The two role buttons under How it works: a label above each, equal widths, centred. */
-
-.roles {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--gap);
-  justify-content: center;
-  margin: var(--gap) 0;
-}
-
-@media (min-width: 601px) {
-  .roles {
-    grid-template-columns: repeat(2, minmax(0, 20rem));
-  }
-}
-
-.role {
-  display: grid;
-  gap: 0.35rem;
-  justify-items: stretch;
-}
-
-.role-label {
-  font-family: var(--pixel);
-  font-weight: 500;
-  font-size: 1.1rem;
-  text-align: center;
-  color: var(--white); /* on: --cobalt */
-}
-
-.roles .button {
-  justify-self: stretch;
-  font-size: 1.25rem;
-  min-height: 3.2rem;
-}
-
-/* The opening of each form window: its icon beside a short numbered list. */
-
-.role-intro {
-  display: flex;
-  align-items: center;
-  gap: 1.2rem;
-}
-
-.role-intro img {
-  width: 5rem;
-  flex: none;
-}
-
-.how-list {
-  list-style: none;
-  counter-reset: how;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-}
-
-.how-list li {
-  counter-increment: how;
-  display: grid;
-  grid-template-columns: 1.6rem minmax(0, 1fr);
-  gap: 0.7rem;
-  align-items: start;
-}
-
-.how-list li::before {
-  content: counter(how);
-  background: var(--black);
-  color: var(--green);
-  font-family: var(--term);
-  font-size: 1.3rem;
-  line-height: 1.6rem;
-  text-align: center;
-}
-
-.how-list code {
-  overflow-wrap: anywhere;
-}
-
-/* On a phone the headline is smaller so the hero buttons show on the first screen. */
-@media (max-width: 599px) {
-  .hero h1 {
-    font-size: 1.25rem;
-  }
-
-  /* The track is shorter with the smaller type, so the loop runs faster to hold about 65 px a second. */
-  @media (prefers-reduced-motion: no-preference) {
-    .hero h1 .ticker-track {
-      animation-duration: 19s;
-    }
-  }
-}
-
-/* Vouching: the key page's Get vouched part */
-
-.vouch-share {
-  margin-top: 1.25rem;
-  border-top: 2px solid var(--dark);
-  padding-top: 0.75rem;
-}
-
-.vouch-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  margin-top: 0.75rem;
-}
-
-.vouch-status p {
-  margin: 0;
-}
-
 /* Vouching: the dashboard's vouch window, a modal dialog drawn as a window */
 
 .vouch-window {
@@ -3125,91 +2912,6 @@ td.none {
 
 .trust-line button {
   margin-left: 0.25rem;
-}
-
-.showcase-body {
-  display: grid;
-  gap: 0.9rem;
-}
-
-.showcase-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem 1rem;
-}
-
-.showcase-status {
-  margin: 0;
-  color: var(--muted);
-  /* on: --grey */
-}
-
-.showcase-list {
-  display: grid;
-  gap: 1.25rem;
-}
-
-.showcase-card {
-  display: grid;
-  gap: 0.7rem;
-  padding: 0.85rem;
-  background: var(--white);
-  color: var(--black);
-  border: 2px solid;
-  border-color: var(--dark) var(--white) var(--white) var(--dark);
-}
-
-.showcase-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.6rem 1rem;
-}
-
-.showcase-card-title h3,
-.showcase-summary {
-  margin: 0;
-}
-
-.showcase-summary {
-  margin-top: 0.25rem;
-  color: var(--muted);
-  /* on: --white */
-}
-
-.showcase-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.showcase-provenance {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 0.6rem;
-}
-
-.showcase-chip {
-  padding: 0.2rem 0.5rem;
-  background: var(--grey);
-  color: var(--black);
-  border: 1px solid var(--dark);
-  font-size: 0.9rem;
-}
-
-.showcase-chip a {
-  color: inherit;
-  text-decoration: underline;
-}
-
-.showcase-frame {
-  width: 100%;
-  height: 600px;
-  border: 2px solid var(--dark);
-  background: var(--white);
-  /* no text */
 }
 
 .hero-link {
@@ -3631,6 +3333,69 @@ td.none {
   gap: 0.8rem;
 }
 
+/* The page's own host, which is longer on a city's gateway, breaks before it widens a phone's page. */
+[data-site-host] {
+  overflow-wrap: anywhere;
+}
+
+.constellation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: 0.8rem;
+}
+
+.constellation-card {
+  background: var(--white);
+  color: var(--black);
+  border: 2px solid;
+  border-color: var(--shade) var(--white) var(--white) var(--shade);
+  padding: 0.75rem 0.9rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.constellation-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.constellation-pill {
+  font-family: var(--mono);
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--black);
+}
+
+.constellation-pill.self {
+  background: var(--navy);
+  color: var(--white);
+}
+
+.constellation-pill.online {
+  background: var(--green);
+  color: var(--black);
+}
+
+.constellation-pill.offline {
+  background: var(--grey);
+  color: var(--muted);
+}
+
+.constellation-meta {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.constellation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.25rem;
+}
+
 .bn-card {
   background: var(--white);
   color: var(--black);
@@ -3670,182 +3435,6 @@ td.none {
   margin-top: 0.25rem;
 }
 
-.home-showcase-body {
-  display: grid;
-  gap: 0.9rem;
-}
-
-.home-showcase-bar {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem 1rem;
-}
-
-.home-showcase-lede {
-  margin: 0;
-  max-width: 46rem;
-}
-
-.home-showcase-cta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.home-showcase-status {
-  margin: 0;
-  font-size: 1rem;
-  color: var(--muted);
-  /* on: --grey */
-}
-
-.home-showcase-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr));
-  gap: 1.1rem;
-}
-
-.home-showcase-card {
-  background: var(--white);
-  color: var(--black);
-  border: 2px solid;
-  border-color: var(--shade) var(--white) var(--white) var(--shade);
-  padding: 1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.7rem;
-  min-width: 0;
-}
-
-.home-showcase-card--lead {
-  grid-column: 1 / -1;
-}
-
-.home-showcase-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.65rem;
-}
-
-.home-showcase-head h3 {
-  margin: 0;
-  font-size: 1.15rem;
-}
-
-.home-showcase-card--lead .home-showcase-head h3 {
-  font-size: 1.3rem;
-}
-
-.home-showcase-head h3 a {
-  color: var(--navy);
-  text-decoration: underline;
-  /* on: --white */
-}
-
-.home-showcase-count {
-  padding: 0.12rem 0.5rem;
-  background: var(--grey);
-  color: var(--black);
-  border: 1px solid var(--dark);
-  font-size: 0.88rem;
-  white-space: nowrap;
-}
-
-.home-showcase-summary {
-  margin: 0;
-  font-size: 0.95rem;
-  color: var(--muted);
-  /* on: --white */
-}
-
-.home-showcase-frame {
-  width: 100%;
-  height: 320px;
-  border: 2px solid;
-  border-color: var(--shade) var(--white) var(--white) var(--shade);
-  background: var(--white);
-  /* no text */
-}
-
-.home-showcase-card--lead .home-showcase-frame {
-  height: 440px;
-}
-
-.home-showcase-heroes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem;
-}
-
-.home-heroes-label {
-  font-size: 0.9rem;
-  font-weight: 700;
-  color: var(--black);
-  /* on: --white */
-}
-
-.home-hero-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  max-width: 100%;
-  padding: 0.22rem 0.55rem;
-  background: var(--grey);
-  color: var(--black);
-  border: 2px solid;
-  border-color: var(--white) var(--shade) var(--shade) var(--white);
-  text-decoration: none;
-  font-size: 0.9rem;
-  white-space: nowrap;
-}
-
-.home-hero-pill:hover,
-.home-hero-pill:focus-visible {
-  background: var(--navy);
-  color: var(--white);
-  border-color: var(--navy);
-}
-
-.home-hero-pill-meta {
-  color: inherit;
-  opacity: 0.85;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.hero-dot {
-  width: 0.55rem;
-  height: 0.55rem;
-  border-radius: 50%;
-  background: var(--dark);
-  display: inline-block;
-  flex: none;
-  /* no text */
-}
-
-.hero-dot.online {
-  background: var(--green);
-  border: 1px solid var(--black);
-  /* no text */
-}
-
-.home-showcase-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.55rem;
-  margin-top: auto;
-  padding-top: 0.25rem;
-}
-
-.home-showcase-actions .button {
-  padding: 0.35rem 0.85rem;
-}
-
 /* Security and Privacy FAQ */
 
 .faq-body {
@@ -3874,6 +3463,12 @@ td.none {
   max-width: 66ch;
 }
 
+/* An address may break on the narrowest phones, where it would push the page past the screen. */
+.donate-mail a,
+.faq-item a {
+  overflow-wrap: anywhere;
+}
+
 .faq-item code {
   overflow-wrap: anywhere;
 }
@@ -3883,4 +3478,148 @@ td.none {
   padding-left: 1.3rem;
   display: grid;
   gap: 0.5rem;
+}
+
+.faq-list .faq-list {
+  margin-top: 0.5rem;
+}
+
+/* YourBox.exe and the two windows its key opens, on the hero profile */
+
+.own-windows {
+  display: grid;
+  gap: clamp(1rem, 2.5vw, 2rem);
+}
+
+.own-windows:not(:has(> .window:not([hidden]))) {
+  display: none;
+}
+
+.own-body form,
+.own-content {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.own-content p,
+.own-content h3 {
+  margin: 0;
+}
+
+.own-content > p {
+  max-width: 80ch;
+}
+
+.own-content a {
+  overflow-wrap: anywhere;
+}
+
+.own-two {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.own-week {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--muted);
+  /* on: --white */
+}
+
+.own-notes {
+  margin: 0;
+  padding-left: 1.3rem;
+  display: grid;
+  gap: 0.35rem;
+  max-width: 80ch;
+}
+
+.own-credit {
+  font-size: 0.85rem;
+}
+
+.own-content .copyable {
+  text-align: left;
+}
+
+.own-top {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  list-style: none;
+  display: grid;
+  gap: 0.35rem;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+  overflow-wrap: anywhere;
+}
+
+.own-top .yours {
+  font-weight: 700;
+}
+
+.own-place {
+  display: inline-block;
+  min-width: 2.6rem;
+}
+
+/* Invite a friend, in YourBox.exe */
+
+.own-invite-ready,
+.own-invite-part {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.own-invite h4 {
+  margin: 0;
+}
+
+.own-invite p {
+  max-width: 80ch;
+}
+
+.own-invite .copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.own-invite-list {
+  margin: 0;
+  padding: 0 0.8rem;
+  list-style: none;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+}
+
+.own-invite-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  padding: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+#own-invite-friends li {
+  justify-content: flex-start;
+}
+
+.own-invite-list li + li {
+  border-top: 1px solid var(--shade);
+}
+
+.own-invite-list li > span {
+  min-width: 0;
+}
+
+.own-friend {
+  font-weight: 700;
 }
