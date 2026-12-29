@@ -104,10 +104,15 @@ func TestManyBadges(t *testing.T) {
 			profile := "/hero/" + box + "#hero-badges-window"
 
 			p.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
-			p.wait("the cards", `document.fonts.status === "loaded" && document.querySelectorAll("#box-`+box+` .badge-row img").length > 0 &&
-				[...document.querySelectorAll(".badge-row img")].every((i) => i.complete && i.naturalWidth > 0)`, 10*time.Second)
-			row("the card", "#box-"+box+" .badge-row", onCard, cardMore, profile)
-			row("studio's card", "#box-studio .badge-row", studio, "", "")
+			for _, name := range []string{"studio", box} { // one card is in view at a time, and loads its pictures then
+				p.pick(name)
+				p.wait("the badges of "+name, `document.fonts.status === "loaded" && ((list) => list.length > 0 && list.every((i) => i.complete && i.naturalWidth > 0))([...document.querySelectorAll("#box-`+name+` .badge-row img")])`, 10*time.Second)
+				if name == box {
+					row("the card", "#box-"+box+" .badge-row", onCard, cardMore, profile)
+				} else {
+					row("studio's card", "#box-studio .badge-row", studio, "", "")
+				}
+			}
 			checkFits(t, p)
 			p.snap("card", "#box-"+box)
 

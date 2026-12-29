@@ -216,13 +216,13 @@ func checkMap(t *testing.T, p *tab, what string) {
 		const items = [];
 		for (const g of svg.querySelectorAll(".gw-mark, .cluster .gateway, .node")) {
 			const of = g.dataset.gateway || g.dataset.box || g.closest(".cluster").dataset.gateway;
-			for (const el of g.querySelectorAll("image, .pc, text")) if (shown(el) && (el.tagName !== "text" || el.textContent)) items.push([of + "'s " + (el.tagName === "text" ? "label" : "picture"), R(el)]);
+			for (const el of g.querySelectorAll(":scope > image, .pc, .stand, text")) if (shown(el) && (el.tagName !== "text" || el.textContent)) items.push([of + "'s " + (el.tagName === "text" ? "label" : el.matches(".stand") ? "guard" : "picture"), R(el)]);
 		}
 		for (const el of document.querySelectorAll("#net button, #net select, #net a:not(.node)")) if (shown(el)) items.push(["the control " + (el.id || el.textContent), R(el)]);
 		const out = [];
 		items.forEach(([w, a], i) => {
 			if (a.left < d.left - 0.5 || a.right > d.right + 0.5 || a.top < d.top - 0.5 || a.bottom > d.bottom + 0.5) out.push(w + " is outside the drawing");
-			for (const [o, b] of items.slice(i + 1))
+			for (const [o, b] of items.slice(i + 1).filter(([o]) => o !== w.replace("picture", "guard"))) // who guards a computer stands in front of it
 				if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) out.push(w + " overlaps " + o);
 		});
 		return out;

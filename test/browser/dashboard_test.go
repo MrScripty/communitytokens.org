@@ -330,7 +330,7 @@ func callEvents(boxes []standIn) []map[string]any {
 // and two phones (390x844 and 412x915), where the audience may open the dashboard. No label,
 // computer, the gateway or its label may overlap another, every one stays inside the drawing, and
 // every declared place shows: on its label, or in the line under the drawing, or counted there as
-// on the cards below. The drawing keeps its height through a layout at an odd width, and on a
+// in the list below. The drawing keeps its height through a layout at an odd width, and on a
 // phone stays under 600 px high. The map's controls cost the labels nothing: no layout leaves more
 // places off its labels, or runs more links through them, than the drawing did before it became a map.
 func TestNetworkLabels(t *testing.T) {
@@ -502,7 +502,7 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 		t.Errorf("%s, %d boxes: the drawing is %.0f px high on a phone, want 160 to 600", size, len(boxes), r.Height)
 	}
 	more := 0
-	if m := regexp.MustCompile(`; (\d+) more on the cards\.$`).FindStringSubmatch(r.Line); m != nil {
+	if m := regexp.MustCompile(`; (\d+) more in the list below\.$`).FindStringSubmatch(r.Line); m != nil {
 		more, _ = strconv.Atoi(m[1])
 	}
 	missing := 0
@@ -526,7 +526,7 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 			missing++
 		}
 	}
-	if r.Line == "Declared places are on the cards." {
+	if r.Line == "Declared places are in the list below." {
 		more = missing
 	}
 	if missing != more {

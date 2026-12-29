@@ -597,6 +597,12 @@ window.CT = (function () {
   // What nvidia-smi printed in place of a GPU on cards of agents up to 0.1.21, as internal/proto has it.
   const NVIDIA_ERRORS = ["no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version", "unable to determine the device handle"];
 
+  // noGPU tells whether a text on a card is what nvidia-smi said in place of a GPU.
+  function noGPU(text) {
+    const said = typeof text === "string" ? text.trim().toLowerCase() : "";
+    return NVIDIA_ERRORS.some((e) => said.startsWith(e));
+  }
+
   // kindOf is the gateway's own rule: a Mac, a station with more than one GPU that works, else a PC.
   function kindOf(hardware) {
     const h = hardware && typeof hardware === "object" ? hardware : {};
@@ -607,7 +613,7 @@ window.CT = (function () {
     let gpus = 0;
     for (const entry of text(h.gpu).split(",")) {
       const [, many, name] = /^(?:(\d+)\s*[\u00d7x]\s+)?(.*)$/.exec(entry.trim());
-      if (name && !NVIDIA_ERRORS.some((e) => name.startsWith(e))) {
+      if (name && !noGPU(name)) {
         gpus += many ? Number(many) : 1;
       }
     }
@@ -626,6 +632,6 @@ window.CT = (function () {
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure,
   };
 })();

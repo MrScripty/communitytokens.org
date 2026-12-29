@@ -53,8 +53,8 @@ three mock-ups on 28 December 2026. The design is
 - **The computers have faces.** `createNetworkMap({ alone: true })` draws a smile for a
   box that is online, an open mouth while the API says that a call is under way or has
   told of one it answered, and closed eyes for one that is offline. The key, the lines
-  and the summary for screen readers also give the status. The dashboard's map has no
-  faces.
+  and the summary for screen readers also give the status. The dashboard's map got
+  the same faces with ADR 0084.
 - **Each form shows one step at a time.** The two forms stand behind doors, one of them
   open at most. Sharing a computer has four steps, and getting a key has two. The
   answer to a field opens the step that holds it. What was typed stays when somebody

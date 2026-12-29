@@ -239,11 +239,11 @@ func TestControlRoomAddresses(t *testing.T) {
 	w.click("close the cards", btn("Compute you can use", "close"))
 	w.waitState("Compute you can use", "closed")
 	w.get("go to a box", `(location.hash = "xenonite", "")`)
-	p.wait("the card", `Math.abs(document.querySelector("#box-xenonite").getBoundingClientRect().top) < 60`, 5*time.Second)
+	p.wait("the card", cardInSight("xenonite"), 5*time.Second)
 
 	p.do("a new page at a box", chromedp.Navigate("about:blank"))
 	p.do("a new page at a box", chromedp.Navigate(f.origin()+"/dashboard#warden"))
-	p.wait("its card", `Math.abs(document.querySelector("#box-warden")?.getBoundingClientRect().top) < 60`, 15*time.Second)
+	p.wait("its card", cardInSight("warden"), 15*time.Second)
 	p.do("a new page at the ledger", chromedp.Navigate("about:blank"))
 	p.do("a new page at the ledger", chromedp.Navigate(f.origin()+"/dashboard#usage-ledger"))
 	p.wait("the page", controlRoomReady, 20*time.Second)
