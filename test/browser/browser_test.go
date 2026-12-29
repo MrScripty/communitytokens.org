@@ -96,9 +96,10 @@ func startSite(t *testing.T) *site {
 }
 
 // The days the tests of the badges for joining start on: while Genesis Member can be had, while the next one can,
-// and once both are over.
+// and once both are over. The day of December is behind any day that a test runs on, since what an admin awards in one
+// carries the real time and comes after what the gateway found by its own clock.
 var (
-	inDecember = time.Date(2026, 12, 30, 20, 0, 0, 0, time.UTC)
+	inDecember = time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)
 	inJanuary  = time.Date(2027, 1, 2, 20, 0, 0, 0, time.UTC)
 	inApril    = time.Date(2027, 4, 1, 20, 0, 0, 0, time.UTC)
 )
