@@ -212,6 +212,16 @@ func TestHomeClosedWindows(t *testing.T) {
 				}
 				if w.id == "home-activity" {
 					p.snap("activity", "")
+					for _, width := range []int64{701, 768, 834, 901, 999, 1000, 1040, 1141, 1240, 1241, 1366, 1500, 1600, 1800, 2000} {
+						if vp.width != 1000 {
+							break // once is enough
+						}
+						p.do("another screen", chromedp.EmulateViewport(width, vp.height))
+						if cut := eval[[]string](p, "what the taskbar cuts", taskCuts); len(cut) > 0 {
+							t.Errorf("at %d px with Recent Activity closed the taskbar cuts %q", width, cut)
+						}
+					}
+					p.do("back", chromedp.EmulateViewport(vp.width, vp.height, chromedp.EmulateScale(vp.scale)))
 				}
 				p.press("bring it back", kb.Enter)
 				if w.id == "home-activity" && vp.mobile { // it stands under the map, to which Network leads
@@ -229,12 +239,16 @@ func TestHomeClosedWindows(t *testing.T) {
 }
 
 // taskCuts are the labels of the taskbar whose letters are wider than their place or run out of their button.
-const taskCuts = `[...document.querySelectorAll(".task .btn > span:not(.visually-hidden)")].filter((s) => s.checkVisibility()).filter((s) => {
+const taskCuts = `(() => {
+	const clock = document.querySelector("#clock"); // two digits for the hour, whatever the time of this run
+	if (clock.textContent) clock.textContent = "10:58 p.m.";
+	return [...document.querySelectorAll(".task .btn > span:not(.visually-hidden)")].filter((s) => s.checkVisibility()).filter((s) => {
 	const r = document.createRange(), b = s.closest(".btn").getBoundingClientRect(), c = s.getBoundingClientRect();
 	r.selectNodeContents(s);
 	const t = r.getBoundingClientRect();
 	return t.width > c.width + 0.1 || t.left < b.left + 1.5 || t.right > b.right - 1.5 || parseFloat(getComputedStyle(s).letterSpacing) < 0 || b.right > innerWidth;
-}).map((s) => s.innerText + " of " + s.getBoundingClientRect().width.toFixed(1) + " px")`
+}).map((s) => s.innerText + " of " + s.getBoundingClientRect().width.toFixed(1) + " px");
+})()`
 
 // TestHomeLabels: on the narrowest phones each button of the taskbar has room for its whole word.
 func TestHomeLabels(t *testing.T) {

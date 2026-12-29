@@ -2727,6 +2727,19 @@ a.gateway-option .gateway-name {
   }
 }
 
+/* On a small laptop and a tablet all of them move closer together, so that their words stay whole at ten o'clock
+   too, when the time has one more digit. */
+@media (min-width: 701px) and (max-width: 1240px) {
+  .task:has(.tile.gone) .parts {
+    gap: 0.25rem;
+  }
+
+  .task:has(.tile.gone) .parts .btn {
+    gap: 0.35rem;
+    padding-inline: 0.35rem;
+  }
+}
+
 /* The list beside the steps says which one it is. The questions keep the count as their description. */
 @media (min-width: 1141px) {
   .count {
