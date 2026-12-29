@@ -109,11 +109,11 @@ func TestLateListDuringAnOutageIsNoReturn(t *testing.T) {
 	rescan <- time.Now()
 	waitType(t, evs, "engine_lost", 1)
 	stall.Store(true)
-	for n := int32(1); n <= 2; n++ {
+	// Rescans run one after another: a third read starts once the first two have ended.
+	for n := int32(1); n <= 3; n++ {
 		rescan <- time.Now()
 		waitFor(t, "a stalled model list read", func() bool { return hangs.Load() == n })
 	}
-	time.Sleep(500 * time.Millisecond) // past ShowWait: the second read has ended too
 	_ = stop()
 	if back := len(ofType(t, evs, "engine_detected")); back != 1 {
 		t.Errorf("%d engine_detected lines, want the 1 from start: the engine answered nothing since engine_lost:\n%s", back, evs)
