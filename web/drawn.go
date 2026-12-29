@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 )
@@ -18,25 +19,28 @@ import (
 // File is an embedded file of the site by its name in this folder.
 func File(name string) ([]byte, error) { return fs.ReadFile(files, name) }
 
-// heroTitle and heroLine are what hero.html says of every profile. HeroPage puts one box's in their place.
+// heroTitle and heroLine are what the page says of every profile (hero.go). HeroPage puts one box's in their place.
 const (
-	heroTitle = "<title>Hero Profile · Community Tokens</title>"
-	heroLine  = `<meta name="description" content="Verified Community Tokens contributor profile, live compute record, awarded pixel badges and website footer embed generator.">`
+	heroTitle = "<title>Heroes · Community Tokens</title>"
+	heroLine  = `<meta name="description" content="The computers that people share with the community: what each one did, the badges it holds, and a page of its own to show to friends.">`
 )
+
+// heroes is the page of the heroes as the frame writes it, before the tags of its preview.
+var heroes = sync.OnceValue(func() []byte {
+	i := slices.IndexFunc(standingPages, func(p standingPage) bool { return p.Path == "/hero" })
+	return standingPages[i].page() // compiled in, and TestHeroPage reads it
+})
 
 // HeroPage is the Hero Profile of one box as a gateway at site serves it: the page of every profile,
 // with the title, the line and the preview of p in its head.
 func HeroPage(p Preview, site string) []byte {
-	page, err := File("hero.html")
-	if err != nil {
-		panic(err) // compiled in, and TestHeroPage reads it
-	}
+	page := heroes()
 	for _, s := range [][2]string{
 		{heroTitle, "<title>" + template.HTMLEscapeString(p.Title) + " · Community Tokens</title>"},
 		{heroLine, `<meta name="description" content="` + template.HTMLEscapeString(p.Line) + `">`},
 	} {
 		if !bytes.Contains(page, []byte(s[0])) {
-			panic("hero.html lacks " + s[0]) // as above
+			panic("the page of the heroes lacks " + s[0]) // as above
 		}
 		page = bytes.Replace(page, []byte(s[0]), []byte(s[1]), 1)
 	}

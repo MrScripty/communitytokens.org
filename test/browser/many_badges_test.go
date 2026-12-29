@@ -104,22 +104,27 @@ func TestManyBadges(t *testing.T) {
 			profile := "/hero/" + box + "#hero-badges-window"
 
 			p.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
-			p.wait("the cards", `document.fonts.status === "loaded" && document.querySelectorAll("#box-`+box+` .badge-row img").length > 0 &&
-				[...document.querySelectorAll(".badge-row img")].every((i) => i.complete && i.naturalWidth > 0)`, 10*time.Second)
-			row("the card", "#box-"+box+" .badge-row", onCard, cardMore, profile)
-			row("studio's card", "#box-studio .badge-row", studio, "", "")
+			for _, name := range []string{"studio", box} { // one card is in view at a time, and loads its pictures then
+				p.pick(name)
+				p.wait("the badges of "+name, `document.fonts.status === "loaded" && ((list) => list.length > 0 && list.every((i) => i.complete && i.naturalWidth > 0))([...document.querySelectorAll("#box-`+name+` .badge-row img")])`, 10*time.Second)
+				if name == box {
+					row("the card", "#box-"+box+" .badge-row", onCard, cardMore, profile)
+				} else {
+					row("studio's card", "#box-studio .badge-row", studio, "", "")
+				}
+			}
 			checkFits(t, p)
 			p.snap("card", "#box-"+box)
 
 			p.do("open the leaderboard", chromedp.Navigate(s.origin+"/leaderboard"))
-			p.wait("the hall", `document.fonts.status === "loaded" && document.querySelectorAll("#hall-rows li img").length > 0 &&
-				[...document.images].every((i) => i.complete)`, 10*time.Second)
-			row("the leaderboard row", "#hall-rows li:first-child .lb-badges", onRow, rowMore, profile)
-			row("studio's row", "#hall-rows li:nth-child(2) .lb-badges", studio, "", "")
+			p.wait("the hall", `document.fonts.status === "loaded" && document.querySelectorAll("#hall-rows tr img").length > 0 &&
+				[...document.images].every((i) => i.complete || i.loading === "lazy")`, 10*time.Second)
+			row("the leaderboard row", "#hall-rows tr:first-child .lb-badges", onRow, rowMore, profile)
+			row("studio's row", "#hall-rows tr:nth-child(2) .lb-badges", studio, "", "")
 			if hit := eval[string](p, "the shield's room", `(() => {
-				const s = document.querySelector("#hall-rows li:first-child .lb-shield").getBoundingClientRect();
+				const s = document.querySelector("#hall-rows tr:first-child .lb-shield").getBoundingClientRect();
 				const g = document.createRange();
-				g.selectNodeContents(document.querySelector("#hall-rows li:first-child .lb-class"));
+				g.selectNodeContents(document.querySelector("#hall-rows tr:first-child .lb-class"));
 				return [...g.getClientRects()].some((r) => r.left < s.right && s.left < r.right && r.top < s.bottom && s.top < r.bottom)
 					? "the class runs into the shield" : "";
 			})()`); hit != "" {
@@ -129,10 +134,12 @@ func TestManyBadges(t *testing.T) {
 			p.snap("leaderboard", ".lb-hall")
 
 			p.do("open the hero directory", chromedp.Navigate(s.origin+"/hero"))
+			p.wait("the shelf", `document.querySelectorAll(".hero-dir-card").length === 3`, 10*time.Second)
+			eval[bool](p, "load the pictures", near)
 			p.wait("the directory", `document.fonts.status === "loaded" && document.querySelectorAll(".hero-dir-card").length === 3 &&
 				[...document.querySelectorAll(".hero-dir-badges img")].every((i) => i.complete)`, 10*time.Second)
 			row("the directory card", `.hero-dir-card[href="/hero/`+box+`"] .hero-dir-badges`, append([]string{"modality-text"}, onCard...), cardMore, "")
-			p.snap("directory", "#hero-window")
+			p.snap("directory", "#directory-window")
 
 			// The row's link opens the profile at its badges, and every badge is there.
 			p.do("open the leaderboard again", chromedp.Navigate(s.origin+"/leaderboard"))

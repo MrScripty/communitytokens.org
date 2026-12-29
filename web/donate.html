@@ -1,176 +1,127 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Support the Future of Public AI</title>
-<meta name="description" content="Help build community-powered infrastructure, expand access to artificial intelligence and support a shared technological future.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/donate.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the page</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+<main id="main">
 
-<div class="page">
-
-<header class="window site-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <p class="wordmark">CommunityTokens.org</p>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<!-- The roof garden: a billboard for money and one for compute, side by side over the city -->
+<section class="floor scene-city garden">
+  <div class="desk halves">
+    <div class="side">
+      <div class="board"><i class="lamps" aria-hidden="true"></i>
+        <a class="donate-board" data-donate target="_blank" rel="noopener noreferrer"><picture>
+          <source type="image/webp" media="(max-width: 700px)" srcset="/img/donate/support-public-ai-680.webp">
+          <source type="image/webp" srcset="/img/donate/support-public-ai-680.webp 1x, /img/donate/support-public-ai-1360.webp 2x">
+          <img class="donate-banner" src="/img/donate/support-public-ai-680.png" srcset="/img/donate/support-public-ai-680.png 1x, /img/donate/support-public-ai-1360.png 2x" width="680" height="227" alt="Support Public AI. By the People. For the People.">
+        </picture></a>
+      </div>
+      <section class="window give" id="support-give" aria-labelledby="donate-title">
+        <div class="titlebar"><img src="/img/icons/seedling-24.png" width="24" height="24" alt=""><p id="donate-title" class="title">SupportPublicAI.exe</p>{{template "buttons" "SupportPublicAI.exe"}}</div>
+        <div class="window-body">
+          <h1>Support the Future of Public AI</h1>
+          <p class="people">By the People. For the People.</p>
+          <p class="lede">Help build community-powered infrastructure, expand access to artificial intelligence and support a shared technological future.</p>
+          <div class="hand">
+            <a class="donate-go" data-donate target="_blank" rel="noopener noreferrer" hidden aria-label="Donate">
+              <picture>
+                <source type="image/webp" srcset="/img/donate/donate-button-440.webp 1x, /img/donate/donate-button-880.webp 2x">
+                <img src="/img/donate/donate-button-440.png" srcset="/img/donate/donate-button-440.png 1x, /img/donate/donate-button-880.png 2x" width="440" height="147" alt="Donate">
+              </picture>
+            </a>
+            <p class="donate-mail well" data-donate-fallback hidden>To contribute now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p>
+            <noscript><p class="donate-mail well">To contribute now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p></noscript>
+          </div>
+          <p class="donate-note">Voluntary contributions support the Economy of Wisdom Foundation, a not-for-profit society that does not issue tax receipts. Financial support confers no ownership, governance rights or compute credits.</p>
+          <div class="statusbar"><p class="grow"><span class="donate-aid">Looking for help? <a href="/sysop">Message the Sysop</a> to reach our human team.</span></p></div>
+        </div>
+      </section>
     </div>
-    <nav class="menubar-wrap" aria-label="Sections">
-      <ul class="menubar">
-        <li><a href="/">Home</a></li>
-        <li><a href="/#how-it-works">How it works</a></li>
-        <li><a href="/#share-your-computer">Compute provider</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="/messenger">Messenger</a></li>
-        <li><a href="/showcase">Showcase</a></li>
-        <li><a href="/leaderboard">Leaderboard</a></li>
-        <li><a href="/hero">Heroes</a></li>
-        <li class="aid"><a href="/donate" aria-current="page">Support Public AI</a><a href="/sysop" title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
-      </ul>
-    </nav>
+    <div class="side">
+      <div class="board"><i class="lamps" aria-hidden="true"></i><a class="donate-gift" href="/#share-your-computer" aria-label="Give the gift of compute: contribute compute power to Public AI">
+        <picture>
+          <source type="image/webp" media="(max-width: 700px)" srcset="/img/donate/gift-of-compute-680.webp">
+          <source type="image/webp" srcset="/img/donate/gift-of-compute-680.webp 1x, /img/donate/gift-of-compute-1360.webp 2x">
+          <img src="/img/donate/gift-of-compute-680.png" srcset="/img/donate/gift-of-compute-680.png 1x, /img/donate/gift-of-compute-1360.png 2x" width="680" height="227" alt="Give the gift of compute: contribute compute power to Public AI">
+        </picture>
+      </a></div>
+      <section class="window give" id="give-compute" aria-labelledby="compute-title">
+        <div class="titlebar"><img src="/img/icons/gpu-card-24.png" width="24" height="24" alt=""><p id="compute-title" class="title">GiftOfCompute.exe</p>{{template "buttons" "GiftOfCompute.exe"}}</div>
+        <div class="window-body">
+          <h2>Give the Gift of Compute</h2>
+          <p class="people">A computer counts as much as money.</p>
+          <p class="lede">Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>
+          <div class="hand stage well picture">
+            <img class="caped" src="/img/figures/hero-pc.webp" width="144" height="84" alt="">
+            <a class="btn big go" href="/#share-your-computer">Share your computer</a>
+          </div>
+          <p class="donate-note">You need a model in Ollama, LM Studio, vLLM or llama.cpp, and an invite code, which we send you: <a href="mailto:{{computeInbox}}?subject=Community%20Tokens%20invite%20request&amp;body=Name%3A%0D%0A%0D%0AComputer%20and%20memory%3A%0D%0A%0D%0AModel%20I%20plan%20to%20share%3A%0D%0A%0D%0ABox%20name%20I%20would%20like%3A%0D%0A%0D%0AWhere%20did%20you%20hear%20of%20us%3F%3A%0D%0A">request an invite code</a> or write to <span class="mail">{{computeInbox}}</span>.</p>
+          <div class="statusbar"><p class="grow"><span>New to this? First <a href="/browser-node">run a small model in a browser tab</a>.</span></p></div>
+        </div>
+      </section>
+    </div>
   </div>
-</header>
-
-<main id="main" class="page-main">
-
-<section id="support-give" class="window" aria-labelledby="donate-title">
-  <div class="titlebar">
-    <p id="donate-title" class="title">SupportPublicAI.exe</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize SupportPublicAI.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize SupportPublicAI.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close SupportPublicAI.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body donate">
-    <picture>
-      <source type="image/webp" srcset="/img/donate/support-public-ai-680.webp 1x, /img/donate/support-public-ai-1360.webp 2x">
-      <img class="donate-banner" src="/img/donate/support-public-ai-680.png" srcset="/img/donate/support-public-ai-680.png 1x, /img/donate/support-public-ai-1360.png 2x" width="680" height="227" alt="Support Public AI. By the People. For the People.">
-    </picture>
-    <h1>Support the Future of Public AI</h1>
-    <p class="people">By the People. For the People.</p>
-    <p class="lede">Help build community-powered infrastructure, expand access to artificial intelligence and support a shared technological future.</p>
-    <p class="donate-aid">Looking for help? <a href="/sysop">Message the Sysop</a> to reach our human team.</p>
-    <a class="donate-go" data-donate target="_blank" rel="noopener noreferrer" hidden aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-440.webp 1x, /img/donate/donate-button-880.webp 2x">
-        <img src="/img/donate/donate-button-440.png" srcset="/img/donate/donate-button-440.png 1x, /img/donate/donate-button-880.png 2x" width="440" height="147" alt="Donate">
-      </picture>
-    </a>
-    <p class="donate-mail" data-donate-fallback hidden>To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a>.</p>
-    <p class="donate-note">Voluntary contributions support the Economy of Wisdom Foundation, a not-for-profit society that does not issue tax receipts. Financial support confers no ownership, governance rights or compute credits.</p>
-    <a class="donate-gift" href="/#share-your-computer" aria-label="Give the gift of compute: contribute compute power to Public AI">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/gift-of-compute-680.webp 1x, /img/donate/gift-of-compute-1360.webp 2x">
-        <img src="/img/donate/gift-of-compute-680.png" srcset="/img/donate/gift-of-compute-680.png 1x, /img/donate/gift-of-compute-1360.png 2x" width="680" height="227" alt="Give the gift of compute: contribute compute power to Public AI">
-      </picture>
-    </a>
+  <div class="parapet" aria-hidden="true">
+    <i class="beds"></i>
+    <img class="pet late bear" src="/img/showcase/cast-bear.webp" width="96" height="84" alt="">
+    <img class="pet tree" src="/img/showcase/cast-tree.webp" width="96" height="84" alt="">
+    <span class="grown"><img class="pet down" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt=""><img class="pet up" src="/img/figures/computer-pc.webp" width="96" height="84" alt=""></span>
+    <img class="pet later bunny" src="/img/showcase/cast-bunny.webp" width="96" height="84" alt="">
   </div>
 </section>
 
-<section id="pathways" class="window" aria-labelledby="pathways-title">
-  <div class="titlebar">
-    <h2 id="pathways-title">Three Ways to Participate</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Three Ways to Participate"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Three Ways to Participate"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Three Ways to Participate"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body support-section">
-    <p class="support-intro">You do not need a GPU or an engineering background to help build Public AI. Anyone can participate in one, two or all three ways.</p>
-    <ul class="support-grid">
-      <li class="support-card">
-        <h3>Producers</h3>
-        <p>Share idle compute from your Mac or Linux box over one outbound connection, with zero open inbound ports.</p>
-        <a class="button" href="/#share-your-computer">Share your computer</a>
-      </li>
-      <li class="support-card">
-        <h3>Consumers</h3>
-        <p>Use community-hosted open models through Public AI Messenger or any OpenAI-compatible client.</p>
-        <a class="button" href="/#get-an-api-key">Get an API key</a>
-      </li>
-      <li class="support-card">
-        <h3>Supporters</h3>
-        <p>Contribute voluntary funding to sustain the shared gateways, maintenance and people behind Public AI.</p>
-        <a class="button go" href="#support-give">Support Public AI</a>
-      </li>
+<!-- The night market under the roof: a stall for each way in -->
+<section class="floor scene-brick market" id="pathways" aria-labelledby="pathways-title">
+  <i class="string" aria-hidden="true"></i>
+  <div class="desk">
+    <div class="lintel"><h2 class="sign" id="pathways-title">Three Ways to Participate</h2></div>
+    <p class="win support-intro">You do not need a GPU or an engineering background to help build Public AI. Anyone can participate in one, two or all three ways.</p>
+    <ul class="stalls" role="list">
+      <li><i class="awning" aria-hidden="true"></i>
+        <div class="win"><div class="bar"><img src="/img/icons/server-stack-24.png" width="24" height="24" alt=""><h3>Share a computer</h3></div>
+          <div class="booth well picture" aria-hidden="true"><img src="/img/step-share.webp" width="256" height="256" alt="" loading="lazy"></div>
+          <p>Let your Mac, Linux computer or PC answer for others. It calls out to us, and leaves no door open for others to call in.</p>
+          <a class="btn" href="/#share-your-computer">Share your computer</a></div></li>
+      <li class="amber"><i class="awning" aria-hidden="true"></i>
+        <div class="win"><div class="bar"><img src="/img/icons/lightning-bolt-24.png" width="24" height="24" alt=""><h3>Use Public AI</h3></div>
+          <div class="booth well picture" aria-hidden="true"><img src="/img/step-key.webp" width="256" height="256" alt="" loading="lazy"></div>
+          <p>Chat in the <a href="/messenger">Public AI Messenger</a>, or call the community's open models from your own code.</p>
+          <a class="btn" href="/#get-an-api-key">Get an API key</a></div></li>
+      <li class="green"><i class="awning" aria-hidden="true"></i>
+        <div class="win"><div class="bar"><img src="/img/icons/seedling-24.png" width="24" height="24" alt=""><h3>Support with funding</h3></div>
+          <div class="booth well picture" aria-hidden="true"><img src="/img/critter.webp" width="280" height="280" alt="" loading="lazy"></div>
+          <p>Contribute voluntary funding to sustain the shared gateways, maintenance and people behind Public AI.</p>
+          <a class="btn" href="#support-give">Support Public AI</a></div></li>
     </ul>
   </div>
 </section>
 
-<section id="sustainability" class="window" aria-labelledby="sustainability-title">
-  <div class="titlebar">
-    <h2 id="sustainability-title">What Community Support Funds</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize What Community Support Funds"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize What Community Support Funds"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close What Community Support Funds"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body support-section">
-    <p class="support-intro">Sustaining Public AI means funding both the shared infrastructure and the human work that keeps it reliable, accessible and open.</p>
-    <ul class="support-grid">
-      <li class="support-card">
-        <h3>Compute &amp; Hosting</h3>
-        <p>Community gateways, server hosting, bandwidth, backups and shared hardware for testing and reliability.</p>
-      </li>
-      <li class="support-card">
-        <h3>People &amp; Craft</h3>
-        <p>Software engineering, security audits, mobile testing, accessibility improvements and clear documentation.</p>
-      </li>
-      <li class="support-card">
-        <h3>Community &amp; Stewardship</h3>
-        <p>Workshops, local meetups, public outreach and long-term preservation of the community archive.</p>
-      </li>
-    </ul>
-    <p class="hint">Recurring tiers, verified supporter milestones and public funding reports are being built in the open. Every figure shown on CommunityTokens.org comes from verified records alone.</p>
+<!-- The hall: what the gifts keep going, and a chair for whoever brings time -->
+<section class="floor scene-brick hall">
+  <div class="desk">
+    <div class="lintel"><img class="pet far" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="" loading="lazy"></div>
+    <div class="hall-in">
+      <div class="framed" aria-hidden="true"><img src="/img/hall.webp" width="1536" height="1024" alt="" loading="lazy"></div>
+      <section class="window time" id="give-time" aria-labelledby="time-title">
+        <div class="titlebar"><img src="/img/icons/tools-24.png" width="24" height="24" alt=""><h2 id="time-title">Contribute Your Time</h2>{{template "buttons" "Contribute Your Time"}}</div>
+        <div class="window-body pad">
+          <p>There is a chair for you at this table. An evening of testing, writing or drawing helps everybody who uses Public AI.</p>
+          <ul class="rows" role="list">
+            <li><a class="row" href="https://github.com/economyofwisdom/communitytokens.org/issues/new/choose" target="_blank" rel="noopener noreferrer"><img src="/img/icons/heartbeat-monitor-24.png" width="24" height="24" alt=""><span><b>Report a bug<span class="visually-hidden">, opens in a new tab</span></b> <small>Tell us what went wrong on your screen.</small></span></a></li>
+            <li><a class="row" href="https://github.com/economyofwisdom/communitytokens.org/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer"><img src="/img/icons/tools-24.png" width="24" height="24" alt=""><span><b>Write code, docs or tests<span class="visually-hidden">, opens in a new tab</span></b> <small>The guide on GitHub shows where to begin.</small></span></a></li>
+            <li><a class="row" href="/showcase#add"><img src="/img/showcase/icon-game.svg" width="24" height="24" alt=""><span><b>Put your creation on the shelf</b> <small>It stays on your own site, and our shelf leads people to it.</small></span></a></li>
+          </ul>
+        </div>
+      </section>
+      <section class="window" id="sustainability" aria-labelledby="sustainability-title">
+        <div class="titlebar"><img src="/img/icons/server-stack-24.png" width="24" height="24" alt=""><h2 id="sustainability-title">What Community Support Funds</h2>{{template "buttons" "What Community Support Funds"}}</div>
+        <div class="window-body pad">
+          <p class="support-intro">Sustaining Public AI means funding both the shared infrastructure and the human work that keeps it reliable, accessible and open.</p>
+          <ul class="funds" role="list">
+            <li><img src="/img/icons/server-stack.webp" width="48" height="48" alt="" loading="lazy"><div><h3>Compute &amp; Hosting</h3><p>Community gateways, server hosting, bandwidth, backups and shared hardware for testing and reliability.</p></div></li>
+            <li><img src="/img/icons/tools.webp" width="48" height="48" alt="" loading="lazy"><div><h3>People &amp; Craft</h3><p>Software engineering, security audits, mobile testing, accessibility improvements and clear documentation.</p></div></li>
+            <li><img src="/img/icons/people-star.webp" width="48" height="48" alt="" loading="lazy"><div><h3>Community &amp; Stewardship</h3><p>Workshops, local meetups, public outreach and long-term preservation of the community archive.</p></div></li>
+          </ul>
+          <div class="statusbar"><p class="grow">Each figure on this site was detected by a program, counted by the gateway, or typed by a computer's owner and marked declared.</p></div>
+        </div>
+      </section>
+    </div>
   </div>
 </section>
 
 </main>
-
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a> · <a href="/sysop">Message the Sysop</a>, our human team</p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
-
-</div>
-</body>
-</html>

@@ -80,7 +80,7 @@ func TestOwnerStatus(t *testing.T) {
 				t.Errorf("the switch does not say who sees the status: %q", got)
 			}
 			owner.click("#own-share")
-			owner.wait("a key is needed", `document.querySelector("#own-share-result").textContent === "Enter the owner key of alice in the field above first." && document.activeElement.id === "own-key"`, 5*time.Second)
+			owner.wait("a key is needed", `document.querySelector("#own-share-result").textContent === "Enter the owner key of alice in the field Owner key first." && document.activeElement.id === "own-key"`, 5*time.Second)
 			owner.typeInto("#own-key", bob)
 			owner.click("#own-share")
 			owner.wait("the refusal", `document.querySelector("#own-share-result").textContent === "That key does not own this box. Enter the owner key of alice."`, 5*time.Second)
@@ -106,8 +106,9 @@ func TestOwnerStatus(t *testing.T) {
 			checkNames(t, visitor)
 			owner.snap("bar", "header.window")
 			owner.snap("switch", "#own-window")
+			visitor.pick("alice")
 			visitor.snap("card-online", "#box-alice")
-			visitor.snap("people-online", "#people-window")
+			visitor.snapPart("people-online", "people-window") // its tab stays open, for the focus below
 			profile.snap("profile-online", "#hero-window")
 
 			// Away by hand, from the bar.

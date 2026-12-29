@@ -12,10 +12,10 @@ import (
 func TestNetworkMapSheet(t *testing.T) {
 	css := served(t, "/network-map.css")
 	for _, page := range []string{"index.html", "dashboard.html"} {
-		html := read(t, page)
+		html := strings.Replace(read(t, page), `<link rel="stylesheet" href="/frame.css">`, "", 1) // the frame's comes first on every page
 		ours, first := strings.Index(html, `<link rel="stylesheet" href="/network-map.css">`), strings.Index(html, `<link rel="stylesheet"`)
 		if ours < 0 || ours != first {
-			t.Errorf("%s does not link network-map.css as its first sheet", page)
+			t.Errorf("%s does not link network-map.css ahead of its own sheets", page)
 		}
 	}
 	for _, bad := range []string{"@import", "url(", "http://", "https://"} {

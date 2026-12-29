@@ -258,7 +258,7 @@ func DeskEntryPage(e Entry) []byte {
 }
 
 // deskShares are the files of the site that the desk's pages use, beside its pictures and fonts.
-var deskShares = []string{"/showcase.css", "/entries.css", "/entry.css"}
+var deskShares = []string{"/frame.css", "/showcase.css", "/entries.css", "/entry.css"}
 
 // DeskShares reports whether the desk serves that file of the site.
 func DeskShares(path string) bool { return slices.Contains(deskShares, path) }

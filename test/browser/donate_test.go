@@ -40,7 +40,7 @@ func fits(t *testing.T, p *tab, what string) {
 		t.Errorf("%s scrolls sideways by %.0f px", what, over)
 	}
 	wide := eval[[]string](p, what+" wide elements", `[...document.querySelectorAll("body *")]
-		.filter(el => !el.closest(".store .shop, .sky, .hall, .scene, .ground")) // the shelf scrolls in its own box, and frames cut these pictures
+		.filter(el => !el.closest(".ticker, .store .shop, .sky, .hall, .scene, .ground, .lintel, .mascot-row")) // the ticker and the shelf scroll in a box of their own, and frames and floors cut these pictures
 		.filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 0.5)
 		.map(el => el.tagName.toLowerCase() + "." + el.className)`)
 	if len(wide) > 0 {
@@ -93,12 +93,19 @@ func donateWalk(t *testing.T, vp viewport) {
 	p.snap("landing-top", "")
 	p.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 	p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
-	headButton(t, p, "dashboard", !vp.mobile)
+	if !vp.mobile {
+		headButton(t, p, "dashboard", true)
+	}
 	fits(t, p, "dashboard")
 	p.snap("dashboard-top", "")
 
-	// The button leads to /donate.
-	p.click(`header a.donate-head`)
+	// The button leads to /donate, and on a phone, whose head has no room for it, the menu's Support does.
+	if vp.mobile {
+		p.click(".menu-door")
+		p.click(`#menu a[href="/donate"]`)
+	} else {
+		p.click(`header a.donate-head`)
+	}
 	p.wait("the donation page", `location.pathname === "/donate" && document.fonts.status === "loaded"`, 10*time.Second)
 
 	// ---- /donate without a payment link: the email line, no Stripe button ----
@@ -109,13 +116,13 @@ func donateWalk(t *testing.T, vp viewport) {
 		return { goShown: go.getClientRects().length > 0, mail: mail.textContent.trim(), mailto: mail.querySelector("a").getAttribute("href"),
 			footerShown: line.getClientRects().length > 0, h1: document.querySelector("h1").textContent.trim(),
 			people: document.querySelector(".people").textContent.trim(), lede: document.querySelector(".lede").textContent.trim(),
-			banners: [...document.querySelectorAll("main img:not(.donate-go img)")].map(i => i.alt + "|" + (i.complete && i.naturalWidth > 0)),
+			banners: [...document.querySelectorAll('main img:not([alt=""], .donate-go img)')].map(i => i.alt + "|" + (i.complete && i.naturalWidth > 0)),
 			gift: document.querySelector("a.donate-gift").getAttribute("href") };
 	})()`)
 	if got["goShown"] != false || got["footerShown"] != false {
 		t.Errorf("without a payment link the page shows a Stripe button or the footer Donate line: %v", got)
 	}
-	if got["mail"] != "To give now, email donations@communitytokens.org." || got["mailto"] != "mailto:donations@communitytokens.org" {
+	if got["mail"] != "To contribute now, email donations@communitytokens.org" || got["mailto"] != "mailto:donations@communitytokens.org" {
 		t.Errorf("email line %q linking %q", got["mail"], got["mailto"])
 	}
 	if got["h1"] != "Support the Future of Public AI" || got["people"] != "By the People. For the People." ||

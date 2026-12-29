@@ -84,6 +84,7 @@ cd ../ct-<topic>
 | **Tests first** | Write a test that reproduces the bug or verifies the feature. Tests run offline on loopback |
 | **Privacy & honesty** | Keep prompt/answer text out of SQLite and logs. Show only measured, detected or declared figures on the dashboard and ledger |
 | **Decisions & prose** | Add an ADR in `docs/adr/` when making or reversing an architectural decision; follow the Canadian prose rules in `CLAUDE.md` |
+| **Words on a page** | Write them by [`docs/voice.md`](docs/voice.md): the voice, the word list and what warm words must never blur. `TestVoice` holds the list |
 | **Review & merge gates** | PRs to `main` require a green `ci-status`, resolved review threads and **1 maintainer approval** (repository administrators hold bypass authority on `main` for maintainer work and releases) |
 
 ---
@@ -91,6 +92,7 @@ cd ../ct-<topic>
 ## Helpful links
 
 - **Architecture & ADRs:** [`docs/architecture/`](docs/architecture/) and [`docs/adr/`](docs/adr/)
+- **Voice of the site:** [`docs/voice.md`](docs/voice.md)
 - **Operations & gates:** [`docs/operations.md`](docs/operations.md) and [`docs/repo-settings.md`](docs/repo-settings.md)
 - **Security reports:** Follow [`SECURITY.md`](SECURITY.md) privately instead of opening a public issue
 - **Support the Foundation:** [https://communitytokens.org/donate](https://communitytokens.org/donate)
@@ -98,5 +100,5 @@ cd ../ct-<topic>
 ## Licences
 
 - Source code contributions fall under **GNU AGPL-3.0** ([`LICENSE`](LICENSE)).
-- Original artwork, mascots, badges and branding assets under `web/img/`, `web/chat/img/` and `tools/art/` and the banner and relay picture in `docs/img/` are covered separately under **CC BY-NC-ND 4.0** ([`LICENSE-ARTWORK`](LICENSE-ARTWORK)).
+- Original artwork, mascots, badges and branding assets under `web/img/`, `web/chat/img/` and `tools/art/` and the README's pictures under `docs/img/` are covered separately under **CC BY-NC-ND 4.0** ([`LICENSE-ARTWORK`](LICENSE-ARTWORK)).
 - Partner logos under `web/img/partners/` belong to their owners and sit outside both licences ([ADR 0027](docs/adr/0027-partner-logos-sit-outside-the-artwork-licence.md)).

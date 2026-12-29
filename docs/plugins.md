@@ -66,7 +66,7 @@ A manifest is one JSON object. The parser refuses an unknown field and anything 
 
 | Field | Rule |
 |---|---|
-| `name` | The tool's name: `^[a-z][a-z0-9_]{2,47}$`, and not starting with `ct_`, which the seven directory tools use. |
+| `name` | The tool's name: `^[a-z][a-z0-9_]{2,47}$`, and not starting with `ct_`, which the directory tools use. |
 | `description`, `input_schema` | What a client sees in the tool list. The schema is JSON Schema draft 2020-12, at most 16 384 bytes. The gateway checks every call's arguments against it, and refuses arguments over 16 384 bytes. |
 | `sha256` | The SHA-256 of the module, in hex. The gateway sends only to nodes that announce this hash, and a node refuses a module that does not match. |
 | `hosts` | At most 8 origins. Each names a `scheme`, `host`, `port` and the `methods` the plugin may use. Optional: `path_prefix`, and `secret` with `secret_header` for a value the node adds. A plugin with hosts runs only on nodes that the steward bound to it. |

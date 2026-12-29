@@ -92,3 +92,48 @@ func TestStalledListDoesNotHoldTheReconnect(t *testing.T) {
 		t.Errorf("card after the reconnect %+v, want alpha", again.hello.Card.Models)
 	}
 }
+
+// TestLateListDuringAnOutageIsNoReturn: a model list that hangs says nothing of the engine, so once
+// engine_lost went out it writes no engine_detected.
+func TestLateListDuringAnOutageIsNoReturn(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	stall, hangs := stalledEngine(t, eng, false)
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	env.ShowWait = 200 * time.Millisecond
+	evs := withEvents(&env)
+	stop := startRun(t, env)
+	gw.next(t)
+	waitType(t, evs, "connected", 1)
+
+	eng.gone.Store(true)
+	rescan <- time.Now()
+	waitType(t, evs, "engine_lost", 1)
+	stall.Store(true)
+	for n := int32(1); n <= 2; n++ {
+		rescan <- time.Now()
+		waitFor(t, "a stalled model list read", func() bool { return hangs.Load() == n })
+	}
+	time.Sleep(500 * time.Millisecond) // past ShowWait: the second read has ended too
+	_ = stop()
+	if back := len(ofType(t, evs, "engine_detected")); back != 1 {
+		t.Errorf("%d engine_detected lines, want the 1 from start: the engine answered nothing since engine_lost:\n%s", back, evs)
+	}
+}
+
+// TestAnswerAfterAnOutageIsAReturn is the control: a list the engine sends does write engine_detected.
+func TestAnswerAfterAnOutageIsAReturn(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	env.ShowWait = 200 * time.Millisecond
+	evs := withEvents(&env)
+	startRun(t, env)
+	gw.next(t)
+	waitType(t, evs, "connected", 1)
+
+	eng.gone.Store(true)
+	rescan <- time.Now()
+	waitType(t, evs, "engine_lost", 1)
+	eng.gone.Store(false)
+	rescan <- time.Now()
+	waitType(t, evs, "engine_detected", 2)
+}

@@ -11,14 +11,21 @@ original visual assets in this repository:
   - Pixel badges, modality stickers and badge art under web/img/badges/,
     including the icons and stickers drawn after April's badge sheets
   - Donation banners, logos and icons under web/img/, web/chat/img/
-    and tools/art/, outside web/img/partners/, and the README's banner
-    and relay picture, docs/img/hero.png and docs/img/step-relay.png
+    and tools/art/, outside web/img/partners/
+  - The README's banner, buttons and pictures of our games and apps,
+    under docs/img/
   - The showcase's covers, characters and scenes under
     web/img/showcase/, and the pictures of its design and of the
     landing page's under docs/design/showcase/ and
     docs/design/landing/
   - The figures of the computers, the characters beside them and their
     rooms, under web/img/figures/
+  - The glass cases of the badges, under web/img/cases/
+  - The arcade of the leaderboard, under web/img/arcade/
+  - The walls of the dashboard, under web/img/tower/
+  - The empty shop under web/img/alley/
+  - The pictures of the questions and the backs of the stands under
+    web/img/faq/
   - The pictures that shared links show, under web/img/preview/,
     and the scenes under internal/preview/art/
 

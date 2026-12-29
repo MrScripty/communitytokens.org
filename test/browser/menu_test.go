@@ -21,7 +21,7 @@ func TestMenuOnOneLine(t *testing.T) {
 		p.do("open "+page, chromedp.Navigate(origin+page))
 		p.wait("the menu of "+page, `document.fonts.status === "loaded" && !!document.querySelector('nav a[href="/leaderboard"]')`, 10*time.Second)
 		links := eval[[]string](p, "the links", `[...`+nav+`.querySelectorAll("a")].map((a) => a.getAttribute("href"))`)
-		if i := slices.Index(links, "/leaderboard"); i+1 >= len(links) || links[i+1] != "/hero" {
+		if i := slices.Index(links, "/leaderboard"); page != "/hero" && (i+1 >= len(links) || links[i+1] != "/hero") { // the head leaves out the page one is on
 			t.Errorf("%s: the menu reads %q, want /hero after /leaderboard", page, links)
 		}
 		if n := len(links); n < 2 || links[n-2] != "/donate" || links[n-1] != "/sysop" {

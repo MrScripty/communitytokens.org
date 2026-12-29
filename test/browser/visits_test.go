@@ -50,7 +50,8 @@ const googleScript = `(() => {
 	const site = location.origin;
 	Promise.all([[site + "/api/boxes"], ["https://elsewhere.example/collect", { mode: "no-cors" }]].map((c) => fetch(...c).then(() => "answered", () => "refused")))
 		.then(([api, other]) => { found["the site's API"] = api; found["another site"] = other; send({ found }); });
-	const told = (command) => send({ command: [...command] });
+	let nth = 0; // each command is a request of its own, and requests may overtake each other
+	const told = (command) => send({ nth: nth++, command: [...command] });
 	const layer = window.dataLayer, push = layer.push.bind(layer);
 	layer.forEach(told);
 	layer.push = (command) => { push(command); told(command); };
@@ -126,25 +127,32 @@ func (g *google) take() (seen, sent []string) {
 	return seen, sent
 }
 
-// told are the commands that the page gave the script, and found is what the script could reach.
+// told are the commands that the page gave the script, in the order in which it gave them, and found is what the script could reach.
 func (g *google) told(t *testing.T) (commands [][]any, found map[string]string) {
 	t.Helper()
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	type message struct {
+		Nth     int
+		Command []any
+		Found   map[string]string
+	}
+	var all []message
 	for _, body := range g.sent {
-		var m struct {
-			Command []any
-			Found   map[string]string
-		}
+		var m message
 		if err := json.Unmarshal([]byte(body), &m); err != nil {
 			t.Fatalf("%s: %v", body, err)
 		}
 		if m.Command != nil {
-			commands = append(commands, m.Command)
+			all = append(all, m)
 		}
 		if m.Found != nil {
 			found = m.Found
 		}
+	}
+	slices.SortStableFunc(all, func(a, b message) int { return a.Nth - b.Nth })
+	for _, m := range all {
+		commands = append(commands, m.Command)
 	}
 	return commands, found
 }
@@ -220,6 +228,7 @@ func TestVisits(t *testing.T) {
 		{open: s.origin + "/badges?box=" + typed, page: s.origin + "/badges", title: "Earn badges for sharing your computer"},
 		{open: s.origin + "/leaderboard", page: s.origin + "/leaderboard", title: "See who tops the community leaderboard"},
 		{open: s.origin + "/security", page: s.origin + "/security", title: "What happens to what you ask?"},
+		{open: s.origin + "/faq#stop", page: s.origin + "/faq", title: "Questions, with short answers"},
 		{open: s.origin + "/donate", page: s.origin + "/donate", title: "Support public AI"},
 		{open: s.origin + "/browser-node", page: s.origin + "/browser-node", title: "Run AI in a browser tab"},
 	} {

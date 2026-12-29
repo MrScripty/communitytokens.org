@@ -1,156 +1,94 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Community Leaderboard · Community Tokens</title>
-<meta name="description" content="The founding players of Community Tokens in the order they joined, and the boxes that answered the most calls.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/leaderboard.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the leaderboard</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
-
-<div class="page">
-
-<header class="window site-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <h1 class="wordmark">Community Leaderboard</h1>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
-    </div>
-    <a class="donate-head" href="/donate" aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
-        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
-      </picture>
-    </a>
-    <nav class="menubar-wrap" aria-label="Pages">
-      <ul class="menubar">
-        <li><a href="/">Home</a></li>
-        <li><a href="/#how-it-works">How it works</a></li>
-        <li><a href="/#share-your-computer">Compute provider</a></li>
-        <li><a href="/#get-an-api-key">AI user</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="/messenger">Messenger</a></li>
-        <li><a href="/showcase">Showcase</a></li>
-        <li><a href="/badges">Badges</a></li>
-        <li><a href="/leaderboard" aria-current="page">Leaderboard</a></li>
-        <li><a href="/hero">Heroes</a></li>
-        <li class="aid"><a href="/donate">Support Public AI</a><a href="/sysop" title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
-
-<main id="main" class="page-main lb-main">
-
-<section id="hall-window" class="window lb-hall" aria-labelledby="hall-title">
-  <div class="titlebar">
-    <h2 id="hall-title">Community Leaderboard</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Community Leaderboard"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Community Leaderboard"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Community Leaderboard"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p id="board-error" class="message" role="status"></p>
-    <div class="lb-screen">
-      <p class="lb-site">CommunityTokens.org</p>
-      <h3 class="lb-title">Hall of Fame</h3>
-      <p class="lb-sub">Founding Players</p>
-      <div class="lb-cols" aria-hidden="true"><span>Rank</span><span>Player</span><span>Player class</span><span>Badges</span></div>
-      <ol id="hall-rows" class="lb-rows"></ol>
-      <div class="lb-invite">
-        <h3>Insert compute to join</h3>
-        <p>Your community needs you.</p>
-        <div class="buttons">
-          <a class="button go" href="/#share-your-computer">Share your computer</a>
-          <a class="button" href="/#get-an-api-key">Get an API key</a>
-        </div>
+<main id="main">
+{{/* The podium stands on the Hall of Fame. It shows its first three rows once more, as a picture. */}}
+<section class="floor arcade" id="boards" aria-labelledby="board-sign">
+  <div class="desk">
+    <div class="lintel marquee">
+      <h1 class="neon" id="board-sign">Community Leaderboard</h1>
+      <div class="podium" id="podium" aria-hidden="true">
+        <i class="confetti"></i>
+        <span class="podium-plate">First to join</span>
+        <div class="step" data-place="2"><span class="block"><b>2</b><bdi class="step-name"></bdi></span></div>
+        <div class="step" data-place="1"><span class="block"><b>1</b><bdi class="step-name"></bdi></span></div>
+        <div class="step" data-place="3"><span class="block"><b>3</b><bdi class="step-name"></bdi></span></div>
       </div>
-      <p id="lb-status" class="lb-status"></p>
+    </div>
+    <div class="scores">
+      <section class="window lb-hall" id="hall-window" aria-labelledby="hall-title">
+        <div class="titlebar"><img src="/img/icons/laurel-24.png" width="24" height="24" alt=""><h2 id="hall-title">Hall of Fame</h2>{{template "buttons" "Hall of Fame"}}</div>
+        <div class="window-body">
+          <div class="lb-screen well">
+            <h3 class="lb-sub" id="hall-name">Founding Players</h3>
+            <p class="lb-order">In the order they joined</p>
+            <div id="next-player" class="lb-next"><p>There is room for your computer.</p><a class="btn go sm" href="/#share-your-computer">Share yours</a></div>
+            <table class="lb hall" role="table" aria-labelledby="hall-name">
+              <thead role="rowgroup" hidden><tr role="row"><th scope="col" role="columnheader">Rank</th><th scope="col" role="columnheader">Player</th><th scope="col" role="columnheader">Player class</th><th scope="col" role="columnheader">Badges</th></tr></thead>
+              <tbody id="hall-rows" class="lb-rows" role="rowgroup"></tbody>
+            </table>
+            <p id="hall-empty" class="lb-empty needs-js">Waiting for the scores.</p>
+            <noscript><p class="lb-empty">This page needs JavaScript to read the scores.</p></noscript>
+          </div>
+          <div class="statusbar"><p id="lb-status" class="grow"></p><p id="board-error" role="status"></p></div>
+        </div>
+      </section>
+      <div class="side">
+        <section class="window lb-top" id="contrib-window" aria-labelledby="contrib-title">
+          <div class="titlebar"><img src="/img/icons/heartbeat-monitor-24.png" width="24" height="24" alt=""><h2 id="contrib-title">Top Contributors</h2>{{template "buttons" "Top Contributors"}}</div>
+          <div class="window-body">
+            <p class="lede">The ten boxes that answered the most calls for other people, then served the most tokens. An owner's own calls are not counted. Refreshed every 5 seconds.</p>
+            <div class="lb-screen well">
+              <table class="lb scoring" role="table" aria-labelledby="contrib-title">
+                <thead role="rowgroup" hidden><tr role="row"><th scope="col" role="columnheader">Rank</th><th scope="col" role="columnheader">Player</th><th scope="col" role="columnheader" class="num">Calls</th><th scope="col" role="columnheader" class="num">Tokens</th><th scope="col" role="columnheader" class="num">Hours</th></tr></thead>
+                <tbody id="contrib-rows" class="lb-rows" role="rowgroup"></tbody>
+              </table>
+              <p id="contrib-empty" class="lb-empty needs-js">Waiting for the scores.</p>
+              <noscript><p class="lb-empty">This page needs JavaScript to read the scores.</p></noscript>
+            </div>
+            <div class="statusbar"><p class="grow"><span>The board has room for ten. <a href="#players">See everybody who plays</a>.</span></p></div>
+          </div>
+        </section>
+        <section class="window lb-notice" id="new-player" aria-labelledby="new-player-title">
+          <div class="titlebar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><h2 id="new-player-title">New Player Detected</h2>{{template "buttons" "New Player Detected"}}</div>
+          <div class="window-body pad ask">
+            <span class="newcomer" aria-hidden="true"><img class="pet" src="/img/figures/computer-pc.webp" width="768" height="84" alt=""></span>
+            <div>
+              <p>Ready to power the future? Your GPU could help build Public AI.</p>
+              <div class="acts"><a class="btn" href="/#share-your-computer">Yes!</a><a class="btn" href="/#how-it-works">Tell me more</a></div>
+            </div>
+          </div>
+        </section>
+      </div>
     </div>
   </div>
 </section>
 
-<section id="contrib-window" class="window lb-top" aria-labelledby="contrib-title">
-  <div class="titlebar">
-    <h2 id="contrib-title">Top Contributors</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Top Contributors"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Top Contributors"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Top Contributors"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lede">The ten boxes that answered the most calls for consumers, then served the most tokens. A producer's own calls are not counted. Refreshed every 5 seconds.</p>
-    <div class="lb-screen">
-      <p id="contrib-empty" class="lb-empty">A box appears here once it answers a call.</p>
-      <div class="lb-cols lb-top-cols" aria-hidden="true"><span>Rank</span><span>Player</span><span>Calls</span><span>Tokens</span><span>Hours</span></div>
-      <ol id="contrib-rows" class="lb-rows"></ol>
+{{/* A machine for every computer, the last one free. The script puts them in. */}}
+<section class="floor arcade waits" id="players" aria-labelledby="players-sign">
+  <div class="desk">
+    <div class="lintel">
+      <img class="pet cheer" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="" loading="lazy">
+      <h2 class="sign" id="players-sign">Everybody plays</h2>
+      <img class="pet late cheer" src="/img/showcase/cast-dragon.webp" width="96" height="84" alt="" loading="lazy">
     </div>
+    <p class="led count" id="players-now"><noscript>This page needs JavaScript to show the players.</noscript><span class="needs-js">Waiting for the players.</span></p>
+  </div>
+  <div class="aisle">
+    <ol id="machines" class="machines" role="list">
+      <li class="cab-free on"><a href="/#share-your-computer">
+        <span class="cab-name">Free machine</span>
+        <span class="cab-screen"><b>Insert compute</b></span>
+        <span class="cab-panel" aria-hidden="true"></span>
+        <span class="cab-line">It could be yours. Share your computer and play.</span>
+      </a></li>
+    </ol>
+  </div>
+  <div class="desk">
+    <section class="window" id="join-window" aria-labelledby="join-title">
+      <div class="titlebar"><img src="/img/icons/server-stack-24.png" width="24" height="24" alt=""><h2 id="join-title">Insert compute to join</h2>{{template "buttons" "Insert compute to join"}}</div>
+      <div class="window-body pad">
+        <p>Your community needs you.</p>
+        <div class="acts"><a class="btn go" href="/#share-your-computer">Share your computer</a><a class="btn" href="/#get-an-api-key">Get an API key</a></div>
+      </div>
+    </section>
   </div>
 </section>
-
-<aside id="new-player" class="window lb-notice" aria-labelledby="new-player-title">
-  <div class="titlebar">
-    <h2 id="new-player-title">New Player Detected</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize New Player Detected"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize New Player Detected"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close New Player Detected"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p class="lb-ask">Ready to power the future? Your GPU could help build Public AI.</p>
-    <div class="buttons">
-      <a class="button go" href="/#share-your-computer">Yes!</a>
-      <a class="button" href="/#how-it-works">Tell me more</a>
-    </div>
-  </div>
-</aside>
-
 </main>
-
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a> · <a href="/sysop">Message the Sysop</a>, our human team</p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
-
-</div>
-</body>
-</html>
