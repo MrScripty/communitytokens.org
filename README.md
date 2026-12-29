@@ -67,7 +67,7 @@ Community Tokens puts people in control of the intelligence they use. Members sh
     <td align="center" width="25%">
       <img src="web/img/step-ledger.png" width="64" alt="Public ledger"><br>
       <strong>4. Transparent ledger</strong><br>
-      Prompts stay private (zero storage). Counts and timings feed live stats, badges and the Hall of Fame.
+      The gateway stores no prompt or answer text. The computer that answers can read your prompt. Counts and timings feed live stats, badges and the Hall of Fame.
     </td>
   </tr>
 </table>
@@ -236,6 +236,7 @@ go run ./cmd/ct-gateway serve \
 - **Community Rules:** Read the [Community Rules & Acceptable Use](https://communitytokens.org/security#community-rules) for everyone who uses the network or shares a computer on it.
 - **Community standards:** Read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
+- **Our official accounts:** [X](https://x.com/communitytokens) · [Bluesky](https://bsky.app/profile/communitytokens.org) · [YouTube](https://www.youtube.com/@communitytokens) · [Twitch](https://www.twitch.tv/communitytokens) · [LinkedIn](https://www.linkedin.com/showcase/communitytokens/)
 - **PR gates:** Pull requests to `main` must pass `ci-status` and receive one maintainer approval (repository administrators may merge directly to keep maintenance and releases moving).
 
 ### Licences
