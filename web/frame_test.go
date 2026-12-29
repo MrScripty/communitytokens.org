@@ -116,7 +116,10 @@ func TestFrame(t *testing.T) {
 			t.Errorf("%s shows an empty count of computers", file)
 		}
 		parts := tasks[0].find(byClass("parts"))[0].find(byTag("a"))
-		most := map[bool]int{true: 6, false: 5}[file == "index.html"] // a phone leaves out its Heroes: TestHomeTaskbar
+		most := 5
+		if file == "index.html" || file == "hero.html" { // a phone leaves out Heroes on the first, and the other is two pages: TestHomeTaskbar, TestHeroFloors
+			most = 6
+		}
 		if len(parts) == 0 || len(parts) > most {
 			t.Errorf("%s has %d parts in its taskbar, want one to %d", file, len(parts), most)
 		}

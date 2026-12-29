@@ -212,7 +212,7 @@ const wordsOnScreen = `(() => {
 			if (r.width < 4 || r.height < 4 || r.top < 0 || r.bottom > innerHeight || r.left < 0 || r.right > innerWidth) continue;
 			if (!el.closest("nav.task") && r.bottom > document.querySelector("nav.task").getBoundingClientRect().top) continue;
 			const clamp = getComputedStyle(el), own = el.getBoundingClientRect();
-			if (clamp.webkitLineClamp !== "none" && r.bottom > own.bottom + 1) continue; // past the ellipsis of a long summary
+			if ((clamp.webkitLineClamp !== "none" || clamp.overflowY === "auto") && r.bottom > own.bottom + 1) continue; // past the ellipsis of a long summary, or the foot of a box that scrolls
 			out.push({ What: el.tagName.toLowerCase() + (el.className ? "." + String(el.className).replaceAll(" ", ".") : "") + " " + JSON.stringify(n.data.trim().slice(0, 32)),
 				X: r.x, Y: r.y, W: r.width, H: r.height, R: c[0], G: c[1], B: c[2] });
 		}
@@ -262,36 +262,43 @@ func TestShowcasePagesReadable(t *testing.T) {
 			p := newTab(t, vp)
 			for _, path := range slices.Concat([]string{"/"}, showcasePaths(), framedPages(t, s)) {
 				openShowcase(p, s.origin+path)
-				faults, lines := map[string]float64{}, 0
-				for y := int64(0); ; y += vp.height / 2 {
-					eval[bool](p, "scroll", fmt.Sprintf(`(document.adoptedStyleSheets = [], scrollTo({ top: %d, behavior: "instant" }), true)`, y))
-					p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.left > innerWidth || !r.width || i.complete; })`, 10*time.Second)
-					p.do("what follows the scroll", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise))
-					list := eval[[]words](p, "the words", wordsOnScreen)
-					eval[bool](p, "take the letters away", `(() => { const s = new CSSStyleSheet(); s.replaceSync("* { color: transparent !important; text-shadow: none !important; }"); document.adoptedStyleSheets = [s]; return true; })()`)
-					ground, err := png.Decode(bytes.NewReader(run(p, "the ground", chromedp.CaptureScreenshot())))
-					if err != nil {
-						t.Fatal(err)
-					}
-					for _, w := range list {
-						lines++
-						// A line's box is taller than its letters, so a tenth of it may lie on the frame around it.
-						if d := dim(w, ground); d > 0.1 {
-							faults[w.What] = max(faults[w.What], d)
-						}
-					}
-					if eval[bool](p, "the end", `scrollY + innerHeight >= document.documentElement.scrollHeight - 1`) {
-						break
-					}
-				}
-				if lines < 40 {
-					t.Errorf("%s: the test saw %d lines of text", path, lines)
-				}
-				for what, d := range faults {
-					t.Errorf("%s: %s: %.0f%% of the ground behind it is under 4.5 to 1", path, what, 100*d)
-				}
+				readable(p, path)
 			}
 		})
+	}
+}
+
+// readable goes down the page in the tab, which stands at path, and tells each line of text that the pixels behind
+// it make hard to read.
+func readable(p *tab, path string) {
+	p.t.Helper()
+	faults, lines := map[string]float64{}, 0
+	for y := int64(0); ; y += p.vp.height / 2 {
+		eval[bool](p, "scroll", fmt.Sprintf(`(document.adoptedStyleSheets = [], scrollTo({ top: %d, behavior: "instant" }), true)`, y))
+		p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.left > innerWidth || !r.width || i.complete; })`, 10*time.Second)
+		p.do("what follows the scroll", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise))
+		list := eval[[]words](p, "the words", wordsOnScreen)
+		eval[bool](p, "take the letters away", `(() => { const s = new CSSStyleSheet(); s.replaceSync("* { color: transparent !important; text-shadow: none !important; }"); document.adoptedStyleSheets = [s]; return true; })()`)
+		ground, err := png.Decode(bytes.NewReader(run(p, "the ground", chromedp.CaptureScreenshot())))
+		if err != nil {
+			p.t.Fatal(err)
+		}
+		for _, w := range list {
+			lines++
+			// A line's box is taller than its letters, so a tenth of it may lie on the frame around it.
+			if d := dim(w, ground); d > 0.1 {
+				faults[w.What] = max(faults[w.What], d)
+			}
+		}
+		if eval[bool](p, "the end", `scrollY + innerHeight >= document.documentElement.scrollHeight - 1`) {
+			break
+		}
+	}
+	if lines < 40 {
+		p.t.Errorf("%s: the test saw %d lines of text", path, lines)
+	}
+	for what, d := range faults {
+		p.t.Errorf("%s: %s: %.0f%% of the ground behind it is under 4.5 to 1", path, what, 100*d)
 	}
 }
 

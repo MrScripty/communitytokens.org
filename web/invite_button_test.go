@@ -13,10 +13,10 @@ import (
 func TestInviteButton(t *testing.T) {
 	hero, dash := squash(read(t, "hero.html")), squash(read(t, "dashboard.html"))
 	for _, want := range []string{
-		`<button type="button" id="hero-invite" class="button">Invite a friend</button>`,
+		`<button type="button" id="hero-invite" class="btn">Invite a friend</button>`,
 		`<h3 id="own-invite-title" tabindex="-1">Invite a friend</h3>`,
 		`<p id="own-invite-line">Bring a friend's computer. Your link lets one computer in.</p>`,
-		`<button type="button" class="go" id="own-invite-make" aria-describedby="own-invite-line">Make an invite link</button>`,
+		`<button type="button" class="btn go" id="own-invite-make" aria-describedby="own-invite-line">Make an invite link</button>`,
 		`<p id="own-invite-result" class="message" role="status"></p>`,
 		"Its owner key makes an invite link for a friend and opens two windows",
 	} {
@@ -39,7 +39,11 @@ func TestInviteButton(t *testing.T) {
 		t.Error("dashboard.js leads somewhere else than to the invite on the box's hero profile")
 	}
 	for _, name := range []string{"hero.html", "hero.js", "dashboard.html", "dashboard.js"} {
-		if text := read(t, name); strings.Contains(text, "Copy invite link") || strings.Contains(text, `"/?ref="`) {
+		text := read(t, name)
+		if name == "hero.js" { // Share yours too leads a visitor to the form with the box as who sent them, and no button copies that
+			text = strings.Replace(text, `const share = "/?ref=" + encodeURIComponent(card.name) + "#share-your-computer";`, "", 1)
+		}
+		if strings.Contains(text, "Copy invite link") || strings.Contains(text, `"/?ref="`) {
 			t.Errorf("%s still copies a link without an invite", name)
 		}
 	}

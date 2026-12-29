@@ -129,10 +129,12 @@ func TestManyBadges(t *testing.T) {
 			p.snap("leaderboard", ".lb-hall")
 
 			p.do("open the hero directory", chromedp.Navigate(s.origin+"/hero"))
+			p.wait("the shelf", `document.querySelectorAll(".hero-dir-card").length === 3`, 10*time.Second)
+			eval[bool](p, "load the pictures", near)
 			p.wait("the directory", `document.fonts.status === "loaded" && document.querySelectorAll(".hero-dir-card").length === 3 &&
 				[...document.querySelectorAll(".hero-dir-badges img")].every((i) => i.complete)`, 10*time.Second)
 			row("the directory card", `.hero-dir-card[href="/hero/`+box+`"] .hero-dir-badges`, append([]string{"modality-text"}, onCard...), cardMore, "")
-			p.snap("directory", "#hero-window")
+			p.snap("directory", "#directory-window")
 
 			// The row's link opens the profile at its badges, and every badge is there.
 			p.do("open the leaderboard again", chromedp.Navigate(s.origin+"/leaderboard"))

@@ -22,7 +22,7 @@ func TestMenuOnOneLine(t *testing.T) {
 		p.do("open "+page, chromedp.Navigate(origin+page))
 		p.wait("the menu of "+page, `document.fonts.status === "loaded" && !!document.querySelector('nav a[href="/leaderboard"]')`, 10*time.Second)
 		links := eval[[]string](p, "the links", `[...`+nav+`.querySelectorAll("a")].map((a) => a.getAttribute("href"))`)
-		if i := slices.Index(links, "/leaderboard"); i+1 >= len(links) || links[i+1] != "/hero" {
+		if i := slices.Index(links, "/leaderboard"); page != "/hero" && (i+1 >= len(links) || links[i+1] != "/hero") { // the head leaves out the page one is on
 			t.Errorf("%s: the menu reads %q, want /hero after /leaderboard", page, links)
 		}
 		for _, width := range []int64{1200, 1280, 1366, 1440, 1536, 1920} {

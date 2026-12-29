@@ -73,6 +73,24 @@ On a phone the hero's window is one column and the windows slide in two rows. Th
 every wider screen, where "Games and apps" became "Games" for it. On a phone it stays out: the taskbar there
 has room for four parts, and the two that lead to the forms matter more.
 
+**The heroes have pages of their own in the same picture.** `/hero` is a shop: the figure of every computer
+stands in a carton on a shelf, under a lamp that is lit while its box is online, with its line on the ticket.
+The hero of the day wears its cape there. The last place on the shelf is free and leads to the form.
+`/hero/BOX` begins in front of that computer's window, so whoever comes from the landing page sees the same room
+from close by. `web/rooms.js` furnishes it by the rule of the landing page, and `TestHeroRooms` compares the two
+tables. The page has the line, the record, the days on which the computer joined and received its badges, the
+stories it helped make, its badges in a case, and buttons to the heroes next door. A visitor finds "Share
+yours too" under the window, with the hero's name as the invitation.
+
+- **The place and the hardware stand in two windows.** HeroProfile.exe has the name and the place, and
+  ComputerParts.exe further down has the chip, the GPU, the memory and the models. On its day a hero shows the place
+  that `/api/heroes` gives, so a place that the gateway leaves out stays out of HeroProfile.exe and off its ticket too.
+- **The page names a story** only when it is newer than the box, as a line does, and takes the plain verbs
+  "reads", "writes" and "paints" at their word.
+- **A name that no computer has** gets a room without anybody, words on what may have happened, and the shelf.
+- **Both pages are one file,** `web/hero.html`, as before. It has six buttons for the taskbar, of which a visitor
+  sees two in the shop and five on a computer's page.
+
 **`GET /api/heroes` answers with the day, its hero and every computer's kind and line.** The boxes' rows
 and the day's hero are read on each request. Their totals and badges come through the 2-second cache
 of `/api/boxes`, and the stories and the network's count of videos are read once a minute. The answer

@@ -1,310 +1,267 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hero Profile · Community Tokens</title>
-<meta name="description" content="Verified Community Tokens contributor profile, live compute record, awarded pixel badges and website footer embed generator.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/hero.js" defer></script>
-<script src="/own-box.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the hero profile</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+{{/* Two pages in one: the shop of all figures, and the page of one computer, whose floors wait hidden. hero.js
+shows the one that the address asks for and hangs the sign there. */}}
+<main id="main">
 
-<div class="page">
-
-<header class="window site-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <h1 id="hero-wordmark" class="wordmark">Hero Profile</h1>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<section class="floor shop" id="heroes" aria-labelledby="hero-wordmark">
+  <i class="strand" aria-hidden="true"></i>
+  <div class="desk">
+    <div class="lintel" id="shop-lintel">
+      <h1 class="neon" id="hero-wordmark">Heroes</h1>
+      <img class="pet far" src="/img/showcase/cast-bear.webp" width="96" height="84" alt="">
+      <img class="pet late second" src="/img/showcase/cast-dragon.webp" width="96" height="84" alt="">
     </div>
-    <a class="donate-head" href="/donate" aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
-        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
-      </picture>
-    </a>
-    <nav class="menubar-wrap" aria-label="Pages">
-      <ul class="menubar">
-        <li><a href="/">Home</a></li>
-        <li><a href="/#how-it-works">How it works</a></li>
-        <li><a href="/#share-your-computer">Compute provider</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="/messenger">Messenger</a></li>
-        <li><a href="/showcase">Showcase</a></li>
-        <li><a href="/badges">Badges</a></li>
-        <li><a href="/leaderboard">Leaderboard</a></li>
-        <li><a href="/hero" aria-current="page">Heroes</a></li>
-        <li><a href="/donate">Support</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
-
-<main id="main" class="page-main">
-
-<section id="hero-window" class="window" aria-labelledby="hero-title">
-  <div class="titlebar">
-    <h2 id="hero-title">HeroProfile.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize HeroProfile.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize HeroProfile.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close HeroProfile.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body hero-body">
-    <p id="hero-error" class="message" role="status"></p>
-
-    <div id="hero-directory" class="hero-directory" hidden>
-      <p class="lede">Select a community compute hero to view their verified contribution record, awarded pixel badges and website footer embed code.</p>
-      <ul id="hero-dir-list" class="hero-dir-list"></ul>
-    </div>
-
-    <div id="hero-profile" class="hero-profile" hidden>
-      <div class="hero-banner">
-        <div class="hero-identity">
-          <div class="hero-name-row">
-            <h3 id="hero-name" class="hero-name"></h3>
-            <span id="hero-shields" class="hero-shields"></span>
-            <span id="hero-status" class="hero-status"></span>
-            <span id="hero-owner" class="hero-status" hidden></span>
-          </div>
-          <p id="hero-meta" class="hero-meta"></p>
-          <p id="hero-desc" class="hero-desc" hidden></p>
-          <p id="hero-vouch-line" class="hero-vouch-line"></p>
-          <ul id="hero-stickers" class="sticker-row hero-stickers" aria-label="Live capability stickers" hidden></ul>
-        </div>
-        <div class="hero-actions">
-          <a id="hero-chat-link" class="button go" hidden>Chat with this box</a>
-          <a id="hero-dash-link" class="button" href="/dashboard">View on Dashboard</a>
-          <button type="button" id="hero-copy-link" class="button">Copy hero link</button>
-          <button type="button" id="hero-invite" class="button">Invite a friend</button>
-          <button type="button" id="hero-edit-toggle" class="button">Edit profile</button>
-        </div>
-      </div>
-
-      <div id="hero-edit-panel" class="hero-edit-panel" hidden>
-        <p class="hero-edit-intro">Box owners can update their display name, city and description without re-enrolling. Paste this box's owner key below; it stays on this page for this request only.</p>
-        <div class="hero-edit-grid">
-          <label class="hero-edit-field">
-            <span>Box owner key</span>
-            <input id="edit-owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_...">
-          </label>
-          <label class="hero-edit-field">
-            <span>Display name</span>
-            <input id="edit-display-name" type="text" maxlength="64" placeholder="For example M4 Max MacBook Pro">
-          </label>
-          <label class="hero-edit-field">
-            <span>City / location</span>
-            <input id="edit-location" type="text" maxlength="64" placeholder="Your city or region">
-          </label>
-          <label class="hero-edit-field">
-            <span>Description</span>
-            <input id="edit-description" type="text" maxlength="160" placeholder="Optional short note about this box">
-          </label>
-        </div>
-        <div class="hero-edit-actions">
-          <button type="button" id="edit-save" class="button go">Save profile</button>
-          <button type="button" id="edit-cancel" class="button">Cancel</button>
-          <p id="edit-status" class="message" role="status"></p>
-        </div>
-      </div>
-
-      <dl id="hero-stats" class="hero-stats"></dl>
-    </div>
-  </div>
-</section>
-
-<section id="own-window" class="window" aria-labelledby="own-title" hidden>
-  <div class="titlebar">
-    <h2 id="own-title">YourBox.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize YourBox.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize YourBox.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close YourBox.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body own-body">
-    <p class="lede">Do you share this box? Its owner key makes an invite link for a friend and opens two windows: PerformanceRanking.exe and HardwareProfiler.exe. The box's rank and figures show to you and the gateway's operator alone.</p>
-    <form id="own-form" novalidate>
-      <div class="field narrow">
-        <label for="own-key">Owner key of <span id="own-key-of">this box</span></label>
-        <input id="own-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="own-key-hint">
-        <p class="hint" id="own-key-hint">The home page showed it once, when you shared your computer. This page keeps it in memory until you press Forget key, close both windows or leave the page.</p>
-      </div>
-      <div class="actions">
-        <button type="submit" class="go" id="own-open">Open</button>
-        <button type="button" id="own-forget">Forget key</button>
-      </div>
-      <p id="own-result" class="message" role="status"></p>
-    </form>
-    <div class="panel own-invite" id="invite-a-friend">
-      <h3 id="own-invite-title" tabindex="-1">Invite a friend</h3>
-      <p id="own-invite-line">Bring a friend's computer. Your link lets one computer in.</p>
-      <p id="own-invite-result" class="message" role="status"></p>
-      <div id="own-invite-ready" class="own-invite-ready" hidden>
-        <div class="copyable">
-          <code id="own-invite-link" class="code"></code>
-          <div class="copy-actions">
-            <button type="button" class="copy go" data-copy="own-invite-link" aria-label="Copy your invite link">Copy</button>
-            <button type="button" id="own-invite-share">Share</button>
+    <noscript><div class="win notice"><div class="notice-in"><div><p class="notice-lead">This page needs JavaScript to read who shares a computer.</p><p>The <a href="/#share-your-computer">way to share yours</a> stands on the front page.</p></div></div></div></noscript>
+    <div class="win notice" id="hero-notice" hidden>
+      <div class="bar"><img src="/img/icons/people-star-24.png" width="24" height="24" alt=""><h2 id="notice-title">Who lives here?</h2></div>
+      <div class="notice-in">
+        <span class="room vacant" aria-hidden="true"><img class="interior" src="/img/figures/room-free.webp" width="138" height="108" alt="" loading="lazy"><img class="pet" src="/img/showcase/cast-cat.webp" width="768" height="84" alt="" loading="lazy"></span>
+        <div>
+          <p id="hero-error" class="message" role="status"></p>
+          <p id="notice-more"></p>
+          <div class="acts">
+            <button type="button" class="btn go" id="hero-again" hidden>Try again</button>
+            <a class="btn go" id="notice-share" href="/#share-your-computer">Share your computer</a>
+            <a class="btn" id="notice-all" href="#directory-window">See all heroes</a>
           </div>
         </div>
-        <p class="hint">This page shows the link once: copy it before you make another or leave. The first computer that joins with it uses it up.</p>
-      </div>
-      <p id="own-invite-none" class="note" hidden></p>
-      <div class="actions">
-        <button type="button" class="go" id="own-invite-make" aria-describedby="own-invite-line">Make an invite link</button>
-        <p id="own-invite-places" class="hint"></p>
-      </div>
-      <div id="own-invite-open-part" class="own-invite-part" hidden>
-        <h4 id="own-invite-open-title">Open invites</h4>
-        <ul id="own-invite-open" class="own-invite-list" aria-labelledby="own-invite-open-title"></ul>
-      </div>
-      <div id="own-invite-friends-part" class="own-invite-part" hidden>
-        <h4 id="own-invite-friends-title">Friends who came</h4>
-        <ul id="own-invite-friends" class="own-invite-list" aria-labelledby="own-invite-friends-title"></ul>
       </div>
     </div>
-    <div class="panel own-share">
-      <h3>Show when you are online</h3>
-      <p id="own-share-who">Off until you turn it on. It says whether you, the box's owner, are online or away, beside your box's own status. <strong>Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.</strong></p>
-      <ul class="own-notes">
-        <li>It works while a page of this site is open in this browser, and ends within about 3 minutes once you close the last one or lose the connection.</li>
-        <li>After 10 minutes without input you show as away. After an hour your status goes blank until you are back.</li>
-        <li>The gateway holds your status in memory alone and keeps no history of it.</li>
-        <li>This browser keeps a pass for 30 days that sets your status and opens nothing else. On a shared computer, press Stop sharing when you leave.</li>
-      </ul>
-      <div class="actions">
-        <button type="button" id="own-share" aria-describedby="own-share-who">Show when I am online</button>
-        <p id="own-share-until" class="hint"></p>
-      </div>
-      <p id="own-share-result" class="message" role="status"></p>
+    <div class="shopfront needs-js" id="shopfront">
+      <div class="awning amber" aria-hidden="true"></div>
+      <section class="window" id="directory-window" aria-labelledby="directory-title">
+        <div class="titlebar"><h2 id="directory-title">HeroDirectory.exe</h2>{{template "buttons" "HeroDirectory.exe"}}</div>
+        <div class="window-body">
+          <div class="tools">
+            <div class="tabs" role="group" aria-label="Show">
+              <button type="button" aria-pressed="true" data-which="all">All <span></span></button>
+              <button type="button" aria-pressed="false" data-which="on">Online <span></span></button>
+              <button type="button" aria-pressed="false" data-which="off">Offline <span></span></button>
+            </div>
+            <p class="lede">Somebody shares each of these computers so that everybody has AI. Pick a hero to see what it did, its badges and the code that shows them on its owner's site.</p>
+          </div>
+          <div id="hero-directory" class="hero-directory">
+            <div class="trouble"><p id="directory-error" class="message" role="status"></p><button type="button" class="btn sm" id="directory-again" hidden>Try again</button></div>
+            <p id="shelf-note" class="shelf-note" role="status">Waiting for the list of computers.</p>
+            <ul id="hero-dir-list" class="hero-dir-list" role="list">
+              <li class="hero-dir-item free">
+                <a href="/#share-your-computer">
+                  <span class="toy"><i class="spot"></i><span class="carton"><span class="who">Room for yours</span><span class="room vacant"><img class="interior" src="/img/figures/room-free.webp" width="138" height="108" alt="" loading="lazy"><img class="pet" src="/img/showcase/cast-cat.webp" width="768" height="84" alt="" loading="lazy"></span></span></span>
+                  <span class="ticket"><span class="state">This place is free</span><span class="deed">A Mac, a gaming PC or a workstation: each one helps.</span><span class="btn go">Share your computer</span></span>
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
 </section>
 
-<div class="own-windows">
-
-<section id="own-perf-window" class="window" aria-labelledby="own-perf-title" hidden>
-  <div class="titlebar">
-    <h2 id="own-perf-title">PerformanceRanking.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize PerformanceRanking.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize PerformanceRanking.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close PerformanceRanking.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body own-body">
-    <div id="own-perf" class="own-content"></div>
-  </div>
-</section>
-
-<section id="own-hw-window" class="window" aria-labelledby="own-hw-title" hidden>
-  <div class="titlebar">
-    <h2 id="own-hw-title">HardwareProfiler.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize HardwareProfiler.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize HardwareProfiler.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close HardwareProfiler.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body own-body">
-    <div id="own-hw" class="own-content"></div>
-  </div>
-</section>
-
-</div>
-
-<section id="hero-badges-window" class="window" aria-labelledby="hero-badges-title" hidden>
-  <div class="titlebar">
-    <h2 id="hero-badges-title">HeroBadges.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize HeroBadges.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize HeroBadges.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close HeroBadges.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body hero-badges-body">
-    <p id="hero-badges-intro" class="lede"></p>
-    <div id="hero-badges-list" class="badge-list"></div>
-  </div>
-</section>
-
-<section id="hero-embed-window" class="window" aria-labelledby="hero-embed-title" hidden>
-  <div class="titlebar">
-    <h2 id="hero-embed-title">CommunityBadges.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityBadges.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityBadges.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityBadges.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body embed-gen">
-    <p class="lede">Pick the awarded badges to display in your website footer. Visitors who click any badge arrive directly on this verified hero profile.</p>
-    <fieldset class="embed-picks">
-      <legend>Badges to include</legend>
-      <div id="embed-checks" class="embed-checks"></div>
-    </fieldset>
-    <label class="embed-mode">
-      <input type="checkbox" id="embed-single-link" checked>
-      Wrap the badge strip in one link (compact footer layout)
-    </label>
-    <div class="embed-preview-box">
-      <p class="label">Footer preview</p>
-      <div id="embed-preview" class="embed-preview"></div>
+<section class="floor home-of waits" id="profile" hidden>
+  <div class="desk">
+    <div class="lintel" id="home-lintel">
+      <b class="ribbon" id="hero-today" hidden>Hero of the day</b>
+      <a class="btn sm way-back" href="/hero"><img src="/img/icons/people-star-24.png" width="24" height="24" alt="">All heroes</a>
     </div>
-    <div class="embed">
-      <p class="label">HTML embed code</p>
-      <div class="copyable">
-        <code id="embed-bundle" class="code"></code>
-        <button type="button" class="copy" data-copy="embed-bundle" aria-label="Copy HTML embed code">Copy</button>
+    <div class="at-home">
+      <div class="stands">
+        <div class="pane"><div id="room" role="img" aria-label="A dark window"></div></div>
+        <i class="sill" aria-hidden="true"></i>
+        <nav class="next-door" id="next-door" aria-label="The heroes next door" hidden>
+          <a id="hero-before" class="btn sm"><span class="visually-hidden">The hero before: </span><bdi></bdi></a>
+          <a id="hero-after" class="btn sm"><span class="visually-hidden">The next hero: </span><bdi></bdi></a>
+        </nav>
+        <div class="yours">
+          <p><b>Your computer can do this too.</b> <span id="hero-share-words">It answers questions while you are away from it, and gets a window of its own.</span></p>
+          <a class="btn go" id="hero-share" href="/#share-your-computer">Share yours too</a>
+        </div>
       </div>
+      <section class="window" id="hero-window" aria-labelledby="hero-title">
+        <div class="titlebar"><h2 id="hero-title">HeroProfile.exe</h2><bdi id="hero-title-of" class="title-of"></bdi>{{template "buttons" "HeroProfile.exe"}}</div>
+        <div class="window-body pad hero-body">
+          <p id="hero-wait" role="status">Waiting for the computer's record.</p>
+          <div id="hero-profile" class="hero-profile" hidden>
+            <div class="sunk hero-card">
+              <div class="hero-name-row">
+                <h3 id="hero-name" class="hero-name" dir="auto"></h3>
+                <span id="hero-shields" class="hero-shields"></span>
+                <span id="hero-status" class="hero-status"></span>
+                <span id="hero-owner" class="hero-status" hidden></span>
+              </div>
+              <p id="hero-line" class="deed" hidden></p>
+              <p id="hero-meta" class="hero-meta"></p>
+              <p id="hero-desc" class="hero-desc" dir="auto" hidden></p>
+              <p id="hero-vouch-line" class="hero-vouch-line"></p>
+              <ul id="hero-stickers" class="sticker-row hero-stickers" role="list" aria-label="Live capability stickers" hidden></ul>
+            </div>
+            <dl id="hero-stats" class="hero-stats"></dl>
+            <div class="acts hero-actions">
+              <a id="hero-chat-link" class="btn" hidden>Chat with this box</a>
+              <a id="hero-dash-link" class="btn" href="/dashboard">View on Dashboard</a>
+              <button type="button" id="hero-invite" class="btn">Invite a friend</button>
+              <button type="button" id="hero-edit-toggle" class="btn" aria-expanded="false" aria-controls="hero-edit-panel">Edit profile</button>
+            </div>
+            <div class="to-friends">
+              <p>Show this page to your friends:</p>
+              <code id="hero-address" class="code"></code>
+              <button type="button" id="hero-copy-link" class="btn sm copy" data-copy="hero-address" data-idle="Copy hero link">Copy hero link</button>
+            </div>
+            <form id="hero-edit-panel" class="hero-edit-panel" novalidate hidden>
+              <p class="hero-edit-intro">Box owners can update their display name, city and description without re-enrolling. Paste this box's owner key below; it stays on this page for this request only.</p>
+              <div class="hero-edit-grid">
+                <div class="field"><label for="edit-owner-key">Box owner key</label><input id="edit-owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..."></div>
+                <div class="field"><label for="edit-display-name">Display name</label><input id="edit-display-name" type="text" maxlength="64" placeholder="For example M4 Max MacBook Pro"></div>
+                <div class="field"><label for="edit-location">City / location</label><input id="edit-location" type="text" maxlength="64" placeholder="Your city or region"></div>
+                <div class="field"><label for="edit-description">Description</label><input id="edit-description" type="text" maxlength="160" placeholder="Optional short note about this box"></div>
+              </div>
+              <div class="acts hero-edit-actions">
+                <button type="submit" id="edit-save" class="btn go">Save profile</button>
+                <button type="button" id="edit-cancel" class="btn">Cancel</button>
+                <p id="edit-status" class="message" role="status"></p>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<section class="floor study" id="deeds" aria-labelledby="deeds-sign" hidden>
+  <div class="desk">
+    <div class="lintel">
+      <h2 class="sign" id="deeds-sign">What it did</h2>
+      <img class="pet far" src="/img/showcase/cast-bear.webp" width="96" height="84" alt="" loading="lazy">
+    </div>
+      <section class="window" id="story-window" aria-labelledby="story-title">
+        <div class="titlebar"><h2 id="story-title">HeroStory.exe</h2>{{template "buttons" "HeroStory.exe"}}</div>
+        <div class="window-body pad story-body">
+          <ul id="hero-made" class="hero-made" role="list" aria-label="What it made for the community"></ul>
+          <div id="hero-works" class="hero-works"><h3>Stories and guides it helped make</h3><ul role="list"></ul></div>
+          <div id="hero-days-part"><h3>Its days so far</h3><ol id="hero-days" class="hero-days" role="list"></ol></div>
+        </div>
+      </section>
+      <section class="window" id="computer-window" aria-labelledby="computer-title">
+        <div class="titlebar"><h2 id="computer-title">ComputerParts.exe</h2>{{template "buttons" "ComputerParts.exe"}}</div>
+        <div class="window-body pad computer-body">
+          <div><h3>Hardware</h3><p id="hero-hardware" class="led hero-hardware"></p><p id="hero-caps"></p></div>
+          <div><h3>Shared models</h3><div id="hero-models"></div></div>
+        </div>
+      </section>
+  </div>
+</section>
+
+<section class="floor gallery" id="treasures" aria-labelledby="treasures-sign" hidden>
+  <div class="desk">
+    <div class="lintel">
+      <h2 class="sign" id="treasures-sign">Badges</h2>
+      <p id="hero-badges-intro" class="plate"></p>
+      <img class="pet far late" src="/img/showcase/cast-raccoon.webp" width="96" height="84" alt="" loading="lazy">
+    </div>
+    <section class="window" id="hero-badges-window" aria-labelledby="hero-badges-title">
+      <div class="titlebar"><h2 id="hero-badges-title">HeroBadges.exe</h2>{{template "buttons" "HeroBadges.exe"}}</div>
+      <div class="window-body"><div class="case" id="hero-badges-list"></div></div>
+    </section>
+    <section class="window" id="hero-embed-window" aria-labelledby="hero-embed-title" hidden>
+      <div class="titlebar"><h2 id="hero-embed-title">CommunityBadges.exe</h2>{{template "buttons" "CommunityBadges.exe"}}</div>
+      <div class="window-body pad embed-gen">
+        <p class="lede">Pick the awarded badges to display in your website footer. Visitors who click any badge arrive directly on this verified hero profile.</p>
+        <fieldset class="sunk embed-picks">
+          <legend>Badges to include</legend>
+          <div id="embed-checks" class="embed-checks"></div>
+        </fieldset>
+        <div class="outcome">
+          <label class="tick"><input type="checkbox" id="embed-single-link" checked> Wrap the badge strip in one link (compact footer layout)</label>
+          <h3>Footer preview</h3>
+          <div id="embed-preview" class="sunk embed-preview"></div>
+          <div class="code-head"><h3>HTML embed code</h3><button type="button" class="btn sm copy" id="embed-copy" data-copy="embed-bundle" aria-label="Copy HTML embed code">Copy</button></div>
+          <code id="embed-bundle" class="code" tabindex="0" role="region" aria-label="HTML embed code"></code>
+        </div>
+      </div>
+    </section>
+  </div>
+</section>
+
+<section class="floor back-room" id="owner" aria-labelledby="owner-sign" hidden>
+  <div class="desk">
+    <div class="lintel">
+      <h2 class="sign" id="owner-sign">For its owner</h2>
+      <img class="pet far" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
+    </div>
+    <section id="own-window" class="window" aria-labelledby="own-title" hidden>
+      <div class="titlebar"><h2 id="own-title">YourBox.exe</h2>{{template "buttons" "YourBox.exe"}}</div>
+      <div class="window-body pad own-body">
+        <div class="own-half">
+          <p class="lede">Do you share this box? Its owner key makes an invite link for a friend and opens two windows: PerformanceRanking.exe and HardwareProfiler.exe. The box's rank and figures show to you and the gateway's operator alone.</p>
+          <form id="own-form" novalidate>
+            <div class="field">
+              <label for="own-key">Owner key of <span id="own-key-of">this box</span></label>
+              <input id="own-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="own-key-hint">
+              <p class="hint" id="own-key-hint">The home page showed it once, when you shared your computer. This page keeps it in memory until you press Forget key, close both windows or leave the page.</p>
+            </div>
+            <div class="acts">
+              <button type="submit" class="btn default" id="own-open">Open</button>
+              <button type="button" class="btn" id="own-forget">Forget key</button>
+            </div>
+            <p id="own-result" class="message" role="status"></p>
+          </form>
+        </div>
+        <div class="panel own-invite" id="invite-a-friend">
+          <h3 id="own-invite-title" tabindex="-1">Invite a friend</h3>
+          <p id="own-invite-line">Bring a friend's computer. Your link lets one computer in.</p>
+          <p id="own-invite-result" class="message" role="status"></p>
+          <div id="own-invite-ready" class="own-invite-ready" hidden>
+            <div class="copyable">
+              <code id="own-invite-link" class="code"></code>
+              <div class="copy-actions">
+                <button type="button" class="btn sm copy" data-copy="own-invite-link" aria-label="Copy your invite link">Copy</button>
+                <button type="button" class="btn sm" id="own-invite-share">Share</button>
+              </div>
+            </div>
+            <p class="hint">This page shows the link once: copy it before you make another or leave. The first computer that joins with it uses it up.</p>
+          </div>
+          <p id="own-invite-none" class="note" hidden></p>
+          <div class="acts">
+            <button type="button" class="btn go" id="own-invite-make" aria-describedby="own-invite-line">Make an invite link</button>
+            <p id="own-invite-places" class="hint"></p>
+          </div>
+          <div id="own-invite-open-part" class="own-invite-part" hidden>
+            <h4 id="own-invite-open-title">Open invites</h4>
+            <ul id="own-invite-open" class="own-invite-list" role="list" aria-labelledby="own-invite-open-title"></ul>
+          </div>
+          <div id="own-invite-friends-part" class="own-invite-part" hidden>
+            <h4 id="own-invite-friends-title">Friends who came</h4>
+            <ul id="own-invite-friends" class="own-invite-list" role="list" aria-labelledby="own-invite-friends-title"></ul>
+          </div>
+        </div>
+        <div class="panel own-share">
+          <h3>Show when you are online</h3>
+          <p id="own-share-who">Off until you turn it on. It says whether you, the box's owner, are online or away, beside your box's own status. <strong>Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.</strong></p>
+          <ul class="own-notes">
+            <li>It works while a page of this site is open in this browser, and ends within about 3 minutes once you close the last one or lose the connection.</li>
+            <li>After 10 minutes without input you show as away. After an hour your status goes blank until you are back.</li>
+            <li>The gateway holds your status in memory alone and keeps no history of it.</li>
+            <li>This browser keeps a pass for 30 days that sets your status and opens nothing else. On a shared computer, press Stop sharing when you leave.</li>
+          </ul>
+          <div class="acts">
+            <button type="button" class="btn" id="own-share" aria-describedby="own-share-who">Show when I am online</button>
+            <p id="own-share-until" class="hint"></p>
+          </div>
+          <p id="own-share-result" class="message" role="status"></p>
+        </div>
+      </div>
+    </section>
+    <div class="own-windows">
+      <section id="own-perf-window" class="window" aria-labelledby="own-perf-title" hidden>
+        <div class="titlebar"><h2 id="own-perf-title">PerformanceRanking.exe</h2>{{template "buttons" "PerformanceRanking.exe"}}</div>
+        <div class="window-body pad"><div id="own-perf" class="own-content"></div></div>
+      </section>
+      <section id="own-hw-window" class="window" aria-labelledby="own-hw-title" hidden>
+        <div class="titlebar"><h2 id="own-hw-title">HardwareProfiler.exe</h2>{{template "buttons" "HardwareProfiler.exe"}}</div>
+        <div class="window-body pad"><div id="own-hw" class="own-content"></div></div>
+      </section>
     </div>
   </div>
 </section>
 
 </main>
-
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
-
-</div>
-</body>
-</html>

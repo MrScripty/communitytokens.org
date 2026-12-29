@@ -82,6 +82,7 @@ type fakeAPI struct {
 	heroesSet   map[string]any            // fields of /api/heroes a test sets over the defaults (heroesOf)
 	cardOf      map[string]map[string]any // by the name of a box, fields of its card a test sets over cardSet
 	hits        map[string]int
+	answers     map[string]any // by path, what a test has the API say in place of what follows here
 }
 
 // hit is how many requests the path has had.
@@ -89,6 +90,14 @@ func (f *fakeAPI) hit(path string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.hits[path]
+}
+
+// answer is what a test has set for path.
+func (f *fakeAPI) answer(path string) (any, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	said, ok := f.answers[path]
+	return said, ok
 }
 
 func startFakeAPI(t *testing.T) *fakeAPI {
@@ -121,6 +130,11 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			panic(http.ErrAbortHandler)
 		}
 		var body any
+		if said, ok := f.answer(r.URL.Path); ok {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(said)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/boxes":
 			select {

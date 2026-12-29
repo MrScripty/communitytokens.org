@@ -75,7 +75,7 @@ func TestPresenceCopy(t *testing.T) {
 	for _, want := range []string{
 		"Off until you turn it on.",
 		"Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.",
-		`<button type="button" id="own-share" aria-describedby="own-share-who">Show when I am online</button>`,
+		`<button type="button" class="btn" id="own-share" aria-describedby="own-share-who">Show when I am online</button>`,
 		`<span id="hero-owner" class="hero-status" hidden></span>`,
 	} {
 		if !strings.Contains(hero, want) {

@@ -78,7 +78,7 @@
     wrap.setAttribute("role", "region");
     wrap.setAttribute("aria-labelledby", id);
     wrap.tabIndex = 0;
-    const t = el("table", "stack");
+    const t = el("table", "grid stack");
     const head = el("tr");
     for (const name of heads) {
       const th = el("th", "", name);
@@ -212,7 +212,9 @@
     notes.push("Test calls and calls with your own key do not count. A failed call counts too, also one that another box took over.");
     notes.push("After a repair, the operator can put your box back on the starting score. The history below stays as it is.");
     if (scored.length > 0) {
-      nodes.push(notesList(notes));
+      const fold = el("details", "fold");
+      fold.append(el("summary", "", "How the score works"), notesList(notes));
+      nodes.push(fold);
     }
 
     for (const top of Array.isArray(r.top_boxes) ? r.top_boxes : []) {
@@ -308,7 +310,7 @@
     const box = el("div", "copyable");
     const code = el("code", "code cmd-code", found.cmd);
     code.id = "own-cmd-" + i;
-    const copy = el("button", "copy", "Copy");
+    const copy = el("button", "btn sm copy", "Copy");
     copy.type = "button";
     copy.dataset.copy = code.id;
     copy.setAttribute("aria-label", "Copy the command");
@@ -542,7 +544,7 @@
     if (made && made.id === i.id) {
       words.append(" ", el("strong", "", "This is the link above."));
     }
-    const back = el("button", "", "Take back");
+    const back = el("button", "btn sm", "Take back");
     back.type = "button";
     back.dataset.invite = i.id;
     back.setAttribute("aria-label", "Take back the invite made " + minute(i.made_at));
@@ -665,7 +667,7 @@
       return;
     }
     if (!field.value.trim()) {
-      say(result, "Enter the owner key of " + current + " in the field above first.", true);
+      say(result, "Enter the owner key of " + current + " in the field Owner key first.", true);
       field.focus();
       return;
     }
@@ -781,7 +783,7 @@
     }
     const key = field.value.trim();
     if (!key) {
-      say(result, "Enter the owner key of " + box + " in the field above first.", true);
+      say(result, "Enter the owner key of " + box + " in the field Owner key first.", true);
       field.focus();
       return;
     }
