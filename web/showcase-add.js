@@ -477,7 +477,7 @@
   // sentence writes a message of the gateway as a sentence.
   const sentence = (words) => words.charAt(0).toUpperCase() + words.slice(1) + (/[.!?]$/.test(words) ? "" : ".");
   // ofKey is a refusal of the key in words for its owner.
-  const ofKey = (r) => (r.message === "invalid key" ? "This gateway does not know this key. Look at it again." : sentence(r.message));
+  const ofKey = (r) => (r.message === "invalid key" ? "This gateway does not know this key. Look at it again." : r.words);
   const badKey = (r) => r.status === 401 || r.status === 403;
 
   // refused shows why the gateway took no entry, at the field that it is about or over the buttons.
@@ -496,7 +496,7 @@
     }
     if (!field) {
       const lost = r.data ? "" : " What you typed is still here. It may have arrived, and Sent one already? shows whether it did.";
-      setText($("add-bad"), sentence(r.message) + lost);
+      setText($("add-bad"), r.words + lost);
       $("add-bad").scrollIntoView({ block: "nearest" }); // it pushed the button down, on a phone off the screen
       return;
     }
@@ -724,7 +724,7 @@
         askKey(ofKey(r));
         $("yours-key").focus();
       } else if (!r.ok && r.status !== 404) { // with 404 it was gone already
-        setText($("yours-bad"), sentence(r.message) + " It still stands.");
+        setText($("yours-bad"), r.words + " It still stands.");
       } else {
         if (changing && changing.name === last.name) {
           empty();
@@ -754,7 +754,7 @@
       return;
     }
     const all = r.ok && Array.isArray(r.data) ? r.data.filter((e) => e && e.name) : sent ? [sent] : null;
-    setText($("yours-bad"), all ? "" : sentence(r.message));
+    setText($("yours-bad"), all ? "" : r.words);
     if (!all) {
       return;
     }
@@ -831,7 +831,7 @@
       const when = Number.isNaN(at.getTime()) ? "later" : "at " + at.toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
       return "Your network has used its new keys for this hour. Try again " + when + ". What you typed stays here while this page is open.";
     }
-    return r.status === 503 ? "New keys are paused now. A key that you have already still works." : sentence(r.message || "the answer has no key in it");
+    return r.status === 503 ? "New keys are paused for now. A key that you have already still works." : r.words || "The key did not arrive. Press the button again.";
   }
 
   $("add-first-open").addEventListener("click", () => {

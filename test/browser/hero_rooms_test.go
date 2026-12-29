@@ -150,7 +150,7 @@ func TestHeroDirectoryStates(t *testing.T) {
 	t.Run("a network without computers", func(t *testing.T) {
 		p, f := heroTab(t, heroDesk, func(f *fakeAPI) { f.set(nil, nil); f.heroesSet = nil })
 		p.do("open the heroes", chromedp.Navigate(f.origin()+"/hero"))
-		p.wait("the words", `document.querySelector("#shelf-note").textContent === "Enrolled community heroes will appear here once their boxes join."`, 10*time.Second)
+		p.wait("the words", `document.querySelector("#shelf-note").textContent === "The first computer that joins gets its place here."`, 10*time.Second)
 		if !eval[bool](p, "the free place", `document.querySelector("#hero-dir-list .free").checkVisibility()`) {
 			t.Error("the free place is missing")
 		}
@@ -158,7 +158,7 @@ func TestHeroDirectoryStates(t *testing.T) {
 	t.Run("a list that fails", func(t *testing.T) {
 		p, f := heroTab(t, heroDesk, func(f *fakeAPI) { f.down = []string{"/api/boxes"} })
 		p.do("open the heroes", chromedp.Navigate(f.origin()+"/hero"))
-		p.wait("the message", `document.querySelector("#directory-error").textContent === "The server answered 500."`, 10*time.Second)
+		p.wait("the message", `document.querySelector("#directory-error").textContent === "The server had a problem (500). Try again in a minute."`, 10*time.Second)
 		if got := strings.TrimSpace(p.text(`[data-which="on"]`)); got != "Online" {
 			t.Errorf("a tab counts without a list: %q", got)
 		}
@@ -188,7 +188,7 @@ func TestHeroNobody(t *testing.T) {
 	p, f := heroTab(t, heroDesk, nil)
 	p.do("open a page of nobody", chromedp.Navigate(f.origin()+"/hero/nobody"))
 	p.wait("the shelf", shelfReady, 10*time.Second)
-	if got := p.text("#hero-error"); got != "Hero profile not found for nobody." {
+	if got := p.text("#hero-error"); got != "We found no hero called nobody." {
 		t.Errorf("the page says %q", got)
 	}
 	if got := eval[string](p, "the ways on", `[...document.querySelectorAll("#hero-notice .acts > *")].filter((a) => a.checkVisibility()).map((a) => a.textContent + " " + a.getAttribute("href")).join(", ")`); got != "Share your computer /#share-your-computer, See all heroes #directory-window" {
@@ -295,7 +295,7 @@ func TestHeroProfileStates(t *testing.T) {
 		p.wait("the page", heroReady, 10*time.Second)
 		got := eval[string](p, "the page", `["#hero-line", "#hero-meta", "#hero-hardware", "#hero-models", "#hero-badges-list", "#hero-made", "#hero-days", "#hero-works", "#hero-embed-window", "#hero-before"]
 			.map((s) => { const e = document.querySelector(s); return e.checkVisibility() ? e.textContent.replace(/\s+/g, " ").trim() : "hidden"; }).join(" | ")`)
-		if want := "hidden | @harbour | Community node | Configured on agent | Badges appear automatically once the gateway records qualifying compute or Foundation awards. | hidden | hidden | hidden | hidden | hidden"; got != want {
+		if want := "hidden | @harbour | Community computer | This computer lists no model yet. | The first badge comes by itself, once this computer has done enough for one. | hidden | hidden | hidden | hidden | hidden"; got != want {
 			t.Errorf("the page reads\n%s, want\n%s", got, want)
 		}
 	})
@@ -361,7 +361,7 @@ func TestHeroEdit(t *testing.T) {
 	p.typeInto("#edit-owner-key", "ctk_wrong")
 	p.typeInto("#edit-display-name", "x")
 	p.click("#edit-save")
-	p.wait("a refusal in the server's words", `document.querySelector("#edit-status.error")?.textContent === "invalid key"`, 5*time.Second)
+	p.wait("a refusal in the server's words", `document.querySelector("#edit-status.error")?.textContent === "We do not know this key. Check that you copied all of it, and try again."`, 5*time.Second)
 	if got := eval[string](p, "what was typed", `document.querySelector("#edit-display-name").value`); !strings.HasSuffix(got, "x") {
 		t.Errorf("a refusal cleared what was typed: %q", got)
 	}

@@ -59,7 +59,7 @@
             </div>
             <p class="legend"><span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span><span class="mark on">Online</span><span class="mark off">Offline</span><span class="mark tab">Vouched browser tab</span></p>
           </div>
-          <div class="statusbar"><p id="net-places">Places are as each producer declared them.</p></div>
+          <div class="statusbar"><p id="net-places">Places are as each owner declared them.</p></div>
           <p id="net-summary" class="visually-hidden"></p>
         </div>
       </section>
@@ -171,7 +171,7 @@
         <p id="key-held" class="keyline mark on" hidden>Try it uses your key until you close the page.</p>
         <p id="cards-error" class="message" role="status"></p>
         <p id="cards-wait" class="empty needs-js">Waiting for the boxes.</p>
-        <p id="cards-empty" class="empty shelf well picture" hidden><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>A card appears here when a producer shares a computer.</span></p>
+        <p id="cards-empty" class="empty shelf well picture" hidden><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>A card appears here when somebody shares a computer.</span></p>
         <div id="cards-tools" class="tools" hidden>
           <div id="cards-tabs" class="tabs" role="group" aria-label="Show">
             <button type="button" aria-pressed="true" data-show="all">All <span></span></button>
@@ -179,7 +179,7 @@
             <button type="button" aria-pressed="false" data-show="offline">Offline <span></span></button>
           </div>
           <p class="find"><label class="visually-hidden" for="cards-find">Find a box, a place or a model</label><input id="cards-find" type="search" placeholder="Find a box, a place or a model" autocomplete="off" autocapitalize="none" spellcheck="false"></p>
-          <p class="lede">Each row is a producer's computer, online boxes first. Press one to see all of it.</p>
+          <p class="lede">Each row is a computer that somebody shares, online ones first. Press one to see all of it.</p>
         </div>
         <p id="cards-found" class="visually-hidden" role="status"></p>
         <div id="cards" class="panes" hidden>
@@ -213,7 +213,7 @@
         <div class="titlebar"><img src="/img/icons/globe-24.png" width="24" height="24" alt=""><h2 id="constellation-title">Constellation of Gateways</h2>{{template "buttons" "Constellation of Gateways"}}</div>
         <div class="window-body">
           <div class="pad">
-            <p class="lede">Independent community gateways run by local stewards that enrolled at <code>gateway.<span data-site-host>communitytokens.org</span></code> and opted in to share live capacity here.</p>
+            <p class="lede">Community gateways, each run by a steward of its own. They joined at <code>gateway.<span data-site-host>communitytokens.org</span></code>, and their stewards chose to show here what is online.</p>
             <p id="constellation-empty" class="empty shelf well picture needs-js"><img class="pet" src="/img/figures/computer-station-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>Waiting for the list of gateways.</span></p>
             <div id="constellation-list" class="constellation-grid"></div>
           </div>
@@ -225,8 +225,8 @@
         <div class="titlebar"><img src="/img/icons/gpu-chip-24.png" width="24" height="24" alt=""><h2 id="browser-nodes-title">Vouched Browser Tabs (WebAssembly)</h2>{{template "buttons" "Vouched Browser Tabs (WebAssembly)"}}</div>
         <div class="window-body">
           <div class="pad">
-            <p class="lede">Ephemeral browser tabs running small WebAssembly or on-device models, each admitted with a peer-vouched key or box owner key. Kept separate from dedicated boxes and default chat routing.</p>
-            <p id="dash-bn-empty" class="empty shelf well picture"><img class="pet" src="/img/figures/computer-mac-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</span></p>
+            <p class="lede">Small AI models that run in somebody's browser tab, for as long as the tab stays open. Each joined with a vouched key or the owner key of a box. They stand apart from the boxes, and a question goes to one when somebody picks it.</p>
+            <p id="dash-bn-empty" class="empty shelf well picture"><img class="pet" src="/img/figures/computer-mac-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>A shared tab appears here while somebody keeps BrowserNode.exe open.</span></p>
             <div id="dash-bn-list" class="bn-grid"></div>
             <p><a class="btn sm" href="/browser-node">Open BrowserNode.exe</a></p>
           </div>

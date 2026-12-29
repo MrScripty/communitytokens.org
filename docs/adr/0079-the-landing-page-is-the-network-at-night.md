@@ -94,7 +94,8 @@ three mock-ups on 28 December 2026. The design is
 - **A limit on the weight.** The first screen may weigh 900 KB on a laptop and 700 KB on
   a phone. `TestHomeWeight` measures both.
 - **Two pictures moved.** The banner and the picture of the relay were on this page and
-  in the README. They are in `docs/img/` now, for the README alone.
+  in the README. They moved to `docs/img/`, for the README alone. On 29 December
+  2026 the README got pictures of its own (`docs/art/readme/`), and both left.
 
 ## Consequences
 

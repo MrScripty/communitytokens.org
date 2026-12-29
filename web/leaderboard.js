@@ -307,7 +307,7 @@ document.addEventListener("DOMContentLoaded", () => {
   poller(async () => {
     const r = await call("GET", "/api/leaderboard");
     if (!r.ok || !r.data || !Array.isArray(r.data.founding) || !Array.isArray(r.data.contributors)) {
-      say($("board-error"), r.message || "The leaderboard did not load.", true);
+      say($("board-error"), r.words || "The leaderboard did not load. The page tries again every few seconds.", true);
       return;
     }
     say($("board-error"), "", false);

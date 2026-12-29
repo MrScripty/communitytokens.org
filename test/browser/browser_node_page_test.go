@@ -322,5 +322,5 @@ func TestBrowserNodeNoBuiltInAI(t *testing.T) {
 	p.do("reload", chromedp.Reload())
 	p.contains("#cap-builtin", "LanguageModel (unavailable)")
 	p.startLoad("browser-ai")
-	p.contains("#bn-load-status", "is unavailable here")
+	p.contains("#bn-load-status", "This browser has no AI model of its own.")
 }

@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	inviteFull = "This box may have 3 invites out at a time: a place is free again when a new box answers its first call for another key, " +
+	inviteFull = "This box may have 3 invites out at a time. A place is free again when a new box answers its first call for another key, " +
 		"or when you take back an invite that is still open."
 	inviteIdle = "Bring a friend's computer. Your link lets one computer in."
 	inviteLine = "Bring a friend's computer. Your link lets one computer in and works for 30 days."

@@ -397,7 +397,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function createWebLLMEngine(modelId) {
     if (!hasWebGPU) {
-      throw new Error("WebGPU is unavailable in this browser. Use Chrome, Edge, or Safari with WebGPU enabled, or select the CPU WASM fallback.");
+      throw new Error("This browser cannot use the graphics chip here (WebGPU). Pick TinyStories 15M, which runs without it, or open this page in Chrome or Edge.");
     }
     waitSays("Fetching the WebLLM engine");
     const { CreateWebWorkerMLCEngine, CreateMLCEngine, prebuiltAppConfig } = await webLLM();
@@ -438,7 +438,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (worker) {
         try { worker.terminate(); } catch (e) {}
       }
-      throw new Error("Model load aborted before finishing (browser storage quota or network interrupted). Free disk space or choose a smaller model.");
+      throw new Error("The model stopped loading. Check the connection and the free space on the disk, then try again, or pick a smaller model.");
     }
     return {
       kind: "webgpu-webllm",
@@ -777,7 +777,7 @@ document.addEventListener("DOMContentLoaded", () => {
     say($("bn-load-status"), "Downloading " + label + " into local browser cache...", false);
     const resp = await fetch(url);
     if (!resp.ok) {
-      throw new Error("Download failed (" + resp.status + ") for " + label);
+      throw new Error("The download of " + label + " stopped (" + resp.status + "). Check the connection, then press Load model again.");
     }
     wait.fetched = true;
     const buf = await counted(resp, count);
@@ -817,7 +817,7 @@ document.addEventListener("DOMContentLoaded", () => {
         activeEngine = await createWebLLMEngine(choice);
       } else if (choice === "browser-ai") {
         if (!builtInAvailable) {
-          throw new Error("Browser built-in AI (LanguageModel) is unavailable here. Pick a WebGPU or CPU WASM model instead.");
+          throw new Error("This browser has no AI model of its own. Pick another model from the list.");
         }
         say($("bn-load-status"), "Starting browser built-in on-device AI session...", false);
         const first = await window.LanguageModel.create({
@@ -856,7 +856,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const wf = $("bn-model-file").files && $("bn-model-file").files[0];
         const tf = $("bn-tok-file").files && $("bn-tok-file").files[0];
         if (!wf || !tf) {
-          throw new Error("Select both a llama2.c weights .bin file and tokenizer.bin first.");
+          throw new Error("Pick both files first: the weights (.bin, llama2.c format) and tokenizer.bin.");
         }
         say($("bn-load-status"), "Reading local model files into WebAssembly memory...", false);
         const [wBuf, tBuf] = await Promise.all([wf.arrayBuffer(), tf.arrayBuffer()]);
@@ -874,7 +874,8 @@ document.addEventListener("DOMContentLoaded", () => {
       loaded = true;
       say($("bn-load-status"), "Ready: " + activeEngine.modelName + " (" + activeEngine.engineLabel + ").", false);
     } catch (e) {
-      const why = e && e.message ? e.message : "Could not load model.";
+      const cut = e && /^(Failed to fetch|NetworkError|Load failed)/.test(e.message); // the words of the browsers
+      const why = cut ? "The download stopped. Check the connection, then press Load model again." : e && e.message ? e.message : "The model did not load. Try again, or pick a smaller one.";
       const left = activeEngine ? why.replace(/\.?$/, ". ") + activeEngine.modelName + " is still loaded." : why;
       say($("bn-load-status"), left, true);
     } finally {
@@ -929,7 +930,7 @@ document.addEventListener("DOMContentLoaded", () => {
       logRun("Local test", res, started, true);
       tested = true;
     } catch (e) {
-      outEl.textContent = "Error: " + (e && e.message ? e.message : "generation failed");
+      outEl.textContent = "The answer stopped. Press Run locally to try again." + (e && e.message ? " (" + e.message + ")" : "");
     } finally {
       syncButtons();
     }
@@ -981,19 +982,19 @@ document.addEventListener("DOMContentLoaded", () => {
   async function startSharing() {
     const engine = activeEngine;
     if (!engine) {
-      say($("bn-share-status"), "Load a local model first.", true);
+      say($("bn-share-status"), "Load a model first, in step 1.", true);
       return;
     }
     const key = $("bn-share-key").value.trim();
     if (!key) {
-      say($("bn-share-status"), "Paste a peer-vouched key or box owner key first.", true);
+      say($("bn-share-status"), "Paste your vouched key first, or a box's owner key.", true);
       $("bn-share-key").focus();
       return;
     }
     const displayName = $("bn-display-name").value.trim();
     joining = true;
     syncButtons();
-    say($("bn-share-status"), "Verifying vouch and opening browser worker session...", false);
+    say($("bn-share-status"), "Checking your key and connecting this tab...", false);
 
     try {
       const resp = await fetch("/api/browser-nodes/session", {
@@ -1010,7 +1011,7 @@ document.addEventListener("DOMContentLoaded", () => {
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data || !data.session_token) {
-        const msg = data && data.error && data.error.message ? data.error.message : "Session request rejected.";
+        const msg = window.CT.inWords(window.CT.errorOf(data)) || "This tab could not join. Try again in a minute.";
         say($("bn-share-status"), msg, true);
         joining = false;
         syncButtons();
@@ -1101,7 +1102,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 message: err && err.message ? err.message : "generation failed",
               }));
             }
-            addLog(stop.signal.aborted ? stopped : "Call failed locally");
+            addLog(stop.signal.aborted ? stopped : "Served call: this tab could not finish it");
           } finally {
             pollPool();
           }
@@ -1117,13 +1118,13 @@ document.addEventListener("DOMContentLoaded", () => {
           setShareUI("");
           $("bn-endpoint-line").hidden = true;
           const reason = ev && ev.reason ? " (" + ev.reason + ")" : "";
-          say($("bn-share-status"), "Disconnected from community pool" + reason + ".", false);
+          say($("bn-share-status"), "This tab is no longer shared" + reason + ". Press Share this tab to share it again.", false);
           addLog("Disconnected" + reason);
           pollPool();
         }
       });
     } catch (e) {
-      say($("bn-share-status"), "Could not reach the gateway.", true);
+      say($("bn-share-status"), "Cannot reach the server. Check the connection and try again.", true);
       joining = false;
       syncButtons();
     }

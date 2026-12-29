@@ -89,7 +89,7 @@ func TestSecurityPageCopy(t *testing.T) {
 		"disable-box",
 		"NSFC",
 		// Q3: exact prompt-handling wording, ledger fields, Showcase, Co-Create rooms, /browser-node CSP & Cache Storage
-		"The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The producer's computer can read your prompt.",
+		"The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The owner of the computer that answers can read your prompt.",
 		"6-character",
 		"Showcase",
 		"45 minutes",
@@ -106,7 +106,7 @@ func TestSecurityPageCopy(t *testing.T) {
 		"its picture goes within 30 minutes and its text 30 days later",
 		"The steward can take an answer back in that time.",
 		"When you change it or take it down yourself, its picture goes at once.",
-		"A mail tells the steward what you typed, but for how you made it. It goes through a mail service of Amazon.",
+		"An email tells the steward what you typed, but for how you made it. It goes through Amazon's email service.",
 		"when you leave the page, also one that it made for you",
 		"the buttons open the maker's own site and the two others that you may add, each in a new tab",
 		"One that we send back to you stays, with its picture, until you change it or take it down, or we decline it.",
@@ -183,8 +183,23 @@ func TestCommunityRules(t *testing.T) {
 	if rules == "" {
 		t.Fatal("security.html lacks the Community Rules")
 	}
-	if n := strings.Count(rules, `<li class="answer rule"><h4>`); n != 5 || !strings.Contains(rules, "five plain rules") {
+	if n := strings.Count(rules, `<li class="answer rule"><h4`); n != 5 || !strings.Contains(rules, "five plain rules") {
 		t.Errorf("the Community Rules hold %d rules, want five and the words that say so", n)
+	}
+	// The principles stand ahead of the rules, in the words of the two members who wrote them.
+	before, _, _ := strings.Cut(rules, "five plain rules")
+	last := -1
+	for _, want := range []string{"People before prestige.", "Contribution before competition.", "Collaboration before confrontation.",
+		"Accessibility before jargon.", "Community before clout.", "says what comes first, and the rest can follow from it.", "Let contribution be valued more than performance."} {
+		at := strings.Index(before, want)
+		if at <= last {
+			t.Errorf("%q does not stand in its place ahead of the rules", want)
+		}
+		last = at
+	}
+	// Owners cannot pause or remove what is somebody else's, so the rule names the stewards alone.
+	if strings.Contains(rules, "active compute providers") || !strings.Contains(rules, `<a href="/sysop">message the Sysop</a>`) {
+		t.Error("the rule on moderation gives owners a power they lack, or leaves out how to object")
 	}
 	text := strings.ToLower(visible(rules))
 	for _, c := range []struct{ subject, want string }{

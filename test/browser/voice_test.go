@@ -728,7 +728,7 @@ func TestQuorumSynthesizesAfterDeadline(t *testing.T) {
 		m.fresh()
 		m.poolOrder("gone", "box-d", "box-b", "box-a")
 		ask(t, "/quorum Who built the lighthouse?")
-		p.wait("the consensus", jsText+`.includes("asking 3 boxes in parallel (box-d, box-b, box-a)") && `+jsText+`.includes("Consensus put together by box-")`+done, 15*time.Second)
+		p.wait("the consensus", jsText+`.includes("Asking 3 boxes at the same time (box-d, box-b, box-a)") && `+jsText+`.includes("Consensus put together by box-")`+done, 15*time.Second)
 		if !p.check("the request for the order", `window.__order === "/api/pool/order?kind=chat Bearer ctk_"`) {
 			t.Error("the page did not ask for the order of a chat with its key")
 		}
@@ -746,7 +746,7 @@ func TestQuorumSynthesizesAfterDeadline(t *testing.T) {
 		m.fresh()
 		m.poolOrder()
 		ask(t, "/quorum Who built the jetty?")
-		p.wait("the consensus of every box", jsText+`.includes("asking 4 boxes in parallel (box-a, box-b, box-c, box-d)") && `+jsText+`.includes("Consensus put together by box-")`+done, 15*time.Second)
+		p.wait("the consensus of every box", jsText+`.includes("Asking 4 boxes at the same time (box-a, box-b, box-c, box-d)") && `+jsText+`.includes("Consensus put together by box-")`+done, 15*time.Second)
 	})
 	t.Run("a full box is left out", func(t *testing.T) {
 		m.t, p.t = t, t

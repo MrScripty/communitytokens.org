@@ -1025,7 +1025,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.expect("/v1/chat/completions", 413)
 	p.do("a message over 1 MB", chromedp.Evaluate[chromedp.Void](`document.querySelector("#message").value = "word ".repeat(220000)`))
 	p.click("#send")
-	p.waitOr("request too large", jsSystem+`.includes("`+chatBox+`: request too large.`+clearHint+`")`, 15*time.Second)
+	p.waitOr("request too large", jsSystem+`.includes("`+chatBox+`: This is too much for one message. Make it shorter, or send a smaller file.`+clearHint+`")`, 15*time.Second)
 	if got := chatRun(p, "system lines", chromedp.Evaluate[[]string](jsSystem)); len(got) != 3 {
 		t.Errorf("error lines %q, want 3", got)
 	}
@@ -1038,7 +1038,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("engine requests %d; a failed turn must stay out of the history", len(rs))
 	}
 
-	// 5. Busy: two calls hold both slots; the page shows the load and the gateway's "box busy".
+	// 5. Busy: two calls hold both slots; the page shows the load and says that the computer is busy.
 	held := make(chan int, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
@@ -1060,7 +1060,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.wait("both slots in use", `document.querySelector("#load").textContent === "2 of 2 slots in use, 0 waiting"`, 10*time.Second)
 	p.expect("/v1/chat/completions", 429)
 	p.send("Are you there?", false)
-	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box busy")`, 10*time.Second)
+	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is busy with other questions. Try again in a minute, or pick another one.")`, 10*time.Second)
 	p.snap("busy", "")
 	close(eng.release)
 	for i := 0; i < 2; i++ {
@@ -1117,7 +1117,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	t.Logf("offline on the site %.1f s after the agent stopped", time.Since(stopped).Seconds())
 	p.expect("/v1/chat/completions", 503)
 	p.send("Still there?", false)
-	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
+	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("site-offline", "")
 
 	// The box host without a key: the paste field, then the offline answer.
@@ -1144,7 +1144,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Error("the pasted key was not taken, or stays in its field")
 	}
 	p.send("Hello?", true)
-	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
+	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("box-host-offline-answer", "")
 	checkChatPage(t, p)
 
@@ -1544,7 +1544,7 @@ func TestChatRooms(t *testing.T) {
 	}
 
 	// 2. A made-up key: the gateway refuses it, and the page forgets it.
-	const refused = "The gateway refused this key. Paste another one."
+	const refused = "We do not know this key. Paste another one."
 	p.expect("/api/rooms", http.StatusUnauthorized)
 	p.click("#quick-start-paste")
 	p.typeInto("#key", "ctk_"+strings.Repeat("a", 32))
@@ -1561,7 +1561,7 @@ func TestChatRooms(t *testing.T) {
 	p.typeInto("#key", busy)
 	p.click("#key-use")
 	p.click("#room-new")
-	p.wait("the gateway's words", meta+`.startsWith("this key has 3 open rooms")`, 5*time.Second)
+	p.wait("the gateway's words", meta+`.startsWith("This key has 3 open rooms")`, 5*time.Second)
 	if !p.check("the key stays", `document.querySelector("#key-ask").hidden && !document.querySelector("#key-held").hidden`) {
 		t.Fatal("the page forgot a key the gateway did not refuse")
 	}

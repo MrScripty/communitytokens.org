@@ -514,14 +514,14 @@
         }
         if (at) {
           const hhmm = at.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
-          return "This network has used its keys for this hour. Try again at " + hhmm + ", or paste a saved key.";
+          return "Your network has used its new keys for this hour. Try again at " + hhmm + ", or paste a saved key.";
         }
-        return "This network has used its keys for this hour. Try again later, or paste a saved key.";
+        return "Your network has used its new keys for this hour. Try again later, or paste a saved key.";
       }
       if (r.status === 503) {
-        return "New keys are paused. Keys already issued still work.";
+        return "New keys are paused for now. A key that you have already still works.";
       }
-      return errorOf(r.data) || "Could not start a chat session right now.";
+      return CT.inWords(errorOf(r.data)) || "The chat did not start. Try again in a minute.";
     }
 
     async function mintSessionKey(statusTarget, triggerBtn, rememberOpt) {
@@ -570,7 +570,7 @@
         return true;
       } catch (e) {
         if (statusTarget) {
-          statusTarget.textContent = "Could not reach the server to start a session.";
+          statusTarget.textContent = "Cannot reach the server. Check the connection and try again.";
         }
         return false;
       } finally {
@@ -1259,7 +1259,7 @@
           showBoxStart(r.data);
           return;
         }
-        state.checkFailed = r.status === 404 ? "This address has no enrolled box." : "Could not check the box.";
+        state.checkFailed = r.status === 404 ? "This address has no shared computer." : "Could not check the box.";
       } catch (e) {
         state.checkFailed = "Could not check the box.";
       }
@@ -2013,7 +2013,8 @@
     // a stream): it leads with the box's name, and when the conversation no longer fits it says
     // how to go on.
     function failed(box, status, data) {
-      let s = boxLabelName(box) + ": " + (errorOf(data) || (status ? "error " + status : "error"));
+      const why = errorOf(data);
+      let s = boxLabelName(box) + ": " + (CT.said(why) || why || "Something went wrong on this computer" + (status ? " (" + status + ")" : "") + ". Try again in a minute.");
       if (tooLong(status, data)) {
         s += (/[.!?]$/.test(s) ? "" : ".") + " Clear the conversation to start again.";
       }
@@ -2565,7 +2566,7 @@
       if (isSessionEnded(res.status, data)) {
         forgetSessionEnded();
       } else if (res.status === 401) {
-        forgetKey("The box refused this key. Paste another one.");
+        forgetKey("We do not know this key. Paste another one.");
       }
       return failed(box, res.status, data);
     }
@@ -2716,7 +2717,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + boxLabelName(box) + ".";
+          failure = "Could not reach " + boxLabelName(box) + ". Check the connection and try again.";
         }
       }
       limit.end();
@@ -2908,7 +2909,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + boxLabelName(box) + ".";
+          failure = "Could not reach " + boxLabelName(box) + ". Check the connection and try again.";
         }
       }
       const stopped = ctl.signal.aborted;
@@ -3180,7 +3181,7 @@
       }
       const candidates = onlineChatCandidates();
       if (!candidates.length) {
-        note(p, "system", "Online chat boxes are required for /council.");
+        note(p, "system", "The computers that chat are all offline now, and /council needs them. Try again later.");
         endVoiceTurn(p, "failed", "The chat boxes are all offline.");
         return;
       }
@@ -3196,9 +3197,9 @@
       showButtons();
       convo.el.setAttribute("aria-busy", "true");
       const panel = freeFirst(await inPoolOrder(candidates, attached.length > 0, candidates)).slice(0, PANEL_SIZE);
-      note(p, "meta", "Quorum: asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " in parallel (" + panel.map((b) => b.name).join(", ") + ")...");
+      note(p, "meta", "Asking " + panel.length + (panel.length === 1 ? " box" : " boxes") + " at the same time (" + panel.map((b) => b.name).join(", ") + ")...");
       voiceWorking(p, "Asking " + panel.length + (panel.length === 1 ? " box..." : " boxes..."));
-      const waiting = startWaiting(p, "Running quorum across " + panel.map((b) => b.name).join(", "), state.box);
+      const waiting = startWaiting(p, "Asking " + panel.map((b) => b.name).join(", "), state.box);
       const t0 = performance.now();
       let ending = "done"; // how the turn ends in hands-free voice, and what the page says
       let words = "";
@@ -3260,7 +3261,7 @@
         const synthesisPrompt = "Original question:\n" + effectivePrompt + "\n\nIndependent node answers:\n" + dossier;
         voiceWorking(p, "Putting the answers together...");
         for (const judge of consensusBoxes(replies, synthesisPrompt.length)) {
-          note(p, "meta", "Quorum: synthesizing consensus on " + judge.name + " (" + judge.model + ")...");
+          note(p, "meta", "Putting the answers together on " + judge.name + " (" + judge.model + ")...");
           const turn = new AbortController();
           const stop = () => turn.abort();
           ctl.signal.addEventListener("abort", stop);
@@ -3319,7 +3320,7 @@
         ending = "stopped";
       } else if (replies.length === 0) {
         words = asked.late.length ? "The boxes took too long, and none answered." : "The boxes could not answer.";
-        note(p, "system", asked.late.length ? words : "Council could not get a reply from the online boxes.");
+        note(p, "system", asked.late.length ? words : "The boxes did not answer. Try again in a minute.");
         ending = "failed";
       } else {
         const alone = replies.length === 1;
@@ -3355,7 +3356,7 @@
         drawer.append(sum, list);
         convo.el.append(drawer);
         showChainPill(p, ["quorum (" + replies.map((r) => r.box.name).join(", ") + ")", alone ? "one answer" : (judgeName ? judgeName + " (consensus)" : "no consensus")]);
-        note(p, "meta", "Council finished across " + replies.length + (alone ? " node in " : " nodes in ") + secs(performance.now() - t0));
+        note(p, "meta", "Council: " + replies.length + (alone ? " box answered in " : " boxes answered in ") + secs(performance.now() - t0));
         scrollDown(true);
       }
       endVoiceTurn(p, ending, words, actionsEl);
@@ -3389,7 +3390,7 @@
         return b.ctx - a.ctx;
       });
       if (!pool.length) {
-        note(p, "system", "Online peer boxes are required to verify an answer.");
+        note(p, "system", "Checking an answer takes another computer, and the others are offline now. Try again later.");
         endVoiceTurn(p, "failed", "The other boxes are offline, so the answer could not be checked.");
         return;
       }
@@ -3474,7 +3475,7 @@
           skipped.push("too slow: " + asked.late.map((b) => b.name).join(", "));
         }
         const detail = skipped.length ? " (" + skipped.join(", ") + ")" : "";
-        note(p, "system", "Peer boxes could not complete verification right now" + detail + ".");
+        note(p, "system", "The other boxes could not check the answer now" + detail + ".");
       } else {
         if (asked.late.length) {
           note(p, "meta", lateNote(asked.late));
@@ -3851,7 +3852,7 @@
         setText(ui.voiceStageEngine, "Underlying voice: " + vName + " · Kokoro");
       }
       if (ui.voiceStageSub) {
-        setText(ui.voiceStageSub, "Speak naturally: pauses auto-transcribe, send, and answer aloud with " + speaker + ".");
+        setText(ui.voiceStageSub, "Speak as you like. When you pause, your words are sent, and " + speaker + " reads the answer aloud.");
       }
       switch (phase) {
         case "listening":
@@ -4066,7 +4067,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + boxLabelName(box) + ".";
+          failure = "Could not reach " + boxLabelName(box) + ". Check the connection and try again.";
         }
       }
       clearTimeout(timer);
@@ -4268,11 +4269,11 @@
           scheduleHandsFreeResume();
           return;
         }
-        note(p, "system", "The audio clip is empty.");
+        note(p, "system", "This recording is empty. Record it again.");
         return;
       }
       if (blob.size > MAX_AUDIO_BYTES) {
-        note(p, "system", "Audio clip must be 10 MB or smaller.");
+        note(p, "system", "This recording is over 10 MB. Send a shorter one.");
         if (handsFree) {
           endVoiceTurn(p, "failed", "The recording is too long to send.");
         }
@@ -4348,7 +4349,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + boxLabelName(box) + ".";
+          failure = "Could not reach " + boxLabelName(box) + ". Check the connection and try again.";
         }
       }
       limit.end();
@@ -4456,7 +4457,7 @@
         if (state.voiceLoop.starting !== starting) {
           return;
         }
-        note(p, "system", "Microphone access was denied.");
+        note(p, "system", "This page could not use the microphone. Check that you have one, allow it in the browser's settings for this site, and try again.");
         stopHandsFree("paused");
         return;
       }
@@ -4592,7 +4593,7 @@
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (e) {
-        note(p, "system", "Microphone access was denied.");
+        note(p, "system", "This page could not use the microphone. Check that you have one, allow it in the browser's settings for this site, and try again.");
         return;
       }
       const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");
@@ -4753,7 +4754,7 @@
             state.pendingImages.push(item);
           }
         } catch (e) {
-          ui.keyNote.textContent = "Could not read photo.";
+          ui.keyNote.textContent = "This photo could not be read. Try one in PNG or JPEG.";
         }
       }
       renderAttachStrip();
@@ -5383,7 +5384,7 @@
 
     function validatePersonaObject(data) {
       if (!data || typeof data !== "object" || Array.isArray(data)) {
-        return { error: "Could not read persona file: expected a JSON object." };
+        return { error: "Could not read persona file. Pick a file that this page saved." };
       }
       if (data.format !== PERSONA_FORMAT) {
         return { error: "Unrecognized persona file format." };
@@ -5499,7 +5500,7 @@
       try {
         data = JSON.parse(rawText);
       } catch (e) {
-        fileNote("Could not read " + (filename || "persona file") + ": invalid JSON.");
+        fileNote("Could not read " + (filename || "persona file") + ". Pick a file that this page saved.");
         return false;
       }
       const checked = validatePersonaObject(data);
@@ -5538,15 +5539,15 @@
       try {
         data = JSON.parse(rawText);
       } catch (e) {
-        fileNote("Could not read " + (filename || "file") + ": invalid JSON.");
+        fileNote("Could not read " + (filename || "file") + ". Pick a file that this page saved.");
         return false;
       }
       if (!data || typeof data !== "object" || Array.isArray(data)) {
-        fileNote("Could not read " + (filename || "file") + ": expected a JSON object.");
+        fileNote("Could not read " + (filename || "file") + ". Pick a file that this page saved.");
         return false;
       }
       if (data.format !== CHAT_FORMAT) {
-        fileNote("Could not read " + (filename || "file") + ": unrecognized conversation format.");
+        fileNote("Could not read " + (filename || "file") + ". Pick a file that this page saved.");
         return false;
       }
       if (typeof data.version !== "number" || !Number.isInteger(data.version) || data.version < 1) {
@@ -5582,7 +5583,7 @@
       if (contact && contact.persona) {
         const checked = validatePersonaObject(contact.persona);
         if (checked.error) {
-          fileNote("Saved conversation carried an invalid persona: " + checked.error);
+          fileNote("The persona in this file could not be read: " + checked.error);
           return false;
         }
         targetPreset = ensurePersonaContact(checked.persona);
@@ -5826,7 +5827,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          setText(ui.personaStatus, "Could not reach " + boxLabelName(target.box) + ".");
+          setText(ui.personaStatus, "Could not reach " + boxLabelName(target.box) + ". Check the connection and try again.");
         }
       } finally {
         state.busy = null;
@@ -6336,7 +6337,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + boxLabelName(box) + ".";
+          failure = "Could not reach " + boxLabelName(box) + ". Check the connection and try again.";
         }
       }
       limit.end();
@@ -6609,10 +6610,10 @@
         return "Your 24-hour chat session ended. Start a new session to keep chatting.";
       }
       if (r.status === 401) {
-        forgetKey("The gateway refused this key. Paste another one.");
-        return "The gateway refused this key. Paste another one.";
+        forgetKey("We do not know this key. Paste another one.");
+        return "We do not know this key. Paste another one.";
       }
-      return (r.data && r.data.error && r.data.error.message) || fallback;
+      return CT.inWords(errorOf(r.data)) || fallback;
     }
 
     // appendRoomMessage shows m once, its author or box beside the tag of the key that posted it.
@@ -6668,7 +6669,7 @@
     async function joinRoom(rawCode) {
       const code = String(rawCode || "").trim().toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{2,31}$/.test(code)) {
-        updateRoomUI("Enter a valid room code (for example cedar-k7m2p9qx).");
+        updateRoomUI("A room code looks like cedar-k7m2p9qx. Check it and try again.");
         return;
       }
       if (state.room.es) {
@@ -6678,7 +6679,7 @@
       updateRoomUI("Joining " + code + "...");
       const r = await getJSON("/api/rooms/" + encodeURIComponent(code));
       if (!r.ok || !r.data) {
-        updateRoomUI(r.data && r.data.error && r.data.error.message ? r.data.error.message : "Room not found or expired.");
+        updateRoomUI(CT.inWords(errorOf(r.data)) || "This room has closed, or its code has a typo. Check the code, or start a new room.");
         return;
       }
       const snap = r.data;
@@ -6729,12 +6730,12 @@
       try {
         const r = await roomPost("/api/rooms", { title: "Co-Create Room", handle: handle });
         if (!r.ok || !r.data || !r.data.code) {
-          updateRoomUI(roomRefusal(r, "Could not create a room right now."));
+          updateRoomUI(roomRefusal(r, "The room did not open. Try again in a minute."));
           return;
         }
         await joinRoom(r.data.code);
       } catch (e) {
-        updateRoomUI("Could not reach the gateway to create a room.");
+        updateRoomUI("Cannot reach the server. Check the connection and try again.");
       }
     }
 
@@ -6748,7 +6749,7 @@
       try {
         const r = await roomPost("/api/rooms/" + encodeURIComponent(state.room.code) + "/messages", payload);
         if (!r.ok || !r.data) {
-          note(groupPreset, "system", roomRefusal(r, "Could not send to room."));
+          note(groupPreset, "system", roomRefusal(r, "Your message did not reach the room. Send it again."));
           return false;
         }
         if (typeof r.data.tag === "string" && ROOM_TAG_RE.test(r.data.tag)) {
@@ -6758,7 +6759,7 @@
         updateRoomUI("Connected live");
         return true;
       } catch (e) {
-        note(groupPreset, "system", "Could not reach the room.");
+        note(groupPreset, "system", "Cannot reach the room. Check the connection and send it again.");
         return false;
       }
     }
@@ -6832,7 +6833,7 @@
         }
       } catch (e) {
         if (!ctl.signal.aborted) {
-          failure = "Could not reach " + boxLabelName(box) + ".";
+          failure = "Could not reach " + boxLabelName(box) + ". Check the connection and try again.";
         }
       }
       const stopped = ctl.signal.aborted;

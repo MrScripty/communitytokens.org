@@ -670,15 +670,15 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 	}
 
 	refusal := chatFunc(t, js, "roomRefusal")
-	for _, want := range []string{"if (r.status === 401) {\n        forgetKey(\"The gateway refused this key. Paste another one.\");",
-		`return (r.data && r.data.error && r.data.error.message) || fallback;`} {
+	for _, want := range []string{"if (r.status === 401) {\n        forgetKey(\"We do not know this key. Paste another one.\");",
+		`return CT.inWords(errorOf(r.data)) || fallback;`} {
 		if !strings.Contains(refusal, want) {
 			t.Errorf("roomRefusal lacks %s", want)
 		}
 	}
 	for name, want := range map[string]string{
-		"createNewRoom": `updateRoomUI(roomRefusal(r, "Could not create a room right now."));`,
-		"postToRoom":    `note(groupPreset, "system", roomRefusal(r, "Could not send to room."));`,
+		"createNewRoom": `updateRoomUI(roomRefusal(r, "The room did not open. Try again in a minute."));`,
+		"postToRoom":    `note(groupPreset, "system", roomRefusal(r, "Your message did not reach the room. Send it again."));`,
 	} {
 		if !strings.Contains(chatFunc(t, js, name), want) {
 			t.Errorf("%s does not show the gateway's refusal: want %s", name, want)
@@ -721,7 +721,7 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 	if !strings.Contains(join, `". Messages stay in the gateway's memory until the room is idle for 45 minutes, and anyone with the room code can read them.`) {
 		t.Error("the join note does not say what the gateway holds")
 	}
-	hint := regexp.MustCompile(`for example ([a-z]+-[23456789abcdefghjkmnpqrstuvwxyz]{8})\)`).FindStringSubmatch(join)
+	hint := regexp.MustCompile(`looks like ([a-z]+-[23456789abcdefghjkmnpqrstuvwxyz]{8})\.`).FindStringSubmatch(join)
 	if hint == nil {
 		t.Error("the room hint's example code is not a word, a hyphen and 8 code characters")
 	}

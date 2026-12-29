@@ -187,7 +187,7 @@ func TestMessengerCouncilE2E(t *testing.T) {
 	waitText("#transcript", "Streaming live from Council Alpha WebGPU!")
 	waitText("#transcript", "Streaming live from Council Beta WebGPU!")
 	waitText("#transcript", "Council Consensus (via ")
-	waitText("#transcript", "Council finished across 2 nodes")
+	waitText("#transcript", "Council: 2 boxes answered")
 }
 
 // TestBrowserNodeLiveWebGPUSmolLM2 loads the real SmolLM2-360M-Instruct model from Hugging Face
