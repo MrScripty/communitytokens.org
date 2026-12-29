@@ -456,7 +456,7 @@ var sheet = map[string]struct{ face, ring string }{
 	"speed-tuner":  {face: "teal"},
 	"clean-streak": {face: "cobalt"},
 	"uptime-hero":  {face: "purple"},
-	// The sun over the Lions, on the last of the night.
+	// The window on the first light, on the last of the night.
 	"first-light": {face: "midnight"},
 }
 

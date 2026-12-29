@@ -170,7 +170,7 @@
   {
     "id": "first-light",
     "group": "contribution",
-    "alt": "Pixel sun rising between two snowy peaks over the water, one window lit",
+    "alt": "Pixel arched window with the sun rising between two snowy peaks over the water, its light on the sill",
     "source": "/img/icons/first-light.png",
     "master": "/img/icons/first-light-24.png",
     "prompt_sha256": "hand-drawn"

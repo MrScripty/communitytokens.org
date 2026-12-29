@@ -128,11 +128,12 @@ review of the three is still to come.
 | shield-check | Safety Guardian, the shield | A green shield with a white rim; the white check mark says the calls were answered |
 | heartbeat-monitor | Uptime Hero, the heartbeat monitor | One beat on a dark screen, on a stand, so it reads apart from robot and linked-computers |
 
-`first-light` followed on 29 December 2026, after a wish of Sev's: the sun between the Lions, the two peaks
-north of Vancouver, its light on the inlet, and one window lit on the shore. Three versions were drawn and
-laid beside Genesis Member and four other badges, at 88×31 and at 24 pixels: this one, the same place across
-the whole face of the badge, and an arched window with the morning in its panes. This one kept its outline
-at 24 pixels. Its badge has a face of its own, `midnight`, and the glow is `rose`; both joined
+`first-light` followed on 29 December 2026, after a wish of Sev's: an arched window that looks out on the
+first light of morning. The sun rises between the Lions, the two peaks north of Vancouver, and its light lies
+on the inlet and on the window's sill. Three windows were drawn and laid beside Genesis Member and four other
+badges, at 88×31 and at 24 pixels: this one, a flat arch with its curtains drawn aside, and a narrow arch
+between two open shutters. This one has the largest panes: at 24 pixels its white frame, its bars of one
+pixel and its wide sill say window, and the sun, the rose and the night still show behind them. Its badge has a face of its own, `midnight`, and the glow is `rose`; both joined
 `web/style.css` with it.
 
 The four modality stickers are drawn in `tools/cmd/badges/stickers.go`, each on the lines of one of

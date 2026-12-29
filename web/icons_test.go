@@ -37,7 +37,7 @@ type icon struct {
 var (
 	// badgeIcons are the icons the badges draw (docs/design/2026-12-11-badges-design.md): the first
 	// seven, then the eleven drawn by hand on the lines of April's sheets, then the performance three,
-	// then the sun over the Lions.
+	// then the window on the first light.
 	badgeIcons = []string{"gpu-chip", "laurel", "gpu-card", "server-stack", "globe", "tools", "eow-logo",
 		"robot", "picture", "film-frame", "sound-wave", "transcript", "lightning-bolt", "gpu-trio", "memory-module",
 		"seedling", "linked-computers", "people-star", "speed-gauge", "shield-check", "heartbeat-monitor", "first-light"}
