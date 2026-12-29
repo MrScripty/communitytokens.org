@@ -51,7 +51,7 @@ func framedPages(t *testing.T, s *site) []string {
 	if len(out) == 0 {
 		t.Fatal("no page stands in the frame")
 	}
-	return out
+	return append(out, "/404") // what a wrong address gets
 }
 
 // headRow says what does not stand in the one row of the head.
@@ -353,7 +353,7 @@ func TestFramePause(t *testing.T) {
 	s := startSite(t)
 	const running = `document.getAnimations().filter((a) => a.playState === "running").length`
 	for _, path := range framedPages(t, s) {
-		p := newTab(t, viewport{name: "frame-pause", width: 1440, height: 900, scale: 1})
+		p := newTab(t, viewport{name: "frame-pause", width: 1440, height: 600, scale: 1}) // so low that every page has its street out of sight
 		p.do("motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "no-preference") }))
 		openShowcase(p, s.origin+path)
 		p.wait("something that moves", running+" > 0", 5*time.Second)

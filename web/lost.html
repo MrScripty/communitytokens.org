@@ -1,0 +1,37 @@
+<main id="main">
+<section class="floor scene-brick alley" aria-labelledby="lost-sign">
+  <div class="desk">
+    <div class="corner">
+      <div>
+        <div class="lintel">
+          <h1 class="neon" id="lost-sign">Wrong alley</h1>
+          <img class="pet far" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="">
+        </div>
+        <section class="window" id="ways" aria-labelledby="ways-title">
+          <div class="titlebar"><img src="/img/showcase/icon-out.svg" width="20" height="20" alt=""><h2 id="ways-title">Page not found</h2>{{template "buttons" "Page not found"}}</div>
+          <div class="window-body out">
+            <p class="line">This address leads nowhere. The cat knows the way out.</p>
+            {{with .Near}}<div id="near" class="well">
+              <p id="near-ask">{{if eq .Kind "computer"}}Did you look for this computer?{{else if eq .Kind "game"}}Did you look for this game or app?{{else}}Did you look for this page?{{end}}</p>
+              <a class="btn meant" href="{{.Address}}" aria-describedby="near-ask"><img src="{{if eq .Kind "computer"}}/img/showcase/pc.svg{{else if eq .Kind "game"}}/img/showcase/icon-game.svg{{else}}/img/showcase/icon-all.svg{{end}}" width="32" height="32" alt=""><bdi>{{.Name}}</bdi></a>
+            </div>
+            {{end}}<nav aria-label="Ways out">
+              <ul class="ways well" role="list">
+                {{range .Ways}}<li><a class="way" href="{{.Address}}"><img src="{{.Picture}}" width="32" height="32" alt=""><b>{{.Name}}</b> <span>{{.Line}}</span></a></li>
+                {{end}}
+              </ul>
+            </nav>
+          </div>
+        </section>
+      </div>
+      <div class="shop">
+        <img class="front" src="/img/alley/shop.webp" width="280" height="224" alt="">
+        <img class="tubes" src="/img/alley/tubes.webp" width="72" height="30" alt="">
+        <img class="pet asleep" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="">
+        <img class="boards" src="/img/alley/boards.webp" width="280" height="224" alt="">
+        <a class="free" href="/#share-your-computer">Is your computer asleep too? <b>Share it</b></a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>

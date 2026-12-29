@@ -115,13 +115,13 @@ func (g *Gateway) showcaseEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !g.ShowcaseEntries {
-		http.NotFound(w, r)
+		g.notFound(w, r)
 		return
 	}
 	live, err := g.st.LiveShowcaseEntry(context.WithoutCancel(r.Context()), r.PathValue("name"))
 	switch {
 	case errors.Is(err, store.ErrNoRows):
-		http.NotFound(w, r)
+		g.notFound(w, r)
 		return
 	case err != nil:
 		g.hub.logf("showcase: an entry cannot be read: %v", err)
@@ -136,6 +136,19 @@ func (g *Gateway) showcaseEntry(w http.ResponseWriter, r *http.Request) {
 // gzips keeps gzip's writers from one page to the next, since each takes most of a megabyte.
 var gzips = sync.Pool{New: func() any { return gzip.NewWriter(nil) }}
 
+// packed is page under gzip.
+func packed(page []byte) ([]byte, error) {
+	var b bytes.Buffer
+	z, _ := gzips.Get().(*gzip.Writer)
+	defer gzips.Put(z)
+	z.Reset(&b)
+	_, err := z.Write(page)
+	if err = errors.Join(err, z.Close()); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
 // serveWritten serves a page that the gateway wrote for this request, with an ETag as every other page of
 // the site has. A full shelf is 100 KB of much the same markup, so a browser that takes gzip gets a tenth
 // of that. A request for a part of the page gets plain bytes, since a piece of a packed page may not open:
@@ -148,13 +161,8 @@ func serveWritten(w http.ResponseWriter, r *http.Request, page []byte) {
 	h.Set("Vary", "Accept-Encoding")
 	h.Set("ETag", `W/"`+hex.EncodeToString(sum[:16])+`"`) // weak: the page is the same one, packed or not
 	if web.TakesGzip(r) && r.Header.Get("Range") == "" {
-		var b bytes.Buffer
-		z, _ := gzips.Get().(*gzip.Writer)
-		defer gzips.Put(z)
-		z.Reset(&b)
-		_, err := z.Write(page)
-		if err = errors.Join(err, z.Close()); err == nil {
-			page = b.Bytes()
+		if small, err := packed(page); err == nil {
+			page = small
 			h.Set("Content-Encoding", "gzip")
 		}
 	}

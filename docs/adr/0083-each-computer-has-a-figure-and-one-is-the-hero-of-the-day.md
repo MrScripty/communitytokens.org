@@ -103,7 +103,8 @@ hero's name, or the title in its line, tells of a chip or an amount of memory ("
 day and the list, which gives the front page its windows and its lines, from the next request on.
 `feature-on BOX` brings it back. Its card, its Hero Profile, its badges and its rows on the
 leaderboard stay as they are. The machines below those rows are drawn from the same list as the front page's
-windows, so the box has none there while it is off. A release drops the choice with the box.
+windows, so the box has none there while it is off. It leaves the sitemap too
+(ADR 0092). A release drops the choice with the box.
 
 ## Consequences
 

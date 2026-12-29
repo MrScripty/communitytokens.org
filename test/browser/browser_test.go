@@ -510,7 +510,7 @@ func newTab(t *testing.T, vp viewport, more ...chromedp.ExecAllocatorOption) *ta
 		_ = os.Remove(f)
 	}
 	ctx := startChrome(t, 5*time.Minute, append(chromeOptions(int(vp.width), int(vp.height)), more...))
-	p := &tab{t: t, ctx: ctx, vp: vp, dir: dir}
+	p := &tab{t: t, ctx: ctx, vp: vp, dir: dir, expected: []expectedFailure{{"/404", http.StatusNotFound}}} // the page for a wrong address
 	p.setUp()
 	return p
 }

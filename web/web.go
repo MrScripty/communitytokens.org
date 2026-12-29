@@ -5,6 +5,7 @@
 // the pictures that a shared link shows in img/preview (preview.go, ADR 0080),
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
 // the shop that they stand in and the reception desk of /sysop (sysop.go, ADR 0089), the figures of the computers in img/figures (ADR 0083),
+// the page for a wrong address (lost.go, ADR 0092) with its shop in img/alley,
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
 // title-bar buttons, presence.js, which says that a box's owner is here, and visits.js, which counts a
 // visit (visits.go), are served here and by the messenger (Chat).
@@ -62,6 +63,9 @@ import (
 
 // Security.
 //go:embed security.js security.css img/papers/stone.webp img/papers/bars.webp img/papers/lantern.webp
+
+// What a wrong address gets (lost.go).
+//go:embed lost.css img/alley/shop.webp img/alley/boards.webp img/alley/tubes.webp
 
 var files embed.FS
 
@@ -136,7 +140,7 @@ func pagePath(file string) string { return "/" + strings.TrimSuffix(file, ".html
 // Handler serves the dashboard at /dashboard, the badges page at /badges, the leaderboard at /leaderboard,
 // the donation page at /donate, the desk of the sysop at /sysop, and, written from entries.json, the landing page at /, the showcase at
 // /showcase and the colours of its boxes at /entries.css, and each other embedded file at its own path;
-// every other path is 404. The gateway answers / and /showcase itself, with the boxes of other makers too.
+// every other path is 404, by the handler that Nowhere gave the request. The gateway answers / and /showcase itself, with the boxes of other makers too.
 // Each page carries the tags of its preview, under the address that At or As gave the request. Each file
 // carries an ETag, so a reload revalidates without downloading again, and our style sheets, scripts and
 // fonts go out packed to a browser that takes gzip.
@@ -186,7 +190,7 @@ func Handler() http.Handler {
 		f, ok := byPath[name]
 		page, isPage := pages[name]
 		if !ok && !isPage {
-			http.NotFound(w, r)
+			nowhere(w, r)
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {

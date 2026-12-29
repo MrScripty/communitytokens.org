@@ -94,6 +94,7 @@ func TestSecurityPageCopy(t *testing.T) {
 		"The front page shows every shared computer",
 		"its name and place as you typed them, the kind of computer, whether it is online, and what it did here",
 		"Those that have answered a call take turns as hero of the day.",
+		"Search engines get a list of the Hero Profiles.", // ADR 0092
 		"To have yours left off, write to sev@economyofwisdom.com",
 		// Q4: scheduling #229
 		"#229",

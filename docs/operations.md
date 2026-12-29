@@ -344,6 +344,9 @@ deploy/admin.sh feature-on BOX
   the day, the windows and the lines. When it was the day's hero, the next in the
   queue has the rest of the day. Its card, its Hero Profile, its badges and its
   row on the leaderboard stay, and it goes on answering calls.
+- Within a minute the box also leaves `/sitemap.xml`, which search engines read, and
+  the hint on the page for a wrong address. A search engine that knows its Hero
+  Profile already may show it for longer.
 - `feature-on BOX` shows it again, with its place in the queue. On the day it was
   hero it is the hero again.
 - Each command prints what it did, or that the box is already in that state.
