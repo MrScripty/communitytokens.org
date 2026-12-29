@@ -31,7 +31,7 @@ func TestInviteRequestLink(t *testing.T) {
 	}
 	a := links[0]
 	href := a.attr["href"]
-	const prefix = "mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request"
+	const prefix = "mailto:compute@communitytokens.org?subject=Community%20Tokens%20invite%20request"
 	if !strings.HasPrefix(href, prefix) {
 		t.Errorf("href %q does not start with %q", href, prefix)
 	}

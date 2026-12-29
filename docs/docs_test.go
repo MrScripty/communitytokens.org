@@ -182,7 +182,8 @@ func TestOpenSourceCommunityFiles(t *testing.T) {
 		{"CONTRIBUTING.md", "SECURITY.md"},
 		{"CONTRIBUTING.md", "AGPL-3.0"},
 		{"CODE_OF_CONDUCT.md", "Contributor Covenant"},
-		{"SECURITY.md", "sev@economyofwisdom.com"},
+		{"SECURITY.md", "security@communitytokens.org"},
+		{"CODE_OF_CONDUCT.md", "sysop@communitytokens.org"},
 		{".github/FUNDING.yml", "https://communitytokens.org/donate"},
 	}
 	for _, c := range checks {

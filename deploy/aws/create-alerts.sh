@@ -201,8 +201,10 @@ if [[ "${confirm}" = 1 ]]; then
 	link=${link//%3A/:}
 	[[ "${link}" = "https://sns.${REGION}.amazonaws.com/"*"TopicArn=${topic}&"* && "${link}" =~ [?\&]Token=([A-Za-z0-9]+)(\&|$) ]] ||
 		die "that is not the link that confirms this topic's subscription; nothing changed"
-	printf '{"TopicArn":"%s","Token":"%s","AuthenticateOnUnsubscribe":"true"}' "${topic}" "${BASH_REMATCH[1]}" |
-		aws sns confirm-subscription --cli-input-json file:///dev/stdin >/dev/null 2>&1 || die "AWS did not take the link: it may be older than two days"
+	# One option alone comes from standard input: the CLI opens a --cli-input-json file twice, and a pipe is empty then.
+	printf '%s' "${BASH_REMATCH[1]}" |
+		aws sns confirm-subscription --topic-arn "${topic}" --token file:///dev/stdin --authenticate-on-unsubscribe true >/dev/null 2>&1 ||
+		die "AWS did not take the link: it may be older than two days"
 	say "done: the subscription is confirmed, and the link in a mail cannot end it"
 	exit 0
 fi
@@ -231,8 +233,9 @@ if [[ "${subscription}" != none ]]; then
 elif [[ "${dry_run}" = 1 ]]; then
 	say "would ask for the steward's address and subscribe it to ${topic} by email"
 else
-	printf '{"TopicArn":"%s","Protocol":"email","Endpoint":"%s"}' "${topic}" "${address}" |
-		aws sns subscribe --cli-input-json file:///dev/stdin >/dev/null 2>&1 || die "could not subscribe the address you typed; run this again"
+	printf '%s' "${address}" |
+		aws sns subscribe --topic-arn "${topic}" --protocol email --notification-endpoint file:///dev/stdin >/dev/null 2>&1 ||
+		die "could not subscribe the address you typed; run this again"
 	say "done: AWS sent a mail to the address you typed. ${how}"
 fi
 

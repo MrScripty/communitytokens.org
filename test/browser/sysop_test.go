@@ -247,9 +247,11 @@ func TestLetterInMailOnTheWeb(t *testing.T) {
 	s := startAdd(t)
 	p := newTab(t, viewport{name: "letter-web-mail", width: 1280, height: 800, scale: 1})
 	mayCopy(p, s.origin)
-	written := func(want string) {
+	type letter struct{ to, body string }
+	written := func(to, body string) {
 		t.Helper()
-		var got []string
+		want := letter{to, body}
+		var got []letter
 		for range 50 {
 			got = nil
 			for _, info := range webMail(p) {
@@ -261,10 +263,10 @@ func TestLetterInMailOnTheWeb(t *testing.T) {
 				if err != nil {
 					t.Fatalf("the mail page got %q: %v", info, err)
 				}
-				if mail.Opaque != web.Inbox || len(mail.Query()) != 2 {
+				if len(mail.Query()) != 2 {
 					t.Errorf("the mail page got a letter to %q with %v", mail.Opaque, mail.Query())
 				}
-				got = append(got, mail.Query().Get("body"))
+				got = append(got, letter{mail.Opaque, mail.Query().Get("body")})
 			}
 			if slices.Contains(got, want) {
 				return
@@ -284,7 +286,7 @@ func TestLetterInMailOnTheWeb(t *testing.T) {
 	const hostile = "a&bcc=x@example.org?subject=y#z \"q\" 'r' <b> 100% +1\n\nпривет 👋"
 	p.fill("#letter-text", hostile)
 	p.click("#letter [data-mail]")
-	written(strings.ReplaceAll(hostile, "\n", "\r\n"))
+	written(web.Inbox, strings.ReplaceAll(hostile, "\n", "\r\n"))
 	if got := eval[string](p, "the desk", `location.pathname + " " + document.getElementById("letter-text").value`); got != "/sysop "+hostile {
 		t.Errorf("after the mail page opened, this tab has %q", got)
 	}
@@ -296,7 +298,7 @@ func TestLetterInMailOnTheWeb(t *testing.T) {
 	long := strings.TrimSpace(strings.Repeat("Moss grows here. ", 150))
 	p.fill("#help-text", long)
 	p.click("#help-letter [data-mail]")
-	written("Paste your message here.")
+	written(web.ShowcaseInbox, "Paste your message here.")
 	if got := eval[string](p, "the form", `document.getElementById("add-link").value`); got != "https://moss.example.org/" {
 		t.Errorf("after the mail page opened, the form has the link %q", got)
 	}
@@ -534,7 +536,7 @@ func TestHelpInTheForm(t *testing.T) {
 				t.Errorf("the message at step 2 is %q, want %q", got, want)
 			}
 			p.fill("#help-text", "Which picture fits?")
-			if to, subject, body := mailOf(p, "#help-letter"); to != web.Inbox || subject != "Help with showcasing my creation" || body != "Which picture fits?" {
+			if to, subject, body := mailOf(p, "#help-letter"); to != web.ShowcaseInbox || subject != "Help with showcasing my creation" || body != "Which picture fits?" {
 				t.Errorf("the changed message goes to %q about %q and reads %q", to, subject, body)
 			}
 			closeIt()

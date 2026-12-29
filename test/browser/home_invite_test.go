@@ -357,7 +357,7 @@ func TestHomeInviteMail(t *testing.T) {
 			}
 		}
 		openSteps(p, s, "/")
-		if got := eval[string](p, "the closed door", seen); got != "sev@economyofwisdom.com" {
+		if got := eval[string](p, "the closed door", seen); got != "compute@communitytokens.org" {
 			t.Errorf("%s: beside the closed door's button stands %q", vp.name, got)
 		}
 		behindDoor(p, "share")
@@ -366,7 +366,7 @@ func TestHomeInviteMail(t *testing.T) {
 		}
 		for _, step := range []string{"1", "2"} {
 			p.stands("share " + step + "; Step " + step + " of 4; " + map[string]string{"1": "Do you have a model running?", "2": "Where will it join?"}[step])
-			if got := eval[string](p, "step "+step, seen); got != "sev@economyofwisdom.com" {
+			if got := eval[string](p, "step "+step, seen); got != "compute@communitytokens.org" {
 				t.Errorf("%s: step %s shows the address %q", vp.name, step, got)
 			}
 			if step == "1" {

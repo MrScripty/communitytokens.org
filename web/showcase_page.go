@@ -36,15 +36,17 @@ var showcasePages = parsePages()
 
 func parsePages() *template.Template {
 	t := template.New("parts").Funcs(template.FuncMap{
-		"day":    day,
-		"number": func(i int) int { return i + 1 },
-		"front":  func(e Entry) standing { return standing{e, sizesOf(e), false} },
-		"shelf":  func(e Entry) standing { return standing{e, sizesOf(e), true} },
-		"more":   func(e Entry) standing { return standing{e, "(max-width: 700px) 160px, 240px", true} },
-		"home":   homeStanding,
-		"inbox":  func() string { return Inbox },
-		"kinds":  Kinds,
-		"last":   func(i int, list []string) bool { return i == len(list)-1 },
+		"day":           day,
+		"number":        func(i int) int { return i + 1 },
+		"front":         func(e Entry) standing { return standing{e, sizesOf(e), false} },
+		"shelf":         func(e Entry) standing { return standing{e, sizesOf(e), true} },
+		"more":          func(e Entry) standing { return standing{e, "(max-width: 700px) 160px, 240px", true} },
+		"home":          homeStanding,
+		"inbox":         func() string { return Inbox },
+		"computeInbox":  func() string { return ComputeInbox },
+		"showcaseInbox": func() string { return ShowcaseInbox },
+		"kinds":         Kinds,
+		"last":          func(i int, list []string) bool { return i == len(list)-1 },
 	})
 	template.Must(t.Parse(showcaseParts))
 	template.Must(t.Parse(addSource))
