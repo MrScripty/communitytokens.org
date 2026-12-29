@@ -1,6 +1,8 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ func inFrame(t *testing.T) map[string]*node {
 			out[file] = parsePage(t, file, html)
 		}
 	}
+	out["chat/messenger.html"] = parsePage(t, "chat/messenger.html", readChat(t, "messenger.html")) // from its own handler
 	if len(out) < 4 {
 		t.Fatalf("%d pages stand in the frame", len(out))
 	}
@@ -173,15 +176,6 @@ func TestFramePlaces(t *testing.T) {
 			t.Errorf("%s leads to %s, which is no page", p.Name, path)
 		}
 	}
-	short := Frame{ShortMenu: true}.MenuPlaces()
-	if got, want := names(short), "Home, How it works, Share your computer, Dashboard, Messenger, Showcase, Badges, Leaderboard, Heroes, Security, Support Public AI, Message the Sysop"; got != want {
-		t.Errorf("the short menu has %s, want %s", got, want)
-	}
-	for _, p := range short {
-		if !slices.Contains(all, p) {
-			t.Errorf("the short menu has %+v, which differs from the line of the whole menu", p)
-		}
-	}
 	for path, want := range map[string]string{"/security": "/", "/showcase": "/", "/showcase/": "/showcase", "/": "/"} {
 		if got := (Frame{Path: path}).Up(); got != want {
 			t.Errorf("the name in the head of %s leads to %s, want %s", path, got, want)
@@ -267,5 +261,18 @@ func TestFrameClasses(t *testing.T) {
 	}
 	if strings.Contains(read(t, "showcase.css"), ".led ") || strings.Contains(read(t, "showcase.css"), ".led{") {
 		t.Error("showcase.css draws .led in a way of its own")
+	}
+}
+
+// TestPixelFont: Pixelify Sans, from which Pixelify CT is made, and its licence are the files at google/fonts commit
+// 0bedc6c6c759146230b4ccf176ae6e2054dd5ea2, ofl/pixelifysans, unchanged.
+func TestPixelFont(t *testing.T) {
+	for name, want := range map[string]string{
+		"fonts/PixelifySans.ttf":     "9ba86cd010a4de309d263ceff8e8044092c9db7efda869620cb9ff1c4389e8a5",
+		"fonts/OFL-PixelifySans.txt": "b66ba46f511a851ab09998b5a5a9fdbb102545a3864cb993095e1745996873a7",
+	} {
+		if sum := sha256.Sum256([]byte(read(t, name))); hex.EncodeToString(sum[:]) != want {
+			t.Errorf("%s: sha256 %x, want %s", name, sum, want)
+		}
 	}
 }

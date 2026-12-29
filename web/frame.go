@@ -35,10 +35,7 @@ type Frame struct {
 	NoStreet bool     // a page that fills one screen has no street and no footer, and gives its credits elsewhere
 	OwnHead  bool     // the page's file holds its head, with the skip link and #announce
 	Partners bool     // the footer names the partners (ADR 0027), as the landing page does
-
-	// ShortMenu keeps the Start menu to the twelve places it had before the frame. The Showcase and the
-	// landing page have it until every page stands in the frame.
-	ShortMenu bool
+	Typing   bool     // one types on it all the time, so a phone's keyboard makes the page lower and covers none of it
 
 	Tags template.HTML // the tags of the preview, for a page that brings its own; see written
 	Body template.HTML // what stands between the head and the street
@@ -71,18 +68,17 @@ type place struct {
 	Second        string // a line under the name, for a word that few people know
 	Picture       string
 	Line          bool // a line stands above it
-	since         bool // it came with the frame, so a ShortMenu lacks it
 }
 
 var places = []place{
 	{Name: "Home", Address: "/", Picture: "/img/logo.webp"},
 	{Name: "How it works", Address: "/#how-it-works", Picture: "/img/showcase/icon-story.svg"},
 	{Name: "Share your computer", Address: "/#share-your-computer", Picture: "/img/icons/server-stack-24.png"},
-	{Name: "Get an API key", Address: "/#get-an-api-key", Picture: "/img/icons/lightning-bolt-24.png", since: true},
+	{Name: "Get an API key", Address: "/#get-an-api-key", Picture: "/img/icons/lightning-bolt-24.png"},
 	{Name: "Dashboard", Address: "/dashboard", Picture: "/img/icons/speed-gauge-24.png", Line: true},
 	{Name: "Messenger", Address: "/messenger", Picture: "/img/icons/transcript-24.png"},
 	{Name: "Showcase", Address: "/showcase", Picture: "/img/showcase/icon-game.svg"},
-	{Name: "BrowserNode.exe", Address: "/browser-node", Picture: "/img/icons/gpu-chip-24.png", since: true},
+	{Name: "BrowserNode.exe", Address: "/browser-node", Picture: "/img/icons/gpu-chip-24.png"},
 	{Name: "Badges", Address: "/badges", Picture: "/img/icons/shield-check-24.png", Line: true},
 	{Name: "Leaderboard", Address: "/leaderboard", Picture: "/img/icons/laurel-24.png"},
 	{Name: "Heroes", Address: "/hero", Picture: "/img/icons/people-star-24.png"},
@@ -96,18 +92,7 @@ var places = []place{
 var inHead = []string{"Dashboard", "Messenger", "Showcase", "Badges", "Leaderboard", "Heroes", "Share your computer"}
 
 // MenuPlaces are the lines of the Start menu.
-func (f Frame) MenuPlaces() []place {
-	if !f.ShortMenu {
-		return places
-	}
-	var short []place
-	for _, p := range places {
-		if !p.since {
-			short = append(short, p)
-		}
-	}
-	return short
-}
+func (f Frame) MenuPlaces() []place { return places }
 
 // HeadPlaces are the links in the head: every place of inHead but the one that the page is, or belongs to.
 func (f Frame) HeadPlaces() []place {

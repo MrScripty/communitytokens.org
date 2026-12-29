@@ -222,13 +222,20 @@ func As(r *http.Request, site string, p Preview) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), sharedKey{}, shared{site, &p}))
 }
 
+// siteOf is the address of the gateway that serves r.
+func siteOf(r *http.Request) string {
+	s, _ := r.Context().Value(sharedKey{}).(shared)
+	if s.site == "" {
+		return firstSite
+	}
+	return s.site
+}
+
 // withPreview is the page for r with the tags of its preview: the one the gateway gave with the
 // request, and otherwise the table's for path.
 func withPreview(r *http.Request, page file, path string) file {
 	s, _ := r.Context().Value(sharedKey{}).(shared)
-	if s.site == "" {
-		s.site = firstSite
-	}
+	s.site = siteOf(r)
 	if s.own == nil {
 		p, _ := PreviewOf(path)
 		if isHeroBoxPath(r.URL.Path) {

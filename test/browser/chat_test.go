@@ -650,7 +650,7 @@ func (p *chatTab) checkDonate(where string) {
 		return
 	}
 	got := p.eval("the Donate line", `(() => { const l = document.querySelector("[data-donate-line]"), a = l.querySelector("a[data-donate]");
-		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
+		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("#about footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
 	if want := chatDonate + " | _blank | noopener noreferrer | false | true | " + chatDonateLine; got != want {
 		p.t.Errorf("Donate line %s %q, want %q", where, got, want)
 	}
@@ -1137,6 +1137,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("contacts' marks while offline %q, want grey on all four", got)
 	}
 	p.snap("box-host-offline", "")
+	p.click("#box-start-paste")
 	p.typeInto("#key", key)
 	p.click("#key-use")
 	if !p.check("key taken", `document.querySelector("#key-ask").hidden && document.querySelector("#key").value === ""`) {
@@ -1201,18 +1202,18 @@ func checkChatPage(t *testing.T, p *chatTab) {
 	t.Helper()
 	fonts := chatRun(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, ""))`))
-	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans") {
-		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
+	if !strings.Contains(strings.Join(fonts, ","), "Pixelify CT") {
+		t.Errorf("fonts loaded %q, want Pixelify CT", fonts)
 	}
 	fam := chatRun(p, "families", chromedp.Evaluate[[]string](`["h1", ".contact-name", "#transcript", "#message", "body"]
 		.map(s => s + ": " + getComputedStyle(document.querySelector(s)).fontFamily)`))
 	for _, f := range fam {
 		heading := strings.HasPrefix(f, "h1") || strings.HasPrefix(f, ".contact-name")
-		if heading != strings.Contains(f, "Pixelify Sans") || (!heading && !strings.Contains(f, "Verdana")) {
+		if heading != strings.Contains(f, "Pixelify CT") || (!heading && !strings.Contains(f, "Verdana")) {
 			t.Errorf("font family %q", f)
 		}
 	}
-	minSize := 14.0
+	minSize := 16.0
 	if p.vp.width >= 1920 {
 		minSize = 20
 	}
@@ -1540,6 +1541,7 @@ func TestChatRooms(t *testing.T) {
 	// 2. A made-up key: the gateway refuses it, and the page forgets it.
 	const refused = "The gateway refused this key. Paste another one."
 	p.expect("/api/rooms", http.StatusUnauthorized)
+	p.click("#quick-start-paste")
 	p.typeInto("#key", "ctk_"+strings.Repeat("a", 32))
 	p.click("#key-use")
 	p.click("#room-new")

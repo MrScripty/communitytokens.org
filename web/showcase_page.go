@@ -185,7 +185,6 @@ func (d *shelves) frame() Frame {
 			{To: "stories", Name: "Books", Icon: "/img/showcase/icon-story.svg"},
 			last,
 		},
-		ShortMenu: true,
 	}
 }
 

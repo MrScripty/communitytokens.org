@@ -99,6 +99,7 @@ func TestBrowserNodeAndRecentFeaturesE2E(t *testing.T) {
 	// 4. Open /messenger?tab=<tabID>, enter API key, send message, verify streamed reply from browser tab.
 	p.do("open /messenger?tab="+tabID, chromedp.Navigate(s.origin+"/messenger?tab="+tabID))
 	waitText("#box-pick", "[WASM TAB]")
+	p.click("#quick-start-paste")
 	p.typeInto("#key", ownerKey)
 	p.click("#key-use")
 	p.typeInto("#message", "Ping the browser tab")
@@ -176,6 +177,7 @@ func TestMessengerCouncilE2E(t *testing.T) {
 	waitText("#box-pick", "Council Alpha")
 	waitText("#box-pick", "Council Beta")
 
+	p.click("#quick-start-paste")
 	p.typeInto("#key", ownerKey)
 	p.click("#key-use")
 	p.typeInto("#message", "/council What makes community AI resilient?")

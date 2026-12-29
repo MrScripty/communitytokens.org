@@ -190,7 +190,7 @@ func TestPreviewOwn(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, As(r, "https://communitytokens.org", p))
 	checkTags(t, "/", rec.Body.String(), p, "https://communitytokens.org", p.Address)
-	if strings.Contains(rec.Body.String(), "<b>") {
+	if strings.Contains(rec.Body.String(), `"sev" <b>`) {
 		t.Error("the title stands in the page unescaped")
 	}
 	other := httptest.NewRecorder()

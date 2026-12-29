@@ -1051,6 +1051,14 @@ body:has(.menu.from-top:popover-open) .menu-door {
   cursor: pointer;
 }
 
+/* whoever takes no motion has none to pause */
+@media (prefers-reduced-motion: reduce) {
+  .calm,
+  .menu .calm {
+    display: none;
+  }
+}
+
 .calm[aria-pressed="true"] {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
@@ -1860,10 +1868,19 @@ table.grid {
   }
 }
 
-/* The head has room for all its links beside the name of the page from a laptop on. */
+/* The head has room for all its links beside the name of the page from a small laptop on. */
 @media (max-width: 1439px) {
-  .top .pages li:not(.aid),
   .awake {
+    display: none;
+  }
+
+  .top .pages a {
+    padding-inline: 0.3rem;
+  }
+}
+
+@media (max-width: 1335px) {
+  .top .pages li:not(.aid) {
     display: none;
   }
 
@@ -1875,7 +1892,7 @@ table.grid {
 
 /* Beside all the links the name of the page stands under that of the site, as the two at the end stand one above
    the other, so a long name has room too. */
-@media (min-width: 1440px) {
+@media (min-width: 1336px) {
   .top .home b {
     display: block;
   }
@@ -1977,6 +1994,27 @@ table.grid {
 
   .title-buttons .tb-max + .tb-close {
     margin-left: 0;
+  }
+
+  /* a thumb has 44 px each way: the faces keep their size and take presses around them */
+  .bar,
+  .titlebar {
+    min-height: 2.75rem;
+    padding-right: 0.5rem;
+  }
+
+  .title-buttons {
+    gap: 14px;
+  }
+
+  .title-buttons button {
+    position: relative;
+  }
+
+  .title-buttons button::after {
+    content: "";
+    position: absolute;
+    inset: calc((1.5rem - 2.75rem) / 2) calc((1.625rem - 2.75rem) / 2);
   }
 
   .floor {
@@ -2160,14 +2198,19 @@ table.grid {
     min-height: 43px;
   }
 
+  /* at rest it stays one line, and a finger moves it on */
   .ticker {
     padding: 0.35rem 0 0.45rem 0.75rem;
+    overflow-x: auto;
     font-size: 1.125rem;
     line-height: 1.2;
+    scrollbar-width: none;
   }
 
-  .ticker .line {
-    white-space: normal;
+  .ticker .run {
+    flex-wrap: nowrap;
+    gap: 0 1.6rem;
+    width: max-content;
   }
 
   .hush {

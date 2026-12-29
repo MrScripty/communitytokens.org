@@ -201,18 +201,23 @@ func Handler() http.Handler {
 		if isPage {
 			f = withPreview(r, page, name)
 		}
-		h := w.Header()
-		h.Set("Content-Type", f.ctype)
-		h.Set("ETag", f.etag)
-		h.Set("Cache-Control", f.cache)
-		body := f.body
-		if f.packed != nil {
-			h.Set("Vary", "Accept-Encoding")
-			if p := f.packed; TakesGzip(r) && r.Header.Get("Range") == "" && p() != nil { // a piece of a packed file opens for nobody
-				h.Set("Content-Encoding", "gzip")
-				body = p()
-			}
-		}
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+		f.serve(w, r)
 	})
+}
+
+// serve answers r with f, packed for a browser that takes gzip.
+func (f file) serve(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Type", f.ctype)
+	h.Set("ETag", f.etag)
+	h.Set("Cache-Control", f.cache)
+	body := f.body
+	if f.packed != nil {
+		h.Set("Vary", "Accept-Encoding")
+		if p := f.packed; TakesGzip(r) && r.Header.Get("Range") == "" && p() != nil { // a piece of a packed file opens for nobody
+			h.Set("Content-Encoding", "gzip")
+			body = p()
+		}
+	}
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }

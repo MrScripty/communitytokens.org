@@ -163,7 +163,12 @@
       quickStartBtn: $("quick-start-btn"),
       quickStartPaste: $("quick-start-paste"),
       quickStartStatus: $("quick-start-status"),
-      optionsToggle: $("options-toggle"),
+      boxStart: $("box-start"),
+      boxStartFree: $("box-start-free"),
+      boxStartPaste: $("box-start-paste"),
+      toolbarClose: $("toolbar-close"),
+      about: $("about"),
+      aboutClose: $("about-close"),
       optionsPanel: $("options-panel"),
       optionsClose: $("options-close"),
       optionsOk: $("options-ok"),
@@ -289,6 +294,8 @@
       personaDraft: { truncated: false, box: "", model: "", writtenAt: "", sourceContact: "" },
     };
 
+    const phone = window.matchMedia("(max-width: 700px)"); // as in the sheet
+
     // One conversation per contact: the turns sent as history, and the lines on the screen.
     const convos = {};
     for (const p of PRESETS) {
@@ -404,6 +411,8 @@
       if (ui.quickStart) {
         ui.quickStart.hidden = !ON_SITE || key !== "";
       }
+      ui.boxStart.hidden = ON_SITE || key !== "";
+      ui.send.classList.toggle("go", key !== ""); // until then the start has the lime button
       if (ui.keyBadge) {
         ui.keyBadge.textContent = state.isSessionKey ? "Session active" : "Key active";
         ui.keyBadge.title = state.isSessionKey
@@ -433,6 +442,7 @@
         ui.quickStartStatus.textContent = "";
       }
       showKey();
+      openToolbar(false);
       ui.message.focus();
     }
 
@@ -567,7 +577,7 @@
           }
         });
         rememberLabel.append(rememberBox, " Remember 24-hour session on this device");
-        const btn = el("button", "btn btn-sm btn-go", "Start new session");
+        const btn = el("button", "btn sm go", "Start new session");
         btn.type = "button";
         btn.addEventListener("click", () => {
           mintSessionKey(ui.keyNote, btn, rememberBox.checked);
@@ -604,10 +614,20 @@
         if (ui.keyCancel) {
           ui.keyCancel.hidden = false;
         }
+        openToolbar(true);
         ui.key.focus();
       });
     }
+    // On a box's own address the free way leads to the site, with this box chosen, and a key goes in here.
+    const ownName = ON_SITE ? "" : location.host.split(".")[0];
+    ui.boxStartFree.href = siteOrigin() + "/messenger" + (BOX_RE.test(ownName) ? "?box=" + ownName : "");
+    ui.boxStartPaste.addEventListener("click", () => {
+      ui.toolbar.classList.add("show-key-paste");
+      openToolbar(true);
+      ui.key.focus();
+    });
     function cancelKeyPaste() {
+      openToolbar(false);
       if (ui.toolbar) {
         ui.toolbar.classList.remove("show-key-paste");
       }
@@ -635,6 +655,7 @@
     ui.keyForget.addEventListener("click", () => {
       const wasSession = state.isSessionKey;
       forgetKey("");
+      openToolbar(!wasSession);
       if (wasSession && ON_SITE) {
         if (ui.toolbar) {
           ui.toolbar.classList.remove("show-key-paste");
@@ -647,6 +668,7 @@
       }
     });
     let restoredSession = false;
+    markPart("chat");
     if (ON_SITE && !hasFragmentKey && !key) {
       const stored = readStoredSession();
       if (stored) {
@@ -1246,7 +1268,9 @@
       showStatus();
     }
 
+    // A link can name the box or the browser tab to chat with, as a card's Chat does.
     const requestedTab = new URLSearchParams(location.search).get("tab") || "";
+    const requestedBox = new URLSearchParams(location.search).get("box") || "";
 
     // The site: every online dedicated box plus opt-in online vouched browser tabs.
     async function listBoxes() {
@@ -1274,11 +1298,10 @@
         state.checkFailed = "";
         fillModels();
       } else if (!state.box && state.boxes.length > 0) {
-        const wantedTab = requestedTab && state.boxes.find((b) => b.isBrowserNode && b.name === requestedTab);
-        if (wantedTab) {
-          chooseBox(wantedTab.name);
-        } else {
-          chooseBox(POOL_ID);
+        const wanted = state.boxes.find((b) => (b.isBrowserNode ? requestedTab : requestedBox) === b.name);
+        chooseBox(wanted ? wanted.name : POOL_ID);
+        if (!wanted && BOX_RE.test(requestedBox)) {
+          ui.keyNote.textContent = requestedBox + " is offline now. The Community Pool answers in its place.";
         }
       }
       showRuns();
@@ -2397,7 +2420,7 @@
     // hands-free turn that took too long. In voice mode the new try is a hands-free turn again.
     function addRetry(p, fn) {
       const bar = el("div", "retry-bar");
-      const btn = el("button", "btn btn-sm", "Try again");
+      const btn = el("button", "btn sm", "Try again");
       btn.type = "button";
       btn.addEventListener("click", () => {
         bar.remove();
@@ -2645,7 +2668,7 @@
           img.alt = "Generated image " + (idx + 1);
           img.addEventListener("load", () => scrollDown(true));
           const actions = el("div", "media-actions");
-          const save = el("a", "btn btn-sm", "Save");
+          const save = el("a", "btn sm", "Save");
           save.href = url;
           save.download = "image-" + (idx + 1) + "." + item.ext;
           actions.append(save);
@@ -2832,7 +2855,7 @@
         vid.src = url;
         vid.addEventListener("loadedmetadata", () => scrollDown(true));
         const actions = el("div", "media-actions");
-        const save = el("a", "btn btn-sm", "Save");
+        const save = el("a", "btn sm", "Save");
         save.href = url;
         save.download = "video." + clip.ext;
         actions.append(save);
@@ -3992,7 +4015,7 @@
         const audio = el("audio", "media-audio");
         audio.controls = true;
         audio.src = url;
-        const save = el("a", "btn btn-sm", "Save");
+        const save = el("a", "btn sm", "Save");
         save.href = url;
         save.download = "speech." + ext;
         if (mountEl) {
@@ -4047,12 +4070,12 @@
 
     function addAnswerActions(p, answer, promptText, attachedImages, servedBox, servedModel) {
       const actions = el("div", "answer-actions");
-      const speakBtn = el("button", "btn btn-sm", "Speak");
+      const speakBtn = el("button", "btn sm", "Speak");
       speakBtn.type = "button";
       speakBtn.addEventListener("click", () => speakText(p, answer, actions));
       actions.append(speakBtn);
 
-      const copyBtn = el("button", "btn btn-sm", "Copy");
+      const copyBtn = el("button", "btn sm", "Copy");
       copyBtn.type = "button";
       copyBtn.addEventListener("click", () => {
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
@@ -4066,14 +4089,14 @@
       actions.append(copyBtn);
 
       if (promptText) {
-        const regenBtn = el("button", "btn btn-sm", "Regenerate");
+        const regenBtn = el("button", "btn sm", "Regenerate");
         regenBtn.type = "button";
         regenBtn.addEventListener("click", () => send(promptText, attachedImages));
         actions.append(regenBtn);
       }
 
       if (ON_SITE && onlineChatCandidates().length >= 2) {
-        const verifyBtn = el("button", "btn btn-sm", "Verify");
+        const verifyBtn = el("button", "btn sm", "Verify");
         verifyBtn.type = "button";
         verifyBtn.dataset.action = "verify";
         verifyBtn.title = "Peer-review this answer on independent community Hero Boxes";
@@ -4612,7 +4635,7 @@
         img.src = item.previewUrl;
         img.alt = item.name;
         const label = el("span", "attach-chip-name", item.name);
-        const rm = el("button", "btn btn-sm attach-chip-remove", "×");
+        const rm = el("button", "btn sm attach-chip-remove", "×");
         rm.type = "button";
         rm.setAttribute("aria-label", "Remove " + item.name);
         rm.addEventListener("click", () => {
@@ -5330,8 +5353,7 @@
         existing.persona = personaObj;
         const btn = ui.contacts.querySelector('button.contact[data-preset="' + id + '"]');
         if (btn) {
-          const nameEl = btn.querySelector(".contact-name");
-          if (nameEl) {
+          for (const nameEl of btn.querySelectorAll(".contact-name, .brief")) {
             nameEl.textContent = personaObj.name;
           }
         }
@@ -5357,15 +5379,23 @@
       btn.type = "button";
       btn.dataset.preset = p.id;
       btn.setAttribute("aria-pressed", "false");
-      const img = document.createElement("img");
-      img.src = p.avatar;
-      img.alt = "";
-      img.width = 64;
-      img.height = 64;
-      const nm = el("span", "contact-name", p.name);
+      const pane = el("span", "pane"); // the guest room
+      for (const [cls, src, w, h] of [["walls", "/_/img/room-common.webp", 360, 140], ["guest", p.avatar, 64, 64]]) {
+        const img = document.createElement("img");
+        img.className = cls;
+        img.src = src;
+        img.alt = "";
+        img.width = w;
+        img.height = h;
+        pane.append(img);
+      }
+      const plate = el("span", "contact-plate");
+      const brief = el("span", "brief", p.name);
+      brief.setAttribute("aria-hidden", "true");
+      plate.append(el("span", "contact-name", p.name), brief);
       const runs = el("span", "contact-runs", "Imported persona");
       runs.dataset.f = "runs";
-      btn.append(img, nm, runs);
+      btn.append(pane, plate, runs);
       btn.addEventListener("click", () => choosePreset(p.id));
       li.append(btn);
       if (ui.groupContactItem && ui.groupContactItem.parentElement === ui.contacts) {
@@ -5397,12 +5427,7 @@
       convos[p.id].lastUsage = null;
       hint(p);
       choosePreset(p.id);
-      if (ui.optionsPanel && !ui.optionsPanel.hidden) {
-        ui.optionsPanel.hidden = true;
-        if (ui.optionsToggle) {
-          ui.optionsToggle.setAttribute("aria-expanded", "false");
-        }
-      }
+      showOptions(false);
       scrollDown(true);
       return true;
     }
@@ -5527,12 +5552,7 @@
         convo.warned = true;
         note(targetPreset, "near", "This loaded conversation is already near " + activeBoxLabel + "'s " + num(ctxLen) + "-token context. The model may trim older turns on the next message.");
       }
-      if (ui.optionsPanel && !ui.optionsPanel.hidden) {
-        ui.optionsPanel.hidden = true;
-        if (ui.optionsToggle) {
-          ui.optionsToggle.setAttribute("aria-expanded", "false");
-        }
-      }
+      showOptions(false);
       scrollDown(true);
       return true;
     }
@@ -5580,12 +5600,7 @@
         return;
       }
       const src = p && !p.isGroup ? p : PRESETS[0];
-      if (ui.optionsPanel && ui.optionsPanel.hidden) {
-        ui.optionsPanel.hidden = false;
-        if (ui.optionsToggle) {
-          ui.optionsToggle.setAttribute("aria-expanded", "true");
-        }
-      }
+      showOptions(true);
       ui.personaEditor.hidden = false;
       const hasTurns = convos[src.id] && convos[src.id].turns.length > 0;
       ui.personaName.value = src.persona ? src.persona.name : (hasTurns ? "" : src.name);
@@ -6848,10 +6863,22 @@
         optionsOpenVoice = state.ttsVoice || DEFAULT_TTS_VOICE;
       }
       setOptionsTab(tabName || "all");
-      ui.optionsPanel.hidden = false;
-      if (ui.optionsToggle) {
-        ui.optionsToggle.setAttribute("aria-expanded", "true");
+      showOptions(true);
+    }
+
+    // showOptions opens the Options window over the page, or puts it away.
+    function showOptions(on) {
+      if (on === ui.optionsPanel.open) {
+        return;
       }
+      openToolbar(false);
+      ui.optionsPanel.hidden = !on;
+      if (on) {
+        ui.optionsPanel.showModal();
+      } else {
+        ui.optionsPanel.close();
+      }
+      markPart(on ? "options-panel" : "chat");
     }
 
     function closeOptions(revertUnsaved) {
@@ -6862,23 +6889,13 @@
         state.ttsVoice = optionsOpenVoice || DEFAULT_TTS_VOICE;
         syncIdentityUI();
       }
-      ui.optionsPanel.hidden = true;
-      if (ui.optionsToggle) {
-        ui.optionsToggle.setAttribute("aria-expanded", "false");
-      }
+      showOptions(false);
       if (ui.message && !ui.message.hidden && !ui.message.disabled) {
         ui.message.focus();
       }
     }
 
-    if (ui.optionsToggle && ui.optionsPanel) {
-      ui.optionsToggle.addEventListener("click", () => {
-        if (ui.optionsPanel.hidden) {
-          openOptions("all");
-        } else {
-          closeOptions(true);
-        }
-      });
+    if (ui.optionsPanel) {
       for (const tab of ui.optionsPanel.querySelectorAll(".options-tab")) {
         tab.addEventListener("click", () => setOptionsTab(tab.dataset.optTab || "all"));
       }
@@ -6903,6 +6920,87 @@
         }
       });
     }
+    // A phone's back gesture asks the window to close, and it takes back what was not applied, as Cancel does.
+    ui.optionsPanel.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      closeOptions(true);
+    });
+    ui.optionsPanel.addEventListener("close", () => {
+      if (!ui.optionsPanel.hidden) { // the browser closed it
+        ui.optionsPanel.hidden = true;
+        markPart("chat");
+      }
+    });
+
+    // ---- The taskbar ----
+
+    // markPart presses in the part of the taskbar that is open.
+    function markPart(id) {
+      for (const a of document.querySelectorAll("nav.task .parts a")) {
+        a.setAttribute("aria-current", String(a.hash === "#" + id && !(id === "chat" && document.getElementById(id).hidden)));
+      }
+    }
+    // The window says so when it closes or comes back.
+    window.addEventListener("resize", () => {
+      if (!document.querySelector("dialog[open]") && !ui.toolbar.classList.contains("open")) {
+        markPart("chat");
+      }
+    });
+
+    // On a phone the box, the model and the key lie on a sheet above the taskbar.
+    function openToolbar(want) {
+      const on = want && phone.matches;
+      if (on !== ui.toolbar.classList.contains("open")) {
+        ui.toolbar.classList.toggle("open", on);
+        markPart(on ? "toolbar" : "chat");
+      }
+    }
+    ui.toolbarClose.addEventListener("click", () => openToolbar(false));
+
+    function showAbout(on) {
+      if (on && !ui.about.open) {
+        openToolbar(false);
+        ui.about.showModal();
+        markPart("about");
+      } else if (!on && ui.about.open) {
+        ui.about.close();
+      }
+    }
+    ui.about.addEventListener("close", () => markPart("chat"));
+    ui.aboutClose.addEventListener("click", () => showAbout(false));
+
+    // A press on a part opens it, and the names of the parts stay out of the address, where a room's code stands.
+    document.addEventListener("click", (e) => {
+      const a = e.target instanceof Element ? e.target.closest("nav.task .parts a[href^='#'], .shortcuts a[href^='#']") : null;
+      if (!a) {
+        return;
+      }
+      e.preventDefault();
+      if (a.hash === "#options-panel") {
+        openOptions("all");
+      } else if (a.hash === "#about") {
+        showAbout(true);
+      } else {
+        openToolbar(a.hash === "#toolbar" && !ui.toolbar.classList.contains("open"));
+      }
+    });
+
+    // The conversation lives in this tab. While there is one, a link to another page opens a tab of its own.
+    const underWay = () => state.busy !== null || state.pendingImages.length > 0 || ui.message.value.trim() !== "" ||
+      Object.values(convos).some((c) => c.turns.length > 0);
+    document.addEventListener("click", (e) => {
+      const a = e.target instanceof Element ? e.target.closest(".top a[href], #menu a[href], .shortcuts a[href]:not([href^='#']), .quick-start a[href]") : null;
+      if (!a) {
+        return;
+      }
+      if (underWay()) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      } else {
+        a.removeAttribute("target");
+      }
+    });
+
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) {
         return;
@@ -6922,6 +7020,11 @@
       }
       if (ui.toolbar && ui.toolbar.classList.contains("show-key-paste") && ON_SITE && !key) {
         cancelKeyPaste();
+        e.preventDefault();
+        return;
+      }
+      if (ui.toolbar.classList.contains("open")) {
+        openToolbar(false);
         e.preventDefault();
       }
     });

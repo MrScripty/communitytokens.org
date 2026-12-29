@@ -271,9 +271,8 @@ type face struct {
 }
 
 var (
-	siteFace      = face{1.45, 1.3, "rgb(255, 255, 255) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255)"}
-	nightFace     = face{1.875, 1.75, "rgb(255, 255, 255) rgb(32, 32, 32) rgb(32, 32, 32) rgb(255, 255, 255)"}
-	messengerFace = face{1.35, 1.2, "rgb(255, 255, 255) rgb(64, 64, 64) rgb(64, 64, 64) rgb(255, 255, 255)"}
+	siteFace  = face{1.45, 1.3, "rgb(255, 255, 255) rgb(0, 0, 0) rgb(0, 0, 0) rgb(255, 255, 255)"}
+	nightFace = face{1.875, 1.75, "rgb(255, 255, 255) rgb(32, 32, 32) rgb(32, 32, 32) rgb(255, 255, 255)"}
 )
 
 // checkChrome checks every window's three buttons: plain buttons with their labels, Minimize's
@@ -1154,10 +1153,11 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	s := startChatSite(t)
 	eng, cp := chatBoxHost(t, vp, s)
 	w := wbOfChat(cp)
-	name := "Public AI Messenger"
+	w.night = true // it stands in the frame (ADR 0082)
+	name := "Chat"
 	w.get("timing buffer", `(performance.setResourceTimingBufferSize(100000), "")`)
 	polls := `performance.getEntriesByType("resource").filter((e) => e.name.endsWith("/_/status")).length`
-	w.checkChrome(1, messengerFace)
+	w.checkChrome(1, nightFace)
 	w.checkMotion()
 	w.checkFocusRing(name)
 	lastAnswer := `[...document.querySelectorAll(".convo:not([hidden]) .them .text")].pop()`
@@ -1202,7 +1202,7 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	w.wait("the first words", lastAnswer+`.textContent.startsWith("One")`, 10*time.Second)
 	w.click("minimize", btn(name, "min"))
 	w.waitState(name, "min")
-	w.expectTasks(name)
+	w.expectTasks()
 	before, _ := strconv.Atoi(w.get("status polls", `String(`+polls+`)`))
 	for range 3 {
 		step()
@@ -1221,10 +1221,10 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	w.wait("the first words", lastAnswer+`.textContent.startsWith("Five")`, 10*time.Second)
 	w.click("close", btn(name, "close"))
 	w.waitState(name, "closed")
-	w.expectFocus("button:" + name)
+	w.expectFocus("a:" + name)
 	w.expectTasks(name)
-	w.expect("the desktop", `[getComputedStyle(document.body).backgroundColor, WB.shown(document.querySelector(".desktop")),
-		WB.shown(document.querySelector(".foot"))].join(" ")`, "rgb(0, 51, 204) true true")
+	w.expect("the desk under it, with its icons", `[...document.querySelectorAll(".shortcuts a")].filter(WB.shown).map((a) => a.textContent).join(" ")`,
+		"Chat Home Showcase Dashboard")
 	cp.snap("closed", "")
 	before, _ = strconv.Atoi(w.get("status polls", `String(`+polls+`)`))
 	step()
@@ -1232,7 +1232,7 @@ func messengerButtons(t *testing.T, vp chatViewport) {
 	w.wait("two status polls while closed", polls+` >= `+strconv.Itoa(before+2), 8*time.Second)
 	w.key("Enter on the taskbar button", kb.Enter)
 	w.waitState(name, "normal")
-	w.expectFocus("h1:" + name)
+	w.expectFocus("h2:" + name)
 	w.expect("the answer streamed while closed", lastAnswer+`.textContent`, "Five six.")
 	w.wait("the transcript at its end after the window comes back", atEnd, 3*time.Second)
 	w.expectTasks()

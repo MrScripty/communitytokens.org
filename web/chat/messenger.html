@@ -1,33 +1,55 @@
-<!doctype html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>Public AI Messenger</title>
-<meta name="description" content="Chat with a model that runs on a computer a community member shares. Community Tokens, an initiative under the Economy of Wisdom Foundation.">
-<link rel="icon" href="/_/img/logo-32.png" type="image/png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/_/messenger.css">
-<script src="/_/messenger.js"></script>
-<script src="/_/presence.js" defer></script>
-<script src="/_/window-buttons.js" defer></script>
-</head>
-<body>
-<main class="desktop">
-  <section class="window" aria-labelledby="window-title">
-    <header class="titlebar">
-      <img class="titlebar-icon" src="/_/img/logo-128.png" alt="" width="32" height="32">
-      <h1 id="window-title">Public AI Messenger</h1>
-      <span class="window-buttons">
-        <button type="button" class="tb-min" aria-label="Minimize Public AI Messenger"><span class="wb"></span></button>
-        <button type="button" class="tb-max" aria-label="Maximize Public AI Messenger"><span class="wb"></span></button>
-        <button type="button" class="tb-close" aria-label="Close Public AI Messenger"><span class="wb"></span></button>
-      </span>
-    </header>
+<main id="main" class="desktop panes floor">
+  <nav class="house scene-brick" aria-labelledby="contacts-title">
+    <h1 class="neon">Public AI <span>Messenger</span></h1>
+    <h2 id="contacts-title" class="visually-hidden">Contacts</h2>
+    <ul id="contacts" role="list">
+      <li><button class="contact" type="button" data-preset="creative" aria-pressed="true">
+        <span class="pane"><img class="walls" src="/_/img/room-creative.webp" width="360" height="140" alt=""><img class="pet" src="/img/showcase/cast-bunny.webp" width="96" height="84" alt=""></span>
+        <span class="contact-plate"><span class="contact-name">Creative Assistant</span><span class="brief" aria-hidden="true">Creative</span></span>
+        <span class="contact-runs" data-f="runs"></span>
+      </button></li>
+      <li><button class="contact" type="button" data-preset="engineering" aria-pressed="false">
+        <span class="pane"><img class="walls" src="/_/img/room-engineering.webp" width="360" height="140" alt=""><img class="pet late" src="/img/showcase/cast-bear.webp" width="96" height="84" alt=""></span>
+        <span class="contact-plate"><span class="contact-name">Engineering Assistant</span><span class="brief" aria-hidden="true">Engineer</span></span>
+        <span class="contact-runs" data-f="runs"></span>
+      </button></li>
+      <li><button class="contact" type="button" data-preset="coding" aria-pressed="false">
+        <span class="pane"><img class="walls" src="/_/img/room-coding.webp" width="360" height="140" alt=""><img class="pet later" src="/_/img/cast-lime.webp" width="96" height="84" alt=""></span>
+        <span class="contact-plate"><span class="contact-name">Coding Assistant</span><span class="brief" aria-hidden="true">Coding</span></span>
+        <span class="contact-runs" data-f="runs"></span>
+      </button></li>
+      <li><button class="contact" type="button" data-preset="research" aria-pressed="false">
+        <span class="pane"><img class="walls" src="/_/img/room-research.webp" width="360" height="140" alt=""><img class="pet" src="/img/showcase/cast-wizard.webp" width="96" height="84" alt=""></span>
+        <span class="contact-plate"><span class="contact-name">Research Assistant</span><span class="brief" aria-hidden="true">Research</span></span>
+        <span class="contact-runs" data-f="runs"></span>
+      </button></li>
+      <li id="group-contact-item" hidden><button class="contact contact-room" type="button" data-preset="group" aria-pressed="false">
+        <span class="pane"><img class="walls" src="/_/img/room-common.webp" width="360" height="140" alt=""><img class="pet" src="/img/showcase/cast-raccoon.webp" width="96" height="84" alt=""><img class="pet late at-1" src="/img/showcase/cast-robot.webp" width="96" height="84" alt=""><img class="pet later at-2" src="/img/showcase/cast-frog.webp" width="96" height="84" alt=""></span>
+        <span class="contact-plate"><span class="contact-name">Co-Create Room</span><span class="brief" aria-hidden="true">Room</span></span>
+        <span class="contact-runs" data-f="runs">Group chat with people + AI</span>
+      </button></li>
+    </ul>
+  </nav>
 
-    <div class="window-body">
-    <div class="toolbar" id="toolbar">
+  <div class="street-side">
+    <div class="band" aria-hidden="true">
+      <i class="bulb-line"></i>
+      <img class="pet later" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="">
+    </div>
+
+    <nav class="shortcuts" aria-label="Shortcuts">
+      <a href="#chat"><img src="/img/icons/transcript-24.png" width="48" height="48" alt=""><span>Chat</span></a>
+      <a href="/"><img src="/img/logo.webp" width="48" height="48" alt=""><span>Home</span></a>
+      <a href="/showcase"><img src="/img/showcase/icon-game.svg" width="48" height="48" alt=""><span>Showcase</span></a>
+      <a href="/dashboard"><img src="/img/icons/speed-gauge-24.png" width="48" height="48" alt=""><span>Dashboard</span></a>
+    </nav>
+
+    <section class="window" id="chat" aria-labelledby="window-title">
+      <div class="titlebar"><img src="/img/icons/transcript-24.png" width="20" height="20" alt=""><h2 id="window-title">Chat</h2>{{template "buttons" "Chat"}}</div>
+      <div class="window-body">
+      <noscript><p class="no-script">The chat needs JavaScript, and it is off in this browser. Turn it on and load the page again. To reach a person, write to our human team: <a href="/sysop">Message the Sysop</a>.</p></noscript>
+      <div class="toolbar" id="toolbar">
+        <div class="bar sheet-bar"><img src="/img/icons/linked-computers-24.png" width="20" height="20" alt=""><p>Box and key</p><button type="button" class="btn sm" id="toolbar-close">Done</button></div>
       <div class="pick">
         <span class="pick-item" id="box-pick-wrap" hidden>
           <label for="box-pick">Box:</label>
@@ -43,185 +65,51 @@
         <div class="key" id="key-ask">
           <label for="key">Key:</label>
           <input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_">
-          <button id="key-use" class="btn btn-sm" type="button">Use key</button>
-          <button id="key-cancel" class="btn btn-sm" type="button" hidden>Back</button>
+          <button id="key-use" class="btn sm" type="button">Use key</button>
+          <button id="key-cancel" class="btn sm" type="button" hidden>Back</button>
           <a id="get-key" href="/#get-an-api-key">Get a key</a>
         </div>
         <div class="key" id="key-held" hidden>
           <span id="key-badge" class="key-badge" title="Your key stays on this page until you close or reload it.">Key active</span>
-          <button id="key-forget" class="btn btn-sm" type="button">Forget key</button>
-        </div>
-        <button id="options-toggle" class="btn btn-sm" type="button" aria-expanded="false" aria-controls="options-panel">Options</button>
-      </div>
-      <p id="key-note" class="key-note" role="status"></p>
-      <div id="options-panel" class="options-panel" role="dialog" aria-labelledby="options-dialog-title" hidden>
-        <div class="options-titlebar">
-          <strong id="options-dialog-title">Options</strong>
-          <button id="options-close" class="options-close-btn" type="button" aria-label="Close Options">×</button>
-        </div>
-        <div class="options-tabs" role="tablist" aria-label="Options sections">
-          <button id="opt-tab-all" type="button" class="options-tab" role="tab" data-opt-tab="all" aria-selected="true" aria-controls="options-body">All</button>
-          <button id="opt-tab-voice" type="button" class="options-tab" role="tab" data-opt-tab="voice" aria-selected="false" aria-controls="options-body">Voice &amp; Mode</button>
-          <button id="opt-tab-identity" type="button" class="options-tab" role="tab" data-opt-tab="identity" aria-selected="false" aria-controls="options-body">Identity &amp; Persona</button>
-          <button id="opt-tab-files" type="button" class="options-tab" role="tab" data-opt-tab="files" aria-selected="false" aria-controls="options-body">Portable Files</button>
-        </div>
-        <div id="options-body" class="options-body" role="tabpanel" aria-labelledby="opt-tab-all">
-        <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
-        <div class="options-row" data-opt-section="voice">
-          <label class="options-check"><input id="advanced-mode-check" type="checkbox"> Show advanced compose buttons</label>
-          <label class="options-voice" for="tts-voice"><span>Voice:</span>
-            <select id="tts-voice">
-              <option value="bm_george" selected>George (British male)</option>
-              <option value="bm_lewis">Lewis (British male)</option>
-              <option value="bm_daniel">Daniel (British male)</option>
-              <option value="bm_fable">Fable (British male)</option>
-              <option value="bf_emma">Emma (British female)</option>
-              <option value="bf_alice">Alice (British female)</option>
-              <option value="af_heart">Heart (American female)</option>
-              <option value="am_michael">Michael (American male)</option>
-              <option value="alloy">Alloy (default)</option>
-            </select>
-          </label>
-          <label class="options-check"><input id="voice-auto-send" type="checkbox"> Auto-send voice after transcription</label>
-          <p class="options-tip">Tip: switch between Text and Voice below, or open Advanced for photo, image, video, and audio file tools.</p>
-        </div>
-        <div id="identity-panel" class="identity-panel" data-opt-section="identity">
-          <div class="identity-head">
-            <strong>Assistant Personalization &amp; Identity Anchor</strong>
-            <span class="identity-hint">Decouples the assistant display name from the speech voice and model.</span>
-          </div>
-          <div class="persona-grid">
-            <label class="persona-field"><span>Assistant display name</span><input id="assistant-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Harrison"></label>
-            <label class="persona-field"><span>Your name (optional)</span><input id="user-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. April"></label>
-          </div>
-          <div class="identity-template-row">
-            <label class="options-voice" for="identity-template"><span>Identity Anchor example:</span>
-              <select id="identity-template">
-                <option value="">Custom (none)</option>
-                <option value="harrison">Harrison v1.0 (Identity Anchor)</option>
-                <option value="welcome">Welcoming Companion (Accessible Voice Intro)</option>
-              </select>
-            </label>
-            <button id="identity-load-example" class="btn btn-sm" type="button">Load example</button>
-          </div>
-          <label class="persona-field"><span>Identity Anchor prompt (optional)</span><textarea id="identity-anchor" rows="4" maxlength="4000" placeholder="Define conversational persona, human collaborator, and transparency boundaries."></textarea></label>
-          <div class="identity-checks">
-            <label class="options-check"><input id="identity-use-prompt" type="checkbox" checked> Use display name in identity prompt</label>
-            <label class="options-check"><input id="identity-remember" type="checkbox"> Remember my preferences on this device</label>
-          </div>
-          <div class="identity-actions">
-            <button id="identity-apply-close" class="btn btn-sm btn-go" type="button">Apply &amp; Close</button>
-            <button id="identity-apply" class="btn btn-sm" type="button">Apply</button>
-            <button id="identity-reset" class="btn btn-sm" type="button">Reset</button>
-            <span id="identity-status" class="persona-status" role="status"></span>
-          </div>
-        </div>
-        <div class="options-files" data-opt-section="files">
-          <span class="options-files-label">Portable files:</span>
-          <button id="save-chat" class="btn btn-sm" type="button" title="Save this conversation as a resumable JSON file (API key omitted)">Save chat (.json)</button>
-          <button id="export-md" class="btn btn-sm" type="button" title="Export a readable Markdown transcript with Hero Box provenance">Export (.md)</button>
-          <button id="load-chat" class="btn btn-sm" type="button" title="Load a saved conversation file to continue on any box">Load chat</button>
-          <input id="load-chat-file" type="file" accept=".json,application/json" aria-label="Load a saved conversation JSON file" hidden>
-          <button id="export-persona" class="btn btn-sm" type="button" title="Summarize and export a portable AI persona file">Export persona</button>
-          <button id="import-persona" class="btn btn-sm" type="button" title="Import a portable persona file as a tab contact">Import persona</button>
-          <input id="import-persona-file" type="file" accept=".json,application/json" aria-label="Import a portable persona JSON file" hidden>
-        </div>
-        <div id="persona-editor" class="persona-editor" data-opt-section="files" hidden>
-          <div class="persona-editor-head">
-            <strong>Export Portable Persona (.persona.json)</strong>
-            <button id="persona-close" class="btn btn-sm" type="button">Close</button>
-          </div>
-          <div class="persona-actions">
-            <button id="persona-generate" class="btn btn-sm" type="button">Generate from chat</button>
-            <button id="persona-continue" class="btn btn-sm" type="button" hidden>Continue summary</button>
-            <button id="persona-download" class="btn btn-sm btn-go" type="button">Download .persona.json</button>
-          </div>
-          <p id="persona-status" class="persona-status" role="status"></p>
-          <div class="persona-grid">
-            <label class="persona-field"><span>Persona name</span><input id="persona-name" type="text" maxlength="80" autocomplete="off" placeholder="Enter name or click Generate from chat"></label>
-            <label class="persona-field"><span>Voice hint (optional, separate from LLM)</span><input id="persona-voice" type="text" maxlength="80" autocomplete="off" placeholder="e.g. kokoro"></label>
-          </div>
-          <label class="persona-field"><span>System prompt</span><textarea id="persona-system" rows="2" placeholder="Click Generate from chat to synthesize from this conversation, or write instructions."></textarea></label>
-          <label class="persona-field"><span>Reconstructed context summary (reconstructed context, not retained memory)</span><textarea id="persona-summary" rows="3" placeholder="Click Generate from chat to summarize the conversation, or write your own."></textarea></label>
-          <label class="options-check"><input id="persona-guardrails" type="checkbox" checked> Include persona integrity guardrails (transparency about the seam)</label>
-        </div>
-        </div>
-        <div class="options-footer">
-          <span class="options-footer-hint">Press Esc to close</span>
-          <div class="options-footer-btns">
-            <button id="options-ok" class="btn btn-sm btn-go" type="button">OK</button>
-            <button id="options-cancel" class="btn btn-sm" type="button">Cancel</button>
-          </div>
+          <button id="key-forget" class="btn sm" type="button">Forget key</button>
         </div>
       </div>
-    </div>
+      </div>
 
-    <div class="panes">
-      <nav class="contacts" aria-labelledby="contacts-title">
-        <h2 id="contacts-title" class="visually-hidden">Contacts</h2>
-        <ul id="contacts">
-          <li><button class="contact" type="button" data-preset="creative" aria-pressed="true">
-            <img src="/_/img/bunny-128.png" alt="" width="64" height="64">
-            <span class="contact-name">Creative Assistant</span>
-            <span class="contact-runs" data-f="runs"></span>
-          </button></li>
-          <li><button class="contact" type="button" data-preset="engineering" aria-pressed="false">
-            <img src="/_/img/bear-128.png" alt="" width="64" height="64">
-            <span class="contact-name">Engineering Assistant</span>
-            <span class="contact-runs" data-f="runs"></span>
-          </button></li>
-          <li><button class="contact" type="button" data-preset="coding" aria-pressed="false">
-            <img src="/_/img/critter-128.png" alt="" width="64" height="64">
-            <span class="contact-name">Coding Assistant</span>
-            <span class="contact-runs" data-f="runs"></span>
-          </button></li>
-          <li><button class="contact" type="button" data-preset="research" aria-pressed="false">
-            <img src="/_/img/wizard-128.png" alt="" width="64" height="64">
-            <span class="contact-name">Research Assistant</span>
-            <span class="contact-runs" data-f="runs"></span>
-          </button></li>
-          <li id="group-contact-item" hidden><button class="contact contact-room" type="button" data-preset="group" aria-pressed="false">
-            <img src="/_/img/logo-128.png" alt="" width="64" height="64">
-            <span class="contact-name">Co-Create Room</span>
-            <span class="contact-runs" data-f="runs">Group chat with people + AI</span>
-          </button></li>
-        </ul>
-      </nav>
-
-      <section class="chat" aria-labelledby="chat-name">
+      <section class="chat needs-js" aria-labelledby="chat-name">
         <div class="chat-head">
           <img id="chat-avatar" src="/_/img/bunny-128.png" alt="" width="64" height="64">
           <div class="chat-who">
-            <div class="chat-who-line">
-              <h2 id="chat-name">Creative Assistant</h2>
-              <button id="identity-badge" class="identity-badge" type="button" title="Edit Assistant Personalization &amp; Identity Anchor" hidden>Identity · Edit</button>
-              <p id="chat-runs"></p>
-            </div>
-            <p id="chat-caps" class="cap-badges" hidden></p>
-            <p id="persona-seam" class="persona-seam" hidden></p>
+            <h2 id="chat-name">Creative Assistant</h2>
+            <p id="chat-runs"></p>
           </div>
-          <button id="clear" class="btn btn-sm" type="button">Clear conversation</button>
+          <p id="chat-caps" class="cap-badges" hidden></p>
+          <button id="identity-badge" class="identity-badge" type="button" title="Edit Assistant Personalization &amp; Identity Anchor" hidden>Identity · Edit</button>
+          <button id="clear" class="btn sm" type="button" aria-label="Clear conversation">Clear<span class="more"> conversation</span></button>
         </div>
+        <p id="persona-seam" class="persona-seam" hidden></p>
         <div id="room-bar" class="room-bar" hidden>
           <div class="room-row">
             <label for="room-handle">Name:</label>
             <input id="room-handle" class="room-input" type="text" maxlength="32" autocomplete="off" placeholder="Your name">
             <span id="room-join-controls" class="room-controls">
-              <button id="room-new" class="btn btn-sm btn-go" type="button">New room</button>
+              <button id="room-new" class="btn sm go" type="button">New room</button>
               <label for="room-code-in" class="visually-hidden">Room code</label>
               <input id="room-code-in" class="room-input room-code-input" type="text" maxlength="32" autocomplete="off" placeholder="room-code">
-              <button id="room-join" class="btn btn-sm" type="button">Join</button>
+              <button id="room-join" class="btn sm" type="button">Join</button>
             </span>
             <span id="room-active-controls" class="room-controls" hidden>
               <strong id="room-code-badge" class="room-badge"></strong>
-              <button id="room-copy" class="btn btn-sm" type="button">Copy invite link</button>
-              <button id="room-leave" class="btn btn-sm" type="button">Leave</button>
+              <button id="room-copy" class="btn sm" type="button">Copy invite link</button>
+              <button id="room-leave" class="btn sm" type="button">Leave</button>
             </span>
           </div>
           <p id="room-meta" class="room-meta" role="status"></p>
         </div>
-        <div id="quick-start" class="quick-start" role="region" aria-labelledby="quick-start-title" hidden>
-          <h3 id="quick-start-title">Start Public AI Chat</h3>
+        <div class="talk">
+          <div id="quick-start" class="win quick-start" role="region" aria-labelledby="quick-start-title" hidden>
+          <div class="bar"><img src="/img/icons/transcript-24.png" width="20" height="20" alt=""><h3 id="quick-start-title">Start Public AI Chat</h3></div>
+          <div class="quick-start-body">
           <p class="quick-start-notice">Prompts run on a volunteer's computer, which can read them. Do not send personal or confidential information. Fair-use limits apply; token counts alone are logged. Your browser session lasts 24 hours. See the <a href="/security#community-rules">Community Rules</a>.</p>
           <div class="quick-start-persist">
             <label class="quick-start-remember">
@@ -231,12 +119,25 @@
             <p id="quick-start-warning" class="quick-start-warning">Stored in this browser for up to 24 hours. Uncheck on a shared or public computer.</p>
           </div>
           <div class="quick-start-actions">
-            <button id="quick-start-btn" class="btn btn-go quick-start-btn" type="button">Accept &amp; Start Chatting</button>
-            <button id="quick-start-paste" class="btn btn-sm quick-start-paste" type="button">Have a developer API key? Paste it</button>
+            <button id="quick-start-btn" class="btn go quick-start-btn" type="button">Accept &amp; Start Chatting</button>
+            <button id="quick-start-paste" class="btn sm quick-start-paste" type="button">Have a developer API key? Paste it</button>
           </div>
           <p id="quick-start-status" class="quick-start-status" role="status"></p>
+          </div>
         </div>
-        <div id="transcript" class="transcript" role="log" aria-labelledby="chat-name" tabindex="0"></div>
+          <div id="box-start" class="win quick-start" role="region" aria-labelledby="box-start-title" hidden>
+            <div class="bar"><img src="/img/icons/transcript-24.png" width="20" height="20" alt=""><h3 id="box-start-title">Chat with this computer</h3></div>
+            <div class="quick-start-body">
+              <p class="quick-start-notice">Somebody in the community shares this computer. On our main site you chat with it free, with no sign-up. Here, at its own address, it takes an API key.</p>
+              <div class="quick-start-actions">
+                <a id="box-start-free" class="btn go quick-start-btn" href="/messenger">Chat free on our site</a>
+                <button id="box-start-paste" class="btn sm quick-start-paste" type="button">Have an API key? Paste it</button>
+              </div>
+            </div>
+          </div>
+          <div id="transcript" class="transcript" role="log" aria-labelledby="chat-name" tabindex="0"></div>
+        </div>
+        <p id="key-note" class="key-note" role="status"></p>
         <div class="compose">
           <div class="compose-input compose-box" id="compose-drop">
             <label for="message" class="visually-hidden">Message</label>
@@ -245,15 +146,15 @@
             <div id="rec-bar" class="rec-bar" role="status" hidden>
               <span class="rec-dot" aria-hidden="true"></span>
               <span id="rec-status">Recording voice · 0 s</span>
-              <button id="rec-cancel" class="btn btn-sm" type="button">Cancel</button>
+              <button id="rec-cancel" class="btn sm" type="button">Cancel</button>
             </div>
             <div id="voice-stage" class="voice-stage" role="region" aria-label="Hands-free voice chat" hidden>
               <p id="voice-stage-status" class="voice-stage-status" role="status">Tap to start hands-free voice chat</p>
               <p id="voice-stage-engine" class="voice-stage-engine">Underlying voice: George · Kokoro</p>
               <div class="voice-stage-controls">
-                <button id="voice-talk-btn" class="btn btn-go voice-talk-btn" type="button">Start talking</button>
-                <button id="voice-pause-btn" class="btn btn-sm" type="button" hidden>Pause</button>
-                <button id="voice-to-text-btn" class="btn btn-sm" type="button">Back to text</button>
+                <button id="voice-talk-btn" class="btn go voice-talk-btn" type="button">Start talking</button>
+                <button id="voice-pause-btn" class="btn sm" type="button" hidden>Pause</button>
+                <button id="voice-to-text-btn" class="btn sm" type="button">Back to text</button>
               </div>
               <p id="voice-stage-sub" class="voice-stage-sub">Speak naturally: pauses auto-transcribe, send, and answer aloud with George.</p>
             </div>
@@ -263,11 +164,11 @@
             <div class="compose-bar">
               <div class="compose-media">
                 <div class="chat-mode-switch" role="group" aria-label="Chat mode">
-                  <button id="chat-mode-text" class="btn btn-sm btn-mode" type="button" aria-pressed="true">Text</button>
-                  <button id="chat-mode-voice" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Hands-free voice chat: talk, auto-send, and hear answers aloud">Voice</button>
+                  <button id="chat-mode-text" class="btn sm btn-mode" type="button" aria-pressed="true">Text</button>
+                  <button id="chat-mode-voice" class="btn sm btn-mode" type="button" aria-pressed="false" title="Hands-free voice chat: talk, auto-send, and hear answers aloud">Voice</button>
                 </div>
                 <div id="compose-advanced" class="compose-advanced" hidden>
-                  <button id="image-pick" class="btn btn-sm btn-media" type="button" title="Attach or drop a photo for vision chat">
+                  <button id="image-pick" class="btn sm btn-media" type="button" title="Attach or drop a photo for vision chat">
                     <svg class="media-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
                       <rect x="1.5" y="2.5" width="13" height="11" fill="none" stroke="currentColor" stroke-width="1.5"/>
                       <circle cx="5.5" cy="6" r="1.25" fill="currentColor"/>
@@ -275,22 +176,22 @@
                     </svg>
                     <span>Photo</span>
                   </button>
-                  <button id="mode-image" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate an image with the community pool">Image</button>
-                  <button id="mode-video" class="btn btn-sm btn-mode" type="button" aria-pressed="false" title="Generate a video with a community video box">Video</button>
-                  <button id="mic" class="btn btn-sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
+                  <button id="mode-image" class="btn sm btn-mode" type="button" aria-pressed="false" title="Generate an image with the community pool">Image</button>
+                  <button id="mode-video" class="btn sm btn-mode" type="button" aria-pressed="false" title="Generate a video with a community video box">Video</button>
+                  <button id="mic" class="btn sm btn-mic" type="button" aria-pressed="false" aria-label="Record voice message" title="Voice input (transcribe with community audio box)">
                     <svg class="mic-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
                       <rect x="6" y="1" width="4" height="8" rx="2" fill="currentColor"/>
                       <path d="M4 7v1a4 4 0 0 0 8 0V7h-1.5v1a2.5 2.5 0 0 1-5 0V7H4zm3.25 5.9V14H5v1.5h6V14H8.75v-1.1h-1.5z" fill="currentColor"/>
                     </svg>
                     <span id="mic-label">Dictate</span>
                   </button>
-                  <button id="audio-pick" class="btn btn-sm" type="button">Audio file</button>
+                  <button id="audio-pick" class="btn sm" type="button">Audio file</button>
                 </div>
               </div>
               <div class="compose-actions">
-                <button id="advanced-toggle" class="btn btn-sm" type="button" aria-pressed="false" title="Show advanced photo, image, video, and audio controls">Advanced</button>
-                <button id="ask-ai" class="btn btn-sm" type="button" hidden>Ask AI</button>
-                <button id="send" class="btn btn-go compose-submit" type="button" title="Send message (Enter)">Send</button>
+                <button id="advanced-toggle" class="btn sm" type="button" aria-pressed="false" title="Show advanced photo, image, video, and audio controls">Advanced</button>
+                <button id="ask-ai" class="btn sm" type="button" hidden>Ask AI</button>
+                <button id="send" class="btn go compose-submit" type="button" title="Send message (Enter)">Send</button>
                 <button id="stop" class="btn btn-stop compose-submit" type="button" disabled hidden title="Stop response">Stop</button>
               </div>
             </div>
@@ -298,27 +199,128 @@
           </div>
         </div>
       </section>
-    </div>
 
-    <footer class="statusbar">
-      <p id="status" class="status-pane" role="status" data-state="checking">Checking the box.</p>
-      <p id="load" class="status-pane"></p>
-    </footer>
-    </div>
-  </section>
-
-  <footer class="foot">
-    <details class="foot-details">
-      <summary class="foot-summary">Public AI · About &amp; Info</summary>
-      <div class="foot-panel">
-        <p class="motto">Public AI. By the People. For the People.</p>
-        <p>Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
-        <p>© 2026 Economy of Wisdom Foundation · Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-        <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+      <div class="statusbar needs-js">
+        <p id="status" class="status-pane" role="status" data-state="checking">Checking the box.</p>
+        <p id="load" class="status-pane"></p>
       </div>
-    </details>
-    <p class="human"><span>AI answers here. To reach a person: </span><a href="/sysop" data-human target="_blank" rel="noopener noreferrer">Message the Sysop</a></p>
-  </footer>
+      </div>
+    </section>
+  </div>
 </main>
-</body>
-</html>
+
+<dialog id="options-panel" class="win on-top options-panel" role="dialog" aria-labelledby="options-dialog-title" hidden>
+  <div class="bar options-titlebar">
+    <img src="/img/icons/tools-24.png" width="20" height="20" alt="">
+    <h2 id="options-dialog-title">Options</h2>
+    <span class="title-buttons"><button id="options-close" class="tb-close options-close-btn" type="button" aria-label="Close Options"><span></span></button></span>
+  </div>
+  <div class="tabs small options-tabs" role="tablist" aria-label="Options sections">
+    <button id="opt-tab-all" type="button" class="options-tab" role="tab" data-opt-tab="all" aria-selected="true" aria-controls="options-body">All</button>
+    <button id="opt-tab-voice" type="button" class="options-tab" role="tab" data-opt-tab="voice" aria-selected="false" aria-controls="options-body">Voice &amp; Mode</button>
+    <button id="opt-tab-identity" type="button" class="options-tab" role="tab" data-opt-tab="identity" aria-selected="false" aria-controls="options-body">Identity &amp; Persona</button>
+    <button id="opt-tab-files" type="button" class="options-tab" role="tab" data-opt-tab="files" aria-selected="false" aria-controls="options-body">Portable Files</button>
+  </div>
+  <div id="options-body" class="options-body" role="tabpanel" aria-labelledby="opt-tab-all">
+  <p class="notice">The producer's own computer runs the model and can read what you send. Do not send personal or confidential information. This conversation stays in this tab; saved files stay on your device, hold the conversation, and leave out your API key. The ledger records token counts only.</p>
+  <div class="options-row" data-opt-section="voice">
+    <label class="tick options-check"><input id="advanced-mode-check" type="checkbox"> <span>Show advanced compose buttons</span></label>
+    <label class="options-voice" for="tts-voice"><span>Voice:</span>
+      <select id="tts-voice">
+        <option value="bm_george" selected>George (British male)</option>
+        <option value="bm_lewis">Lewis (British male)</option>
+        <option value="bm_daniel">Daniel (British male)</option>
+        <option value="bm_fable">Fable (British male)</option>
+        <option value="bf_emma">Emma (British female)</option>
+        <option value="bf_alice">Alice (British female)</option>
+        <option value="af_heart">Heart (American female)</option>
+        <option value="am_michael">Michael (American male)</option>
+        <option value="alloy">Alloy (default)</option>
+      </select>
+    </label>
+    <label class="tick options-check"><input id="voice-auto-send" type="checkbox"> <span>Auto-send voice after transcription</span></label>
+    <p class="options-tip">Tip: switch between Text and Voice below, or open Advanced for photo, image, video, and audio file tools.</p>
+  </div>
+  <div id="identity-panel" class="identity-panel" data-opt-section="identity">
+    <div class="identity-head">
+      <strong>Assistant Personalization &amp; Identity Anchor</strong>
+      <span class="identity-hint">Decouples the assistant display name from the speech voice and model.</span>
+    </div>
+    <div class="persona-grid">
+      <label class="persona-field"><span>Assistant display name</span><input id="assistant-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. Harrison"></label>
+      <label class="persona-field"><span>Your name (optional)</span><input id="user-name" type="text" maxlength="60" autocomplete="off" placeholder="e.g. April"></label>
+    </div>
+    <div class="identity-template-row">
+      <label class="options-voice" for="identity-template"><span>Identity Anchor example:</span>
+        <select id="identity-template">
+          <option value="">Custom (none)</option>
+          <option value="harrison">Harrison v1.0 (Identity Anchor)</option>
+          <option value="welcome">Welcoming Companion (Accessible Voice Intro)</option>
+        </select>
+      </label>
+      <button id="identity-load-example" class="btn sm" type="button">Load example</button>
+    </div>
+    <label class="persona-field"><span>Identity Anchor prompt (optional)</span><textarea id="identity-anchor" rows="4" maxlength="4000" placeholder="Define conversational persona, human collaborator, and transparency boundaries."></textarea></label>
+    <div class="identity-checks">
+      <label class="tick options-check"><input id="identity-use-prompt" type="checkbox" checked> <span>Use display name in identity prompt</span></label>
+      <label class="tick options-check"><input id="identity-remember" type="checkbox"> <span>Remember my preferences on this device</span></label>
+    </div>
+    <div class="identity-actions">
+      <button id="identity-apply-close" class="btn sm" type="button">Apply &amp; Close</button>
+      <button id="identity-apply" class="btn sm" type="button">Apply</button>
+      <button id="identity-reset" class="btn sm" type="button">Reset</button>
+      <span id="identity-status" class="persona-status" role="status"></span>
+    </div>
+  </div>
+  <div class="options-files" data-opt-section="files">
+    <span class="options-files-label">Portable files:</span>
+    <button id="save-chat" class="btn sm" type="button" title="Save this conversation as a resumable JSON file (API key omitted)">Save chat (.json)</button>
+    <button id="export-md" class="btn sm" type="button" title="Export a readable Markdown transcript with Hero Box provenance">Export (.md)</button>
+    <button id="load-chat" class="btn sm" type="button" title="Load a saved conversation file to continue on any box">Load chat</button>
+    <input id="load-chat-file" type="file" accept=".json,application/json" aria-label="Load a saved conversation JSON file" hidden>
+    <button id="export-persona" class="btn sm" type="button" title="Summarize and export a portable AI persona file">Export persona</button>
+    <button id="import-persona" class="btn sm" type="button" title="Import a portable persona file as a tab contact">Import persona</button>
+    <input id="import-persona-file" type="file" accept=".json,application/json" aria-label="Import a portable persona JSON file" hidden>
+  </div>
+  <div id="persona-editor" class="persona-editor" data-opt-section="files" hidden>
+    <div class="persona-editor-head">
+      <strong>Export Portable Persona (.persona.json)</strong>
+      <button id="persona-close" class="btn sm" type="button">Close</button>
+    </div>
+    <div class="persona-actions">
+      <button id="persona-generate" class="btn sm" type="button">Generate from chat</button>
+      <button id="persona-continue" class="btn sm" type="button" hidden>Continue summary</button>
+      <button id="persona-download" class="btn sm" type="button">Download .persona.json</button>
+    </div>
+    <p id="persona-status" class="persona-status" role="status"></p>
+    <div class="persona-grid">
+      <label class="persona-field"><span>Persona name</span><input id="persona-name" type="text" maxlength="80" autocomplete="off" placeholder="Enter name or click Generate from chat"></label>
+      <label class="persona-field"><span>Voice hint (optional, separate from LLM)</span><input id="persona-voice" type="text" maxlength="80" autocomplete="off" placeholder="e.g. kokoro"></label>
+    </div>
+    <label class="persona-field"><span>System prompt</span><textarea id="persona-system" rows="2" placeholder="Click Generate from chat to synthesize from this conversation, or write instructions."></textarea></label>
+    <label class="persona-field"><span>Reconstructed context summary (reconstructed context, not retained memory)</span><textarea id="persona-summary" rows="3" placeholder="Click Generate from chat to summarize the conversation, or write your own."></textarea></label>
+    <label class="tick options-check"><input id="persona-guardrails" type="checkbox" checked> <span>Include persona integrity guardrails (transparency about the seam)</span></label>
+  </div>
+  </div>
+  <div class="options-footer">
+    <span class="options-footer-hint">Press Esc to close</span>
+    <div class="options-footer-btns">
+      <button id="options-ok" class="btn sm go" type="button">OK</button>
+      <button id="options-cancel" class="btn sm" type="button">Cancel</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="about" class="win on-top" aria-labelledby="about-title">
+  <div class="bar"><img src="/img/icons/people-star-24.png" width="20" height="20" alt=""><h2 id="about-title">Public AI · About &amp; Info</h2><span class="title-buttons"><button type="button" class="tb-close" id="about-close" aria-label="Close Public AI · About &amp; Info"><span></span></button></span></div>
+  <footer class="foot">
+    <p class="motto">Public AI. By the People. For the People.</p>
+    {{template "token"}}
+    <p class="human"><span>AI answers here. To reach a person: </span><a href="/sysop" data-human target="_blank" rel="noopener noreferrer">Message the Sysop</a></p>
+    <p>Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+    {{template "accounts"}}
+    <p>© 2026 Economy of Wisdom Foundation · Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+    {{template "map-credits"}}
+    <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+  </footer>
+</dialog>

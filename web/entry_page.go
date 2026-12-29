@@ -47,16 +47,15 @@ func EntryPage(h EntryHead) []byte {
 		last.Name, last.Brief = "The box", "Box"
 	}
 	return Frame{
-		Path:      "/showcase/",
-		Title:     h.Title + " · Community Tokens Showcase",
-		Line:      h.Line,
-		Name:      "Showcase",
-		Tags:      h.Tags(),
-		Sheets:    []string{"/showcase.css", "/entry.css", "/entries.css"},
-		Scripts:   []string{"/entry.js"},
-		Class:     "entry",
-		Parts:     append(parts, last),
-		ShortMenu: true,
+		Path:    "/showcase/",
+		Title:   h.Title + " · Community Tokens Showcase",
+		Line:    h.Line,
+		Name:    "Showcase",
+		Tags:    h.Tags(),
+		Sheets:  []string{"/showcase.css", "/entry.css", "/entries.css"},
+		Scripts: []string{"/entry.js"},
+		Class:   "entry",
+		Parts:   append(parts, last),
 	}.written([]byte("<main id=\"main\">\n" + string(h.Body) + "\n</main>"))
 }
 
