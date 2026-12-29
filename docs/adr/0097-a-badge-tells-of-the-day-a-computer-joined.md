@@ -22,6 +22,13 @@ new badge for the computers that join from January to March 2027. Genesis Member
   computer holds one of them (`TestJoinDays`).
 - **A box keeps the day it joined.** It keeps it through a new enrollment with its owner key and under a new display name. A box
   that left, or whose name was released, joins on the day it comes back, as it always was with Genesis Member.
+- **A computer joins when its owner presses Confirm,** by the clock of the gateway that it joins. Midnight in Vancouver is
+  07:00 UTC on both days: British Columbia keeps UTC-7 all year since 2026, and the gateway carries the zone's data
+  with it.
+- **The pages show the days of badges as days in Vancouver,** on the Hero Profile and on the dashboard's cards. They
+  showed the reader's own day before, so a reader in Tokyo saw a Genesis Member of the evening of 31 December
+  awarded on 1 January 2027. `CT.dayOf` writes them at a fixed UTC-7, since an older browser has UTC-8 for
+  Vancouver in winter (`TestJoiningDays`).
 - **The badge comes at enrollment,** and the sweep at each start gives it to every box that joined within its days before
   the release arrived. Each gateway does this for its own boxes.
 - **The pages change by the gateway's clock.** A release that is live before midnight needs no deploy at midnight.

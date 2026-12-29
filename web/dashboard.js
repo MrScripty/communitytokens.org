@@ -767,12 +767,6 @@ function main(handed, takeKey) {
   const BADGE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@2x)?\.png$/;
 
-  // awardedDay is the day a badge was awarded, as "11 December 2026", or "" when unknown.
-  function awardedDay(ts) {
-    const d = new Date(ts);
-    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "";
-  }
-
   // fillBadges shows a card's badges in award order at 88x31, the 2x image on dense screens, or
   // the first few and a link to the rest when the box holds many (CT.fewBadges). Each
   // is a link to its entry on /badges, which writes the box's name into the embed code, and its
@@ -782,7 +776,7 @@ function main(handed, takeKey) {
     const few = CT.fewBadges((Array.isArray(list) ? list : []).filter((b) => b && BADGE_ID.test(b.id) && typeof b.label === "string" &&
       typeof b.how_earned === "string" && BADGE_IMG.test(b.image) && BADGE_IMG.test(b.image_2x)), CT.CARD_BADGES);
     for (const b of few.shown) {
-      const day = awardedDay(b.awarded_at);
+      const day = CT.dayOf(b.awarded_at);
       const said = b.label + ". " + b.how_earned + (day ? " Awarded " + day + "." : "");
       const a = document.createElement("a");
       a.href = "/badges?box=" + encodeURIComponent(name) + "#" + b.id;

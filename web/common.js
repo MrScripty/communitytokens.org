@@ -40,6 +40,13 @@ window.CT = (function () {
     return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   }
 
+  // dayOf is a moment as the day it was in Vancouver, "" for none. The rules of the badges count those days (ADR
+  // 0097). British Columbia keeps UTC-7 all year since 2026, which an older browser does not know of its zone.
+  function dayOf(ts) {
+    const d = new Date(ts);
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Etc/GMT+7" }) : "";
+  }
+
   function secs(ms) {
     return (ms / 1000).toFixed(2) + " s";
   }
@@ -639,7 +646,7 @@ window.CT = (function () {
   }
 
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, dayOf, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
     setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure, joinedOf,
   };

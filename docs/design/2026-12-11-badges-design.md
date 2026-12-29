@@ -211,5 +211,6 @@ Added 29 December 2026 (ADR 0097).
   Genesis Member keeps its laurel on black.
 - **The place.** `/badges` has the one that can be had today in the case for the first day. In `show_order` both stand
   after the Foundation's badges, Genesis Member ahead.
+- **The day of an award.** The Hero Profile and the dashboard's cards write it as the day in Vancouver, for every reader.
 - **The days.** `web/badges.js` names both in its case and on the shelf "From the first days". `/api/badges` says
   which of them it lists today and which day is over.

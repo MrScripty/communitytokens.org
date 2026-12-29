@@ -171,7 +171,7 @@ func TestBadgeRow(t *testing.T) {
 			for i, a := range as {
 				b, _ := badges.Get(a.Badge)
 				g := row[i]
-				name := b.Label + ". " + b.HowEarned + " Awarded " + a.AwardedAt.In(time.Local).Format("2 January 2006") + "."
+				name := b.Label + ". " + b.HowEarned + " Awarded " + a.AwardedAt.In(time.FixedZone("Vancouver", -7*3600)).Format("2 January 2006") + "."
 				if g.Path != "/badges" || g.Hash != "#"+b.ID || g.Box != box {
 					t.Errorf("badge %d (%s) links to %q, want /badges?box=%s#%s", i, b.ID, g.Href, box, b.ID)
 				}

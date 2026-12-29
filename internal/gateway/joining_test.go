@@ -151,6 +151,39 @@ func TestJoinBadgeAfterLeaving(t *testing.T) {
 	wantHeld(t, e, "founder", firstLight)
 }
 
+// TestJoinBadgeAtConfirm: a computer joins when its owner presses Confirm. Whoever began in December and confirms in
+// January has the badge of January, and keeps it when the gateway's clock is put back a minute into December.
+func TestJoinBadgeAtConfirm(t *testing.T) {
+	t.Parallel()
+	fc := clockAt(newYear.Add(-time.Minute))
+	e := newGatewayEnv(t, fc, quietHub)
+	en := e.begin("bright", noGPU("bright-host"), "")
+	fc.Advance(time.Minute)
+	e.confirm(en.code, en.browser).want(t, http.StatusOK)
+	wantHeld(t, e, "bright", firstLight)
+	fc.Advance(-time.Minute)
+	e.hub.sweepBadges(t.Context())
+	wantHeld(t, e, "bright", firstLight)
+	wantAt(t, e, "bright", firstLight, newYear)
+}
+
+// TestJoinBadgeAfterOwnerLeaves: a founding member whose owner takes it off the network and brings it back in
+// February has First Light alone. One that stays keeps Genesis Member through all sweeps and a new release.
+func TestJoinBadgeAfterOwnerLeaves(t *testing.T) {
+	t.Parallel()
+	fc := clockAt(newYear.Add(-aSecond))
+	e := newGatewayEnv(t, fc, quietHub)
+	gone := e.enroll("gone", noGPU("gone-host"), "")
+	e.enroll("stays", noGPU("stays-host"), "")
+	fc.Advance(newYear.AddDate(0, 1, 9).Sub(fc.Now()))
+	e.wantLeft(e.leave("gone", gone.ownerKey, gone.token), "gone", false)
+	e.enroll("gone", noGPU("gone-host"), "")
+	e.hub.sweepBadges(t.Context())
+	wantHeld(t, e, "gone", firstLight)
+	wantHeld(t, e, "stays", genesisBadge)
+	wantAt(t, e, "stays", genesisBadge, newYear.Add(-aSecond))
+}
+
 // TestHomeJoiningLine: the landing page offers the badge of the day by the gateway's clock, in the words of each,
 // and from April it offers none. Whoever joins from January on reads of no founding members.
 func TestHomeJoiningLine(t *testing.T) {
