@@ -114,8 +114,11 @@ func TestBrowserNodeDownloads(t *testing.T) {
 	if note := page.find(byID("bn-load-note"))[0].textContent(); !strings.HasPrefix(note, "The first load downloads ~215 MB.") {
 		t.Errorf("beside the button stands %q, want the download of the model that is chosen", note)
 	}
-	// tinyllamas has the weights alone. The tokenizer stands in the repository of llama2.c.
-	if !strings.Contains(read(t, "browser-node.js"), `tokURL: "https://raw.githubusercontent.com/karpathy/llama2.c/master/tokenizer.bin"`) {
-		t.Error("browser-node.js fetches the tokenizer of TinyStories from an address that does not have it")
+	// tinyllamas has the weights alone. The tokenizer stands in the repository of llama2.c, and the address names the
+	// commit, so what visitors load stays the file that was tried. The note names both places.
+	if js := read(t, "browser-node.js"); !strings.Contains(js, `tokURL: "https://raw.githubusercontent.com/karpathy/llama2.c/c02865df300f3bd9e567ce061000dc23bf785a17/tokenizer.bin"`) {
+		t.Error("browser-node.js fetches the tokenizer of TinyStories from an address that does not have it, or that may change")
+	} else if !strings.Contains(js, `"stories15M-wasm": "The first load downloads ~61 MB. The model comes from Hugging Face and its word list from GitHub, `) {
+		t.Error("the note of TinyStories leaves out that a part of it comes from GitHub")
 	}
 }

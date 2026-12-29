@@ -63,7 +63,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "stories15M-wasm": {
       label: "TinyStories 15M (CPU WASM)",
       weightsURL: "https://huggingface.co/karpathy/tinyllamas/resolve/main/stories15M.bin",
-      tokURL: "https://raw.githubusercontent.com/karpathy/llama2.c/master/tokenizer.bin",
+      tokURL: "https://raw.githubusercontent.com/karpathy/llama2.c/c02865df300f3bd9e567ce061000dc23bf785a17/tokenizer.bin",
       cacheName: "ct-browser-node-v1",
     },
   };
@@ -177,11 +177,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const chosen = () => document.querySelector('[name="bn-model"]:checked');
 
   // The note beside the button says what the first load of the model that is chosen downloads. NOTES are the words
-  // for the choices that are not from Hugging Face.
+  // for the choices that are not from Hugging Face, or not from there alone.
   const FROM_THE_HUB = $("bn-load-note").textContent;
   const NOTES = {
     "browser-ai": "The browser brings its own model, and may download it first.",
     "local-bin-wasm": "Pick both files first. They stay on this computer.",
+    "stories15M-wasm": "The first load downloads ~61 MB. The model comes from Hugging Face and its word list from GitHub, and this browser keeps both for the next time while it has room.",
   };
 
   const firstLoad = (words) => words.replace(/~[\d.]+ [MG]B/, chosen().closest(".row").querySelector(".first").textContent);
@@ -192,7 +193,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const row = chosen().closest(".row");
     setText($("bn-picked").querySelector("b"), row.querySelector("b").textContent);
     setText($("bn-picked").querySelector("span"), row.closest("ul").previousElementSibling.textContent + ".");
-    setText($("bn-load-note"), NOTES[choice] || firstLoad(FROM_THE_HUB));
+    setText($("bn-load-note"), firstLoad(NOTES[choice] || FROM_THE_HUB));
   }
 
   // pickForCPU chooses the model that runs without a GPU, so that the first press works in this browser too.
