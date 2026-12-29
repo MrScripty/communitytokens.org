@@ -34,7 +34,7 @@ type entryEnv struct{ *gwEnv }
 // detector.
 func newEntryEnv(t *testing.T) entryEnv {
 	t.Helper()
-	return newCoverEnv(t, func(raw []byte) ([]byte, string, error) { return raw, "image/png", nil })
+	return newCoverEnv(t, func(raw []byte, _ bool) ([]byte, string, error) { return raw, "image/png", nil })
 }
 
 func newCoverEnv(t *testing.T, cover coverMaker) entryEnv {
@@ -85,6 +85,7 @@ func (e entryEnv) decide(revision, state, reason string, pool bool) {
 // entryJSON holds the fields of both answers, the public list's and the maker's own.
 type entryJSON struct {
 	Revision, Name, State, Reason, Kind, Title, Line, Address, By, Made, Cover string
+	Trailer, Shop                                                              string
 	Pool, Paid                                                                 bool
 	ClaimsPool                                                                 bool       `json:"claims_pool"`
 	SentAt                                                                     *time.Time `json:"sent_at"`
@@ -307,7 +308,7 @@ func TestEntryKeyLostWhileSending(t *testing.T) {
 func TestEntryWhileItsCoverIsMade(t *testing.T) {
 	t.Parallel()
 	var meanwhile func()
-	e := newCoverEnv(t, func(raw []byte) ([]byte, string, error) {
+	e := newCoverEnv(t, func(raw []byte, _ bool) ([]byte, string, error) {
 		if meanwhile != nil {
 			meanwhile()
 		}
@@ -462,7 +463,7 @@ func TestEntryRefusals(t *testing.T) {
 		want   string
 	}{
 		{"no tick", map[string]any{"accept": false}, 400, "Community Rules"},
-		{"another kind", map[string]any{"kind": "film"}, 400, "kind"},
+		{"another kind", map[string]any{"kind": "hologram"}, 400, "kind"},
 		{"no title", map[string]any{"title": " \u202e "}, 400, "title is required"},
 		{"a long title", map[string]any{"title": strings.Repeat("W", 61)}, 400, "60 characters"},
 		{"our name", map[string]any{"title": "C\u043emmunity Tokens"}, 400, "claim"},

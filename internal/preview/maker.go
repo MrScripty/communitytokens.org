@@ -10,7 +10,7 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// Box is what the preview of a maker's game or app shows: its box on the lit shelf, and its title and
+// Box is what the preview of a maker's entry shows: its box on the lit shelf, and its title and
 // line beside it.
 type Box struct {
 	Entry string // the entry's name of a to z, digits and hyphens
@@ -19,7 +19,9 @@ type Box struct {
 	Cover []byte // the PNG or JPEG that the gateway made of the maker's picture, 3 by 4
 	Side  color.RGBA
 	Ink   color.RGBA // the letters on the side
-	Pool  bool       // community computers play it, so the box wears the lime strip
+	Pool  bool       // the steward saw community computers at work in it, so the box wears the lime strip
+	Strip string     // what the strip says, such as "Written with community computers"
+	Pages bool       // a book, which has pages on top where a box has its lid
 }
 
 // The box in the scenes shelf and shelf-lit, where the boxes of our own games stand on their pictures.
@@ -36,9 +38,9 @@ const (
 var (
 	lime  = color.RGBA{0x39, 0xff, 0x14, 255}
 	white = color.RGBA{255, 255, 255, 255}
+	paper = color.RGBA{0xf6, 0xec, 0xd2, 255}
+	sheet = color.RGBA{0xcb, 0xb8, 0x88, 255}
 )
-
-const stripText = "Played by community computers"
 
 // most is the most that a picture weighs, a little under what WhatsApp takes.
 const most = 290_000
@@ -122,8 +124,12 @@ func (b Box) box(to *image.RGBA, letters *lettering) {
 	for y := backY0; y < frontY0; y++ {
 		part := float64(y-backY0) / (frontY0 - backY0)
 		from, end := backX+int(part*(frontX0-backX)), lidX+int(part*(frontX1-lidX))
+		row := lid
+		if b.Pages && y >= backY0+3 && y < frontY0-2 { // the paper between the two covers, sheet by sheet
+			row = [3]color.RGBA{paper, paper, sheet}[(y-backY0)%3]
+		}
 		for x := from; x < end; x++ {
-			to.SetRGBA(x, y, lid)
+			to.SetRGBA(x, y, row)
 		}
 		if y == backY0 {
 			fill(to, image.Rect(from, y, end, y+1), mix(lid, ink, 0.5))
@@ -219,7 +225,7 @@ func (b Box) front(to *image.RGBA, cover image.Image, dot int) error {
 		strip := image.Rect(face.Min.X, face.Max.Y-stripH, face.Max.X, face.Max.Y)
 		fill(to, strip, lime)
 		fill(to, image.Rect(strip.Min.X, strip.Min.Y, strip.Max.X, strip.Min.Y+3), mix(white, lime, 0.2))
-		text, words, err := plainIn(stripText, 18)
+		text, words, err := plainIn(b.Strip, 18)
 		if err != nil {
 			return err
 		}

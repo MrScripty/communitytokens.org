@@ -57,7 +57,7 @@ func openShowcase(p *tab, url string) {
 	p.t.Helper()
 	p.do("open "+url, chromedp.Navigate(url))
 	p.wait("the page "+url, `document.fonts.status === "loaded" && document.documentElement.classList.contains("js") &&
-		(!document.getElementById("books") || document.querySelectorAll("#books .slot").length > 0) &&
+		(!document.getElementById("books") || document.querySelectorAll("#books [data-book]").length > 0) &&
 		[...document.images].every((i) => i.complete || i.loading === "lazy")`, 15*time.Second)
 }
 

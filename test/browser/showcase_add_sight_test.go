@@ -115,6 +115,7 @@ func TestAddYoursEnterGoesOn(t *testing.T) {
 	s := startAdd(t)
 	p := newTab(t, viewport{name: "add-enter", width: 390, height: 844, scale: 1, mobile: true})
 	openAdd(p, s)
+	p.click(`label[for="add-game"]`)
 	p.typeInto("#add-link", "https://moss.example.org/play\r")
 	p.onStep(2)
 	enter := func(text, want string) {
@@ -176,11 +177,12 @@ func TestAddYoursFocusInSight(t *testing.T) {
 					p.do("Shift and Tab", chromedp.KeyEvent(kb.Tab, chromedp.KeyModifiers(chromedp.ModifierShift)))
 					pause(t.Context(), 60*time.Millisecond)
 				}
-				if seen < 5 {
+				if seen < 4 {
 					t.Errorf("the walk from %s met %d things", from, seen)
 				}
 			}
 			walk("#add-next")
+			p.click(`label[for="add-game"]`)
 			p.fill("#add-link", "https://moss.example.org/play")
 			p.click("#add-next")
 			p.onStep(2)
@@ -203,6 +205,7 @@ func TestAddYoursBoxStays(t *testing.T) {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
 			openAdd(p, s)
+			p.click(`label[for="add-game"]`)
 			p.fill("#add-link", "https://moss.example.org/play")
 			p.click("#add-next")
 			p.onStep(2)
@@ -264,13 +267,16 @@ func TestAddYoursLinks(t *testing.T) {
 	s := startAdd(t)
 	p := newTab(t, viewport{name: "add-links", width: 1440, height: 900, scale: 1})
 	openAdd(p, s)
-	const copied, full = "Open your site and copy the link from the address bar.", "Type the full link, such as https://example.org/play"
+	const copied, full = "Open the page and copy the link from the address bar.", "Type the full link, such as https://example.org/name"
+	p.click(`label[for="add-game"]`)
 	for link, want := range map[string]string{
 		"https://мох.example.org/":      copied,
 		"https://moss.example.org/а б":  copied,
 		"https://localhost/x":           full,
 		"https://":                      full,
-		"http://moss.example.org/":      "Type a link that starts with https://",
+		"http://moss.example.org:8080/": "Type a link that starts with https://",
+		"ftp://moss.example.org/":       "Type a link that starts with https://",
+		"http://moss.example.org/":      "", // it becomes the https address
 		"":                              "Type a link that starts with https://",
 		"https://xn--b1ap.example.org/": "",
 	} {

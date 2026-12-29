@@ -54,7 +54,7 @@ func TestAdminShowcaseQueue(t *testing.T) {
            Two mornings.
   name     moss-garden
   costs    money
-  strip    claimed: the maker says that it calls community computers
+  strip    claimed: the maker ticked "It is played by community computers"
   picture  PNG
   sent     `+sent+`, by key ada (key_ada)
 
@@ -242,7 +242,7 @@ func TestAdminShowcaseApprove(t *testing.T) {
 	wantEntries(t, "the shelf after a refused approval", e.live(), "")
 
 	wantText(t, "an approval without the strip", e.mustAdmin("showcase-approve", now.Revision), "moss-garden is live as "+now.Revision+", without the strip\n"+
-		"the maker says that it calls community computers: once you have seen it do so, run showcase-approve "+now.Revision+" --pool\n")
+		"the maker asks for the strip: once you have seen the calls, run showcase-approve "+now.Revision+" --pool\n")
 	wantText(t, "the strip given later", e.mustAdmin("showcase-approve", "--pool", now.Revision), "moss-garden is live as "+now.Revision+", with the strip\n")
 	if es := e.live(); len(es) != 1 || es[0].Title != "Moss Garden Two" || !es[0].Pool {
 		t.Errorf("the shelf: %+v, want the second version with the strip", es)
@@ -251,7 +251,7 @@ func TestAdminShowcaseApprove(t *testing.T) {
 
 	moved := e.change(ada, "moss-garden", map[string]any{"address": "https://new.example.org/", "pool": false})
 	wantText(t, "a new address", e.mustAdmin("showcase-approve", moved.Revision), "moss-garden is live as "+moved.Revision+", without the strip\n"+
-		"the address is new, so the strip is gone: once you have seen it call community computers there, run showcase-approve "+moved.Revision+" --pool\n")
+		"the address is new, so the strip is gone: once you have seen the calls there, run showcase-approve "+moved.Revision+" --pool\n")
 
 	e.wantAdminError("no version moss-garden", "showcase-approve", "moss-garden")
 	for _, args := range [][]string{{}, {"--pool"}, {moved.Revision, "--pol"}, {moved.Revision, "--pool", "--pool"}, {moved.Revision, old.Revision}, {""}} {

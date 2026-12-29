@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Showcase · Community Tokens</title>
-<meta name="description" content="Games, apps and stories, many of them made or played by community computers.">
+<meta name="description" content="Play, watch and read: games, apps, books and creative media. Community computers play in many of them, or helped to make them.">
 {{template "icons"}}
 <link rel="stylesheet" href="/showcase.css">
 <link rel="stylesheet" href="/entries.css">
@@ -24,13 +24,13 @@
   <canvas class="lights" width="960" height="540" aria-hidden="true"></canvas>
   <div class="front">
     <div class="hero-name">
-      <p class="kicker">Games and apps, many of them <br>played by computers people share</p>
+      <p class="kicker">Play, watch or read. Many have AI <br>that runs on computers people share</p>
       <h1 id="featured-title">Vancouver Pixels</h1>
     </div>
     <div class="hero-words">
-      <p class="say"><b>Featured game.</b> A living pixel city. Fifteen characters walk, build, talk, and go home when they like. A community computer does the thinking for each one.</p>
+      <p class="say"><b>Featured game.</b> Follow fifteen characters through a living pixel city. They walk, build, talk, and go home when they like. A community computer does the thinking for each one.</p>
       <div class="acts">
-        <a class="btn go big" href="https://vancouver-pixels.app.communitytokens.org/" target="_blank" rel="noopener noreferrer"><img src="/img/showcase/icon-play.svg" width="21" height="21" alt="">Play<span class="visually-hidden"> Vancouver Pixels, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a>
+        <a class="btn go big" href="https://vancouver-pixels.app.communitytokens.org/" target="_blank" rel="noopener noreferrer"><img src="/img/showcase/icon-play.svg" width="21" height="21" alt="">Watch<span class="visually-hidden"> Vancouver Pixels, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a>
         <a class="btn big" href="/showcase/vancouver-pixels">Look inside</a>
         {{if .Add.Shown}}<a class="btn own" href="#add"><img src="/img/showcase/icon-add.svg" width="20" height="20" alt="">Add yours</a>{{end}}
       </div>
@@ -73,51 +73,56 @@
     <img class="tank" src="/img/showcase/tank.webp" width="112" height="168" alt="">
     <img class="pet" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="">
     <svg class="wire to-sign" aria-hidden="true"><path class="edge"/><path class="trunk"/><path class="spark" pathLength="100"/></svg>
-    <h2 class="neon" id="sign">Games and apps</h2>
+    <h2 class="neon" id="sign">Showcase <span>Games, apps, books <br>and creative media</span></h2>
   </div>
   <div class="facade">
     <i class="pipe" aria-hidden="true"></i>
     <div class="desk"><div class="glowing">
       <div class="awning" aria-hidden="true"></div>
       <div class="win shopwin">
-        <div class="bar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><p>Take one off the shelf</p></div>
+        <div class="bar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><p>Pick one to play, watch or read</p></div>
         <div class="tools">
           <div class="tabs needs-js" role="group" aria-label="Show">
-            <button type="button" aria-pressed="true" data-show="all">All <span></span></button>
-            <button type="button" aria-pressed="false" data-show="games">Games <span>{{.Games}}</span></button>
-            <button type="button" aria-pressed="false" data-show="apps">Apps <span>{{.Apps}}</span></button>
-            <button type="button" aria-pressed="false" data-show="stories">Stories<b class="rest"> and guides</b> <span></span></button>
+            <button type="button" aria-pressed="true" data-show="all"><b class="rest">Everything</b><b class="few">All</b> <span></span></button>
+            <button type="button" aria-pressed="false" data-show="games">Games <span>{{.Tally "games"}}</span></button>
+            <button type="button" aria-pressed="false" data-show="apps">Apps <span>{{.Tally "apps"}}</span></button>
+            <button type="button" aria-pressed="false" data-show="books">Books <span data-makers="{{.Tally "books"}}"></span></button>
+            <button type="button" aria-pressed="false" data-show="media"><b class="rest">Creative media</b><b class="few">Media</b> <span>{{.Tally "media"}}</span></button>
           </div>
-          <p class="key"><i class="swatch" aria-hidden="true"></i><span>Played by community computers</span></p>
+          <p class="key"><i class="swatch" aria-hidden="true"></i><span>Played or made with community computers</span></p>
         </div>
         <div class="sheet"><div class="shop">
           <div class="rack" id="games">
-            <h3 class="visually-hidden">Games and apps</h3>
+            <h3 class="visually-hidden">Games, apps and creative media</h3>
+            <p class="shelf-note" id="empty" hidden></p>
             <ul class="shelf" id="play">
               {{range .Entries}}{{template "slot" (shelf .)}}{{end}}
-              <li class="slot pinned" data-kind="note">
+              <li class="slot pinned" data-kind="note" data-shelf="note">
                 <span class="board"></span>
                 <div class="pin">
                   <h3>What the lime strip means</h3>
-                  <p>Community computers play a box with this strip.<span class="wide"> A computer that a volunteer shares does the thinking.{{if .Makers}} We add the strip once we see the calls.{{end}}</span></p>
-                  <span class="lime" aria-hidden="true"><span>Played by community computers</span></span>
+                  <p>Community computers play in it, or helped to make it.<span class="wide"> A computer that a volunteer shares does the thinking.{{if or .Makers .Books}} We add the strip once we see the calls.{{end}}</span></p>
+                  <span class="lime" aria-hidden="true"><span>Play with community computers</span></span>
                 </div>
                 <img class="critter" src="/img/critter.webp" width="224" height="224" alt="" loading="lazy">
               </li>
               {{if .Add.Shown}}{{template "room" "#add"}}{{end}}
               {{range .Makers}}{{template "guest" (shelf .)}}{{end}}
             </ul>
-            {{if or .Left (gt .Page 1)}}<nav class="turns" aria-label="More games and apps">
-              {{if gt .Page 1}}<a class="btn turn" href="/showcase{{if gt .Back 1}}?page={{.Back}}{{end}}#collection">Back</a>{{end}}
-              {{if .Left}}<a class="btn turn" href="/showcase?page={{.Next}}#collection">{{if eq .More 1}}One more box{{else}}{{.More}} more boxes{{end}}</a>{{end}}
-            </nav>{{end}}
           </div>
           <div class="rack" id="stories">
-            <h3 class="sign">Stories and guides</h3>
-            <ul class="shelf books" id="books"></ul>
+            <h3 class="sign">Books, stories and guides</h3>
+            {{with .Books}}<ul class="shelf" id="authors">
+              {{range .}}{{template "guest" (shelf .)}}{{end}}
+            </ul>{{end}}
+            <ul class="shelf books" id="books">{{if .Add.Shown}}{{template "room-book" "#add"}}{{end}}</ul>
             <div class="shelf-note" id="books-note" hidden><p></p><button type="button" class="btn">Try again</button></div>
             <noscript><p class="shelf-note">The stories and guides need JavaScript.</p></noscript>
           </div>
+          {{if or .Left (gt .Page 1)}}<nav class="turns" aria-label="More of the shelves">
+            {{if gt .Page 1}}<a class="btn turn" href="/showcase{{if gt .Back 1}}?page={{.Back}}{{end}}#collection">Back</a>{{end}}
+            {{if .Left}}<a class="btn turn" href="/showcase?page={{.Next}}#collection">{{if eq .More 1}}One more{{else}}{{.More}} more{{end}}</a>{{end}}
+          </nav>{{end}}
         </div></div>
       </div>
     </div></div>
@@ -167,8 +172,8 @@
   {{template "start"}}
   <div class="parts">
     <a class="btn" href="#featured"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><span><i class="long">Featured</i><i class="brief">City</i></span></a>
-    <a class="btn" href="#collection"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Games and apps</i><i class="brief">Games</i></span></a>
-    <a class="btn" href="#stories"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">Stories</i><i class="brief">Books</i></span></a>
+    <a class="btn" href="#collection"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Shelves</i><i class="brief">Shop</i></span></a>
+    <a class="btn" href="#stories"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">Books</i><i class="brief">Books</i></span></a>
     {{if .Add.Shown}}<a class="btn" href="#add"><img src="/img/showcase/icon-add.svg" width="20" height="20" alt=""><span><i class="long">Add yours</i><i class="brief">Add</i></span></a>
     {{- else}}<a class="btn" href="#next"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Next door</i><i class="brief">Hall</i></span></a>{{end}}
   </div>

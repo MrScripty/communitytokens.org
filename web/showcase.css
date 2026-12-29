@@ -59,7 +59,6 @@ body {
   background: #15102a;
   color: #fff;
   font: 1.0625rem/1.55 var(--body);
-  font-variant-ligatures: none;
   overflow-x: clip;
 }
 
@@ -76,6 +75,11 @@ fieldset,
 legend {
   margin: 0;
   padding: 0;
+}
+
+/* The pixel font joins f and i into something that reads as an A. Each font shorthand turns that on again. */
+* {
+  font-variant-ligatures: none !important;
 }
 
 fieldset {
@@ -1011,6 +1015,20 @@ i {
   text-shadow: 0 4px 0 #0d5a00, 0 0 18px rgb(57 255 20 / 0.55);
 }
 
+/* What the shelves hold, in smaller green tubes under the name. */
+.neon span {
+  display: block;
+  margin-top: 0.4em;
+  color: #a9ff94;
+  font-size: 0.4375em;
+  line-height: 1.15;
+  text-shadow: 0 2px 0 #0d5a00, 0 0 12px rgb(57 255 20 / 0.55);
+}
+
+.neon br {
+  display: none;
+}
+
 .neon::after {
   content: "";
   position: absolute;
@@ -1120,8 +1138,12 @@ i {
   color: #1c1c1c;
 }
 
-.tabs .rest {
+.tabs b {
   font-weight: inherit;
+}
+
+.tabs .few {
+  display: none;
 }
 
 .tabs button:hover {
@@ -1232,7 +1254,7 @@ i {
   background: linear-gradient(#c3c7dc, #c3c7dc) 0 0 / 100% 8px no-repeat, repeating-linear-gradient(#8f94b8 0 4px, #4b5080 4px 8px) 50% 0 / 4px 100% no-repeat;
 }
 
-/* The lime strip: community computers play this one. It wraps the front and the side. */
+/* The lime strip: community computers play this one, or helped to make it. It wraps the front and the side. */
 .lime {
   position: relative;
   display: flex;
@@ -1527,6 +1549,12 @@ i {
   overflow-wrap: anywhere;
 }
 
+/* The longest word of any title, beside the widest button. */
+.slot[data-entry="solnechnogorsk-pixels"] .tag h3 {
+  font-size: 1.3125rem;
+  letter-spacing: -0.02em;
+}
+
 .tag h3 a {
   text-decoration: none;
 }
@@ -1770,6 +1798,141 @@ i {
   text-overflow: ellipsis;
 }
 
+/* What is no box stands as what it is: a book in cloth, a tape in its case, a record in its sleeve and a
+   picture in a frame. Each is a box with other faces, so all of them lift and lean alike. */
+.as-book .lid {
+  background: linear-gradient(var(--side-colour) 0 5px, transparent 5px calc(100% - 4px), var(--side-colour) 0), linear-gradient(90deg, var(--side-colour) 0 4%, transparent 0 97%, #a8946a 0), repeating-linear-gradient(#f6ecd2 0 3px, #cbb888 3px 5px);
+  box-shadow: none;
+}
+
+.as-book .spine {
+  background: linear-gradient(#e9c469, #e9c469) 0 8px / 100% 3px no-repeat, linear-gradient(#e9c469, #e9c469) 0 14px / 100% 2px no-repeat, linear-gradient(#e9c469, #e9c469) 0 calc(100% - var(--strip-h) - 14px) / 100% 2px no-repeat, linear-gradient(#e9c469, #e9c469) 0 calc(100% - var(--strip-h) - 8px) / 100% 3px no-repeat, linear-gradient(90deg, rgb(0 0 10 / 0.45), rgb(255 255 255 / 0.16) 45%, rgb(0 0 10 / 0.3)), var(--side-colour);
+  box-shadow: none;
+}
+
+.as-book .spine b {
+  top: 28px;
+}
+
+.as-book .spine b[dir] {
+  max-height: calc(100% - var(--strip-h) - 56px);
+}
+
+/* Their strips have more words, or less room, so the little computer stays off them. */
+.as-book .cover .lime .pc,
+.as-frame .cover .lime .pc {
+  display: none;
+}
+
+.as-book .cover .lime > span,
+.as-frame .cover .lime > span {
+  letter-spacing: -0.045em;
+}
+
+/* the groove where the cover opens */
+.as-book .cover::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 2.5%;
+  width: 4%;
+  background: linear-gradient(90deg, transparent, rgb(0 0 10 / 0.42) 45%, rgb(255 255 255 / 0.3) 62%, transparent);
+}
+
+.as-tape {
+  --ink: #14143c;
+}
+
+.as-tape .lid {
+  background: linear-gradient(#0c0c12 0 4px, transparent 4px calc(100% - 4px), #0c0c12 0), repeating-linear-gradient(90deg, #34343f 0 6px, #1b1b23 6px 10px);
+  box-shadow: none;
+}
+
+/* the paper label on the back of the tape, with a stripe in the maker's colour */
+.as-tape .spine {
+  background: linear-gradient(var(--side-colour), var(--side-colour)) 50% 10px / 66% 14px no-repeat, linear-gradient(#f4efe0, #f4efe0) 50% 10px / 66% calc(100% - var(--strip-h) - 22px) no-repeat, #15151c;
+  box-shadow: none;
+}
+
+.as-tape .spine b {
+  top: 34px;
+}
+
+.as-tape .spine b[dir] {
+  max-height: calc(100% - var(--strip-h) - 56px);
+}
+
+.as-tape .cover.sent {
+  background: #15151c;
+}
+
+.as-tape .cover::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border: solid #15151c;
+  border-width: 3px 5px 3px 3px;
+}
+
+.disc {
+  display: none;
+}
+
+.box.as-record {
+  --box-d: 18px;
+}
+
+.as-record .lid {
+  background: linear-gradient(var(--side-colour) 0 3px, #06060c 3px calc(100% - 3px), var(--side-colour) 0);
+  box-shadow: none;
+}
+
+.as-record .spine b {
+  top: 10px;
+  font-size: 15px;
+}
+
+/* The disc looks out of its sleeve, between the front and the back of it. */
+.as-record .disc {
+  display: block;
+  left: 6%;
+  top: calc(var(--box-w) * -0.1);
+  width: 88%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(from 20deg, transparent 0 8%, rgb(255 255 255 / 0.22) 12%, transparent 17% 58%, rgb(255 255 255 / 0.16) 62%, transparent 67%), repeating-radial-gradient(circle, #0b0b12 0 3px, #22222d 3px 5px);
+  transform: translateZ(calc(var(--box-d) * -0.5));
+  backface-visibility: visible;
+}
+
+.box.as-frame {
+  --box-d: 18px;
+}
+
+.as-frame .lid,
+.as-frame .spine {
+  background: linear-gradient(rgb(255 240 190 / 0.25), rgb(60 30 0 / 0.35)), #a87420;
+  box-shadow: none;
+}
+
+.as-frame .spine b {
+  display: none;
+}
+
+.as-frame .cover {
+  border: calc(var(--box-w) * 0.045) solid;
+  border-color: #ffdf8a #b07a22 #8a5a14 #e6b448;
+}
+
+.as-frame .cover.sent img {
+  height: calc(var(--art-h) - var(--box-w) * 0.09);
+}
+
+.as-frame .cover.sent.plain img {
+  height: 100%;
+}
+
 /* Their card: a title of up to 60 letters over the whole width, then the site beside Play */
 .guest .tag {
   grid-template-rows: auto 1fr auto;
@@ -1836,7 +1999,7 @@ i {
   padding: 1rem 1rem 0.5rem;
 }
 
-/* The empty box, in plain cardboard. Its link covers the whole of it. */
+/* The empty box and the empty book, in plain cardboard. The link of each covers the whole of it. */
 .room-for {
   --side-colour: #b9925c;
 }
@@ -1855,6 +2018,11 @@ i {
   color: #3a1f0c;
   font: 600 34px/1.05 var(--pixel);
   text-align: center;
+}
+
+/* The card of the empty box says how. On the landing page of a phone the cards have no lines, so it stands here. */
+.how-to {
+  display: none;
 }
 
 .plus {
@@ -2040,6 +2208,29 @@ i {
   margin-top: 1rem;
 }
 
+/* The line over a shelf that is empty but for the place of the next one */
+#empty {
+  padding: 2.2rem 1rem 0.4rem;
+  font: 500 1.5rem/1.25 var(--pixel);
+  color: #fff3d6;
+}
+
+.books .room-for {
+  --side-colour: #b9925c;
+}
+
+.books .blank {
+  gap: 8px;
+  padding: 0 12px;
+  font-size: 24px;
+}
+
+.books .plus {
+  width: 40px;
+  height: 40px;
+  background-size: 10px 40px, 40px 10px;
+}
+
 /* One story, opened: its preview in a sandbox and the credits of whoever made it */
 .reader {
   width: min(70rem, calc(100vw - 1.5rem));
@@ -2138,19 +2329,19 @@ i {
 /* It keeps its place until its own style and script arrive (showcase.js), so what stands
    under it stays where it is. */
 .add.waits .window-body {
-  height: 46rem;
+  height: 60.5rem;
   visibility: hidden;
 }
 
 @media (max-width: 1000px) {
   .add.waits .window-body {
-    height: 54rem;
+    height: 68rem;
   }
 }
 
 @media (max-width: 700px) {
   .add.waits .window-body {
-    height: 64rem;
+    height: 81rem;
   }
 }
 
@@ -2165,13 +2356,15 @@ i {
   }
 }
 
-@media (max-width: 380px) {
-  .add.waits .window-body {
-    height: 70rem;
-  }
-
+@media (max-width: 700px) {
   .add.waits.led .window-body {
     height: 27.5rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .add.waits .window-body {
+    height: 87rem;
   }
 }
 
@@ -2634,6 +2827,13 @@ body:has(.menu.from-top:popover-open) .menu-door {
   }
 }
 
+/* Below 1440 px, and on a low screen, the house comes down to the sign. */
+@media (max-width: 1439px), (max-height: 820px) {
+  .neon {
+    font-size: 3.0625rem;
+  }
+}
+
 @media (max-width: 1439px) {
   .hero h1 {
     font-size: clamp(3.75rem, 7.2vw, 6.4rem);
@@ -2868,6 +3068,14 @@ body:has(.menu.from-top:popover-open) .menu-door {
   .task .parts .btn img,
   #clock {
     display: none;
+  }
+
+  .tabs button {
+    padding-inline: 0.85rem;
+  }
+
+  .tabs button[aria-pressed="true"] {
+    padding-inline: 1.05rem;
   }
 }
 
@@ -3129,8 +3337,16 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
   .neon {
     bottom: 84px;
-    padding: 0.7rem 1.1rem 0.9rem;
-    font-size: 2.5rem;
+    padding: 0.7rem 1.3rem 0.9rem;
+    font-size: 2.625rem;
+  }
+
+  .neon span {
+    font-size: 1.1875rem;
+  }
+
+  .neon br {
+    display: inline;
   }
 
   .hero::after {
@@ -3167,20 +3383,44 @@ body:has(.menu.from-top:popover-open) .menu-door {
     padding: 0 0.75rem;
   }
 
+  /* Five tabs across, each with its count under its name */
   .tabs button {
     flex: 1 1 auto;
-    padding: 0.4rem 0.4rem 0.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 3.2rem;
+    padding: 0.4rem 0.3rem 0.45rem;
     font-size: 1.0625rem;
   }
 
   .tabs button[aria-pressed="true"] {
     margin-inline: 0;
-    padding: 0.55rem 0.5rem 0.75rem;
+    padding: 0.55rem 0.4rem 0.7rem;
   }
 
-  .tabs button span,
+  .tabs button span {
+    min-height: 1.125rem;
+    margin: 0.1rem 0 0;
+    font-size: 1.125rem;
+  }
+
   .tabs .rest {
     display: none;
+  }
+
+  .tabs .few {
+    display: inline;
+  }
+
+  #empty {
+    padding-top: 1.4rem;
+    font-size: 1.25rem;
+  }
+
+  .books .blank {
+    padding: 0 6px;
+    font-size: 18px;
   }
 
   .sheet {
@@ -3392,6 +3632,11 @@ body:has(.menu.from-top:popover-open) .menu-door {
     padding: var(--above) 0 16px 8px;
     overflow: clip;
     scroll-snap-align: start;
+  }
+
+  /* The empty book is there before the stories, and a shelf that snapped to it would slide past them. */
+  .books .room-for {
+    scroll-snap-align: none;
   }
 
   .books .board {
@@ -3663,7 +3908,11 @@ body:has(.menu.from-top:popover-open) .menu-door {
   }
 
   .neon {
-    font-size: 2.125rem;
+    font-size: 2.375rem;
+  }
+
+  .neon span {
+    font-size: 1.125rem;
   }
 
   .home-stand {
@@ -3683,8 +3932,9 @@ body:has(.menu.from-top:popover-open) .menu-door {
     letter-spacing: -0.05em;
   }
 
-  .tabs button {
-    padding-inline: 0.25rem;
+  .tabs button,
+  .tabs button[aria-pressed="true"] {
+    padding-inline: 0.1rem;
     font-size: 1rem;
   }
 

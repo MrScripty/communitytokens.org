@@ -499,8 +499,9 @@ same way.
 
 ## The showcase queue
 
-Makers send games and apps with the form at the foot of the Showcase page, and
-each version waits until the steward decides on it (ADR 0078). The hub alone
+Makers send games, apps, books and creative media with the form at the foot of the
+Showcase page, and each version waits until the steward decides on it (ADR 0078,
+ADR 0088). The hub alone
 takes them: `deploy/ct-gateway.service` has the flag `--showcase-entries`, and
 `deploy/deploy.sh --target` takes it out for every other gateway, whose page
 links to the hub's form. Without the flag a gateway refuses what makers send and
@@ -519,7 +520,9 @@ deploy/admin.sh showcase-queue
 Each version has a REVISION of its own, and every decision names one. A line
 marked `check` asks for a second look: a title or a maker's name that mixes
 alphabets or has letters that the checks do not know, with its letters spelled
-out, or an address that differs from the live version's.
+out, an address that differs from the live version's, or a category that this
+gateway does not know. The last comes from a newer release before a rollback, and
+stands on the shelf as another creative project.
 
 **Look at it.** Save the picture to a file and open it. It is a PNG or a JPEG,
 as the queue says:
@@ -529,12 +532,14 @@ deploy/admin.sh showcase-picture REVISION > cover.png
 ```
 
 Then open the address in a private window, with no key and no account in it, and
-play. The gateway never opened that address. Check that:
+play, read, watch or listen. Open the `trailer` and the `shop` too, where the queue
+has them. The gateway never opened any of them. Check that:
 
-- it is the game or the app that the title, the line and the picture describe;
+- it is what the title, the line, the picture and the category say, and the two
+  other links lead where their names say;
 - it follows the Community Rules at
   `https://communitytokens.org/security#community-rules`, the picture included;
-- a game that costs money says so: the queue has `costs money`;
+- one that costs money says so: the queue has `costs money`;
 - it is its maker's to show, as far as you can tell.
 
 **Decide.** The maker reads the state and the reason with the key they sent it
@@ -555,10 +560,15 @@ deploy/admin.sh showcase-decline REVISION "REASON"
   `showcase-decline`. A declined version loses its picture at once and its text
   after 30 days.
 
-**Give the strip** "Played by community computers" once you have seen the game
-call them. Calls from a page show in the browser's network panel, at an address
-under `communitytokens.org`. Calls from the maker's own server show in the
-ledger while you play. The maker's word alone is no ground for it:
+**Give the strip** once you have seen the calls to community computers. It says
+"Play with" them on a game, "Thinks on" them on an app or an interactive
+experience, "Written with" them on a book or a blog, and "Made with" them on the
+rest. Calls from a page show in the browser's network panel, at an address under
+`communitytokens.org`. Calls from the maker's own server show in the ledger while
+you play. A finished work such as a book makes no calls any more: look in the
+ledger for those of the maker's key, by the label that the queue shows. When it
+has none, ask the maker which key made it. The maker's word alone is no ground
+for the strip:
 
 ```
 deploy/admin.sh showcase-approve REVISION --pool
@@ -598,12 +608,12 @@ disabled key can no longer read the reason, and the answer says so. It also name
 the key's live entries, which stay until `showcase-remove`.
 
 **Once a month, look over the live addresses.** A site can change after it was
-approved. This lists each name, address and approval, with `strip` on those that
-have it:
+approved. This lists each name, its address, its trailer and its shop, and the
+approval, with `strip` on those that have it:
 
 ```
 curl -fsS https://communitytokens.org/api/showcase/entries |
-  jq -r '.[] | [.name, .address, .approved_at, (if .pool then "strip" else "" end)] | @tsv'
+  jq -r '.[] | [.name, .address, .trailer // "", .shop // "", .approved_at, (if .pool then "strip" else "" end)] | @tsv'
 ```
 
 Open each in a private window. Take down one that is gone, that became another

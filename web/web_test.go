@@ -282,6 +282,9 @@ func TestAssetsEmbedded(t *testing.T) {
 	for _, p := range Previews() { // the sites that show a link to a page load these
 		refs = append(refs, p.Picture)
 	}
+	for _, k := range Kinds() { // the pages draw these for each category, on the makers' entries too
+		refs = append(refs, "/img/showcase/icon-"+k.Word+".svg", "/img/showcase/icon-"+k.Sign()+".svg", "/img/showcase/icon-"+k.Sign()+"-lime.svg")
+	}
 	for _, e := range Entries() { // the showcase draws these from entries.json
 		refs = append(refs, e.pictures()...)
 	}
@@ -864,7 +867,7 @@ func TestPageCopy(t *testing.T) {
 		`<b>Try Public AI</b> <small>Chat in your browser. Free, <span class="nowrap">no sign-up.</span></small>`,
 		`href="#share-your-computer">Share your <br>computer<`, `href="#get-an-api-key">Get an <br>API key<`, `href="#join-the-community">Join the <br>Community<`,
 		`href="/dashboard">Open the dashboard<`,
-		`<h2 class="neon" id="games-title">Games and apps</h2>`,
+		`<h2 class="neon" id="games-title">Showcase <span>Games, apps, books <br>and creative media</span></h2>`,
 		"<h3>You ask</h3> <p>Chat in your browser, or call it from your own code with a key.</p>",
 		"<h3>The gateway passes it on</h3> <p>It checks the key and its limits, then picks a shared computer.</p>",
 		"<h3>A shared computer answers</h3> <p>A volunteer shares it with one command. It calls out to us; nobody can call in to it. Whoever shares it can read what you send.</p>",
@@ -879,7 +882,7 @@ func TestPageCopy(t *testing.T) {
 		`<b>No invite code yet?</b> Write to <span class="mail">sev@economyofwisdom.com</span>, and we send you one.`,
 		"An invite code works only on the gateway that made it.",
 		"Your box name and its saved owner key bring it back without a new invite code.",
-		"There is room at the table", "Share a computer, put your game on the shelf, or help build the site on GitHub.",
+		"There is room at the table", "Share a computer, put your creation on the shelf, or help build the site on GitHub.",
 		`<b>An initiative under the Economy of Wisdom Foundation</b> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
 		"<h3>The Compute Community Centre for the People</h3> <p>The Economy of Wisdom Foundation proposes a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
@@ -902,8 +905,8 @@ func TestPageCopy(t *testing.T) {
 		"Paste this into Terminal on the computer you want to share. The code in it works once, for 10 minutes.",
 		"<p>Pick your model in the terminal.</p>",
 		"https://&lt;box&gt;.<span data-site-host>communitytokens.org</span>/v1",
-		`<meta name="description" content="Producers share a computer that serves a local model. Consumers get a key and call it. ` +
-			`A public ledger counts the calls a box answered.">`,
+		`<meta name="description" content="Chat with public AI, play, or watch home computers play. ` +
+			`People share the computers that answer, and a public ledger counts the calls.">`,
 		`<li><a href="/showcase">Showcase</a></li>`,
 		`<li><a href="/badges">Badges</a></li>`,
 		`id="update-agent"`,
@@ -1425,7 +1428,7 @@ func TestBrowserNodeModelCatalog(t *testing.T) {
 // TestHomeShowcaseLink: the shelf of the landing page, its menu and its Start menu lead to /showcase.
 func TestHomeShowcaseLink(t *testing.T) {
 	page := read(t, "index.html")
-	if want := `<a class="btn lit" href="/showcase">See the whole Showcase</a>`; !strings.Contains(page, want) {
+	if want := `<a class="btn lit" href="/showcase">See the whole Showcase <small>with books and creative media</small></a>`; !strings.Contains(page, want) {
 		t.Errorf("index.html lacks %q", want)
 	}
 	if n := strings.Count(page, `<li><a href="/showcase">Showcase</a></li>`); n != 2 {

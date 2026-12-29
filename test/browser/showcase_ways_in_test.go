@@ -49,7 +49,7 @@ func TestAddYoursWaysIn(t *testing.T) {
 			}
 
 			const room = `document.querySelector(".room-for")`
-			for _, c := range []struct{ tab, front string }{{"games", "Your game here"}, {"apps", "Your app here"}, {"all", "Your game here"}} {
+			for _, c := range []struct{ tab, front string }{{"games", "Your game here"}, {"apps", "Your app here"}, {"media", "Your creation here"}, {"all", "Your creation here"}} {
 				count := eval[string](p, "the count", `document.querySelector('[data-show="`+c.tab+`"] span').textContent`)
 				p.click(`[data-show="` + c.tab + `"]`)
 				got := eval[[]string](p, "the empty box", `[String(`+room+`.checkVisibility()), `+room+`.querySelector(".blank").textContent.trim(), String([...document.querySelectorAll("#games .slot[data-entry]")].filter((b) => b.checkVisibility()).length)]`)
@@ -60,12 +60,12 @@ func TestAddYoursWaysIn(t *testing.T) {
 					t.Errorf("%s: the empty box is there, says and stands beside %q, want %q", c.tab, got, want)
 				}
 			}
-			p.click(`[data-show="stories"]`)
-			if eval[bool](p, "the empty box", room+`.checkVisibility()`) {
-				t.Error("the empty box stands among the stories")
+			p.click(`[data-show="books"]`)
+			if eval[bool](p, "the empty box", room+`.checkVisibility()`) || !eval[bool](p, "the empty book", `document.querySelector("#books .room-for").checkVisibility()`) {
+				t.Error("among the books the empty box stands in place of the empty book")
 			}
 			p.click(`.task a[href="#add"]`)
-			p.wait("the window from the stories", atAdd, 5*time.Second)
+			p.wait("the window from the books", atAdd, 5*time.Second)
 
 			// By keyboard it lifts from the shelf like any other box, and Enter goes to the window.
 			p.click(`[data-show="all"]`)

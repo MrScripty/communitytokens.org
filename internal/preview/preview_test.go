@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/badges"
+	"github.com/past5/communitytokens.org/web"
 )
 
 const maxBytes = 300_000
@@ -184,6 +185,44 @@ func TestWeight(t *testing.T) {
 	}
 }
 
+// TestStripFits: what the strip says of each category stands within the front of the box.
+func TestStripFits(t *testing.T) {
+	t.Parallel()
+	for _, k := range web.Kinds() {
+		of, text, err := plainIn(k.Strip+" community computers", 18)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := of.width(text); w > frontX1-frontX0-12 {
+			t.Errorf("%q is %d pixels wide on a front of %d", text, w, frontX1-frontX0)
+		}
+	}
+}
+
+// TestBookHasPages: on the picture of its link a book has pages between its covers, where a box has a lid.
+func TestBookHasPages(t *testing.T) {
+	t.Parallel()
+	cover := image.NewRGBA(image.Rect(0, 0, 72, 96))
+	for _, pages := range []bool{true, false} {
+		m, err := Box{Entry: "salt", Title: "The Salt Road", Pages: pages, Side: color.RGBA{R: 0x1b, G: 0x3f, B: 0x73, A: 255}}.draw(cover, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		light, middle := 0, (backX+lidX)/2
+		for y := backY0; y < frontY0; y++ {
+			if c := m.RGBAAt(middle, y); c.R > 190 && c.G > 170 {
+				light++
+			}
+		}
+		if high := frontY0 - backY0; pages && light < high/2 || !pages && light > 0 {
+			t.Errorf("with pages %v, %d of the %d rows on top are paper", pages, light, high)
+		}
+		if c := m.RGBAAt(middle, backY0+1); c.R > 190 {
+			t.Errorf("the paper reaches the edge of the cover: %v", c)
+		}
+	}
+}
+
 // TestMakerBoxes: whatever a maker writes stays in its place: the title and the line beside the box, and
 // the title on its side.
 func TestMakerBoxes(t *testing.T) {
@@ -191,7 +230,7 @@ func TestMakerBoxes(t *testing.T) {
 	cover := image.NewRGBA(image.Rect(0, 0, 72, 96)) // the shape of a cover, and quick to scale
 	box, beside := image.Rect(backX, backY0, frontX1, frontY1), image.Rect(wordsX0, wordsY0, wordsX1, wordsY1)
 	for i, n := range names {
-		b := Box{Entry: "moon-garden", Title: n.name, Line: strings.Repeat("Wide line. ", 12), Pool: i%2 == 0,
+		b := Box{Entry: "moon-garden", Title: n.name, Line: strings.Repeat("Wide line. ", 12), Pool: i%2 == 0, Strip: "Play with community computers",
 			Side: color.RGBA{R: 0x1b, G: 0x3f, B: 0x73, A: 255}, Ink: color.RGBA{R: 0xbf, G: 0xe9, B: 0xf0, A: 255}}
 		if i%3 == 1 {
 			b.Line = n.name
