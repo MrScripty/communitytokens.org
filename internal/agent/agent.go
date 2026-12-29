@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.33"
+	Version  = "0.1.34"
 	Revision = "dev"
 )
 
@@ -282,7 +282,7 @@ type Env struct {
 	PollEvery  time.Duration                                 // token polls during enroll; 0 is 2 s
 	PingEvery  time.Duration                                 // heartbeat; 0 is 15 s
 	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
-	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
+	ShowWait   time.Duration                                 // how long to wait for the engine's model list on a rescan, and for a model's details; 0 is 5 s
 	Now        func() time.Time
 	After      func(time.Duration) <-chan time.Time // the heartbeat's waits, on Now's clock; nil is time.After
 	// KeepAlive is how long Ollama keeps a shared model loaded after each call: each native chat
@@ -1879,6 +1879,7 @@ func (r *runner) rescan(ctx context.Context) bool {
 		var unreached *url.Error // the request got no answer; an error status or body is an answer
 		switch {
 		case ctx.Err() != nil: // a stop or a drain cut the read off
+		case errors.Is(err, context.DeadlineExceeded): // no answer in time: busy or gone, so it says neither
 		case errors.As(err, &unreached):
 			r.engineGone(at, "a rescan could not reach the engine")
 		default:
@@ -1988,15 +1989,25 @@ func sharedNames(cfg Config, served []string) []string {
 	return cfg.Models
 }
 
-// listed reads the model names the engine's /v1/models lists now, in its order.
+// listed reads the model names the engine's /v1/models lists now, in its order. It gives up after
+// ShowWait: rescans run one at a time and a session waits for its last one, so an engine that takes
+// the request and never finishes the answer would stop every later rescan and hold up the reconnect.
 func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.env.ShowWait)
+	defer cancel()
+	late := func(err error) error {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("the engine did not send its model list within %s: %w", r.env.ShowWait, ctx.Err())
+		}
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := r.relay.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, late(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -2008,7 +2019,7 @@ func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
-		return nil, errors.New("the engine sent a model list ct-agent cannot read")
+		return nil, late(errors.New("the engine sent a model list ct-agent cannot read"))
 	}
 	var names []string
 	for _, d := range list.Data {
