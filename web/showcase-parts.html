@@ -13,15 +13,21 @@
 <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 <header class="window top">
   <a class="home" href="{{.}}"><img src="/img/logo.webp" width="36" height="36" alt=""><span>Community Tokens <b>Showcase</b></span></a>
-  <nav class="pages" aria-label="Pages">
+  {{template "head-menu" ""}}
+</header>
+{{end}}
+
+{{/* The menu in the head, with its fold behind the Menu button, and the way to give. The data is the address
+of the page that it stands on. The two in the last item stay in sight where the rest folds. */}}
+{{define "head-menu"}}<nav class="pages" aria-label="Pages">
     <ul>
       <li><a href="/dashboard">Dashboard</a></li>
       <li><a href="/messenger">Messenger</a></li>
-      <li><a href="/badges">Badges</a></li>
+      <li>{{if eq . "/sysop"}}<a href="/showcase">Showcase</a>{{else}}<a href="/badges">Badges</a>{{end}}</li>
       <li><a href="/leaderboard">Leaderboard</a></li>
       <li><a href="/hero">Heroes</a></li>
       <li><a href="/#share-your-computer">Share your computer</a></li>
-      <li><a href="/donate">Support</a></li>
+      <li class="aid"><a href="/donate">Support Public AI</a><a href="/sysop"{{if eq . "/sysop"}} aria-current="page"{{end}} title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
     </ul>
   </nav>
   <button type="button" class="btn menu-door" popovertarget="menu">Menu</button>
@@ -30,9 +36,7 @@
       <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
       <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate" loading="lazy">
     </picture>
-  </a>
-</header>
-{{end}}
+  </a>{{end}}
 
 {{/* The foot of a page of the showcase, whose address is the data as for the menu. */}}
 {{define "street"}}
@@ -48,7 +52,7 @@
   <div class="in">
     <img src="/img/economyofwisdom-logo.webp" width="180" height="180" alt="Economy of Wisdom Foundation logo" loading="lazy">
     <div>
-      <p>An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
+      <p>An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a> · <a href="/sysop">Message the Sysop</a>, our human team</p>
       <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
       {{template "map-credits"}}
       <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
@@ -77,7 +81,8 @@
       <li><a href="/leaderboard">Leaderboard</a></li>
       <li><a href="/hero">Heroes</a></li>
       <li><a href="/security">Security</a></li>
-      <li><a href="/donate">Support</a></li>
+      <li><a href="/donate">Support Public AI</a></li>
+      <li><a href="/sysop"{{if eq . "/sysop"}} aria-current="page"{{end}}><span>Message the Sysop<small>Contact our human team</small></span></a></li>
     </ul>
     {{template "calm"}}
   </div>

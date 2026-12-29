@@ -4,6 +4,8 @@
 
 Proposed. Amended by ADR 0088: makers send books and creative media too, with up to two more
 links, and the form makes a key for whoever has none.
+Amended by ADR 0089: help from the community team stands beside the form.
+
 
 ## Context
 

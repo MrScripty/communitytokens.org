@@ -153,7 +153,8 @@ const guestFaults = `(() => {
 		if (!img.naturalWidth) { say("the cover did not load"); continue; }
 		if (Math.abs(img.naturalWidth / img.naturalHeight - 0.75) > 0.01) say("the cover is " + img.naturalWidth + " by " + img.naturalHeight);
 		const fit = Math.min(img.offsetWidth / 3, img.offsetHeight / 4);
-		if (!strip && img.offsetHeight < box.h - 1) say("the cover leaves " + (box.h - img.offsetHeight) + " px of the front bare");
+		if (!strip && img.offsetHeight < cover.clientHeight - 1) say("the cover leaves " + (cover.clientHeight - img.offsetHeight) + " px of the front bare");
+		if (s.querySelector(".as-frame") && getComputedStyle(img).objectFit !== "contain") say("the frame cuts its picture");
 		if (getComputedStyle(img).objectFit === "cover" && Math.max(img.offsetWidth / 3, img.offsetHeight / 4) * 3 > img.offsetWidth * 1.12) say("the front cuts more than 6% from each side");
 		if (getComputedStyle(img).objectFit === "fill" && Math.abs(img.offsetWidth / 3 - img.offsetHeight / 4) > 0.5) say("the cover is stretched to " + img.offsetWidth + " by " + img.offsetHeight);
 		if (img.offsetLeft < 0 || img.offsetTop < 0 || img.offsetLeft + img.offsetWidth > box.w || img.offsetTop + img.offsetHeight > (strip ? strip.offsetTop : box.h) + 0.5) say("the cover is cut");
@@ -256,7 +257,7 @@ func TestMakersReadable(t *testing.T) {
 		openShowcase(p, s.origin+path)
 		loadAll(p)
 		seen := 0
-		for _, sel := range []string{".plate", ".back", ".report", ".slot.guest:nth-last-child(1) .tag", ".slot.guest:nth-last-child(2) .tag"} {
+		for _, sel := range []string{".plate", ".back", ".report", ".slot.guest:nth-last-child(3) .tag", ".slot.guest:nth-last-child(4) .tag"} {
 			if !eval[bool](p, "scroll to "+sel, `(() => { document.adoptedStyleSheets = []; const e = document.querySelector(`+jsString(sel)+`); e?.scrollIntoView({ block: "center", behavior: "instant" }); return !!e; })()`) {
 				continue
 			}

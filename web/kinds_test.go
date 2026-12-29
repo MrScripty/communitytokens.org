@@ -198,7 +198,12 @@ func TestFormSpeaksOfEveryKind(t *testing.T) {
 			t.Errorf("the form asks a category for %q, which none has", n.attr["data-says"])
 		}
 	}
+	const help = "Our community team can help you add your book, game, application or creative project." // it names them all
 	text := squash(add.textContent())
+	if strings.Count(text, help) != 1 {
+		t.Errorf("the help beside the form lacks %q", help)
+	}
+	text = strings.Replace(text, help, "", 1)
 	for _, k := range Kinds() {
 		text = strings.Replace(text, k.Choice, "", 1)
 	}

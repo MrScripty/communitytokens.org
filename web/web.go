@@ -4,7 +4,7 @@
 // badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0027),
 // the pictures that a shared link shows in img/preview (preview.go, ADR 0080),
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
-// the shop that they stand in, the figures of the computers in img/figures (ADR 0083),
+// the shop that they stand in and the reception desk of /sysop (sysop.go, ADR 0089), the figures of the computers in img/figures (ADR 0083),
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
 // title-bar buttons, presence.js, which says that a box's owner is here, and visits.js, which counts a
 // visit (visits.go), are served here and by the messenger (Chat).
@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-//go:embed dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js home.js invite-link.js home-heroes.js network-map.js own-box.js presence.js visits.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js network-map.css style.css showcase.css showcase-add.css entry.css home.css home-heroes.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/figures/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
+//go:embed dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js home.js invite-link.js home-heroes.js network-map.js own-box.js presence.js visits.js browser-node.js browser-node-worker.js security.js letter.js sysop.js showcase-help.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js network-map.css style.css showcase.css showcase-add.css entry.css home.css home-heroes.css sysop.css showcase-help.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/figures/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
 var files embed.FS
 
 var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)
@@ -98,7 +98,7 @@ func TakesGzip(r *http.Request) bool {
 func pagePath(file string) string { return "/" + strings.TrimSuffix(file, ".html") }
 
 // Handler serves the dashboard at /dashboard, the badges page at /badges, the leaderboard at /leaderboard,
-// the donation page at /donate, and, written from entries.json, the landing page at /, the showcase at
+// the donation page at /donate, the desk of the sysop at /sysop, and, written from entries.json, the landing page at /, the showcase at
 // /showcase and the colours of its boxes at /entries.css, and each other embedded file at its own path;
 // every other path is 404. The gateway answers / and /showcase itself, with the boxes of other makers too.
 // Each page carries the tags of its preview, under the address that At or As gave the request. Each file
@@ -138,6 +138,7 @@ func Handler() http.Handler {
 	}
 	pages["/"] = newFile(homePage(Shelf{}), types[".html"])
 	pages["/showcase"] = newFile(showcasePage(Entries(), Add{}), types[".html"])
+	pages["/sysop"] = newFile(sysopPage(), types[".html"])
 	byPath["/entries.css"] = newFile(entrySheet(), types[".css"]).pack()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Path

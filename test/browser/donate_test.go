@@ -217,7 +217,7 @@ func TestDonateHeadDirect(t *testing.T) {
 					if got["href"] != want || got["label"] != "Donate" || got["alt"] != "Donate" || got["loaded"] != true {
 						t.Errorf("%s: head link %v, want href %s", what, got, want)
 					}
-					if got["navText"] != "Support" || got["navHref"] != s.origin+"/donate" {
+					if got["navText"] != "Support Public AI" || got["navHref"] != s.origin+"/donate" {
 						t.Errorf("%s: nav Support link %v, want %s/donate", what, got, s.origin)
 					}
 					wantTarget, wantRel := "", ""

@@ -5,7 +5,9 @@
 Proposed. It amends ADR 0071: the page around the map is new, and the map's
 computers have faces. It amends ADR 0075 (the place of the Recent Activity window
 and its number of lines), ADR 0066 (the page shows no game in a frame) and ADR 0077
-(the page has the showcase's look and its shelf).
+(the page has the showcase's look and its shelf). Amended by ADR 0089: the menu has
+"Support Public AI" and "Message the Sysop", and folds up to 1200 px, and the steps for
+joining lead to the sysop too.
 
 ## Context
 

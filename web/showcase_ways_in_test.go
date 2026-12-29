@@ -37,7 +37,7 @@ func TestAddWaysIn(t *testing.T) {
 				kinds = append(kinds, b.attr["data-kind"])
 			}
 		}
-		if want := []string{"note", "room", "game"}; c.want && !slices.Equal(kinds, want) || !c.want && !slices.Equal(kinds, []string{"note", "game"}) {
+		if want := []string{"game", "note", "room"}; c.want && !slices.Equal(kinds, want) || !c.want && !slices.Equal(kinds, []string{"game", "note"}) {
 			t.Errorf("a gateway that %s: after our boxes stand %q", name, kinds)
 		}
 		next := root.find(func(n *node) bool { return n.tag == "a" && n.attr["href"] == "#next" })

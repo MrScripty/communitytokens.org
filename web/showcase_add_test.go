@@ -52,6 +52,9 @@ func TestAddForm(t *testing.T) {
 	var fields []string
 	for _, n := range add.find(func(n *node) bool { return n.tag == "input" || n.tag == "textarea" }) {
 		id := n.attr["id"]
+		if id == "help-text" { // the message to the community team, which is no part of the form
+			continue
+		}
 		fields = append(fields, id)
 		if labels[id] == "" {
 			t.Errorf("%s has no label", id)

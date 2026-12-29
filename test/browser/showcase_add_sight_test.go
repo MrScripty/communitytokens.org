@@ -25,11 +25,12 @@ import (
 )
 
 // inSight is how much of an element shows between what stays on the screen, from 0 to 1: the small box over
-// the form, and the taskbar at the foot.
+// the form, the strip that offers help, and the taskbar at the foot.
 const inSight = `((el) => {
 	const r = el.getBoundingClientRect(), side = document.querySelector("#add .add-side");
 	const stays = side.checkVisibility() && getComputedStyle(side).position === "sticky" ? side.getBoundingClientRect().bottom : 0;
-	const top = Math.max(0, stays), bottom = document.querySelector("nav.task").getBoundingClientRect().top;
+	const card = document.querySelector("#add .help-card").getBoundingClientRect(), strip = card.width > innerWidth / 3 && card.left < r.right && card.right > r.left ? card.bottom : 0; // the help, where it lies over the form
+	const top = Math.max(0, stays, strip), bottom = document.querySelector("nav.task").getBoundingClientRect().top;
 	return Math.max(0, Math.min(r.bottom, bottom) - Math.max(r.top, top)) / r.height;
 })`
 

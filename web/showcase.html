@@ -97,6 +97,7 @@
             <p class="shelf-note" id="empty" hidden></p>
             <ul class="shelf" id="play">
               {{range .Entries}}{{template "slot" (shelf .)}}{{end}}
+              {{range .Makers}}{{template "guest" (shelf .)}}{{end}}
               <li class="slot pinned" data-kind="note" data-shelf="note">
                 <span class="board"></span>
                 <div class="pin">
@@ -107,7 +108,6 @@
                 <img class="critter" src="/img/critter.webp" width="224" height="224" alt="" loading="lazy">
               </li>
               {{if .Add.Shown}}{{template "room" "#add"}}{{end}}
-              {{range .Makers}}{{template "guest" (shelf .)}}{{end}}
             </ul>
           </div>
           <div class="rack" id="stories">

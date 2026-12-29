@@ -207,13 +207,13 @@ html {
 .menubar {
   display: flex;
   justify-content: space-between;
-  gap: 0.2rem 0.5rem;
-  margin: 0 -0.55rem;
+  gap: 0.2rem;
+  margin: 0 -0.3rem;
 }
 
 .menubar a {
   display: block;
-  padding: 0.4rem 0.55rem 0.45rem;
+  padding: 0.4rem 0.3rem 0.45rem;
   color: var(--navy);
   font: 500 1.125rem/1.1 var(--pixel);
   text-decoration: none;
@@ -223,6 +223,23 @@ html {
 .menubar a:hover {
   background: var(--navy);
   color: #fff;
+}
+
+/* The two for giving and for help, one above the other behind a groove (showcase.css does the same) */
+.menubar {
+  align-items: center;
+}
+
+.menubar .aid {
+  display: grid;
+  padding: 0 0 0 0.3rem;
+  border-left: 2px solid #808080;
+  box-shadow: inset 1px 0 0 #fff;
+}
+
+.menubar .aid a {
+  padding-block: 0.2rem 0.25rem;
+  font-size: 1rem;
 }
 
 .menu-toggle {
@@ -2394,13 +2411,7 @@ a.gateway-option .gateway-name {
 }
 
 @media (max-width: 1439px) {
-  .menubar {
-    gap: 0.2rem;
-    margin-inline: -0.3rem;
-  }
-
   .menubar a {
-    padding-inline: 0.3rem;
     font-size: 1rem;
   }
 }
@@ -2586,9 +2597,20 @@ a.gateway-option .gateway-name {
   }
 }
 
-/* The eleven words of the menu take 904 px at 16 px to the letter, and 138 px more to stand apart. Where they
-   lack the room for one row, the menu stands folded behind a button. */
-@media (max-width: 1159px) {
+/* The ten words of the menu and the two behind the groove take 1131 px at 16 px to the letter, and 1080 px close
+   together. Where they lack the room for one row, the menu stands folded behind a button. */
+@media (min-width: 1201px) and (max-width: 1249px) {
+  .menubar {
+    gap: 0.1rem;
+    margin-inline: -0.2rem;
+  }
+
+  .menubar a {
+    padding-inline: 0.2rem;
+  }
+}
+
+@media (max-width: 1200px) {
   .headbar .in {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     padding-bottom: 0.5rem;
@@ -2616,18 +2638,31 @@ a.gateway-option .gateway-name {
   .menubar {
     display: grid;
     grid-template-columns: repeat(4, auto);
+    align-items: start;
     margin: 0.5rem 0 0;
     border-top: 2px solid #808080;
   }
 
-  .menubar a {
+  .menubar .aid {
+    display: contents;
+  }
+
+  .menubar a,
+  .menubar .aid a {
     padding: 0.6rem 0.4rem;
     font-size: 1.125rem;
+  }
+
+  .menubar .aid small {
+    display: block;
+    margin-top: 0.2rem;
+    font: 1rem/1.2 var(--title);
+    white-space: normal;
   }
 }
 
 /* It folds before the first paint where scripts run. Without scripts it stands open. */
-@media (max-width: 1159px) and (scripting: enabled) {
+@media (max-width: 1200px) and (scripting: enabled) {
   .menubar:not(.open) {
     display: none;
   }
@@ -3050,9 +3085,14 @@ a.gateway-option .gateway-name {
     border-top: 2px solid #808080;
   }
 
-  .menubar a {
+  .menubar a,
+  .menubar .aid a {
     padding: 0.7rem 0.4rem;
     font-size: 1.125rem;
+  }
+
+  .menubar .aid a {
+    padding-right: 0; /* the second line fits in one */
   }
 
   .headbar .presence-bar {

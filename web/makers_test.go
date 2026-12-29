@@ -93,6 +93,29 @@ func TestMakersBoxes(t *testing.T) {
 	}
 }
 
+// TestCreationsComeFirst: the note on the strip and the empty box stand after every creation, so a shelf opens
+// with what somebody made.
+func TestCreationsComeFirst(t *testing.T) {
+	page := string(ShowcasePage(Shelf{Makers: []Entry{guest("moss", true), guest("plain", false)}, Add: Add{Takes: true}}))
+	shelf := parsePage(t, "showcase.html", page).find(func(n *node) bool { return n.attr["id"] == "play" })[0]
+	var got []string
+	for _, n := range shelf.find(byClass("slot")) {
+		got = append(got, n.attr["data-entry"])
+	}
+	want := append(entryNamesOf(Entries()), "moss", "plain", "", "")
+	if !slices.Equal(got, want) {
+		t.Errorf("the shelf holds %q, want %q", got, want)
+	}
+}
+
+func entryNamesOf(list []Entry) []string {
+	var names []string
+	for _, e := range list {
+		names = append(names, e.Name)
+	}
+	return names
+}
+
 // TestShelfOfOursStays: without entries of other makers the page is the one it was, the note included.
 func TestShelfOfOursStays(t *testing.T) {
 	page := string(ShowcasePage(Shelf{}))

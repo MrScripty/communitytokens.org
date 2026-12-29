@@ -42,6 +42,7 @@ func parsePages() *template.Template {
 		"shelf":  func(e Entry) standing { return standing{e, sizesOf(e), true} },
 		"more":   func(e Entry) standing { return standing{e, "(max-width: 700px) 160px, 240px", true} },
 		"home":   homeStanding,
+		"inbox":  func() string { return Inbox },
 		"kinds":  Kinds,
 		"last":   func(i int, list []string) bool { return i == len(list)-1 },
 	})
@@ -50,6 +51,7 @@ func parsePages() *template.Template {
 	template.Must(t.New("home").Parse(homeSource))
 	template.Must(t.New("showcase").Parse(showcaseSource))
 	template.Must(t.New("entry").Parse(entrySource))
+	template.Must(t.New("sysop").Parse(sysopSource))
 	return t
 }
 
