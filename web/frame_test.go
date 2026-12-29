@@ -278,9 +278,11 @@ func TestPixelFont(t *testing.T) {
 }
 
 // TestEarly: a page that shows figures on its first screen asks for them ahead of its sheets and scripts, each by
-// an address that a script of its own calls. A preload that no call takes up would ask the gateway twice.
+// an address that a script of its own calls. A preload that no call takes up would ask the gateway twice. Safari's
+// engine hands one over only when neither side names CORS and the call names no cache mode, so the link has no
+// crossorigin, and both scripts that call the API make the first call that way (call in common.js, getJSON in messenger.js).
 func TestEarly(t *testing.T) {
-	early := regexp.MustCompile(`<link rel="preload" href="([^"]*)" as="fetch" crossorigin>`)
+	early := regexp.MustCompile(`<link rel="preload" href="([^"]*)" as="fetch">`)
 	check := func(name, html, scripts string, want []string) {
 		t.Helper()
 		var got []string
@@ -308,6 +310,12 @@ func TestEarly(t *testing.T) {
 		check(p.file, read(t, p.file), scripts, strings.Fields(p.early))
 	}
 	check("the messenger", chatAnswer(t, "/messenger"), chatAnswer(t, "/_/messenger.js"), []string{"/api/boxes", "/api/browser-nodes"})
+	const takes = `mode: "no-cors", credentials: "include", cache: "default"`
+	for name, js := range map[string]string{"common.js": read(t, "common.js"), "messenger.js": chatAnswer(t, "/_/messenger.js")} {
+		if strings.Count(js, takes) != 1 || !strings.Contains(js, "early.delete(") || !strings.Contains(js, "early.clear()") {
+			t.Errorf("%s does not take up the early answers once, with %s", name, takes)
+		}
+	}
 	// A box's own address has none of the site's API.
 	check("the messenger of a box", chatAnswer(t, "/"), "", nil)
 }

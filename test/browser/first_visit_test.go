@@ -137,3 +137,45 @@ func TestFirstVisit(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstVisitLater: a tab that opens in the background asks for its figures with the page, and shows none. When
+// somebody comes to it, maybe an hour later, it asks anew.
+func TestFirstVisitLater(t *testing.T) {
+	skipWithoutBrowser(t)
+	for _, pg := range []struct {
+		name, path, shown string
+		early             []string
+	}{
+		{"home", "/", `document.querySelectorAll("#net-svg .node").length > 0`, []string{"/api/stats", "/api/boxes"}},
+		{"dashboard", "/dashboard", `document.querySelectorAll("#net-svg .node").length > 0`, []string{"/api/stats", "/api/boxes"}},
+		{"messenger", "/messenger", `document.querySelector("#status").textContent.startsWith("Connected to ")`, []string{"/api/boxes", "/api/browser-nodes"}},
+	} {
+		t.Run(pg.name, func(t *testing.T) {
+			var mu sync.Mutex
+			asked := map[string]int{}
+			count := func() []int {
+				mu.Lock()
+				defer mu.Unlock()
+				return []int{asked[pg.early[0]], asked[pg.early[1]]}
+			}
+			srv := siteWith(t, func(p string) <-chan struct{} {
+				mu.Lock()
+				defer mu.Unlock()
+				asked[p]++
+				return nil
+			})
+			p := newTab(t, viewport{name: "later-1440", width: 1440, height: 900, scale: 1})
+			p.before(`window.__away = true; Object.defineProperty(document, "hidden", { get: () => window.__away });`)
+			p.do("open "+pg.path, chromedp.Navigate(srv.URL+pg.path))
+			p.wait("the early answers", `document.readyState === "complete" && `+hasAnswers(pg.early), patience)
+			if got := count(); !slices.Equal(got, []int{1, 1}) {
+				t.Errorf("in the background %s asked for %q %d times, want once each", pg.path, pg.early, got)
+			}
+			p.do("come to the tab", chromedp.Evaluate[chromedp.Void](`window.__away = false; document.dispatchEvent(new Event("visibilitychange"))`))
+			p.wait("the figures", pg.shown, patience)
+			if got := count(); slices.Min(got) < 2 {
+				t.Errorf("%s shows what it asked for in the background: %q asked %d times", pg.path, pg.early, got)
+			}
+		})
+	}
+}

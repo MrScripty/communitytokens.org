@@ -68,4 +68,5 @@
 ### Task 7: Seen on the live site
 
 - [x] On a first visit the figures come ahead of the pictures on the landing page, the dashboard, Heroes and in the messenger, and the first screen keeps its place (`TestFirstVisit`, `TestFirstVisitStandsStill`).
+- [x] An early answer serves one call in Chrome and in Safari's engine, and a tab from the background asks anew (`TestEarly`, `TestFirstVisitLater`).
 - [x] The rooms of the messenger fill a wide window (`TestMessengerRoomFills`).
