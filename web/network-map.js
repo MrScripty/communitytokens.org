@@ -3,8 +3,9 @@
 // zooms in on any of them. A peer's boxes come from the peer's own public list, read while the peer
 // is in view. A peer is untrusted: its texts are cleaned, cut to length and written through
 // textContent, and a read of it carries no key and no cookie. dashboard.js hands over what the
-// site's own API gives. The home page shows the same map standing alone (ADR 0071): this gateway and
-// its boxes, each a computer with a face, with no controls, no other gateway and no way to move it.
+// site's own API gives. Each box is a computer with a face that says how it is. The home page shows the
+// same map standing alone (ADR 0071): this gateway and its boxes, with no controls, no other gateway and
+// no way to move it.
 // Its look is in network-map.css.
 "use strict";
 
@@ -350,12 +351,12 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     }
   }
 
-  // move takes the view to to(): at once, or for a person who has not asked for less motion along
+  // move takes the view to to(): at once, or for a person who takes motion and has not paused it along
   // the path of van Wijk and Nuij (Smooth and efficient zooming and panning, 2003), which zooms out
   // and in again over a long way.
   function move(to) {
     drop();
-    if (!motion.matches || !world.W || document.hidden) {
+    if (!motion.matches || document.documentElement.classList.contains("still") || !world.W || document.hidden) {
       Object.assign(view, to());
       draw();
       return;
@@ -473,7 +474,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       return;
     }
     svg.setAttribute("shape-rendering", "crispEdges");
-    svg.classList.toggle("faces", alone === true);
+    svg.classList.add("faces");
     layer.world = svgEl("g", { display: "none" }, "world");
     layer.land = svgEl("path", { d: cells(LAND, "#") }, "land");
     layer.beside = svgEl("rect", {}, "beside");
@@ -509,6 +510,16 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   function refresh() {
     draw();
     summarize();
+    if (outgrown()) {
+      draw();
+      summarize();
+    }
+  }
+
+  // outgrown tells whether the drawing has another size than the one it is drawn for: the line under it takes a
+  // second line where the places need it.
+  function outgrown() {
+    return !!svg.clientHeight && svg.dataset.drawn !== svg.clientWidth + " " + svg.clientHeight;
   }
 
   function draw() {
@@ -519,9 +530,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       gateways.forEach(stopReading);
       return;
     }
-    if (!alone) { // a drawing that is a fraction of a pixel wider than W would stretch the faces' cells
-      svg.setAttribute("viewBox", "0 0 " + W + " " + H);
-    }
+    // The size it is drawn for. As a viewBox it would stretch the cells of the faces wherever the drawing is a
+    // fraction of a pixel wider.
+    svg.dataset.drawn = W + " " + H;
     arrange(W, H);
     hold();
     const near = view.k >= NEAR;
@@ -791,24 +802,9 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   // The gateway in the middle, each box a pixel computer around it. A cluster is laid out again only
   // when its boxes, their locations or the window's size change, so a pulse is never restarted by a
   // refresh.
-  const PC = [
-    "OOOOOOOOOOOOOO",
-    "OGGGGGGGGGGGGO",
-    "OGOOOOOOOOOOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOSSSSSSSSOGO",
-    "OGOOOOOOOOOOGO",
-    "OGGGGGGGGGGGGO",
-    "OOOOOOOOOOOOOO",
-    "     OGGGO    ",
-    "   OOOOOOOOO  ",
-    "   OGGGGGGGO  ",
-    "   OOOOOOOOO  ",
-  ];
-  // The computers of a map that stands alone: E the edge, L the lit side of the case, C the case, D its
-  // shaded side, H the light on the glass and S the screen, with a face on it.
+
+  // The computers: E the edge, L the lit side of the case, C the case, D its shaded side, H the light on
+  // the glass and S the screen, with a face on it.
   const FACED = [
     "EEEEEEEEEEEEEEEEEE",
     "ELLLLLLLLLLLLLLLLE",
@@ -852,7 +848,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       "     III  III     ",
     ],
   };
-  const SPRITE = alone ? { w: 18, h: 16 } : { w: 14, h: 14 }; // a computer, in cells
+  const SPRITE = { w: 18, h: 16 }; // a computer, in cells
   const HIT = 24.5; // px: the least space to press a box in, as the windows' buttons have (--hit)
   const NET_PAD = 4; // computers and labels keep this far inside the drawing
   const NET_GAP = 6; // and this far from the gateway and from each other (two computers: 4)
@@ -877,30 +873,39 @@ function createNetworkMap({ safeGatewayURL, alone }) {
 
   function pixelComputer() {
     const g = svgEl("g", {}, "pc");
-    if (alone) {
-      g.append(svgEl("rect", { x: 3, y: 3, width: 12, height: 7 }, "glass")); // what a flickering screen shows
-      for (const letter of Object.keys(FACED_LOOK)) {
-        g.append(svgEl("path", { d: cells(FACED, letter) }, FACED_LOOK[letter]));
-      }
-      g.append(svgEl("g", { "aria-hidden": "true" }, "face"));
-      return g;
+    g.append(svgEl("rect", { x: 3, y: 3, width: 12, height: 7 }, "glass")); // what a flickering screen shows
+    for (const letter of Object.keys(FACED_LOOK)) {
+      g.append(svgEl("path", { d: cells(FACED, letter) }, FACED_LOOK[letter]));
     }
-    PC.forEach((row, y) => {
-      let x = 0;
-      while (x < row.length) {
-        const ch = row[x];
-        let end = x + 1;
-        while (end < row.length && row[end] === ch) {
-          end++;
-        }
-        if (ch !== " ") {
-          g.append(svgEl("rect", { x: x, y: y, width: end - x, height: 1 }, ch === "O" ? "px-o" : ch === "G" ? "px-g" : "screen"));
-        }
-        x = end;
-      }
-    });
+    g.append(svgEl("g", { "aria-hidden": "true" }, "face"));
     return g;
   }
+
+  // guardOf is who stands beside a box's computer (CT.figure, ADR 0083), on the dashboard and for this gateway's
+  // boxes: the rule goes by the name, and a box of that name on another gateway is somebody else's.
+  function guardOf(gw, c) {
+    return alone || !gw.self || c.isBrowserNode ? null : CT.figure(c).character;
+  }
+
+  // setGuard draws them in front of the computer on the side of the gateway, w wide and h high in all, on the
+  // ground that the computer stands on.
+  function setGuard(node, plan, side) {
+    if (node.who && !node.guard) {
+      node.guard = svgEl("svg", { viewBox: "0 0 96 84", "aria-hidden": "true" }, "guard");
+      node.guard.append(svgEl("image", { href: node.who.strip, width: 768, height: 84 }), svgEl("rect", { width: 96, height: 84, fill: "transparent" }, "stand"));
+      node.icon.after(node.guard);
+    }
+    if (!node.guard) {
+      return;
+    }
+    const w = guardWidth(plan);
+    const h = (w * 84) / 96;
+    const [x, y] = node.at;
+    for (const [k, v] of [["x", x + (side * plan.w) / 2 - w / 2], ["y", y + plan.h / 2 - h + 1], ["width", w], ["height", h]]) {
+      node.guard.setAttribute(k, v.toFixed(1));
+    }
+  }
+  const guardWidth = (plan) => plan.h * 1.2;
 
   function makeNode(cl, name) {
     const link = svgEl("line", {}, "link");
@@ -925,7 +930,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   // eyes go, with the patch of screen that hides the lids.
   function setFace(node) {
     const face = !node.online ? "asleep" : node.serving || node.g.classList.contains("flash") ? "open" : "smile";
-    if (!alone || node.g.dataset.face === face) {
+    if (node.g.dataset.face === face) {
       return;
     }
     node.g.dataset.face = face;
@@ -1048,15 +1053,16 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       shown.map((c) => [c.name, c.location || "", !!c.isBrowserNode])]); // bidi: a layout key, never shown
     if (key !== cl.key) {
       cl.key = key;
-      if (cl.title !== gw.name) {
-        cl.title = gw.name;
-        writeLines(cl.gateway.label, gatewayLines(gw.name, alone ? 12 : GATEWAY_LINE)); // narrow, where the boxes' names need the room
+      const line = alone || (W < 600 && shown.length > 8) ? 12 : GATEWAY_LINE; // narrow, where the boxes' names need the room
+      if (cl.title !== line + gw.name) {
+        cl.title = line + gw.name;
+        writeLines(cl.gateway.label, gatewayLines(gw.name, line));
       }
       writeLines(cl.gateway.note, note);
       if (!alone) { // the home page has a list of every box under its drawing
-        cl.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + (gw.self ? " on the cards below" : " on its dashboard") : "";
+        cl.more.textContent = hidden > 0 ? "and " + plural(hidden, "more box", "more boxes") + (gw.self ? " in the list below" : " on its dashboard") : "";
       }
-      layoutNetwork(cl, shown, W, H);
+      layoutNetwork(gw, shown, W, H);
     }
     if (alone) {
       show("net-key", shown.some((c) => c.status !== "online"));
@@ -1154,7 +1160,8 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   // the place on a second line, then on the same line, then the box name alone (its place goes to
   // the line under the drawing), then the name shortened. Each thing given up has a cost: the first
   // layout that gives up nothing wins, else the cheapest.
-  function layoutNetwork(cl, shown, W, H) {
+  function layoutNetwork(owner, shown, W, H) {
+    const cl = owner.cluster;
     const small = W < 600;
     const cx = W / 2;
     const gw = cl.gateway;
@@ -1225,6 +1232,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         ? isolated(c.displayName || c.name) + " (Vouched browser tab · " + (c.model || "wasm") + ")"
         : c.name + (node.loc ? " · " + isolated(node.loc) : "");
       node.forms = labelForms(node);
+      node.who = guardOf(owner, c);
       return node;
     });
     const inside = (b) => b.x1 >= NET_PAD && b.y1 >= NET_PAD && b.x2 <= W - NET_PAD && b.y2 <= H - NET_PAD;
@@ -1235,7 +1243,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       return { one: width("name"), two: width("split") };
     });
     const byWidth = nodes.map((_, i) => i).sort((a, b) => nameWidths[b].one - nameWidths[a].one || a - b);
-    const apartBy = alone ? 0 : 4; // a computer with a face has a dark edge of its own
+    const apartBy = alone || nodes.length > 10 ? 0 : 4; // a computer has a dark edge of its own
     let best = null;
     let fallback = null;
     // The gateway at its full size, then smaller where the labels need the room.
@@ -1257,7 +1265,10 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         plan.gs = gs;
         plan.fixed = fixed;
         plan.cost += 3 * k;
-        plan.icons = plan.at.map(([x, y]) => ({ x1: x - plan.w / 2, y1: y - plan.h / 2, x2: x + plan.w / 2, y2: y + plan.h / 2 }));
+        plan.icons = plan.at.map(([x, y], i) => {
+          const beside = nodes[i].who ? guardWidth(plan) / 2 : 0; // whoever stands there takes room towards the gateway
+          return { x1: x - plan.w / 2 - (x > cx ? beside : 0), y1: y - plan.h / 2 - (beside ? 3 : 0), x2: x + plan.w / 2 + (x > cx ? 0 : beside), y2: y + plan.h / 2 };
+        });
         const bad = plan.icons.filter((b, i) => !inside(b) || fixed.some((f) => hits(b, f)) || plan.icons.some((o, j) => j !== i && hits(b, o, apartBy))).length;
         if (bad) {
           if (!fallback || bad < fallback.bad) {
@@ -1293,11 +1304,11 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     nodes.forEach((node, i) => {
       const [x, y] = best.plan.at[i];
       const { w, h, px } = best.plan;
-      const digits = alone ? 4 : 1; // the cells of a face stand on whole pixels of the screen
-      node.icon.setAttribute("transform", "translate(" + (x - w / 2).toFixed(digits) + " " + (y - h / 2).toFixed(digits) + ") scale(" + px + ")");
+      node.icon.setAttribute("transform", "translate(" + (x - w / 2).toFixed(4) + " " + (y - h / 2).toFixed(4) + ") scale(" + px + ")"); // on whole pixels of the screen
       node.at = [x, y];
       node.w = w;
       node.h = h;
+      setGuard(node, best.plan, x > cx ? -1 : 1);
       node.free = Math.min(...best.plan.at.map(([ox, oy], j) => (j === i ? Infinity : Math.max(Math.abs(ox - x), Math.abs(oy - y)))));
       node.link.setAttribute("x1", String(cx));
       node.link.setAttribute("y1", String(cy));
@@ -1317,9 +1328,6 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   // between where the screen has the pixels for them. Under 3 px a cell a face gets hard to read, so that
   // costs more, and a phone goes on to 1.5 before it cuts a name.
   function computerSizes(W, small) {
-    if (!alone) {
-      return (small ? [3, 2] : [4, 3, 2]).map((px, i) => ({ px: px, cost: [0, 4, 10][i] }));
-    }
     const dpr = window.devicePixelRatio || 1;
     const sizes = (small ? [3, 2.5, 2, 1.5] : W < 900 ? [3, 2.5, 2] : [4, 3.5, 3, 2.5, 2]).map((px) => Math.max(1, Math.round(px * dpr)) / dpr);
     return sizes.filter((px, i) => sizes.indexOf(px) === i)
@@ -1330,7 +1338,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   // pixel of the screen.
   function onPixel(middle, size) {
     const dpr = window.devicePixelRatio || 1;
-    return alone ? Math.round((middle - size / 2) * dpr) / dpr + size / 2 : middle;
+    return Math.round((middle - size / 2) * dpr) / dpr + size / 2;
   }
 
   // netPlans yields the layouts to try, most preferred first: for each size of computer, a ring
@@ -1357,7 +1365,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       }
       return out;
     };
-    if (alone && n > 4) {
+    if (n > 4) {
       // Two bows round the gateway, their ends drawn in: large computers stand one above the other, and
       // the longest names go to the ends, which have the most room beside them. The two longest go to
       // opposite corners, since two at the top would meet in the middle.
@@ -1393,6 +1401,29 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         // Two columns a side, in turn, for more computers than one column holds.
         shapes.push(sides(left, (side, j, k) => [side * (j % 2 ? 0.55 : 1), k > 1 ? -side * (1 - (2 * j) / (k - 1)) : 0]));
       }
+    }
+    if (small && n > 10) {
+      // A crowd on a phone: two columns, the shortest names beside the gateway, and in each other row a long
+      // name opposite a short one.
+      const half = Math.ceil(n / 2);
+      const height = (j) => 1 - (2 * j) / (half - 1);
+      const inner = Math.min(6, n);
+      const middle = [0, 1, 2].map((j) => Math.floor(half / 2) - 1 + j);
+      const outer = Array.from({ length: half }, (_, j) => j).filter((j) => !middle.includes(j)).sort((a, b) => Math.abs(height(b)) - Math.abs(height(a)));
+      const long = room.byWidth.slice(0, n - inner);
+      const shape = [];
+      outer.forEach((j, i) => {
+        const side = i % 2 ? 1 : -1;
+        for (const [node, x] of [[long.shift(), side], [long.pop(), -side]]) {
+          if (node !== undefined) {
+            shape[node] = [x, -height(j)];
+          }
+        }
+      });
+      long.concat(room.byWidth.slice(n - inner)).forEach((node, i) => {
+        shape[node] = [i % 2 ? 1 : -1, -height(middle[Math.floor(i / 2) % 3])];
+      });
+      shapes.push(shape);
     }
     for (const { px, cost } of computerSizes(W, small)) {
       const w = SPRITE.w * px;
@@ -1434,13 +1465,13 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       forms.push({ kind: "one", name: name, place: " · " + isolated(loc), lines: 1, cost: 1 });
     }
     forms.push({ kind: "name", name: name, place: "", lines: 1, cost: loc ? 10 : 0, moved: !!loc });
-    const cut = alone && name.length > 12 ? name.lastIndexOf("-", Math.ceil(name.length * 0.65)) + 1 : 0;
+    const cut = name.length > 12 ? name.lastIndexOf("-", Math.ceil(name.length * 0.65)) + 1 : 0;
     if (cut) { // a long name goes on at its hyphen, on a second line
-      forms.push({ kind: "split", name: name.slice(0, cut), place: name.slice(cut), lines: 2, cost: 2 });
+      forms.push({ kind: "split", name: name.slice(0, cut), place: name.slice(cut), lines: 2, cost: loc ? 12 : 2, moved: !!loc });
     }
     for (const k of [24, 16, 10]) {
       if (name.length > k + 1) {
-        forms.push({ kind: "cut", name: name.slice(0, k) + "…", place: "", lines: 1, cost: 20 + name.length - k, moved: !!loc });
+        forms.push({ kind: "cut", name: name.slice(0, k) + "…", place: "", lines: 1, cost: (alone ? 20 : 400) + name.length - k, moved: !!loc });
       }
     }
     for (const f of forms) {
@@ -1471,14 +1502,33 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     }
   }
 
-  // placeLabels gives each node's label, widest first, its cheapest form and place that touches
+  // placeLabels gives each node's label, the one with somebody beside its computer and then widest first, its cheapest form and place that touches
   // nothing. A label over a link is hard to read, so it costs more than moving a place under the
   // drawing, and less than shortening a name; one nearer another computer than its own costs a
   // little. It returns the picks and their cost, or null once the cost passes limit.
+  // In a crowd one that found no place, or only one for a part of its name, goes first in another round.
   function placeLabels(nodes, plan, fixed, inside, W, H, small, cx, cy, limit) {
+    const order = nodes.map((_, i) => i).sort((a, b) => Number(!!nodes[b].who) - Number(!!nodes[a].who) || nodes[b].forms[0].w - nodes[a].forms[0].w || a - b);
+    let found = null;
+    for (let round = nodes.length > 10 && !alone ? 4 : 1; round > 0; round--) {
+      const next = labelRound(order, nodes, plan, fixed, inside, W, H, small, cx, cy, found ? found.cost : limit);
+      if (next.picks) {
+        found = next;
+      }
+      if (next.short < 0) {
+        break;
+      }
+      order.unshift(...order.splice(order.indexOf(next.short), 1));
+    }
+    return found;
+  }
+
+  // labelRound is one round of placeLabels in the order given: {picks, cost}, or no picks once the cost passes
+  // limit. short is the last node that got no label or a shortened one, and -1 when there is none.
+  function labelRound(order, nodes, plan, fixed, inside, W, H, small, cx, cy, limit) {
     const taken = fixed.concat(plan.icons);
-    const order = nodes.map((_, i) => i).sort((a, b) => nodes[b].forms[0].w - nodes[a].forms[0].w || a - b);
     const picks = [];
+    let short = -1;
     let cost = 0;
     for (const i of order) {
       const [x, y] = plan.at[i];
@@ -1514,11 +1564,14 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       } else {
         cost += 1000;
       }
+      if (!pick || pick.form.kind === "cut") {
+        short = i;
+      }
       if (cost > limit) {
-        return null;
+        return { picks: null, cost: cost, short: short };
       }
     }
-    return { picks: picks, cost: cost };
+    return { picks: picks, cost: cost, short: short };
   }
 
   // spots lists the places a label of form f can take round a computer at (x, y), w by h, each
@@ -1625,13 +1678,13 @@ function createNetworkMap({ safeGatewayURL, alone }) {
 
   // placesLine lists under the drawing the declared places left off their labels, in the
   // drawing's order. On the projector it keeps to one line, so the drawing keeps its height: it
-  // takes each place that still fits and counts the rest, each of which is on its box's card below,
+  // takes each place that still fits and counts the rest, each of which is in the list of boxes below,
   // or on the peer's own dashboard.
   function placesLine(moved, own) {
     const line = $("net-places");
-    const rest = own ? "on the cards." : "on its dashboard.";
+    const rest = own ? "in the list below." : "on its dashboard.";
     if (!moved.length) {
-      setText(line, "Places are as each producer declared them.");
+      setText(line, "Places are as each owner declared them.");
       return;
     }
     const write = (list) => {
@@ -1824,11 +1877,16 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     },
   };
   fillList();
+  // The faces blink while the map is on the screen.
+  new IntersectionObserver((seen) => svg.classList.toggle("in-sight", seen[seen.length - 1].isIntersecting)).observe($("net"));
   if (alone) {
-    // The faces blink while the map is on the screen.
-    new IntersectionObserver((seen) => svg.classList.toggle("in-sight", seen[seen.length - 1].isIntersecting)).observe($("net"));
     return map; // it stays where it opened, so the page keeps every key, wheel and finger
   }
+  new ResizeObserver(() => {
+    if (svg.dataset.drawn && outgrown()) {
+      soon();
+    }
+  }).observe(svg);
 
   // ---- Hands on the map ----
 

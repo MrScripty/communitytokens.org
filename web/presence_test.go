@@ -18,21 +18,23 @@ func ourStorage(js string) []string {
 }
 
 // TestPresenceOnEveryPage (#436, ADR 0070): an owner's status is renewed from whichever page of the
-// site is open, so each one loads presence.js, the messenger from its own folder.
+// site is open, so each one loads presence.js, the messenger of a box from its own folder.
 func TestPresenceOnEveryPage(t *testing.T) {
-	for _, page := range append([]string{"browser-node.html"}, pages...) {
+	for _, page := range pages {
 		if !strings.Contains(read(t, page), `<script src="/presence.js" defer></script>`) {
 			t.Errorf("%s does not load presence.js", page)
 		}
 	}
-	if !strings.Contains(readChat(t, "messenger.html"), `<script src="/_/presence.js" defer></script>`) {
-		t.Error("messenger.html does not load presence.js")
+	for path, want := range map[string]string{"/messenger": "/presence.js", "/": "/_/presence.js"} {
+		if !strings.Contains(chatAnswer(t, path), `<script src="`+want+`" defer></script>`) {
+			t.Errorf("the messenger at %s does not load %s", path, want)
+		}
 	}
 }
 
 // TestPresenceStorage: presence.js is the one script of the site's pages that keeps a secret in the
 // browser, in localStorage and through one pair of helpers: the pass and the time of the last input.
-// (showcase-shared.js keeps whether motion is paused: TestShowcaseRemembersPause.) The owner key goes in one Authorization header and is kept nowhere.
+// (frame.js keeps whether motion is paused: TestShowcaseRemembersPause.) The owner key goes in one Authorization header and is kept nowhere.
 func TestPresenceStorage(t *testing.T) {
 	js := read(t, "presence.js")
 	got := ourStorage(js)
@@ -75,7 +77,7 @@ func TestPresenceCopy(t *testing.T) {
 	for _, want := range []string{
 		"Off until you turn it on.",
 		"Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.",
-		`<button type="button" id="own-share" aria-describedby="own-share-who">Show when I am online</button>`,
+		`<button type="button" class="btn" id="own-share" aria-describedby="own-share-who">Show when I am online</button>`,
 		`<span id="hero-owner" class="hero-status" hidden></span>`,
 	} {
 		if !strings.Contains(hero, want) {
@@ -83,8 +85,8 @@ func TestPresenceCopy(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`<h2 id="people-title">People online</h2>`,
-		`<ul id="people" class="people-list" aria-labelledby="people-title"></ul>`,
+		`<h3 id="people-title" class="visually-hidden">People online</h3>`,
+		`<ul id="people" class="people-list" role="list" aria-labelledby="people-title"></ul>`,
 		`<p class="status owner" data-f="owner" hidden><span class="dot" aria-hidden="true"></span><span data-f="owner-status"></span></p>`,
 	} {
 		if !strings.Contains(dash, want) {

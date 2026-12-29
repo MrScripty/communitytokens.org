@@ -7,7 +7,7 @@
 
 (function () {
   const { $, BOX_RE, num, show, setText, call, poller, svgEl, figure } = window.CT;
-  const { rest } = window.CTShowcase;
+  const { rest } = window.CTFrame;
   const HEROES_EVERY = 60000;
   const FOUNDING_UNTIL = "2026-12-31"; // the last day of the Genesis Member badge, in Vancouver
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -76,8 +76,8 @@
 
   function newWindow(name) {
     const w = { room: img("interior", 138, 108), laurel: img("laurel", 28, 26), pet: img("pet", 768, 84), beside: img("pet beside-it", 768, 84),
-      name: el("b", ""), place: el("small", ""), said: el("span", "visually-hidden") };
-    const a = el("a", "", el("span", "flat", w.room, w.laurel, w.pet, w.beside), el("span", "sill"), el("span", "nameplate", w.name, w.said, w.place));
+      name: el("b", ""), called: el("small", "called", name), place: el("small", "at"), said: el("span", "visually-hidden") };
+    const a = el("a", "", el("span", "flat", w.room, w.laurel, w.pet, w.beside), el("span", "sill"), el("span", "nameplate", w.name, w.said, w.called, w.place));
     a.href = "/hero/" + encodeURIComponent(name);
     w.li = el("li", "", a);
     w.li.dataset.box = name;
@@ -101,6 +101,9 @@
       w.li.classList.toggle(cls, is);
     }
     write(w.name, words(card.display_name) || entry.name);
+    // The map calls a computer by the name of its box, so the window says it too where its title is another.
+    const plain = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    show(w.called, plain(words(card.display_name) || entry.name) !== plain(entry.name));
     write(w.place, words(card.location));
     show(w.place, words(card.location) !== "");
     setText(w.said, on ? ", awake" : ", asleep");

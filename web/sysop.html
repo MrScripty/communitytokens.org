@@ -1,30 +1,6 @@
 {{/* The reception desk at /sysop (sysop.go, ADR 0089): a message to the community's human team. The page sends
-nothing itself. letter.js writes the message into a mail link and copies it, and sysop.js knows the topics. */ -}}
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Message the Sysop · Community Tokens</title>
-<meta name="description" content="Write to the human team of Community Tokens: help, joining, the Showcase, a fault, a partnership. You need no key.">
-{{template "icons"}}
-<link rel="stylesheet" href="/showcase.css">
-<link rel="stylesheet" href="/sysop.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/showcase-shared.js" defer></script>
-<script src="/letter.js" defer></script>
-<script src="/sysop.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body class="sysop">
-<a class="skip" href="#main">Skip to the message</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
-<header class="window top">
-  <a class="home" href="/"><img src="/img/logo.webp" width="36" height="36" alt=""><span>Community Tokens <b>Sysop</b></span></a>
-  {{template "head-menu" "/sysop"}}
-</header>
-
+nothing itself. letter.js writes the message into a mail link and copies it, and sysop.js knows the topics.
+The frame writes what stands around it. */ -}}
 <main id="main">
 <section class="lobby" aria-labelledby="sysop-title">
   <div class="panes" aria-hidden="true"></div>
@@ -48,39 +24,36 @@ nothing itself. letter.js writes the message into a mail link and copies it, and
         <div class="titlebar">
           <img src="/img/showcase/icon-letter.svg" width="20" height="20" alt="">
           <h2 id="message-title">New message</h2>
-          <span class="title-buttons">
-            <button type="button" class="tb-min" aria-label="Minimize New message"><span></span></button>
-            <button type="button" class="tb-max" aria-label="Maximize New message"><span></span></button>
-            <button type="button" class="tb-close" aria-label="Close New message"><span></span></button>
-          </span>
+          {{template "buttons" "New message"}}
         </div>
         <div class="window-body">
           <form id="letter" data-to="{{inbox}}" autocomplete="off" novalidate>
-            <p class="to"><b>To:</b> our human team, by email</p>
+            <p class="to"><b>To:</b> our sysop team</p>
             <fieldset class="needs-js">
-              <legend>What is it about?</legend>
+              <legend>How can we help?</legend>
               <div class="topics">
-                <label for="topic-technical"><input id="topic-technical" type="radio" name="topic" value="technical" checked data-hint="Tell us what you tried, what you saw, and which computer you use."><b aria-hidden="true">1</b><span>Help with something technical</span></label>
-                <label for="topic-joining"><input id="topic-joining" type="radio" name="topic" value="joining" data-hint="Tell us which computer you would like to share. You can ask for an invite code here."><b aria-hidden="true">2</b><span>Joining and sharing a computer</span></label>
-                <label for="topic-showcasing"><input id="topic-showcasing" type="radio" name="topic" value="showcasing" data-hint="Tell us what you made, and where it lives on the web."><b aria-hidden="true">3</b><span>Showcasing a creation</span></label>
-                <label for="topic-fault"><input id="topic-fault" type="radio" name="topic" value="fault" data-hint="Tell us which page it is on, what you did, and what happened."><b aria-hidden="true">4</b><span>A fault on the site</span></label>
-                <label for="topic-partnership"><input id="topic-partnership" type="radio" name="topic" value="partnership" data-hint="Tell us who you are, and what you have in mind."><b aria-hidden="true">5</b><span>Partnership</span></label>
-                <label for="topic-other"><input id="topic-other" type="radio" name="topic" value="other" data-hint="Questions, ideas and hellos are all welcome."><b aria-hidden="true">6</b><span>Anything else</span></label>
+                <label for="topic-technical"><input id="topic-technical" type="radio" name="topic" value="technical" checked data-hint="Tell us what you tried, what you saw, and which computer you use."><b aria-hidden="true">1</b><span>Technical support</span></label>
+                <label for="topic-joining"><input id="topic-joining" type="radio" name="topic" value="joining" data-hint="Tell us which computer you would like to share. You can ask for an invite code here."><b aria-hidden="true">2</b><span>Join our compute network</span></label>
+                <label for="topic-showcasing"><input id="topic-showcasing" type="radio" name="topic" value="showcasing" data-hint="Tell us what you made, and where it lives on the web."><b aria-hidden="true">3</b><span>Showcase your creation</span></label>
+                <label for="topic-feedback"><input id="topic-feedback" type="radio" name="topic" value="feedback" data-hint="If something did not work, tell us the page, what you tried and what happened."><b aria-hidden="true">4</b><span>Website feedback</span></label>
+                <label for="topic-partnership"><input id="topic-partnership" type="radio" name="topic" value="partnership" data-hint="Tell us who you are, and what you have in mind."><b aria-hidden="true">5</b><span>Partnership opportunities</span></label>
+                <label for="topic-other"><input id="topic-other" type="radio" name="topic" value="other" data-hint="Questions, ideas and hellos are all welcome."><b aria-hidden="true">6</b><span>General inquiries</span></label>
               </div>
             </fieldset>
             <div class="write needs-js">
               <label for="letter-text">Your message</label>
+              <p class="hint" id="letter-welcome">We welcome your thoughts, observations and suggestions.</p>
               <p class="hint" id="letter-hint">Tell us what you tried, what you saw, and which computer you use.</p>
-              <textarea id="letter-text" rows="4" dir="auto" aria-describedby="letter-hint letter-guard"></textarea>
+              <textarea id="letter-text" rows="4" dir="auto" aria-describedby="letter-welcome letter-hint letter-guard"></textarea>
               <p class="guard" id="letter-guard" role="status" data-guard hidden>There is a key in your message. We leave it out of what you send.</p>
             </div>
             <div class="acts">
-              <a class="btn go" data-mail href="mailto:{{inbox}}?subject=Message%20to%20the%20Sysop">Open it in my email</a>
+              <a class="btn go" data-mail href="mailto:{{inbox}}?subject=Message%20to%20the%20Sysop">Open in email app</a>
               <button type="button" class="btn needs-js" data-take="letter">Copy the message</button>
             </div>
             <p class="says" role="status" data-told></p>
             <div class="else">
-              <p>If your email does not open, <span class="needs-js">copy the message and send it</span><noscript>write</noscript> from wherever you read your email, to this address:</p>
+              <p>If your email app does not open, <span class="needs-js">copy the message and send it</span><noscript>write</noscript> from wherever you read your email, to this address:</p>
               <p class="address"><b data-address>{{inbox}}</b><button type="button" class="btn needs-js" data-take="address">Copy the address</button></p>
             </div>
             <p class="plain">This page sends none of your words and keeps none. They go to your own email, and leave when you press Send there. You need no key.</p>
@@ -95,22 +68,10 @@ nothing itself. letter.js writes the message into a mail link and copies it, and
 
 <section class="deskfront" id="more" aria-label="More at the desk">
   <ul class="notes">
-    <li class="note" id="what"><h2>What is a sysop?</h2><p>Sysop is short for system operator. When people dialled in to bulletin boards, the sysop kept the board running and answered its mail. Here it means our human team.</p></li>
-    <li class="note"><h2>Chat with AI</h2><p>The messenger is for talking to AI, on computers that people share.</p><a class="btn" href="/messenger">Open the messenger</a></li>
-    <li class="note"><h2>Support Public AI</h2><p>This is the way to give money or compute.</p><a class="btn" href="/donate">See how to give</a></li>
-    <li class="note"><h2>Safety and rules</h2><p>Answers on privacy, the Community Rules, and how to report a weakness in private.</p><a class="btn" href="/security">Read the answers</a></li>
+    <li class="note" id="what"><h2>What is a sysop?</h2><p>Sysop is short for system operator. In the early days of bulletin board systems, sysops kept the boards running and answered messages from the community. Today, our sysops are the human team behind Public AI.</p></li>
+    <li class="note"><h2>Chat with AI</h2><p>Connect with AI assistants powered by computers our community shares.</p><a class="btn" href="/messenger">Open the messenger</a></li>
+    <li class="note"><h2>Support Public AI</h2><p>Help grow our shared AI network with funding or computing power.</p><a class="btn" href="/donate">Ways to contribute</a></li>
+    <li class="note"><h2>Community safety &amp; trust</h2><p>Learn about privacy and our Community Rules, share feedback privately, or <a href="/security#report">report a security problem</a>.</p><a class="btn" href="/security">Learn more<span class="visually-hidden"> about safety, privacy and the Community Rules</span></a> <a class="btn" href="/faq">Read the FAQ</a></li>
   </ul>
 </section>
 </main>
-
-{{template "street" "/sysop"}}
-<nav class="task" aria-label="This page">
-  {{template "start"}}
-  <div class="parts">
-    <a class="btn" href="#message" data-window="message"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><span><i class="long">New message</i><i class="brief">Write</i></span></a>
-    <a class="btn" href="#more"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">More at the desk</i><i class="brief">More</i></span></a>
-  </div>
-  {{template "tray"}}
-</nav>
-</body>
-</html>

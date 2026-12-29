@@ -471,7 +471,7 @@ func TestAddYoursRefused(t *testing.T) {
 
 	s.gw.ShowcaseEntries = false
 	p.click("#add-next")
-	p.untilFault("add-next|null||This gateway takes no entries for the showcase: the hub's showcase is at https://communitytokens.org/showcase.")
+	p.untilFault("add-next|null||This gateway takes no entries for the showcase. The hub's showcase is at https://communitytokens.org/showcase.")
 	s.gw.ShowcaseEntries = true
 	p.fill("#add-key", "ctk_nobody")
 	p.click("#add-next")
@@ -483,7 +483,7 @@ func TestAddYoursRefused(t *testing.T) {
 	}
 	p.fill("#add-key", "ctk_guest")
 	p.click("#add-next")
-	p.untilFault("add-key|true|This key expires: use an ordinary key, since you need it again to see the answer.|")
+	p.untilFault("add-key|true|This key expires. Use an ordinary key, since you need it again to see the answer.|")
 
 	// Three wait already for this key.
 	for i := range 3 {
@@ -494,7 +494,7 @@ func TestAddYoursRefused(t *testing.T) {
 	}
 	p.fill("#add-key", makerKey)
 	p.click("#add-next")
-	p.untilFault("add-next|null||You have 3 entries waiting for an answer: wait for one, or take one down, which removes its approved version too.")
+	p.untilFault("add-next|null||You have 3 entries waiting for an answer. Wait for one, or take one down, which removes its approved version too.")
 	kept("at the limit")
 
 	// The connection breaks: the form says so, and the same press works once it is back.
@@ -727,7 +727,7 @@ func TestAddYoursWindow(t *testing.T) {
 	p := newTab(t, viewport{name: "add-window", width: 1440, height: 900, scale: 1})
 	openAdd(p, s)
 	p.click("#add .tb-close")
-	if !eval[bool](p, "closed", `!document.querySelector(".awning.amber").checkVisibility() && !document.getElementById("add").checkVisibility() && document.querySelectorAll(".taskbar button").length === 1`) {
+	if !eval[bool](p, "closed", `!document.querySelector(".awning.amber").checkVisibility() && !document.getElementById("add").checkVisibility() && document.querySelectorAll(".task .reopen").length === 1`) {
 		t.Error("the closed window left its awning, or no button")
 	}
 	eval[bool](p, "follow a link to it", `(() => { const a = document.createElement("a"); a.href = "#add"; document.getElementById("main").append(a); a.click(); a.remove(); return true; })()`)
@@ -740,8 +740,9 @@ func TestAddYoursWindow(t *testing.T) {
 	p.onStep(2)
 	p.click("#add .tb-max")
 	p.click("label[for=add-paid]")
+	// It fills the screen down to the taskbar, which is 52 px high.
 	if got := eval[string](p, "maximized", `(() => { const r = document.getElementById("add").getBoundingClientRect(), t = document.getElementById("add-paid").getBoundingClientRect();
-		const over = document.elementFromPoint(t.x + 5, t.y + 5); return [r.x, r.y, r.width, r.height].map(Math.round) + "|" + over.id + "|" + document.getElementById("add-paid").checked; })()`); got != "0,0,1440,900|add-paid|true" {
+		const over = document.elementFromPoint(t.x + 5, t.y + 5); return [r.x, r.y, r.width, r.height].map(Math.round) + "|" + over.id + "|" + document.getElementById("add-paid").checked; })()`); got != "0,0,1440,848|add-paid|true" {
 		t.Errorf("the maximized window is %q", got)
 	}
 	p.snap("max", "")
@@ -874,7 +875,7 @@ func TestAddYoursOddWords(t *testing.T) {
 		p.snap("sending", "")
 		eval[bool](p, "press again", `(document.getElementById("add-next").click(), true)`)
 		eval[bool](p, "the gateway is busy", `(window.__answer(), true)`)
-		p.untilFault("add-next|null||The gateway is busy with other pictures: try again in a moment.")
+		p.untilFault("add-next|null||The gateway is busy with other pictures. Try again in a moment.")
 		if !eval[bool](p, "the words in sight", `(() => { const r = document.getElementById("add-bad").getBoundingClientRect(), n = document.getElementById("add-next").getBoundingClientRect(); return r.top > 146 && n.bottom < document.querySelector("nav.task").getBoundingClientRect().top; })()`) {
 			t.Errorf("%s: the answer or the button to press again is off the screen", vp.name)
 		}

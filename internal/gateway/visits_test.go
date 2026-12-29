@@ -200,9 +200,9 @@ func TestPagesGoOutOneWay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := map[string]int{"showcase_entry.go": 1, "showcase.go": 2, "visits.go": 1, "desk.go": 1}[f.Name()]
+		want := map[string]int{"showcase_entry.go": 1, "showcase.go": 2, "visits.go": 1, "lost.go": 1, "desk.go": 1}[f.Name()]
 		if n := strings.Count(string(b), `"text/html`); n != want {
-			t.Errorf("%s writes a page in %d places, want %d: a page of ours goes out through serveWritten or g.site, which count it", f.Name(), n, want)
+			t.Errorf("%s writes a page in %d places, want %d: a page of ours goes out through serveWritten, g.site or notFound, which count it", f.Name(), n, want)
 		}
 	}
 }

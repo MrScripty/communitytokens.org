@@ -70,6 +70,12 @@ var previews = []Preview{
 		Alt:     "Three computers in capes on a roof at night, below a lime signal in the sky",
 	},
 	{
+		Path: "/faq", Title: "Questions, with short answers",
+		Line:    "Ask what it is, what it costs, who can read what you write, and how to share a computer.",
+		Picture: "/img/preview/faq.png",
+		Alt:     "A booth at night with five characters at its counter, a cat on the awning, and a neon sign: Questions? Short answers",
+	},
+	{
 		Path: "/security", Title: "What happens to what you ask?",
 		Line:    "See who can read what you ask, what we keep, and what to know before you share a computer.",
 		Picture: "/img/preview/security.png",
@@ -83,7 +89,7 @@ var previews = []Preview{
 	},
 	{
 		Path: "/sysop", Title: "Message the Sysop",
-		Line:    "Ask our human team for help, joining, the Showcase or a fault on the site. You need no key.",
+		Line:    "Ask for help, join the compute network, show your creation, or tell us what you think. You need no key.",
 		Picture: "/img/preview/sysop.png",
 		Alt:     "A desk at night with its green lamp lit, a cat, and a screen that says: Message the Sysop, our human team",
 	},
@@ -222,13 +228,20 @@ func As(r *http.Request, site string, p Preview) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), sharedKey{}, shared{site, &p}))
 }
 
+// siteOf is the address of the gateway that serves r.
+func siteOf(r *http.Request) string {
+	s, _ := r.Context().Value(sharedKey{}).(shared)
+	if s.site == "" {
+		return firstSite
+	}
+	return s.site
+}
+
 // withPreview is the page for r with the tags of its preview: the one the gateway gave with the
 // request, and otherwise the table's for path.
 func withPreview(r *http.Request, page file, path string) file {
 	s, _ := r.Context().Value(sharedKey{}).(shared)
-	if s.site == "" {
-		s.site = firstSite
-	}
+	s.site = siteOf(r)
 	if s.own == nil {
 		p, _ := PreviewOf(path)
 		if isHeroBoxPath(r.URL.Path) {
@@ -236,5 +249,5 @@ func withPreview(r *http.Request, page file, path string) file {
 		}
 		s.own = &p
 	}
-	return newFile(WithVisits(r, tagged(page.body, s.own.Tags(s.site))), page.ctype)
+	return newFile(WithVisits(r, tagged(page.body, s.own.Tags(s.site))), page.ctype).pack()
 }

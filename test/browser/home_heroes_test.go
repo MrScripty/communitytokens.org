@@ -165,13 +165,13 @@ func (p *tab) toHeroes() {
 
 // aWindow is what the page shows of one computer.
 type aWindow struct {
-	Box, Href, Name, Place, Said, Figure, Room, Beside string
-	Lit, Laurel                                        bool
+	Box, Href, Name, Called, Place, Said, Figure, Room, Beside string
+	Lit, Laurel                                                bool
 }
 
 const windowsNow = `[...document.querySelectorAll("#windows > li[data-box]")].map((li) => {
 	const one = (s) => li.querySelector(s), src = (el) => (el && !el.hidden ? el.getAttribute("src").split("/").pop().replace(".webp", "") : "");
-	return { Box: li.dataset.box, Href: one("a").getAttribute("href"), Name: one(".nameplate b").textContent, Place: one(".nameplate small").hidden ? "" : one(".nameplate small").textContent,
+	return { Box: li.dataset.box, Href: one("a").getAttribute("href"), Name: one(".nameplate b").textContent, Called: one(".nameplate .called").checkVisibility() ? one(".nameplate .called").textContent : "", Place: one(".nameplate .at").hidden ? "" : one(".nameplate .at").textContent,
 		Said: one(".nameplate .visually-hidden").textContent, Figure: src(one(".pet")), Room: src(one(".interior")), Beside: src(one(".beside-it")), Lit: li.classList.contains("on"), Laurel: !!src(one(".laurel")) };
 })`
 
@@ -197,6 +197,13 @@ func TestHomeHeroes(t *testing.T) {
 		beside := ""
 		if b.name == "warden" {
 			beside = "character-warden"
+		}
+		called := "" // the name on the map, where the title is another
+		if plain := strings.NewReplacer(" ", "", "-", "", "'", "").Replace; !strings.EqualFold(plain(b.display), plain(b.name)) {
+			called = b.name
+		}
+		if w.Called != called {
+			t.Errorf("the window of %s says %q under its title, want %q", b.name, w.Called, called)
 		}
 		if w.Box != b.name || w.Href != "/hero/"+b.name || w.Name != b.display || w.Place != b.place || w.Said != said || w.Figure != face || w.Beside != beside ||
 			w.Lit == b.off || strings.HasSuffix(w.Room, "-dark") != b.off || !strings.HasPrefix(w.Room, "room-"+rooms[b.name]) || !w.Laurel {

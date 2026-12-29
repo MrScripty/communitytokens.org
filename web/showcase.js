@@ -234,8 +234,8 @@
     say(list.length === 0 && !$("authors") ? (tally.books > 0 ? "They stand on another page of the shelves." : "This shelf waits for its first book.") : "", false);
     const books = list.map(book);
     $("books").prepend(...books); // before the empty book
-    window.CTShowcase.lean(books);
-    window.CTShowcase.rest(books);
+    window.CTFrame.lean(books);
+    window.CTFrame.rest(books);
     const total = tally.books + list.length;
     for (const [tab, n] of [["books", total], ["all", total + tally.games + tally.apps + tally.media]]) {
       setText(count(tab), Number.isNaN(n) ? "" : num(n));

@@ -78,13 +78,76 @@ window.CT = (function () {
     return data && data.error && typeof data.error.message === "string" ? data.error.message : "";
   }
 
+  // SAID has the gateway's short answers, which programs read as they are (docs/web-apps.md), and what a page says
+  // to somebody instead: what happened, and what to do next (docs/voice.md). The first that fits counts.
+  const SAID = [
+    ["internal error", "Something went wrong on our side. Try again in a minute."],
+    ["rate limit exceeded", "That was a lot of tries in a short time. Wait a minute and try again."],
+    ["rate limit", "This key has used its calls for this minute or for today. Wait a minute and try again, or come back tomorrow."],
+    ["invalid key", "We do not know this key. Check that you copied all of it, and try again."],
+    ["invalid owner key", "This owner key does not fit the box. Check the key and the name of the box, and try again."],
+    ["invalid invite: an invite code is required for a new box", "This name is new here, so it takes an invite code. To bring back a box of yours, check its name."],
+    ["invalid invite", "This gateway does not know this invite code. A code works only on the gateway that made it: check the code, and which gateway sent it."],
+    ["invite already used", "This invite code has already let a computer in. Each works once, so ask for a new one."],
+    ["box name is taken", "This name is taken. If the box is yours, check its owner key. Otherwise choose another name."],
+    ["box name is reserved", "The site keeps this name for itself. Choose another one."],
+    ["box is disabled", "This box is switched off on the network. Message the Sysop to find out why."],
+    ["owner key is disabled", "This owner key is switched off. Message the Sysop to find out why."],
+    ["location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods", "A place takes letters, spaces, hyphens, apostrophes and periods, 40 at most."],
+    ["too many re-enrollment starts for this owner key", "That was a lot of starts with this owner key. Try again later."],
+    ["confirmation code does not match", "This code differs from the one in your terminal. Check it there, and type it again."],
+    ["enrollment code expired", "This code has expired. Press Start again for a new one."],
+    ["unknown enrollment code", "This code has expired. Press Start again for a new one."],
+    ["enrollment code expired or already confirmed", "This code has expired or was used. Press Start again for a new one."],
+    ["this owner key can only edit ", "This owner key belongs to another box. Paste the owner key of this one."],
+    ["box offline", "This computer is offline now. Try again later, or pick another one."],
+    ["box busy", "This computer is busy with other questions. Try again in a minute, or pick another one."],
+    ["box went offline", "This computer went offline before the answer was done. Try again, or pick another one."],
+    ["box timed out", "This computer took too long to answer. Try again, or pick another one."],
+    ["browser node is not online", "This shared tab has closed. Pick another computer."],
+    ["browser node is no longer vouched", "This shared tab has left the network. Pick another computer."],
+    ["browser node is busy (1 slot)", "This shared tab is busy with another question. Try again in a minute, or pick another computer."],
+    ["no online browser node available", "Every shared tab is closed or busy now. Try again in a minute, or pick another computer."],
+    ["no online box available", "The computers online now cannot do this. Try again later."],
+    ["unknown box", "We found no computer with this name. Check the name and try again."],
+    ["no online box available for ", "The computers online now cannot do this. Try again later."],
+    ["no online box currently supports ", "The computers online now cannot do this. Try again later."],
+    ["no online box serving model", "The computers online now do not have this model. Pick another model, or auto."],
+    ["request too large", "This is too much for one message. Make it shorter, or send a smaller file."],
+    ["room not found or expired", "This room has closed, or its code has a typo. Check the code, or start a new room."],
+    ["slow down between room messages", "That was quick. Wait a moment, and send it again."],
+    ["sharing a browser tab requires a peer-vouched key or a box owner key", "This key has no vouch yet. Ask somebody who shares a box to vouch for it, or use a box's owner key."],
+    ["browser node pool is full", "Every place for a shared tab is taken now. Try again later."],
+    ["too many pending browser node sessions", "Many tabs are joining right now. Try again in a minute."],
+  ];
+
+  // said is a message of the gateway in the words of the site, "" for one that is not on the list.
+  function said(message) {
+    if (message.startsWith("confirmation code does not match:")) { // the fifth ends the command
+      return "That was the fifth code that did not match, so this command has ended. Press Start again for a new one.";
+    }
+    const known = SAID.find(([short]) => message === short || message.startsWith(short.endsWith(" ") ? short : short + ":"));
+    return known ? known[1] : "";
+  }
+
+  // inWords is what a page shows of any message: the words of the site, or the message itself as sentences.
+  function inWords(message) {
+    if (!message || said(message)) {
+      return message && said(message);
+    }
+    const s = message.replace(/^([^:.]*): (\S)/, (_, a, b) => a + ". " + b.toUpperCase());
+    return s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".");
+  }
+
   // A read that has not finished by then counts as failed, so a stalled connection cannot leave a
   // page showing old figures as current. Writes (enrollment, keys) are never cut short.
   const GET_TIMEOUT = 5000;
   const late = (e) => !!e && (e.name === "TimeoutError" || e.name === "AbortError");
   const LATE = "The server did not answer in time. Check the connection and try again.";
+  const AWAY = "Cannot reach the server. Check the connection and try again.";
 
-  // call sends one request to the site's own API and returns {ok, status, data, message}. A status
+  // call sends one request to the site's own API and returns {ok, status, data, message, words}: words is the message for
+  // whoever reads the page. A status
   // of 0 means the server could not be reached or did not answer in time. date is the server's clock
   // when it answered, in ms, NaN when the answer lacks one.
   async function call(method, path, opts) {
@@ -101,7 +164,7 @@ window.CT = (function () {
     try {
       res = await fetch(path, init);
     } catch (e) {
-      return { ok: false, status: 0, data: null, message: late(e) ? LATE : "Cannot reach the server. Check the connection and try again.", retryAfter: "", date: NaN };
+      return { ok: false, status: 0, data: null, message: late(e) ? LATE : AWAY, words: late(e) ? LATE : AWAY, retryAfter: "", date: NaN };
     }
     const date = Date.parse((res.headers && res.headers.get("Date")) || "");
     const retryAfter = res.headers ? res.headers.get("Retry-After") || "" : "";
@@ -110,15 +173,15 @@ window.CT = (function () {
       data = await res.json(); // the same signal bounds the body
     } catch (e) {
       if (late(e)) {
-        return { ok: false, status: 0, data: null, message: LATE, retryAfter: "", date: date };
+        return { ok: false, status: 0, data: null, message: LATE, words: LATE, retryAfter: "", date: date };
       }
       data = null;
     }
     let message = errorOf(data);
     if (!res.ok && !message) {
-      message = "The server answered " + res.status + ".";
+      message = "The server had a problem (" + res.status + "). Try again in a minute.";
     }
-    return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter, date: date };
+    return { ok: res.ok, status: res.status, data: data, message: message, words: inWords(message), retryAfter: retryAfter, date: date };
   }
 
   // visit counts that something happened on the page, by a name from the list in visits.js. It goes nowhere
@@ -381,7 +444,20 @@ window.CT = (function () {
   // is set. Without one, or when the settings do not load, the donation page shows its email line.
   // It also fills the key form's rate line with the limits the gateway enforces, and leaves the line
   // hidden when the settings do not load or lack them. It returns the settings, or null.
-  async function siteInfo() {
+  // The frame asks for them on every page, and some pages do too, so whoever asks gets the one answer. After a
+  // read that failed the next caller asks again.
+  let settings = null;
+  function siteInfo() {
+    settings = settings || readSiteInfo().then((s) => {
+      if (!s) {
+        settings = null;
+      }
+      return s;
+    });
+    return settings;
+  }
+
+  async function readSiteInfo() {
     const r = await call("GET", "/api/site");
     rateLine(r.ok && r.data ? r.data.rate_per_minute : undefined, r.ok && r.data ? r.data.rate_per_day : undefined);
     const link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
@@ -584,6 +660,12 @@ window.CT = (function () {
   // What nvidia-smi printed in place of a GPU on cards of agents up to 0.1.21, as internal/proto has it.
   const NVIDIA_ERRORS = ["no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version", "unable to determine the device handle"];
 
+  // noGPU tells whether a text on a card is what nvidia-smi said in place of a GPU.
+  function noGPU(text) {
+    const said = typeof text === "string" ? text.trim().toLowerCase() : "";
+    return NVIDIA_ERRORS.some((e) => said.startsWith(e));
+  }
+
   // kindOf is the gateway's own rule: a Mac, a station with more than one GPU that works, else a PC.
   function kindOf(hardware) {
     const h = hardware && typeof hardware === "object" ? hardware : {};
@@ -594,7 +676,7 @@ window.CT = (function () {
     let gpus = 0;
     for (const entry of text(h.gpu).split(",")) {
       const [, many, name] = /^(?:(\d+)\s*[\u00d7x]\s+)?(.*)$/.exec(entry.trim());
-      if (name && !NVIDIA_ERRORS.some((e) => name.startsWith(e))) {
+      if (name && !noGPU(name)) {
         gpus += many ? Number(many) : 1;
       }
     }
@@ -611,8 +693,8 @@ window.CT = (function () {
   }
 
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure,
   };
 })();

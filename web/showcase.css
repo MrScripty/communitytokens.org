@@ -1,35 +1,7 @@
-/* The showcase: Vancouver at night, the roof of a brick house, the lit shop in its ground floor, the street.
-   The windows are Community Tokens' own grey ones. Its pages load this sheet in place of style.css, and unlike
-   that one it may draw shadows and gradients (ADR 0077). What moves stands at its foot, for visitors who take motion. */
-@font-face {
-  font-family: "Pixelify CT";
-  src: url("/fonts/PixelifyCT.ttf") format("truetype");
-  font-weight: 400 700;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "VT323";
-  src: url("/fonts/VT323-Regular.ttf") format("truetype");
-  font-display: swap;
-}
-
+/* The showcase: Vancouver at night, the roof of a brick house, the lit shop in its ground floor. Its pages load
+   this sheet after frame.css, which draws the head, the windows, the buttons, the street and the taskbar. It may
+   draw shadows and gradients (ADR 0077). What moves stands at its foot, for visitors who take motion. */
 :root {
-  --navy: #000080;
-  --grey: #c0c0c0;
-  --light: #dfdfdf;
-  --lime: #39ff14;
-  --lime-dark: #178a00;
-  --night: #05062a;
-  --paper: #fffbea;
-  --pixel: "Pixelify CT", Verdana, Tahoma, sans-serif;
-  --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
-  --title: Tahoma, Verdana, "Segoe UI", Arial, sans-serif;
-  --term: "VT323", ui-monospace, Menlo, monospace;
-  --edge: clamp(1rem, 5vw, 4.5rem);
-  --side: max(var(--edge), calc(50vw - 750px + var(--edge)));
-  --task: 3.25rem;
-  --checker: repeating-conic-gradient(#02041c 0 25%, transparent 0 50%) 0 0 / 4px 4px;
   /* A box: its width, the height of its picture and of the strip below, its depth. Then the room above it and
      the wood under it. */
   --box-w: 320px;
@@ -40,535 +12,46 @@
   --wood: 76px;
 }
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
+/* Where the frame has since changed, these pages keep the look that people know. */
+:where(.win, .window) a {
+  color: inherit;
 }
 
-html {
-  font-size: 16px;
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-  scroll-padding: 1rem 0 5rem;
+code {
+  font: revert;
+  overflow-wrap: revert;
 }
 
-body {
-  margin: 0;
-  padding-bottom: var(--task);
-  background: #15102a;
-  color: #fff;
-  font: 1.0625rem/1.55 var(--body);
-  overflow-x: clip;
+.lede {
+  font-size: inherit;
+  line-height: inherit;
 }
 
-h1,
-h2,
-h3,
-p,
-ul,
-ol,
-dl,
-dd,
-figure,
-fieldset,
-legend {
-  margin: 0;
-  padding: 0;
+.field {
+  gap: 0;
 }
 
-/* The pixel font joins f and i into something that reads as an A. Each font shorthand turns that on again. */
-* {
-  font-variant-ligatures: none !important;
-}
-
-fieldset {
-  border: 0;
-  min-width: 0;
-}
-
-ul,
-ol {
-  list-style: none;
-}
-
-h1,
-h2,
-h3 {
-  font-family: var(--pixel);
-  font-weight: 500;
-  line-height: 1.05;
-  text-wrap: balance;
-}
-
-p {
-  text-wrap: pretty;
-}
-
-img {
+.facts dt {
   display: block;
-  max-width: 100%;
-  height: auto;
-  image-rendering: pixelated;
 }
 
-a {
-  color: inherit;
-  text-underline-offset: 0.2em;
-}
-
-button {
-  color: inherit;
+.field > label,
+.facts dt,
+.facts dd {
+  margin: 0;
   font: inherit;
-}
-
-i {
-  font-style: normal;
-}
-
-[hidden] {
-  display: none !important;
-}
-
-:root:not(.js) .needs-js,
-:root:not(.js) .title-buttons {
-  display: none;
-}
-
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-.skip {
-  position: absolute;
-  left: 1rem;
-  top: -5rem;
-  z-index: 60;
-  padding: 0.7rem 1rem;
-  background: var(--lime);
-  color: #000;
-}
-
-.skip:focus {
-  top: 1rem;
-}
-
-/* Two tones, so the ring is seen on night, wood, grey and paper alike */
-:focus-visible {
-  outline: 3px solid #000;
-  outline-offset: 0;
-  box-shadow: 0 0 0 6px var(--lime) !important;
-}
-
-[tabindex="-1"]:focus-visible {
-  outline: none;
-  box-shadow: none !important;
-}
-
-/* ---- Frames and buttons ---- */
-
-.win,
-.window {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  background: var(--grey);
-  color: #000;
-  border: 3px solid;
-  border-color: #fff #404040 #404040 #fff;
-  box-shadow: 0 0 0 1px #05061a, 10px 10px 0 rgb(3 4 24 / 0.5);
-}
-
-.bar,
-.titlebar {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  min-height: 2.4rem;
-  padding: 0.2rem 0.4rem 0.2rem 0.7rem;
-  background: var(--navy);
-  color: #fff;
-}
-
-.bar > img,
-.titlebar > img {
-  width: 20px;
-  flex: none;
-}
-
-.bar h2,
-.bar h3,
-.bar p,
-.titlebar h2 {
-  flex: 1;
-  min-width: 0;
-  font: 700 1.0625rem/1.25 var(--title);
-}
-
-/* The title-bar buttons, wired by window-buttons.js: a face of 30 by 28 with its sign */
-.title-buttons {
-  display: flex;
-  gap: 2px;
-  flex: none;
-}
-
-.title-buttons button {
-  width: 30px;
-  height: 28px;
-  padding: 0;
-  background: var(--grey);
-  border: 2px solid;
-  border-color: #fff #202020 #202020 #fff;
-  cursor: pointer;
-}
-
-.title-buttons .tb-max + .tb-close {
-  margin-left: 4px;
-}
-
-.title-buttons button:hover {
-  background: var(--light);
-}
-
-.title-buttons button:active,
-.window.is-max .tb-max {
-  border-color: #202020 #fff #fff #202020;
-}
-
-.title-buttons button > span {
-  display: block;
-  height: 100%;
-  background: center / 18px 16.5px no-repeat;
-  image-rendering: pixelated;
-}
-
-.title-buttons .tb-min > span {
-  background-image: url("/img/showcase/icon-minimize.svg");
-}
-
-.title-buttons .tb-max > span {
-  background-image: url("/img/showcase/icon-maximize.svg");
-}
-
-.title-buttons .tb-close > span {
-  background-image: url("/img/showcase/icon-close.svg");
-}
-
-.window.is-max {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-}
-
-.has-max {
-  overflow: hidden;
-}
-
-.has-taskbar .window.is-max {
-  bottom: 3rem;
-}
-
-/* The buttons of the windows that were closed or rolled up stand above the page's own taskbar. */
-.taskbar {
-  position: fixed;
-  left: 0;
-  bottom: var(--task);
-  z-index: 51;
-  display: flex;
-  gap: 4px;
-  max-width: 100%;
-  height: 3rem;
-  padding: 5px 6px 4px;
-  overflow-x: auto;
-  background: var(--grey);
-  color: #000;
-  border: 3px solid;
-  border-color: #fff #404040 transparent transparent;
-}
-
-.has-max .taskbar {
-  right: 0;
-  bottom: 0;
-}
-
-.taskbar button {
-  flex: none;
-  max-width: 16rem;
-  padding: 0 0.8rem;
-  overflow: hidden;
-  background: var(--grey);
-  border: 2px solid;
-  border-color: #fff #404040 #404040 #fff;
-  font: 700 1rem/1.4 var(--title);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-
-.taskbar button:focus-visible {
-  outline-offset: -5px;
-  box-shadow: none !important;
-}
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.6rem;
-  min-height: 3rem;
-  padding: 0.45rem 1.2rem 0.55rem;
-  background: var(--grey);
-  color: #000;
-  border: 3px solid;
-  border-color: #fff #404040 #404040 #fff;
-  border-radius: 0;
-  font: 500 1.25rem/1 var(--pixel);
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.btn:hover {
-  background: var(--light);
-}
-
-.btn:active {
-  border-color: #404040 #fff #fff #404040;
-  translate: 1px 1px;
-}
-
-.btn.go {
-  background: var(--lime);
-  border-color: #d9ffd0 var(--lime-dark) var(--lime-dark) #d9ffd0;
-}
-
-.btn.go:hover {
-  background: #8bff74;
-}
-
-.btn.go:active {
-  border-color: var(--lime-dark) #d9ffd0 #d9ffd0 var(--lime-dark);
 }
 
 /* On the shelf the button stays grey, so that lime means one thing there. It lights up with its box. */
 .btn.soft {
+  --up: url("/img/edge-raised.svg");
+  --down: url("/img/edge-raised-down.svg");
   background: var(--grey);
-  border-color: #fff #404040 #404040 #fff;
+  box-shadow: none;
 }
 
 .btn.soft img {
   width: 18px;
-}
-
-.btn .out {
-  width: 14px;
-  opacity: 0.8;
-}
-
-.btn.big {
-  min-height: 4.25rem;
-  padding: 0.7rem 1.9rem 0.85rem;
-  font-size: 1.875rem;
-}
-
-.btn.big .out {
-  width: 18px;
-}
-
-/* The day on which something was read or recorded */
-.dated {
-  flex: none;
-  padding: 0 0.45rem 0.1rem;
-  background: #ffe66b;
-  color: #000;
-  border: 1px solid #000;
-  font: 1.125rem/1.15 var(--term);
-  white-space: nowrap;
-}
-
-.pc {
-  display: block;
-  width: 52px;
-  height: 40px;
-  flex: none;
-  background: center / contain no-repeat;
-  image-rendering: pixelated;
-}
-
-.sign-pc {
-  background-image: url("/img/showcase/pc.svg");
-}
-
-.sign-mac {
-  background-image: url("/img/showcase/mac.svg");
-}
-
-.sign-station {
-  background-image: url("/img/showcase/station.svg");
-}
-
-[data-on] .sign-pc,
-.sign-pc.lit {
-  background-image: url("/img/showcase/pc-on.svg");
-}
-
-[data-on] .sign-mac,
-.sign-mac.lit {
-  background-image: url("/img/showcase/mac-on.svg");
-}
-
-.sign-station.lit {
-  background-image: url("/img/showcase/station-on.svg");
-}
-
-/* Somebody of the cast: eight steps of 96 by 84 side by side, of which one shows */
-.pet {
-  --k: 2;
-  width: calc(96px * var(--k));
-  max-width: none;
-  height: calc(84px * var(--k));
-  object-fit: cover;
-  object-position: 0 0;
-  pointer-events: none;
-}
-
-/* ---- The head of the page ---- */
-
-.top {
-  position: relative;
-  z-index: 5;
-  flex-flow: row wrap;
-  align-items: center;
-  gap: 0.8rem;
-  min-height: 3.25rem;
-  padding: 0.35rem var(--side);
-  background: var(--navy);
-  color: #fff;
-  border: 0;
-  border-bottom: 3px solid #404040;
-  box-shadow: inset 0 3px 0 #fff;
-}
-
-.top .home {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  min-height: 2.5rem;
-  font: 700 1.125rem/1.1 var(--title);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.top .home img {
-  width: 36px;
-}
-
-.top .home b {
-  color: var(--lime);
-}
-
-.top .pages {
-  margin-left: auto;
-}
-
-.top .pages ul {
-  display: flex;
-  align-items: center;
-}
-
-.top .pages a {
-  display: block;
-  padding: 0.55rem 0.4rem;
-  font: 700 1rem/1.2 var(--title);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.top .pages a:hover {
-  background: #fff;
-  color: var(--navy);
-}
-
-/* The two for giving and for help stand one above the other behind a groove, apart from the pages. They stay in
-   sight where the pages fold into the Start menu. */
-.top .aid {
-  display: grid;
-  align-content: center;
-  margin-left: 0.35rem;
-  padding-left: 0.35rem;
-  border-left: 1px solid #5c63d8;
-}
-
-.top .pages .aid a {
-  padding-block: 0.125rem;
-  line-height: 1.25;
-}
-
-.aid small {
-  display: none;
-}
-
-.top .pages a[aria-current] {
-  color: var(--lime);
-}
-
-.top .pages a[aria-current]:hover {
-  color: var(--navy);
-}
-
-.top .menu-door {
-  display: none;
-  min-height: 2.4rem;
-  margin-left: auto;
-  padding: 0.2rem 0.9rem 0.3rem;
-  font-size: 1.125rem;
-}
-
-.donate-head {
-  flex: none;
-  margin-left: 0.5rem;
-}
-
-.donate-head img {
-  width: 120px;
-  height: 40px;
-}
-
-/* what presence.js adds for whoever shares that they are here */
-.presence-bar {
-  display: flex;
-  flex: 1 0 100%;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.9rem;
-  margin: 0.2rem 0;
-  padding: 0.4rem 0.8rem;
-  background: #fff;
-  color: #000;
-  font-size: 1rem;
-}
-
-.presence-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.presence-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.btn-sm {
-  min-height: 2.4rem;
-  font-size: 1.125rem;
 }
 
 /* ---- The opening: the city behind our windows ---- */
@@ -898,47 +381,14 @@ i {
   font: 700 1.125rem/1.35 var(--title);
 }
 
-.wire {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-}
-
-.wire path {
-  fill: none;
-  stroke-width: 4;
-  stroke-linejoin: miter;
-  shape-rendering: crispEdges;
-}
-
-.wire .edge {
-  stroke: var(--night);
-  stroke-width: 8;
-}
-
-.wire .trunk,
-.wire .branch {
-  stroke: var(--lime);
-}
-
-.wire .spark {
-  stroke: #fff;
-  stroke-width: 8;
-  stroke-dasharray: 5 200;
-  stroke-dashoffset: 6;
-}
-
 /* Maximized, the window shows the whole house. */
 .whole {
   display: none;
 }
 
+/* It comes to the front up to the taskbar, which stays in sight. */
 .has-max .hero {
-  z-index: 50;
+  z-index: 39;
 }
 
 .house.is-max .rooms,
@@ -1024,22 +474,12 @@ i {
   opacity: 0;
 }
 
+/* Here the sign stands on the roof, on two legs. */
 .neon {
   position: absolute;
-  z-index: 1;
   left: 50%;
   bottom: 104px;
   translate: -50% 0;
-  padding: 1rem 2.2rem 1.2rem;
-  background: #070823;
-  border: 4px solid #0b0b1e;
-  box-shadow: inset 0 0 0 4px var(--lime), 0 0 0 3px #4c3f5d, 0 0 26px 4px rgb(57 255 20 / 0.35);
-  color: #fff;
-  font-size: 4rem;
-  line-height: 0.95;
-  text-align: center;
-  white-space: nowrap;
-  text-shadow: 0 4px 0 #0d5a00, 0 0 18px rgb(57 255 20 / 0.55);
 }
 
 /* What the shelves hold, in smaller green tubes under the name. */
@@ -1074,122 +514,7 @@ i {
   visibility: hidden;
 }
 
-.facade {
-  position: relative;
-  z-index: 1;
-  padding: 0 0 11rem;
-  overflow-x: clip;
-  background: #251322 url("/img/showcase/brick.webp") 50% 0 / 256px 256px;
-  image-rendering: pixelated;
-}
-
-.facade > * {
-  image-rendering: auto;
-}
-
-.desk {
-  max-width: 1500px;
-  margin: 0 auto;
-  padding: 0 var(--edge);
-}
-
-/* the light that falls from a window onto the brick around it */
-.glowing {
-  position: relative;
-}
-
-.glowing::before {
-  content: "";
-  position: absolute;
-  z-index: 0;
-  inset: -3rem calc(var(--edge) * -0.6) -4rem;
-  background: radial-gradient(closest-side, rgb(255 181 96 / 0.34), rgb(255 181 96 / 0.16) 70%, transparent);
-  -webkit-mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
-  mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
-  pointer-events: none;
-}
-
-.glowing > * {
-  position: relative;
-}
-
-.awning {
-  z-index: 3;
-  height: 60px;
-  margin: 0 -14px -30px;
-  background: url("/img/showcase/awning.webp") 50% 0 / 56px 60px repeat-x;
-  image-rendering: pixelated;
-  filter: drop-shadow(0 8px 0 rgb(3 4 24 / 0.45));
-  pointer-events: none;
-}
-
-.awning + .win {
-  padding-top: 26px;
-}
-
 /* ---- The shelves ---- */
-
-.tools {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  gap: 1rem;
-  min-height: 3.3rem;
-  padding: 0.4rem 0.75rem 0;
-}
-
-.tabs {
-  display: flex;
-  align-items: flex-end;
-}
-
-.tabs button {
-  flex: none;
-  min-height: 2.6rem;
-  margin: 4px 0 0;
-  padding: 0.4rem 1.1rem 0.5rem;
-  background: #b0b0b0;
-  color: #000;
-  border: 3px solid;
-  border-color: #fff #404040 transparent #fff;
-  border-bottom: 0;
-  border-radius: 0;
-  font: 500 1.1875rem/1.2 var(--pixel);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.tabs button span {
-  margin-left: 0.4rem;
-  font: 1.25rem/1 var(--term);
-  color: #1c1c1c;
-}
-
-.tabs b {
-  font-weight: inherit;
-}
-
-.tabs .few {
-  display: none;
-}
-
-.tabs button:hover {
-  background: var(--light);
-}
-
-.tabs button[aria-pressed="true"] {
-  position: relative;
-  z-index: 2;
-  margin: 0 -3px -3px;
-  padding: 0.55rem 1.3rem 0.75rem;
-  background: var(--grey);
-  box-shadow: inset 0 5px 0 var(--lime-dark);
-}
-
-.tabs button:focus-visible {
-  outline: 3px dotted #000;
-  outline-offset: -10px;
-}
 
 .key {
   display: flex;
@@ -1220,7 +545,8 @@ i {
   overflow: hidden;
   background: linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)), #0b1a70 url("/img/showcase/wall.webp");
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
   color: #fff;
   image-rendering: pixelated;
 }
@@ -1235,39 +561,6 @@ i {
 
 .rack:last-child {
   padding-bottom: 0.75rem;
-}
-
-.sign {
-  position: relative;
-  z-index: 3;
-  display: table;
-  margin: 0 auto;
-  padding: 0.45rem 1.4rem 0.6rem;
-  background: #120a14;
-  color: #fff3d6;
-  border: 3px solid #ffb84a;
-  box-shadow: 0 0 0 3px #05051a, 0 0 22px 4px rgb(255 170 70 / 0.35);
-  font-size: 1.5625rem;
-  line-height: 1.2;
-  text-shadow: 0 0 10px rgb(255 170 70 / 0.7);
-}
-
-.sign::before,
-.sign::after {
-  content: "";
-  position: absolute;
-  bottom: calc(100% + 6px);
-  width: 4px;
-  height: var(--chain, 34px);
-  background: repeating-linear-gradient(#8f94b8 0 4px, #4b5080 4px 8px);
-}
-
-.sign::before {
-  left: 22px;
-}
-
-.sign::after {
-  right: 22px;
 }
 
 /* Under the games the sign hangs from two plates on the wall, clear of the cards above it. */
@@ -1674,8 +967,9 @@ i {
 .slot:has(h3 a:focus-visible) .soft,
 .soft:focus-visible,
 .soft:hover {
+  --up: url("/img/edge-go.svg");
+  --down: url("/img/edge-go-down.svg");
   background: var(--lime);
-  border-color: #d9ffd0 var(--lime-dark) var(--lime-dark) #d9ffd0;
 }
 
 @media (hover: hover) {
@@ -1699,8 +993,9 @@ i {
   }
 
   .slot:hover .soft {
+    --up: url("/img/edge-go.svg");
+    --down: url("/img/edge-go-down.svg");
     background: var(--lime);
-    border-color: #d9ffd0 var(--lime-dark) var(--lime-dark) #d9ffd0;
   }
 
   .slot:hover .shine {
@@ -2378,6 +1673,12 @@ i {
   font-size: 1.25rem;
 }
 
+.books .tag .btn {
+  align-self: end;
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
 .books .tag p {
   display: -webkit-box;
   overflow: hidden;
@@ -2474,7 +1775,8 @@ dialog.win:not([open]) {
   width: 100%;
   background: #fff;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
 }
 
 .reader .acts {
@@ -2483,7 +1785,7 @@ dialog.win:not([open]) {
 }
 
 .reader .acts .btn {
-  min-height: 2.6rem;
+  min-height: 2.75rem;
   padding: 0.2rem 0.8rem 0.3rem;
   font-size: 1.125rem;
 }
@@ -2555,18 +1857,18 @@ dialog.win:not([open]) {
 }
 
 /* the window of a gateway that names the hub, which has no form */
-.add.waits.led .window-body {
+.add.waits.hub .window-body {
   height: 41rem;
 }
 
 @media (max-width: 1000px) {
-  .add.waits.led .window-body {
+  .add.waits.hub .window-body {
     height: 24rem;
   }
 }
 
 @media (max-width: 700px) {
-  .add.waits.led .window-body {
+  .add.waits.hub .window-body {
     height: 27.5rem;
   }
 }
@@ -2686,317 +1988,35 @@ dialog.win:not([open]) {
   gap: 0.75rem;
 }
 
-/* ---- The street ---- */
-
-.ground {
-  position: relative;
-  z-index: 2;
-  height: 148px;
-  overflow-x: clip;
-  background: url("/img/showcase/pavement.webp") 50% 0 / 240px 148px repeat-x;
-  image-rendering: pixelated;
-}
-
-.ground img {
-  position: absolute;
-  max-width: none;
-}
-
-.lamp {
-  bottom: 44px;
-}
-
-.lamp.left {
-  left: var(--side);
-}
-
-.lamp.right {
-  right: var(--side);
-}
-
-.glow {
-  position: absolute;
-  bottom: 6px;
-  width: 680px;
-  height: 240px;
-  background: url("/img/showcase/lampglow.webp") 0 0 / 100% 100%;
-}
-
-.glow.left {
-  left: calc(var(--side) - 316px);
-}
-
-.glow.right {
-  right: calc(var(--side) - 316px);
-}
-
-.ground .bear {
-  left: calc(var(--side) + 9%);
-  bottom: 30px;
-}
-
-.ground .robot {
-  left: calc(var(--side) + 17%);
-  bottom: 24px;
-}
-
-.ground .frog {
-  right: calc(var(--side) + 11%);
-  bottom: 26px;
-}
-
-.road {
-  position: relative;
-  background: #15102a;
-}
-
-.road .in {
-  display: flex;
-  align-items: center;
-  gap: 1.4rem;
-  max-width: 1500px;
-  margin: 0 auto;
-  padding: 1.5rem var(--edge) 2.5rem;
-  font-size: 1rem;
-  color: #e4e2f4;
-}
-
-.road img {
-  width: 64px;
-  height: 64px;
-  padding: 4px;
-  background: #e4e2f4;
-}
-
-.road a {
-  padding: 3px 0;
-  color: #fff;
-}
-
-/* ---- The taskbar and the Start menu ---- */
-
-.task {
-  position: fixed;
-  inset: auto 0 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  height: var(--task);
-  padding: 0.3rem 0.45rem;
-  background: var(--grey);
-  color: #000;
-  border-top: 3px solid #fff;
-  box-shadow: 0 -1px 0 #808080;
-}
-
-.task .btn {
-  height: 2.5rem;
-  min-height: 0;
-  padding: 0 0.9rem 0.1rem;
-  border-width: 2px;
-  font-size: 1.125rem;
-}
-
-.task .btn img {
-  width: 20px;
-  flex: none;
-}
-
-.task .parts {
-  display: flex;
-  gap: 0.4rem;
-  min-width: 0;
-}
-
-.task .parts .btn {
-  flex: 0 1 auto;
-  justify-content: flex-start;
-  gap: 0.5rem;
-  min-width: 0;
-  padding-inline: 0.7rem 0.9rem;
-  font: 700 1rem/1.1 var(--title);
-}
-
-.task .parts span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.4;
-}
-
-.task .btn[aria-current="true"] {
-  background: #fff;
-  border-color: #404040 #fff #fff #404040;
-}
-
-.task .brief {
-  display: none;
-}
-
-.task .start,
-.tray {
-  flex: none;
-}
-
-.task .start {
-  padding: 0 0.9rem 0.1rem 0.5rem;
-  font-size: 1.3125rem;
-}
-
-.task .start img {
-  width: 28px;
-}
-
-body:has(.menu:popover-open:not(.from-top)) .start,
-body:has(.menu.from-top:popover-open) .menu-door {
-  border-color: #404040 #fff #fff #404040;
-  background: #d4d4d4;
-}
-
-.task .cut {
-  width: 4px;
-  height: 2.2rem;
-  margin: 0 0.25rem;
-  border: 1px solid;
-  border-color: #fff #808080 #808080 #fff;
-}
-
-.tray {
-  display: flex;
-  align-items: center;
-  gap: 0.7rem;
-  height: 2.5rem;
-  margin-left: auto;
-  padding: 0 0.8rem 0 0.35rem;
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
-  font: 1.3rem/1 var(--term);
-  white-space: nowrap;
-}
-
-.tray .set {
-  display: flex;
-  gap: 5px;
-}
-
-.tray .pc {
-  width: 26px;
-  height: 20px;
-}
-
-.calm {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-height: 1.75rem;
-  padding: 0 0.6rem;
-  background: none;
-  border: 1px solid transparent;
-  font: 1.3rem/1 var(--term);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.calm[aria-pressed="true"] {
-  background: #fff;
-  border-color: #404040 #fff #fff #404040;
-}
-
-.calm:hover {
-  background: var(--light);
-  border-color: #fff #808080 #808080 #fff;
-}
-
-.calm img {
-  width: 14px;
-}
-
-.menu {
-  position: fixed;
-  inset: auto auto calc(var(--task) + 2px) 0.45rem;
-  z-index: 45;
-  grid-template-columns: 2.6rem 15.5rem;
-  max-height: calc(100vh - var(--task) - 1rem);
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-}
-
-.menu:not(:popover-open) {
-  display: none;
-}
-
-.menu:popover-open {
-  display: grid;
-}
-
-.menu.from-top {
-  inset: 3.4rem var(--edge) auto auto;
-}
-
-.menu-side {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 0.8rem 0;
-  background: var(--navy);
-  color: #fff;
-  font: 700 1.25rem/1 var(--title);
-}
-
-.menu-side span {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-}
-
-.menu a,
-.menu .calm {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 2.6rem;
-  padding: 0 1rem;
-  border: 0;
-  font: 700 1rem/1 var(--title);
-  text-decoration: none;
-}
-
-.menu small {
-  display: block;
-  margin-top: 0.3rem;
-  font: 1rem/1 var(--title);
-}
-
-.menu li:has(small) a {
-  min-height: 3.4rem;
-}
-
-.menu a:hover,
-.menu a:focus-visible,
-.menu .calm:hover {
-  background: var(--navy);
-  color: #fff;
-}
-
-.menu a:focus-visible {
-  outline-offset: -3px;
-  outline-color: var(--lime);
-  box-shadow: none !important;
-}
-
-.menu a[aria-current]:not(:hover, :focus-visible) {
-  background: #fff;
-}
-
-.menu .calm {
-  border-top: 2px solid #808080;
-}
-
-.menu .calm:hover img {
-  filter: invert(1);
-}
-
 /* ---- Other screens ---- */
+
+@media (min-width: 1920px) {
+  :root {
+    --page: 1500px;
+  }
+
+  html {
+    font-size: 16px;
+  }
+
+  /* The shelves keep their size, and the head, the menu and the taskbar are as large as on every other page, so they
+     stay where they are when somebody goes from one to the next. */
+  :root:has(.top) {
+    --task: 4.0625rem;
+  }
+
+  .top,
+  .top ~ .task,
+  .top ~ .menu {
+    --task: 3.25rem;
+    zoom: 1.25;
+  }
+
+  /* 1840 px is the width of the other pages (frame.css) */
+  .top {
+    --side: calc((50vw - 920px + var(--edge)) / 1.25);
+  }
+}
 
 @media (min-width: 1921px), (min-width: 701px) and (min-height: 1000px) {
   .hero .sky {
@@ -3057,10 +2077,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
   .hero h1 {
     font-size: clamp(3.75rem, 7.2vw, 6.4rem);
   }
-
-  .awake {
-    display: none;
-  }
 }
 
 /* A name of 14 letters takes the whole width of its card, and Play stands under it. */
@@ -3095,28 +2111,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
 @media (max-width: 1360px) {
   .front {
     column-gap: 2rem;
-  }
-}
-
-/* The words of the head take 1290 px, and its page has them from 1440 px on. */
-@media (max-width: 1439px) {
-  .top .pages li:not(.aid) {
-    display: none;
-  }
-
-  .top .menu-door {
-    display: inline-flex;
-    margin-left: 0;
-  }
-}
-
-@media (max-width: 840px) {
-  .top .pages {
-    display: none;
-  }
-
-  .top .menu-door {
-    margin-left: auto;
   }
 }
 
@@ -3157,10 +2151,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
   .hero h1 {
     font-size: clamp(3.75rem, 8.2vw, 6.9rem);
-  }
-
-  .tray .calm span {
-    display: none;
   }
 
   .slot {
@@ -3279,12 +2269,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
   }
 }
 
-@media (max-width: 1100px) {
-  .tray .set {
-    display: none;
-  }
-}
-
 @media (max-width: 960px) {
   .shelf {
     --cols: 2;
@@ -3292,15 +2276,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
   .books {
     --cols: 3;
-  }
-
-  .task .parts .btn {
-    padding: 0 0.6rem;
-  }
-
-  .task .parts .btn img,
-  #clock {
-    display: none;
   }
 
   .tabs button {
@@ -3374,9 +2349,21 @@ body:has(.menu.from-top:popover-open) .menu-door {
 }
 
 @media (max-width: 700px) {
+  .title-buttons .tb-max {
+    display: revert;
+  }
+
+  .title-buttons .tb-max + .tb-close {
+    margin-left: 4px;
+  }
+
+  .task .parts {
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+
   :root {
     --edge: 1rem;
-    --task: 4.1rem;
     --box-w: 160px;
     --art-h: 200px;
     --strip-h: 36px;
@@ -3385,38 +2372,7 @@ body:has(.menu.from-top:popover-open) .menu-door {
     --wood: 50px;
   }
 
-  .win,
-  .window {
-    box-shadow: 0 0 0 1px #05061a, 5px 5px 0 rgb(3 4 24 / 0.5);
-  }
-
-  .top {
-    gap: 0.6rem;
-    padding-inline: 0.9rem;
-    box-shadow: inset 0 3px 0 #fff;
-  }
-
-  .bar h2,
-  .bar h3,
-  .bar p,
-  .titlebar h2 {
-    font-size: 1rem;
-  }
-
-  .top .home {
-    font-size: 1rem;
-  }
-
-  .top .home b {
-    display: block;
-  }
-
-  .donate-head {
-    display: none;
-  }
-
   /* the menu leads there */
-
   /* What this place is, the title, the lit room with its computer, then Play: all on the first screen */
   .hero .sky {
     background: var(--vancouver-pixels-phone) 50% -180px / 900px 1600px no-repeat #0f1130;
@@ -3453,6 +2409,10 @@ body:has(.menu.from-top:popover-open) .menu-door {
     margin-top: 0.5rem;
     font-size: 3.9rem;
     text-shadow: 4px 4px 0 var(--night);
+  }
+
+  .house {
+    box-shadow: 0 0 0 1px #05061a, 5px 5px 0 rgb(3 4 24 / 0.5);
   }
 
   .home-stand {
@@ -3777,6 +2737,7 @@ body:has(.menu.from-top:popover-open) .menu-door {
   .tag .btn {
     order: 9;
     width: 100%;
+    min-height: 2.75rem;
     margin-top: 2px;
     padding: 4px 6px 6px;
   }
@@ -3898,7 +2859,7 @@ body:has(.menu.from-top:popover-open) .menu-door {
     font-size: 1.125rem;
   }
 
-  .books .band .more {
+  .books .band .by {
     display: none;
   }
 
@@ -3967,110 +2928,10 @@ body:has(.menu.from-top:popover-open) .menu-door {
   .reader .in {
     padding: 0.75rem;
   }
-
-  .lamp.right,
-  .glow.right,
-  .ground .robot {
-    display: none;
-  }
-
-  .ground .bear {
-    left: 24%;
-  }
-
-  .ground .frog {
-    right: 0;
-  }
-
-  .road .in {
-    align-items: flex-start;
-    gap: 1rem;
-    padding: 1.2rem 1rem 2rem;
-  }
-
-  .road img {
-    width: 48px;
-    height: 48px;
-    flex: none;
-  }
-
-  .task {
-    gap: 0.25rem;
-    padding: 0.25rem;
-  }
-
-  .task .cut,
-  .tray {
-    display: none;
-  }
-
-  .task .parts {
-    flex: 1;
-    display: grid;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
-    gap: 0.25rem;
-    height: 100%;
-  }
-
-  .task .btn,
-  .task .start,
-  .task .parts .btn {
-    flex-direction: column;
-    justify-content: center;
-    gap: 0.2rem;
-    height: 100%;
-    padding: 0 0.15rem;
-    font: 700 1rem/1.1 var(--title);
-  }
-
-  .task .start {
-    flex: 0 0 4.1rem;
-  }
-
-  .task .btn img,
-  .task .start img,
-  .task .parts .btn img {
-    display: block;
-    width: 24px;
-    height: 24px;
-    object-fit: contain;
-  }
-
-  .task .parts span {
-    max-width: 100%;
-    letter-spacing: -0.02em;
-    white-space: nowrap;
-  }
-
-  .task .long {
-    display: none;
-  }
-
-  .task .brief {
-    display: inline;
-  }
-
-  .menu.from-top {
-    right: 0.5rem;
-  }
 }
 
 /* The narrowest phones: the cover at the left and its card beside it, and Play before the house */
 @media (max-width: 374px) {
-  .top {
-    gap: 0.3rem;
-    padding-inline: 0.6rem;
-  }
-
-  .top .home {
-    gap: 0.5rem;
-  }
-
-  .top .menu-door {
-    padding-inline: 0.6rem;
-  }
-
   .critter {
     display: none;
   }
@@ -4157,22 +3018,21 @@ body:has(.menu.from-top:popover-open) .menu-door {
     padding-inline: 0.5rem;
   }
 
-  .task .parts .btn {
-    padding: 0;
-  }
-
-  .task .parts span {
-    letter-spacing: -0.05em;
-  }
-
   .tabs button,
   .tabs button[aria-pressed="true"] {
     padding-inline: 0.1rem;
     font-size: 1rem;
   }
+}
 
-  .task .start {
-    flex-basis: 3.25rem;
+/* the narrowest screen that has the long names on its tabs */
+@media (min-width: 701px) and (max-width: 740px) {
+  .tabs button {
+    padding-inline: 0.6rem;
+  }
+
+  .tabs button[aria-pressed="true"] {
+    padding-inline: 0.8rem;
   }
 }
 
@@ -4207,40 +3067,9 @@ body:has(.menu.from-top:popover-open) .menu-door {
   }
 }
 
-/* Where the visitor's own colours replace ours, what is chosen takes the highlight of the system. */
-@media (forced-colors: active) {
-  /* Their signs are pictures in black, so the buttons keep the faces that these stand on. */
-  .title-buttons button,
-  .calm {
-    forced-color-adjust: none;
-    color: #000;
-  }
-
-  .calm {
-    background: var(--grey);
-  }
-
-  .tabs button[aria-pressed="true"],
-  .tabs button[aria-pressed="true"] span,
-  .task .btn[aria-current="true"],
-  .calm[aria-pressed="true"] {
-    forced-color-adjust: none;
-    background: Highlight;
-    color: HighlightText;
-  }
-}
-
 /* ---- Motion ---- */
 
 @media (prefers-reduced-motion: no-preference) {
-  @view-transition {
-    navigation: auto;
-  }
-
-  html:not(.still) {
-    scroll-behavior: smooth;
-  }
-
   .box {
     transition: perspective-origin 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.12);
   }
@@ -4275,24 +3104,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
   .slot:nth-child(3n)::before,
   .slot:nth-child(3n) .cube {
     animation-delay: 140ms;
-  }
-
-  .pet {
-    animation: pet 3.2s steps(8) infinite;
-  }
-
-  .pet.late {
-    animation-delay: -1.4s;
-  }
-
-  .pet.later {
-    animation-delay: -2.2s;
-  }
-
-  .wire .trunk,
-  .wire .branch {
-    stroke-dasharray: 12 8;
-    animation: flow 0.7s linear infinite;
   }
 
   .wire.runs .spark {
@@ -4355,23 +3166,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
     animation: breathe 4s steps(2) infinite;
   }
 
-  /* What nobody sees stands still, and the pause stops all of it. */
-  .away,
-  .away *,
-  .away::before,
-  .away::after,
-  .away *::before,
-  .away *::after {
-    animation-play-state: paused !important;
-  }
-
-  html.still *,
-  html.still *::before,
-  html.still *::after {
-    animation-play-state: paused !important;
-    transition: none !important;
-  }
-
   html.still .slot .cube,
   html.still .slot::before,
   html.still .neon,
@@ -4411,18 +3205,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
     }
   }
 
-  @keyframes pet {
-    to {
-      object-position: calc(-768px * var(--k)) 0;
-    }
-  }
-
-  @keyframes flow {
-    to {
-      stroke-dashoffset: 20;
-    }
-  }
-
   @keyframes spark {
     from {
       stroke-dashoffset: 5;
@@ -4443,42 +3225,6 @@ body:has(.menu.from-top:popover-open) .menu-door {
     60%,
     100% {
       stroke-dashoffset: -411;
-    }
-  }
-
-  @keyframes hum {
-    to {
-      opacity: 0.68;
-    }
-  }
-
-  @keyframes strike {
-    0%,
-    24%,
-    50% {
-      color: #8b97b8;
-      box-shadow: inset 0 0 0 4px #2a5a2c, 0 0 0 3px #4c3f5d;
-    }
-
-    12%,
-    36%,
-    70% {
-      color: #fff;
-      box-shadow: inset 0 0 0 4px var(--lime), 0 0 0 3px #4c3f5d;
-    }
-  }
-
-  @keyframes buzz {
-    0%,
-    91%,
-    94%,
-    100% {
-      color: #fff;
-    }
-
-    92%,
-    95% {
-      color: #a9d8a0;
     }
   }
 

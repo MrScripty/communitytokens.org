@@ -98,7 +98,7 @@ func TestAddSaysBefore(t *testing.T) {
 	if len(last) != 1 {
 		t.Fatal("the form has no third step")
 	}
-	for _, want := range []string{"becomes public when we approve it, with the name of who made it", "Our backups keep a copy for up to 407 days", "If you lose it, write to us",
+	for _, want := range []string{"becomes public when we approve it, with the name of who made it", "Our backups keep a copy for up to 407 days", "If you lose it, message us",
 		"It is mine to show, and it follows the Community Rules", "This page forgets it when you leave"} {
 		if !strings.Contains(words(last[0]), want) {
 			t.Errorf("the last step lacks %q", want)

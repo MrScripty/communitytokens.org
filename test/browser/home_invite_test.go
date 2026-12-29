@@ -72,7 +72,7 @@ const (
 	reloaded  = "If sev's link brought an invite code, open the link again: a reload clears the code."
 	// there is what a phone says of the computer to go to.
 	there  = `(document.querySelector("#invite-there").checkVisibility() ? document.querySelector("#invite-there").textContent : "")`
-	broken = "This link lacks a whole invite code. Ask sev to send it again."
+	broken = "A part of the invite code is missing from this link. Ask sev to send it again."
 )
 
 // TestHomeInviteLink: a friend's link opens the share door at its first step with the code in the masked field
@@ -105,7 +105,7 @@ func TestHomeInviteLink(t *testing.T) {
 			if eval[bool](p, "the code elsewhere", `[document.documentElement.outerHTML, document.title, JSON.stringify(history.state), JSON.stringify({ ...localStorage, ...sessionStorage }), document.referrer].some((s) => s.includes(`+jsString(made.Code)+`))`) {
 				t.Error("the code stands in the page, its title, its history or the browser's storage")
 			}
-			if got := eval[string](p, "the first step", `document.querySelector(".pair .note p").innerText + document.querySelector(".ask-code").checkVisibility()`); got != "Then you need a few minutes in Terminal. Press Next.false" {
+			if got := eval[string](p, "the first step", `document.querySelector(".pair .note p").innerText + document.querySelector(".ask-code").checkVisibility()`); got != "Then you need a few minutes in Terminal, or in PowerShell on Windows. Press Next.false" {
 				t.Errorf("with an invite the first step says %q", got)
 			}
 			onPhone := ""
@@ -121,8 +121,8 @@ func TestHomeInviteLink(t *testing.T) {
 			if got := eval[string](p, "the way to the computer", there); got != "" {
 				t.Errorf("the second step says %q", got)
 			}
-			settles(p, "the gateway's name", `/^This form enrolls on Vancouver Community Gateway, /.test(document.querySelector("#enroll-gateway").textContent)`)
-			if got := strings.Split(eval[string](p, "the second step", lines), "|"); len(got) != 3 || got[0] != "Where will it join?" || !strings.HasPrefix(got[1], "This form enrolls on ") ||
+			settles(p, "the gateway's name", `/^Your computer will join Vancouver Community Gateway, /.test(document.querySelector("#enroll-gateway").textContent)`)
+			if got := strings.Split(eval[string](p, "the second step", lines), "|"); len(got) != 3 || got[0] != "Where will it join?" || !strings.HasPrefix(got[1], "Your computer will join ") ||
 				got[2] != "sev invited you: your invite is in place. See or change it" {
 				t.Errorf("with an invite the second step has %q", got)
 			}
@@ -153,7 +153,7 @@ func TestHomeInviteLink(t *testing.T) {
 			}
 			p.typeInto("#confirm-code", p.runs(s))
 			p.press("confirm", kb.Enter)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			if !eval[bool](p, "the used code", `document.querySelector("#invite").value === "" && !document.querySelector("#share-your-computer").classList.contains("placed")`) {
 				t.Error("the used code stays in its field once the box is live")
 			}
@@ -289,15 +289,15 @@ func TestHomeInviteRefused(t *testing.T) {
 		}
 		p.snap(what, "")
 	}
-	const over = "this invite has ended: ask the person who sent it for another"
+	const over = "This invite has ended. Ask the person who sent it for another."
 	for _, c := range []struct {
 		what, link, words string
 		numbers           []string
 	}{
-		{"used", used.Link, "invite already used", nil},
+		{"used", used.Link, "This invite code has already let a computer in. Each works once, so ask for a new one.", nil},
 		{"ended", ended.Link, over, nil},
-		{"off", good.Link, "invites from owners are off on this gateway for now: try this one again later", []string{"0"}},
-		{"today", good.Link, "invites from owners have brought as many computers today as this gateway takes in a day: try this one again tomorrow", []string{"10", "30", "1"}},
+		{"off", good.Link, "Invites from owners are off on this gateway for now. Try this one again later.", []string{"0"}},
+		{"today", good.Link, "Invites from owners have brought as many computers today as this gateway takes in a day. Try this one again tomorrow.", []string{"10", "30", "1"}},
 	} {
 		if c.numbers != nil {
 			admin(t, s, append([]string{"owner-invites"}, c.numbers...)...)
@@ -324,7 +324,7 @@ func TestHomeInviteRefused(t *testing.T) {
 		enrollCall(t, s, "start", map[string]string{"invite": many.Code, "box": "studio"}, "")
 	}
 	send(many.Link)
-	refused("too-many", "too many tries with this invite: try again later")
+	refused("too-many", "Too many tries with this invite. Try again later.")
 	p.finish(s)
 }
 
@@ -361,7 +361,11 @@ func TestHomeInviteMail(t *testing.T) {
 			t.Errorf("%s: beside the closed door's button stands %q", vp.name, got)
 		}
 		behindDoor(p, "share")
-		if got := eval[string](p, "the way to the computer", there); got != "" {
+		onPhone := ""
+		if vp.mobile {
+			onPhone = "Take these steps on the computer you want to share: the last one is a command to paste there."
+		}
+		if got := eval[string](p, "the way to the computer", there); got != onPhone {
 			t.Errorf("%s: without an invite the first step says %q", vp.name, got)
 		}
 		for _, step := range []string{"1", "2"} {

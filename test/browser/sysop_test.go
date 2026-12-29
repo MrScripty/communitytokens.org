@@ -109,7 +109,10 @@ func TestSysopLooks(t *testing.T) {
 			if low := eval[[]string](p, "targets", `[...document.querySelectorAll("main :is(.btn, .topics label, textarea)")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().height < 43.5).map((el) => el.textContent.trim() + " " + el.getBoundingClientRect().height)`); len(low) > 0 {
 				t.Errorf("too low for a thumb: %q", low)
 			}
-			for _, sel := range []string{"#sysop-title", ".who", `label[for="topic-technical"]`} {
+			for _, sel := range []string{"#sysop-title", ".who", `label[for="topic-technical"]`, `label[for="topic-other"]`} {
+				if vp.width == 320 && sel == `label[for="topic-other"]` {
+					continue // the smallest phone shows the head of the menu
+				}
 				if !eval[bool](p, sel, `(() => { const r = document.querySelector(`+jsString(sel)+`).getBoundingClientRect(); return r.top >= 0 && r.bottom <= document.querySelector("nav.task").getBoundingClientRect().top; })()`) {
 					t.Errorf("%s is not on the first screen", sel)
 				}
@@ -119,7 +122,7 @@ func TestSysopLooks(t *testing.T) {
 				return r.width < 60 || r.left < 0 ? "is cut" : r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top ? "stands behind the terminal" : ""; })()`); got != "" {
 				t.Errorf("the lamp %s", got)
 			}
-			p.click(`label[for="topic-fault"]`)
+			p.click(`label[for="topic-feedback"]`)
 			p.fill("#letter-text", "The clock on the dashboard stands still.\nI use a phone.")
 			eval[bool](p, "no copying", noCopy)
 			p.click(`#letter [data-take="address"]`)
@@ -136,6 +139,30 @@ func TestSysopLooks(t *testing.T) {
 			p.finish(s)
 		})
 	}
+}
+
+// TestSysopAddresses: a link to a topic opens the page with that topic chosen, also one from before the topics had
+// the names of today.
+func TestSysopAddresses(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startShelves(t)
+	p := newTab(t, viewport{name: "sysop-addresses", width: 1280, height: 800, scale: 1})
+	openSysop(p, s.origin+"/sysop")
+	for hash, want := range map[string]string{
+		"technical": "Technical support", "joining": "Join our compute network", "showcasing": "Showcase your creation", "feedback": "Website feedback",
+		"fault": "Website feedback", "partnership": "Partnership opportunities", "other": "General inquiries",
+	} {
+		eval[bool](p, "go to "+hash, `(location.hash = `+jsString(hash)+`, true)`)
+		p.wait("the topic of #"+hash, `document.querySelector('[name="topic"]:checked').closest("label").querySelector("span").textContent === `+jsString(want), 5*time.Second)
+		if _, subject, _ := mailOf(p, "#letter"); subject != "Message to the Sysop: "+want {
+			t.Errorf("#%s gives the subject %q", hash, subject)
+		}
+	}
+	// Whoever found a security problem has one press to the address for it.
+	p.click(`.note a[href="/security#report"]`)
+	p.wait("the address for a security problem", `location.pathname === "/security" && (() => { const a = document.querySelector('a[href^="mailto:security@"]'), r = a?.getBoundingClientRect();
+		return !!a && a.checkVisibility() && r.top >= 0 && r.bottom <= document.querySelector("nav.task").getBoundingClientRect().top; })()`, 10*time.Second)
+	p.finish(s)
 }
 
 // TestSysopLetter: the topic and the words make the letter, in the visitor's mail program and as a copy. A key
@@ -158,19 +185,19 @@ func TestSysopLetter(t *testing.T) {
 		}
 	}
 
-	expect("Message to the Sysop: A fault on the site", "")
-	if got := p.text("#letter-hint"); got != "Tell us which page it is on, what you did, and what happened." {
+	expect("Message to the Sysop: Website feedback", "")
+	if got := p.text("#letter-hint"); got != "If something did not work, tell us the page, what you tried and what happened." {
 		t.Errorf("the hint is %q", got)
 	}
 	p.typeInto("#letter-text", "Hello & goodbye?\nÇa va, 100%")
-	expect("Message to the Sysop: A fault on the site", "Hello & goodbye?\r\nÇa va, 100%")
+	expect("Message to the Sysop: Website feedback", "Hello & goodbye?\r\nÇa va, 100%")
 	p.click(`label[for="topic-partnership"]`)
-	expect("Message to the Sysop: Partnership", "Hello & goodbye?\r\nÇa va, 100%")
+	expect("Message to the Sysop: Partnership opportunities", "Hello & goodbye?\r\nÇa va, 100%")
 	p.click("#letter [data-mail]")
-	says("If your email opened, read the message there and press Send.")
+	says("If your email app opened, read the message there and press Send.")
 	p.click(`#letter [data-take="letter"]`)
 	says("Copied. Paste it into a new email to " + web.Inbox)
-	if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Partnership\n\nHello & goodbye?\nÇa va, 100%"; got != want {
+	if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Partnership opportunities\n\nHello & goodbye?\nÇa va, 100%"; got != want {
 		t.Errorf("copied %q, want %q", got, want)
 	}
 	p.click(`#letter [data-take="address"]`)
@@ -327,7 +354,7 @@ func TestWayToAHuman(t *testing.T) {
 			deskShots(p)
 			mayCopy(p, s.origin)
 			openSteps(p, s, "/")
-			const link = `.menubar a[href="/sysop"]`
+			link := `.menubar a[href="/sysop"]`
 			press := func(sel string) {
 				t.Helper()
 				if !eval[bool](p, sel+" in sight", `(() => { const r = document.querySelector(`+jsString(sel)+`).getBoundingClientRect(); return scrollY === 0 && r.top >= 0 && r.bottom <= innerHeight && r.height > 0; })()`) {
@@ -337,13 +364,14 @@ func TestWayToAHuman(t *testing.T) {
 			}
 			if vp.mobile {
 				press("#menu-toggle")
+				link = `#menu a[href="/sysop"]`
 			}
 			press(link)
 			p.wait("the desk", `location.pathname === "/sysop" && !!document.querySelector("#letter [data-mail]")?.href.includes("&body=")`, 10*time.Second)
 			p.fill("#letter-text", "Hello")
 			p.click(`#letter [data-take="letter"]`)
 			p.wait("the copy", `document.querySelector("#letter [data-told]").textContent.startsWith("Copied.")`, 5*time.Second)
-			if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Help with something technical\n\nHello"; got != want {
+			if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Technical support\n\nHello"; got != want {
 				t.Errorf("copied %q, want %q", got, want)
 			}
 
@@ -412,17 +440,21 @@ func TestSysopWindow(t *testing.T) {
 			seen(false)
 			p.click("#message .tb-min")
 			seen(true)
-			p.click("#message .tb-max")
-			if got := eval[[]float64](p, "the window's edges", `(() => { const r = document.getElementById("message").getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom]; })()`); !slices.Equal(got, []float64{0, 0, 0, 0}) {
-				t.Errorf("maximized, the window leaves %v of the screen free", got)
+			biggest := func() { // a phone has no button for it, as in all of the frame
+				t.Helper()
+				wbOf(p).dblclick("fill the screen", `document.getElementById("message-title")`)
 			}
-			for _, sel := range []string{"#message .tb-max", "#letter-text"} {
+			biggest()
+			if got := eval[[]float64](p, "the window's edges", `(() => { const r = document.getElementById("message").getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, document.querySelector("nav.task").getBoundingClientRect().top - r.bottom]; })()`); !slices.Equal(got, []float64{0, 0, 0, 0}) {
+				t.Errorf("maximized, the window leaves %v of the screen above the taskbar free", got)
+			}
+			for _, sel := range []string{"#message .tb-min", "#letter-text"} {
 				if !eval[bool](p, sel, `(() => { const el = document.querySelector(`+jsString(sel)+`), r = el.getBoundingClientRect(); return document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)?.closest(`+jsString(sel)+`) === el; })()`) {
 					t.Errorf("maximized, %s lies under something", sel)
 				}
 			}
 			p.snap("whole-screen", "")
-			p.click("#message .tb-max")
+			biggest()
 			if got := eval[string](p, "the text", `document.getElementById("letter-text").value`); got != "Hello" {
 				t.Errorf("the message became %q", got)
 			}
@@ -443,7 +475,7 @@ func TestSysopWithoutScripts(t *testing.T) {
 	if to, subject, _ := mailOf(p, "#letter"); to != web.Inbox || subject != "Message to the Sysop" {
 		t.Errorf("the mail link goes to %q about %q", to, subject)
 	}
-	if got := eval[[]string](p, "what shows", `[...document.querySelectorAll("#letter :is([data-address], [data-mail], button, textarea, .topics)")].filter((el) => el.checkVisibility()).map((el) => el.textContent)`); !slices.Equal(got, []string{"Open it in my email", web.Inbox}) {
+	if got := eval[[]string](p, "what shows", `[...document.querySelectorAll("#letter :is([data-address], [data-mail], button, textarea, .topics)")].filter((el) => el.checkVisibility()).map((el) => el.textContent)`); !slices.Equal(got, []string{"Open in email app", web.Inbox}) {
 		t.Errorf("without scripts the window shows %q", got)
 	}
 	p.snap("first", "")
@@ -600,7 +632,7 @@ func TestHelpWithoutItsScript(t *testing.T) {
 }
 
 // menuPages are the pages whose menus lead to the sysop and to the page for giving.
-var menuPages = []string{"/", "/dashboard", "/hero", "/badges", "/leaderboard", "/donate", "/showcase", "/browser-node", "/security", "/sysop"}
+var menuPages = []string{"/", "/dashboard", "/hero", "/badges", "/leaderboard", "/donate", "/showcase", "/browser-node", "/faq", "/security", "/sysop"}
 
 // TestHelpAndSupportInEveryMenu: from 320 to 1920 px each page's head shows "Support Public AI" and "Message the
 // Sysop", or has one button that does. Both are whole, and nothing in the head lies on anything else.
@@ -630,6 +662,9 @@ func TestHelpAndSupportInEveryMenu(t *testing.T) {
 					for _, fault := range eval[[]string](p, "the menu", menuFaults) {
 						t.Errorf("%s at %d px: %s", page, width, fault)
 					}
+					if fault := eval[string](p, "the row", `document.querySelector("header.top") ? `+headRow+` : ""`); fault != "" {
+						t.Errorf("%s at %d px: %s", page, width, fault)
+					}
 					if slices.Contains([]int64{1440, 768, 390}, width) {
 						p.snap(fmt.Sprintf("menu%s-%d", strings.ReplaceAll(page, "/", "-"), width), "header")
 					}
@@ -648,9 +683,9 @@ const menuFaults = `(() => {
 	let folded = "";
 	let links = both(head.querySelector("nav"));
 	if (!links.every(Boolean) && seen(fold)) {
-		if (fold.getAttribute("aria-expanded") !== "true") fold.click();
+		if (!menu.matches(":popover-open")) fold.click();
 		folded = "home";
-		links = both(head);
+		links = both(menu);
 	} else if (!links.every(Boolean) && menu) {
 		if (!seen(head.querySelector(".menu-door"))) out.push("the head has no Menu button");
 		menu.showPopover();

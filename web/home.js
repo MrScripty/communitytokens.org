@@ -5,7 +5,7 @@
 
 (function () {
   const { $, setText } = window.CT;
-  const { rests, rest } = window.CTShowcase;
+  const { rests, rest } = window.CTFrame;
   const one = (sel) => document.querySelector(sel);
 
   rest(document.querySelectorAll(".night, .strung, .how, .fork, .between"));

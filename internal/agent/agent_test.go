@@ -842,8 +842,11 @@ func (c *gwConn) waitHead(id uint64) proto.Frame {
 
 var testHardware = proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 26.1", Arch: "arm64"}
 
-// newTestEnv is an agent environment with this machine's hardware and hostname stood in for, its
-// configuration in a temporary folder, and engineURL as the engine enroll finds.
+// testMachineID is the machine id of the tests' computer.
+const testMachineID = "0123456789abcdef0123456789abcdef"
+
+// newTestEnv is an agent environment with this machine's hardware, hostname and machine id stood in
+// for, its configuration in a temporary folder, and engineURL as the engine enroll finds.
 func newTestEnv(t *testing.T, engineURL string) (Env, *syncBuf) {
 	out := &syncBuf{}
 	return Env{
@@ -852,6 +855,7 @@ func newTestEnv(t *testing.T, engineURL string) (Env, *syncBuf) {
 		EngineURL:  engineURL,
 		Hardware:   func(context.Context) (proto.Hardware, error) { return testHardware, nil },
 		Hostname:   func() string { return "sevs-mbp" },
+		MachineID:  func(context.Context) (string, error) { return testMachineID, nil },
 		PollEvery:  10 * time.Millisecond,
 	}, out
 }

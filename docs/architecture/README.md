@@ -107,7 +107,7 @@ sequenceDiagram
 | 2 | Caddy's apex block proxies the upgrade to the gateway, whose route `/agent/connect` goes to the hub. The hub looks the token up by its hash and refuses a disabled box. | `deploy/Caddyfile:38-42`, `internal/gateway/api.go:164`, `internal/gateway/hub.go:472-495` |
 | 3 | The agent's first frame is `hello` with its card; the gateway waits up to 10 s for it and saves the card. | `internal/agent/agent.go:1347`, `internal/gateway/hub.go:45`, `:453-458` |
 | 4 | The gateway answers `welcome`, and the box shows online. | `internal/gateway/hub.go:461-477`, `internal/agent/agent.go:1356-1361` |
-| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js` (`renderExamples`), `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540` |
+| 5 | A consumer calls the box address with a key, from code, the dashboard's Try it or the messenger. | `web/app.js` (`renderExamples`), `web/dashboard.js` (`tryIt`), `web/chat/messenger.js:1537-1540` |
 | 6 | Caddy's box-host block, with a certificate issued on demand, proxies the call to the gateway. | `deploy/Caddyfile:49-57` |
 | 7 | The box proxy checks the key, the rate limit, the box and the body, reads the answer cap (the `max_tokens` setting, 4096 until `admin max-tokens` sets another, read at most once in 2 s), then the hub gives the call one of the box's slots (2 by default). | `internal/gateway/proxy.go:238-348`, `internal/gateway/hub.go:540-611` |
 | 8 | The hub sends a `req` frame carrying the method, the path, one `Content-Type` header and the shaped body; the consumer's key and other headers stay at the gateway. | `internal/gateway/proxy.go:404-405`, `internal/gateway/hub.go:660-690` |
@@ -157,6 +157,8 @@ C4's fourth level, code, is the source files themselves: every document names th
 | [9-tools-domain-model.md](9-tools-domain-model.md) | Which concepts make up the MCP tools work, which package owns each, and which way may packages import? |
 | [10-opt-in-task-allocation.md](10-opt-in-task-allocation.md) | Planned: how does opt-in multi-node task allocation work while keeping the gateway content-blind ([ADR 0029](../adr/0029-content-blind-gateway-and-opt-in-task-creation-nodes.md))? |
 
+The words that visitors read follow [voice.md](../voice.md): whom the site talks to, its word list, and what stays as plain as it is.
+
 For a first explanation, read this page, then [1-system-context.md](1-system-context.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md).
 
 ## Glossary
@@ -165,7 +167,7 @@ For a first explanation, read this page, then [1-system-context.md](1-system-con
 |---|---|---|
 | producer | A person who enrolls a computer that runs a language model engine and shares one of its models. | `internal/gateway/enroll.go:19-43` |
 | consumer | A person or program that holds a consumer key and calls a box. | `internal/gateway/proxy.go:238-358` |
-| compute provider, AI user | The words the site uses for producer and consumer. The code and these documents keep producer and consumer. | `web/index.html` |
+| compute provider, AI user | The words the site uses for producer and consumer where it names them. The landing page names what they do: Share your computer and Get an API key. The code and these documents keep producer and consumer. | `web/index.html` |
 | community gateway | Planned, not built. A gateway that sits in a community centre, aggregates the community's local compute (small data centres and computers people share) and can network with the gateways of other communities. Today three city gateways run on AWS: Vancouver, Frankfurt and Singapore. See [Direction: community gateways](1-system-context.md#direction-community-gateways), [#55](https://github.com/economyofwisdom/communitytokens.org/issues/55) and [#58](https://github.com/economyofwisdom/communitytokens.org/issues/58). | none (planned) |
 | community centre | The place in a community where its gateway sits. Planned, as above. | none (planned) |
 | task creation node | Planned. A dedicated opt-in node or client-side sidecar that inspects explicitly opted-in workloads, splits work into subtasks, dispatches them through the content-blind gateway and assembles results. See [10-opt-in-task-allocation.md](10-opt-in-task-allocation.md), [ADR 0029](../adr/0029-content-blind-gateway-and-opt-in-task-creation-nodes.md) and [#144](https://github.com/economyofwisdom/communitytokens.org/issues/144). | none (planned) |
@@ -224,5 +226,5 @@ The set rests on these files. A path ending in `/` means every file in that fold
 - `internal/gateway/messenger.go:119`
 - `internal/gateway/admin.go:21-154`
 - `internal/store/store.go:19-119`, `:170`, `:511-532`, `:780`, `:1361-1376`
-- `web/app.js` (`renderExamples`), `web/dashboard.js:915-921`, `web/chat/messenger.js:1537-1540`
+- `web/app.js` (`renderExamples`), `web/dashboard.js` (`tryIt`), `web/chat/messenger.js:1537-1540`
 - `deploy/Caddyfile:12-14`, `:38-57`, `deploy/caddy.service:27-29`, `deploy/ct-gateway.service:15`, `deploy/install.sh:56-73`, `deploy/admin.sh:47-56`, `deploy/aws/create-infra.sh:218-219`

@@ -25,15 +25,16 @@ func TestSysopPage(t *testing.T) {
 		`<h1 id="sysop-title">Message the Sysop</h1>`,
 		`<p class="who">Contact our human team</p>`,
 		`<h2 id="message-title">New message</h2>`,
-		`<textarea id="letter-text"`, `<label for="letter-text">Your message</label>`,
-		`>Open it in my email</a>`, `>Copy the message</button>`, `>Copy the address</button>`,
+		`<p class="to"><b>To:</b> our sysop team</p>`, `<legend>How can we help?</legend>`,
+		`<textarea id="letter-text"`, `<label for="letter-text">Your message</label>`, `We welcome your thoughts, observations and suggestions.`,
+		`>Open in email app</a>`, `>Copy the message</button>`, `>Copy the address</button>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("sysop.html lacks %q", want)
 		}
 	}
 	at := -1
-	for _, topic := range []string{"Help with something technical", "Joining and sharing a computer", "Showcasing a creation", "A fault on the site", "Partnership", "Anything else"} {
+	for _, topic := range []string{"Technical support", "Join our compute network", "Showcase your creation", "Website feedback", "Partnership opportunities", "General inquiries"} {
 		i := strings.Index(page, `<span>`+topic+`</span></label>`)
 		if i <= at {
 			t.Errorf("the topic %q is missing or out of order", topic)
@@ -46,11 +47,27 @@ func TestSysopPage(t *testing.T) {
 	words := visible(read(t, "sysop.html"))
 	for _, want := range []string{
 		"This page sends none of your words and keeps none.", "They go to your own email, and leave when you press Send there.", "You need no key.",
-		"Sysop is short for system operator.", "Support Public AI", "Chat with AI",
+		"Sysop is short for system operator. In the early days of bulletin board systems, sysops kept the boards running and answered messages from the community. Today, our sysops are the human team behind Public AI.",
+		"Connect with AI assistants powered by computers our community shares.", "Help grow our shared AI network with funding or computing power.",
+		"Learn about privacy and our Community Rules, share feedback privately, or",
 	} {
 		if !strings.Contains(words, want) {
 			t.Errorf("sysop.html reads without %q", want)
 		}
+	}
+	for _, want := range []string{
+		`<h2>Chat with AI</h2>`, `<a class="btn" href="/messenger">Open the messenger</a>`,
+		`<h2>Support Public AI</h2>`, `<a class="btn" href="/donate">Ways to contribute</a>`,
+		`<h2>Community safety &amp; trust</h2>`, `<a class="btn" href="/security">Learn more<span class="visually-hidden"> about safety, privacy and the Community Rules</span></a>`,
+		// Whoever found a hole gets to the way of telling us with one press.
+		`share feedback privately, or <a href="/security#report">report a security problem</a>.</p>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("sysop.html lacks %q", want)
+		}
+	}
+	if rule := regexp.MustCompile(`(?s)<h4 id="report">.*?</li>`).FindString(read(t, "security.html")); !strings.Contains(rule, SecurityInbox) {
+		t.Error("/security#report does not say where a security problem goes")
 	}
 	for _, bad := range []string{`(?i)sends nothing` /* it loads files, and a steward may count visits (ADR 0087) */, `(?i)\bwithin \d`, `(?i)\b\d+ (hours|minutes|days)\b`, `(?i)online now`, `(?i)reply (soon|quickly)`, `(?i)\b24/7\b`, `(?i)team of \w+`, `\bSev\b`} {
 		if m := regexp.MustCompile(bad).FindString(words); m != "" {
@@ -66,7 +83,7 @@ func TestInbox(t *testing.T) {
 	if !regexp.MustCompile(`^[a-z0-9.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$`).MatchString(Inbox) {
 		t.Fatalf("Inbox is %q, which is no address that a mail link can carry as it stands", Inbox)
 	}
-	for _, name := range []string{"index.html", "entry.html", "sysop.html", "sysop.js", "letter.js", "showcase-help.js", "showcase-add.html"} {
+	for _, name := range []string{"index.html", "entry.html", "faq.html", "faq.js", "sysop.html", "sysop.js", "letter.js", "showcase-help.js", "showcase-add.html"} {
 		b, err := os.ReadFile(name) //nolint:gosec // G304: the names stand in the line above
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +109,8 @@ func TestRoleAddresses(t *testing.T) {
 	ours := regexp.MustCompile(`[\w.+-]+@(?:communitytokens|economyofwisdom)\.\w+`)
 	want := map[string][]string{
 		"index.html":    {"compute@communitytokens.org"},
-		"donate.html":   {"donations@communitytokens.org"},
+		"faq.html":      {"security@communitytokens.org", "showcase@communitytokens.org"},
+		"donate.html":   {"compute@communitytokens.org", "donations@communitytokens.org"},
 		"entry.html":    {"showcase@communitytokens.org"},
 		"security.html": {"security@communitytokens.org", "sysop@communitytokens.org"},
 		"sysop.html":    {"sysop@communitytokens.org"},
@@ -192,11 +210,7 @@ func TestMenusTellHelpFromSupport(t *testing.T) {
 	}
 	for _, page := range append([]string{"browser-node.html"}, pages...) {
 		got := squash(read(t, page))
-		class := ""
-		if page == "dashboard.html" {
-			class = ` class="button"`
-		}
-		want := `<li class="aid"><a` + class + ` href="/donate"` + here(page, "donate.html") + `>Support Public AI</a><a` + class + ` href="/sysop"` + here(page, "sysop.html") +
+		want := `<li class="aid"><a href="/donate"` + here(page, "donate.html") + `>Support Public AI</a><a href="/sysop"` + here(page, "sysop.html") +
 			` title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>`
 		if n := strings.Count(got, want); n != 1 {
 			t.Errorf("%s has %d menus with %s", page, n, want)
@@ -205,12 +219,14 @@ func TestMenusTellHelpFromSupport(t *testing.T) {
 			t.Errorf("%s still has a menu that says Support alone", page)
 		}
 		if strings.Contains(got, `id="menu"`) {
-			start := `<li><a href="/sysop"` + here(page, "sysop.html") + `><span>Message the Sysop<small>Contact our human team</small></span></a></li>`
-			if !strings.Contains(got, start) {
-				t.Errorf("%s: the Start menu lacks %s", page, start)
-			}
-			if !strings.Contains(got, `<li><a href="/donate">Support Public AI</a></li>`) {
-				t.Errorf("%s: the Start menu lacks Support Public AI", page)
+			menu := got[strings.Index(got, `id="menu"`):]
+			for _, line := range []string{ // with a picture, or as words alone in the short menu
+				`<a href="/sysop"` + here(page, "sysop.html") + `>(<img src="/img/showcase/icon-letter.svg"[^>]*>)?<span>Message the Sysop<small>Contact our human team</small></span></a></li>`,
+				`<a href="/donate"` + here(page, "donate.html") + `>(<img src="/img/icons/seedling-24.png"[^>]*>)?Support Public AI</a></li>`,
+			} {
+				if !regexp.MustCompile(line).MatchString(menu) {
+					t.Errorf("%s: the Start menu lacks %s", page, line)
+				}
 			}
 		}
 	}

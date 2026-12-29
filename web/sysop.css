@@ -1,6 +1,5 @@
-/* The reception desk at /sysop, on top of showcase.css: a lobby with a wide window on the city, the desk with its
-   lamp lit, and the terminal in front of it that holds the message. Like the showcase's sheets it may draw shadows
-   and gradients (ADR 0077). What moves stands at its foot, for visitors who take motion. */
+/* The reception desk at /sysop, on top of frame.css: a lobby with a wide window on the city, the desk with its
+   lamp lit, and the terminal in front of it that holds the message. It may draw shadows and gradients (ADR 0082). What moves stands at its foot, for visitors who take motion. */
 .lobby {
   --desk: 39rem; /* from the top of the lobby to the top of the desk */
   position: relative;
@@ -26,9 +25,9 @@
   image-rendering: auto;
 }
 
-/* A maximized window stands over the head and the taskbar, and the lobby with it. */
+/* The lobby comes to the front with a window that fills the screen, up to the taskbar. */
 .lobby:has(.window.is-max) {
-  z-index: 50;
+  z-index: 39;
 }
 
 /* ---- The window on the city ---- */
@@ -318,8 +317,6 @@
   padding: 0.5rem 0.8rem;
   background: #000;
   color: #fff;
-  border: 2px solid var(--lime);
-  border-radius: 0;
   font: 1.5rem/1.25 var(--term);
   resize: vertical;
   scroll-margin: 5rem 0 7rem;

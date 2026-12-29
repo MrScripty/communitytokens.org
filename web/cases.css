@@ -1,0 +1,523 @@
+/* The glass cases of badges: a gilt frame with a tube of light, velvet, brass names for the shelves, and each badge
+   on a cushion with a paper label. A page puts cases.js beside it, or writes the same classes itself:
+
+   .case > .shelf-name + ul.velvet[data-n] > li.pinned > .cushion > .gem > img, and .label
+
+   --s is how many pixels of the screen one pixel of a badge takes. It is loaded after frame.css. */
+
+.case {
+  position: relative;
+  margin: 8px;
+  padding: 1.3rem 1.1rem 1.4rem;
+  background: linear-gradient(#fff6d8 0 6px, #fffbea 6px 9px, transparent 9px) 0 0 / 100% 12px no-repeat, linear-gradient(rgb(255 236 170 / 0.34), rgb(255 236 170 / 0.05) 150px, transparent 240px), url("/img/cases/velvet.webp") 0 0 / 64px 64px #141238;
+  color: #f4ecd8;
+  border: 9px solid;
+  border-color: #f3d68a #a87a24 #8a6118 #dcb458;
+  outline: 2px solid #1a0a10;
+  image-rendering: pixelated;
+}
+
+.case::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 2px #1a0a10;
+  pointer-events: none;
+}
+
+.case.wine {
+  background: linear-gradient(#fff6d8 0 6px, #fffbea 6px 9px, transparent 9px) 0 0 / 100% 12px no-repeat, linear-gradient(rgb(255 236 170 / 0.3), rgb(255 236 170 / 0.05) 150px, transparent 240px), #4a0f22;
+}
+
+.case-note {
+  padding: 3.5rem 1rem;
+  font: 1.375rem/1.2 var(--term);
+  text-align: center;
+}
+
+.velvet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+  grid-auto-flow: row dense; /* what stands across a row leaves no hole in the one above it */
+  gap: 1.5rem 1rem;
+}
+
+.velvet[data-n="1"] {
+  grid-template-columns: minmax(0, 28rem);
+  justify-content: center;
+}
+
+.velvet[data-n="2"],
+.velvet[data-n="4"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* a brass rail, and on it the name of the shelf below */
+.shelf-name {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem 1rem;
+  margin: 1.9rem -1.1rem 1.1rem;
+  padding: 0 1.1rem 0 0;
+  background: linear-gradient(#1a0a10, #1a0a10) 0 0 / 100% 2px no-repeat, linear-gradient(#1a0a10, #1a0a10) 0 100% / 100% 2px no-repeat, linear-gradient(#caa04a, #7a5410);
+  color: #fff;
+}
+
+.shelf-name:first-child {
+  margin-top: 0;
+}
+
+.shelf-name h3 {
+  flex: none;
+  align-self: stretch;
+  display: grid;
+  align-content: center;
+  padding: 0.35rem 1rem 0.5rem 1.1rem;
+  background: #dcb35a linear-gradient(#f6da8e, #d3a548);
+  color: #241500;
+  border: 2px solid #1a0a10;
+  border-left: 0;
+  font-size: 1.3125rem;
+}
+
+.shelf-name p {
+  margin: 4px 0;
+  padding: 0.2rem 0.7rem;
+  background: #2a1508;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+/* ---- One badge ---- */
+
+.pinned {
+  --s: 2;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cushion {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  min-height: calc(56px * var(--s));
+  background: url("/img/showcase/woodlight.webp") 50% 45% / calc(150px * var(--s)) calc(62px * var(--s)) no-repeat;
+}
+
+/* the pillow itself */
+.cushion::after {
+  content: "";
+  width: calc(96px * var(--s));
+  height: calc(20px * var(--s));
+  margin: calc(-5px * var(--s)) calc(-4px * var(--s)) 0;
+  background: url("/img/cases/cushion-red.webp") 0 0 / 100% 100% no-repeat;
+}
+
+.wine .cushion::after {
+  background-image: url("/img/cases/cushion-blue.webp");
+}
+
+.gem {
+  position: relative;
+  z-index: 1;
+  display: block;
+  filter: drop-shadow(calc(2px * var(--s)) calc(2px * var(--s)) 0 rgb(0 0 10 / 0.55));
+}
+
+.gem img {
+  width: calc(88px * var(--s));
+  max-width: none;
+  height: calc(31px * var(--s));
+}
+
+.has-art .badge-art-cell {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 0.9rem 0 1rem;
+}
+
+.badge-art {
+  max-width: 100%;
+  image-rendering: auto;
+}
+
+/* The paper label */
+.label {
+  position: relative;
+  flex: 1;
+  margin-top: 0.7rem;
+  padding: 0.55rem 0.8rem 0.75rem;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #1a0a10;
+  box-shadow: 4px 4px 0 rgb(0 0 10 / 0.5);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+/* in a row with a picture every label stands at the foot, and what lies there without one lies right above it */
+.velvet:has(.has-art) .pinned {
+  justify-content: flex-end;
+}
+
+.velvet:has(.has-art) .label {
+  flex: none;
+}
+
+.label :is(h3, h4) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.15rem;
+  font: 500 1.25rem/1.2 var(--pixel);
+}
+
+.label .dated {
+  display: table;
+  margin-top: 0.45rem;
+}
+
+/* A name that is a button: the badge and its label answer to it. */
+.label button {
+  flex: 1 1 0;
+  min-width: min-content;
+  min-height: 1.5rem;
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.label button:focus-visible {
+  outline: none;
+  box-shadow: none !important;
+}
+
+.pinned:has(button) {
+  cursor: pointer;
+}
+
+.pinned:has(button:focus-visible) .label {
+  outline: 3px solid #000;
+  box-shadow: 0 0 0 8px var(--lime);
+}
+
+.cue {
+  flex: none;
+  padding: 0.05rem 0.5rem 0.2rem;
+  background: var(--grey);
+  border: 2px solid;
+  border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
+  font-size: 1.0625rem;
+}
+
+.pinned:hover .cue {
+  background: var(--light);
+}
+
+.pinned:hover .label,
+.chosen .label {
+  background: #fff;
+}
+
+.chosen .label {
+  box-shadow: 0 0 0 4px var(--lime), 4px 4px 0 4px rgb(0 0 10 / 0.5);
+}
+
+.pinned.chosen .cue {
+  background: var(--lime);
+  border-image-source: url("/img/edge-thin-down.svg");
+}
+
+/* ---- The few that stand in front: each under a lamp of its own ---- */
+
+.grand .velvet {
+  grid-template-columns: repeat(auto-fit, minmax(0, 28rem));
+  justify-content: space-around;
+}
+
+.grand .velvet[data-n="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.treasure {
+  --s: 4;
+}
+
+.treasure .cushion {
+  min-height: 0;
+  padding-top: 3.3rem;
+  background: none;
+}
+
+.treasure .cushion::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -1.3rem;
+  bottom: calc(6px * var(--s));
+  width: min(480px, 118%);
+  translate: -50% 0;
+  background: url("/img/showcase/spot.webp") 50% 0 / 78px 30px no-repeat, url("/img/showcase/cone.webp") 50% 26px / 100% calc(100% - 26px) no-repeat;
+  pointer-events: none;
+}
+
+.treasure .todo {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #cfc6aa;
+  font-weight: 700;
+}
+
+.treasure .todo::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: url("/img/icons/shield-check-24.png");
+  image-rendering: pixelated;
+}
+
+.treasure .label :is(h3, h4) {
+  font-size: 1.5rem;
+}
+
+/* the last day hangs beside the lamp */
+.treasure .label {
+  position: static;
+}
+
+.treasure .dated {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  top: 0.6rem;
+  margin: 0;
+}
+
+.treasure .dated::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  width: 2px;
+  height: 1.6rem;
+  background: #8f94b8;
+}
+
+.spark {
+  position: absolute;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+  background: url("/img/cases/spark.webp") 0 0 / 100% 100%;
+}
+
+.spark.one {
+  left: calc(50% - 46px * var(--s));
+  top: 2.8rem;
+}
+
+.spark.two {
+  left: calc(50% + 40px * var(--s));
+  bottom: calc(22px * var(--s));
+}
+
+.spark.three {
+  left: calc(50% - 36px * var(--s));
+  bottom: calc(1px * var(--s));
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1920px) {
+  .pinned {
+    --s: 3;
+  }
+
+  .velvet:has(.has-art) .pinned {
+    --s: 2; /* beside the pictures, which keep their size */
+  }
+
+  .treasure {
+    --s: 5;
+  }
+}
+
+@media (max-width: 1289px) {
+  .treasure {
+    --s: 3;
+  }
+}
+
+@media (max-width: 1039px) {
+  .treasure {
+    --s: 2;
+  }
+}
+
+/* in three narrow columns the word Code has a line of its own under each name */
+@media (min-width: 701px) and (max-width: 900px) {
+  .treasure .label button {
+    flex-basis: 100%;
+  }
+}
+
+/* On a phone each badge has a row for itself. */
+@media (max-width: 700px) {
+  .case {
+    margin: 4px;
+    padding: 1.1rem 0.6rem 1rem;
+    border-width: 6px;
+  }
+
+  .velvet,
+  .velvet[data-n],
+  .grand .velvet[data-n] {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.1rem;
+  }
+
+  .shelf-name {
+    flex-wrap: wrap;
+    margin-inline: -0.6rem;
+    padding: 0;
+    background: #2a1508;
+    border-block: 2px solid #1a0a10;
+  }
+
+  .shelf-name h3 {
+    flex: 1 0 100%;
+    padding-inline: 0.8rem;
+    border-width: 0 0 2px;
+  }
+
+  .shelf-name p {
+    margin: 0;
+    padding: 0.3rem 0.8rem 0.45rem;
+  }
+
+  .pinned:not(.treasure) .cushion {
+    min-height: 0;
+    padding-top: 0.6rem;
+  }
+
+  .label {
+    margin-top: 0.5rem;
+  }
+
+  .treasure {
+    --s: 3;
+  }
+
+  .grand .velvet .pinned + .pinned {
+    margin-top: 1rem;
+  }
+}
+
+@media (max-width: 374px) {
+  .treasure {
+    --s: 2;
+  }
+}
+
+/* Where the visitor's own colours replace ours, the picked badge has the frame of the system's highlight. */
+@media (forced-colors: active) {
+  .chosen .label {
+    outline: 4px solid Highlight;
+  }
+
+  .pinned:has(button:focus-visible) .label {
+    outline: 4px dashed CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pinned .gem {
+    transition: translate 0.12s steps(3);
+  }
+
+  .spark {
+    animation: twinkle 3.6s steps(1) infinite;
+  }
+
+  .spark.two {
+    animation-delay: -1.3s;
+  }
+
+  .spark.three {
+    animation-delay: -2.4s;
+  }
+
+  .treasure:nth-child(2) .spark {
+    animation-duration: 4.4s;
+  }
+
+  .treasure:nth-child(3) .spark {
+    animation-duration: 5.1s;
+  }
+
+  /* a gleam runs over the badges in front, one after the other */
+  .treasure .gem::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(104deg, transparent 42%, rgb(255 255 255 / 0.55) 48%, rgb(255 255 255 / 0.15) 54%, transparent 58%) 150% 0 / 300% 100% no-repeat;
+    animation: gleam 7.5s linear infinite;
+  }
+
+  .treasure:nth-child(2) .gem::after {
+    animation-delay: 0.5s;
+  }
+
+  .treasure:nth-child(3) .gem::after {
+    animation-delay: 1s;
+  }
+
+  @media (hover: hover) {
+    .pinned:hover .gem {
+      translate: 0 calc(-3px * var(--s));
+    }
+  }
+
+  @keyframes gleam {
+    0%,
+    78% {
+      background-position: 120% 0;
+    }
+
+    92%,
+    100% {
+      background-position: -20% 0;
+    }
+  }
+
+  @keyframes twinkle {
+    0%,
+    100% {
+      opacity: 1;
+      scale: 1;
+    }
+
+    25%,
+    70% {
+      opacity: 0.35;
+      scale: 0.5;
+    }
+
+    45% {
+      opacity: 0;
+    }
+  }
+}
