@@ -39,6 +39,26 @@
     code.className = "cmd-code";
     code.textContent = command.slice(i + 1);
     el.replaceChildren(document.createTextNode(command.slice(0, i + 1)), code);
+    $("command-windows").textContent = WINDOWS.replace("SERVER", location.origin).replace("CODE", command.slice(i + 1));
+  }
+
+  // The steps for Windows, as docs/windows.md has them. showCommand puts the gateway's address and the code in.
+  const WINDOWS = String.raw`$server = 'SERVER'
+$ProgressPreference = 'SilentlyContinue'
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+$file = "ct-agent-windows-$arch.exe"
+$dir = Join-Path $HOME '.communitytokens\bin'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Invoke-WebRequest "$server/dl/SHA256SUMS" -OutFile "$dir\SHA256SUMS"
+Invoke-WebRequest "$server/dl/$file" -OutFile "$dir\$file.download"
+$want = (Get-Content "$dir\SHA256SUMS" | Where-Object { $_ -match "^([0-9a-f]{64})  $([regex]::Escape($file))$" } | ForEach-Object { $Matches[1] })
+$got = (Get-FileHash "$dir\$file.download" -Algorithm SHA256).Hash.ToLower()
+if (-not $want -or $got -ne $want) { Remove-Item "$dir\$file.download"; throw "$file does not match SHA256SUMS; nothing was installed" }
+Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
+& "$dir\ct-agent.exe" enroll CODE --server $server
+& "$dir\ct-agent.exe" run`;
+  if (/Windows/.test(navigator.userAgent)) {
+    document.addEventListener("DOMContentLoaded", () => $("on-windows").click()); // frame.js wires the tabs
   }
 
   $("owner-key-show").addEventListener("click", () => {
@@ -60,21 +80,6 @@
     const server = location.host === "communitytokens.org" ? "" : "CT_SERVER=" + location.origin + " ";
     updateCmd.textContent = "curl -fsSL " + location.origin + "/install.sh | " + server + "sh -s -- --update";
   }
-
-  // Where its words lack the room for one row the menu stands folded behind a button, so the live map is on
-  // the first screen (home.css). Without scripts the button stays hidden and the menu open.
-  const menu = $("menubar");
-  function openMenu(open) {
-    menu.classList.toggle("open", open);
-    $("menu-toggle").setAttribute("aria-expanded", String(open));
-  }
-  show("menu-toggle", true);
-  $("menu-toggle").addEventListener("click", () => openMenu(!menu.classList.contains("open")));
-  menu.addEventListener("click", (ev) => {
-    if (ev.target.closest("a")) {
-      openMenu(false);
-    }
-  });
 
   // ---- The live network ----
 
@@ -540,8 +545,30 @@
   // steps leave out what is about getting one or choosing a gateway, since it works on this gateway alone.
   const INVITE = /^cti_[a-z2-7]{52}$/;
   setText($("invite-placed").firstElementChild, referredBy ? referredBy + " invited you: your invite is in place." : "Your invite is in place.");
-  setText($("invite-there"), "Open " + (referredBy ? referredBy + "'s" : "your") + " link on the computer you want to share: the last step is a command to paste there.");
-  const invitePlaced = (on) => share.classList.toggle("placed", on);
+  const overThere = $("invite-there").textContent;
+  function invitePlaced(on) {
+    share.classList.toggle("placed", on);
+    setText($("invite-there"), on ? "Open " + (referredBy ? referredBy + "'s" : "your") + " link on the computer you want to share: the last step is a command to paste there." : overThere);
+  }
+
+  // Whoever begins on a phone sends the page on to the computer: by the phone's own way to share, or as a link to
+  // paste. Whoever invited them goes along, for the badge. An invite stays in the message that it came in, since the
+  // page keeps it out of its address.
+  $("send-page").addEventListener("click", async () => {
+    const link = location.origin + "/" + (referredBy ? "?ref=" + referredBy : "") + "#share-your-computer";
+    try {
+      if (typeof navigator.share === "function") {
+        await navigator.share({ title: "Share your computer", url: link });
+      } else {
+        await navigator.clipboard.writeText(link);
+        setText($("send-page"), "Link copied: paste it into a message");
+      }
+    } catch (e) {
+      if (!e || e.name !== "AbortError") { // the visitor closed the phone's list
+        setText($("send-page"), "On your computer, open " + location.host);
+      }
+    }
+  });
 
   function takeInvite() {
     const code = window.CTInvite.take();
@@ -775,7 +802,7 @@
     for (const id of ["enroll-command", "enroll-machine", "enroll-expired", "enroll-live", "taken", "owner-place", "proved", "owner-key-once", "owner-key-kept"]) {
       show(id, false);
     }
-    for (const id of ["command", "waiting-status", "confirm-message", "owner-message", "expired-message", "owner-key-value", "live-address", "live-api"]) {
+    for (const id of ["command", "command-windows", "waiting-status", "confirm-message", "owner-message", "expired-message", "owner-key-value", "live-address", "live-api"]) {
       $(id).textContent = "";
     }
     $("machine-facts").replaceChildren();
@@ -993,6 +1020,7 @@
   }
 
   function renderMachine(m) {
+    $("live-figure").src = CT.figure({ hardware: m.hardware }).awake; // it stands in its window at the end
     const dl = $("machine-facts");
     dl.replaceChildren();
     const h = m.hardware || {};
@@ -1076,12 +1104,15 @@
     }
     if (typeof d.box === "string" && BOX_RE.test(d.box)) {
       $("live-card-link").setAttribute("href", "/dashboard#" + d.box);
+      $("live-hero-link").setAttribute("href", "/hero/" + d.box);
+      $("live-friend-link").setAttribute("href", "/hero/" + d.box + "#invite-a-friend");
+      $("live-name").textContent = d.box;
     }
     show("enroll-live", true);
     CT.visit("share_computer_confirmed");
     show("start-again", false);
     land(share, $("live-title"));
-    news("Your box is live." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
+    news("Your computer has joined." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
   }
 
   function expire(message) {

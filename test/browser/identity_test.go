@@ -120,6 +120,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	if !p.check("fresh visit leaves localStorage empty", `localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === ""`) {
 		t.Fatal("fresh Messenger visit wrote unexpected browser storage")
 	}
+	p.click(`.contact[data-preset="research"]`)
 	p.wait("research assistant wizard-128 icon transparent", `(() => {
 		const img = document.querySelector('img[src="/_/img/wizard-128.png"]');
 		if (!img || !img.complete || img.naturalWidth !== 128 || img.naturalHeight !== 128) return false;
@@ -131,8 +132,10 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 		return g.getImageData(0, 0, 1, 1).data[3] === 0 && g.getImageData(127, 0, 1, 1).data[3] === 0;
 	})()`, 10*time.Second)
 
+	p.click(`.contact[data-preset="creative"]`)
+
 	// 3. Stage 1 + Stage 3: Load Harrison v1.0 example without Remember checked -> decoupled UI & zero storage.
-	p.click("#options-toggle")
+	p.click(`.task a[href="#options-panel"]`)
 	p.wait("options panel open", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 	p.eval("select Harrison template", `(() => {
 		const sel = document.querySelector("#identity-template");
@@ -153,6 +156,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	}
 
 	// Verify voice stage separates Harrison display name from George · Kokoro voice engine.
+	p.click("#options-ok") // Options is a window over the page
 	p.click("#chat-mode-voice")
 	p.wait("voice stage shows decoupled display name and underlying voice", `(() => {
 		const stage = document.querySelector("#voice-stage");
@@ -185,6 +189,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	}
 
 	// 4. Stage 2: Opt-in Remember persists ONLY ct.messenger.identity.v1 across reload, and Reset clears it.
+	p.click(`.task a[href="#options-panel"]`)
 	p.click("#identity-remember")
 	p.click("#identity-apply")
 	p.wait("identity saved in localStorage", `(() => {
@@ -203,7 +208,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 			document.querySelector("#identity-remember").checked === true;
 	})()`, 10*time.Second)
 
-	p.click("#options-toggle")
+	p.click(`.task a[href="#options-panel"]`)
 	p.wait("options panel open after reload", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 	p.click("#identity-reset")
 	p.wait("reset cleared storage and restored contact name", `(() => {
@@ -235,7 +240,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	})()`, 5*time.Second)
 	p.click("#options-cancel")
 	p.wait("Cancel after Load example keeps bm_george", `document.querySelector("#options-panel").hidden && document.querySelector("#tts-voice").value === "bm_george"`, 5*time.Second)
-	p.click("#options-toggle")
+	p.click(`.task a[href="#options-panel"]`)
 	p.wait("options reopened for Apply & Close", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 
 	// Apply & Close applies changes and closes #options-panel immediately.
@@ -274,27 +279,28 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 	p.wait("OK applied name and closed panel", `document.querySelector("#options-panel").hidden && document.querySelector("#chat-name").textContent === "Cedar Guide"`, 5*time.Second)
 
 	// Re-open and close with titlebar [x].
-	p.click("#options-toggle")
+	p.click(`.task a[href="#options-panel"]`)
 	p.wait("options opened for close button", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 	p.click("#options-close")
 	p.wait("titlebar close button dismissed Options", `document.querySelector("#options-panel").hidden`, 5*time.Second)
 
-	// Re-open Options, open slash-command list in #message, press Escape once -> closes ONLY #cmd-list; second Escape closes Options.
-	p.click("#options-toggle")
-	p.wait("options opened for Escape test", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
-	p.eval("open cmd-list while Options open and press Escape on #message", `(() => {
+	// Escape closes the list of commands and nothing more. Options is a window over the page, so it opens after that, and
+	// Escape closes it.
+	p.eval("open cmd-list and press Escape on #message", `(() => {
 		const msg = document.querySelector("#message");
 		msg.value = "/";
 		msg.dispatchEvent(new Event("input", { bubbles: true }));
 		return document.querySelector("#cmd-list").hidden ? "closed" : "open";
 	})()`)
-	p.wait("cmd-list open alongside Options", `!document.querySelector("#cmd-list").hidden && !document.querySelector("#options-panel").hidden`, 5*time.Second)
+	p.wait("cmd-list open", `!document.querySelector("#cmd-list").hidden`, 5*time.Second)
 	p.eval("first Escape on #message closes cmd-list only", `(() => {
 		document.querySelector("#message").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 		return "esc1";
 	})()`)
-	p.wait("first Escape closed cmd-list and kept Options open", `document.querySelector("#cmd-list").hidden && !document.querySelector("#options-panel").hidden`, 5*time.Second)
-	p.eval("second Escape closes Options", `(() => {
+	p.wait("Escape closed cmd-list", `document.querySelector("#cmd-list").hidden && document.querySelector("#message").value === "/"`, 5*time.Second)
+	p.click(`.task a[href="#options-panel"]`)
+	p.wait("options opened for Escape test", `document.querySelector("#options-panel").matches(":modal")`, 5*time.Second)
+	p.eval("Escape closes Options", `(() => {
 		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
 		return "esc2";
 	})()`)

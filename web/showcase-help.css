@@ -34,7 +34,8 @@
   font-size: 1.1875rem;
 }
 
-.help-brief {
+.help-brief,
+.help-low {
   display: none;
 }
 
@@ -227,9 +228,20 @@
 
   .add-side:not(.idle) + .help .help-card {
     position: static;
-    justify-content: flex-end;
     padding: 1px 12px 2px;
     background: #05062a;
+  }
+
+  .add-side:not(.idle) + .help .help-ask {
+    display: block;
+  }
+
+  .add-side:not(.idle) + .help .help-brief {
+    display: none;
+  }
+
+  .add-side:not(.idle) + .help .help-low {
+    display: inline;
   }
 
   html:has(#add-form textarea:focus) {

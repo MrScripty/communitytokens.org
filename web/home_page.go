@@ -64,10 +64,9 @@ var homeFrame = Frame{
 		{To: "get-an-api-key", Name: "Get an API key", Brief: "Key", Icon: "/img/showcase/icon-app.svg"},
 		{To: "home-activity", Name: "Recent Activity", Beside: "network-window", Icon: "/img/showcase/icon-activity.svg"},
 	},
-	Walkers:   []string{"raccoon", "robot", "frog"},
-	OwnHead:   true,
-	Partners:  true,
-	ShortMenu: true,
+	Walkers:  []string{"raccoon", "robot", "frog"},
+	OwnHead:  true,
+	Partners: true,
 }
 
 // homeShelves is what the landing page is written from.

@@ -122,10 +122,10 @@ func TestHomeBehindDoor(t *testing.T) {
 			p.wait("the answer held", `!!window.go`, 5*time.Second)
 			p.click(".door.open [data-shut]")
 			p.do("let it through", chromedp.Evaluate[chromedp.Void](`void (window.hold = "", window.go())`))
-			const live = "Your box is live. Continue here to save its owner key: the page shows it once."
+			const live = "Your computer has joined. Continue here to save its owner key: the page shows it once."
 			p.wait("the news that the box is live", news+` === "`+live+`|`+lime+`|`+live+`" && document.querySelector("#announce").textContent === "`+live+`"`, 10*time.Second)
 			p.click(`[data-open="share"]`)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			p.finish(s)
 		})
 	}
@@ -443,10 +443,10 @@ func TestHomeMenuRow(t *testing.T) {
 	f := startHomeAPI(t)
 	p := newTab(t, viewport{name: "menu-row", width: 1440, height: 900, scale: 1})
 	openHome(p, f)
-	for _, w := range []int64{701, 768, 1024, 1140, 1200, 1249, 1250, 1299, 1300, 1366, 1440, 1920, 2560} {
+	for _, w := range []int64{701, 768, 1024, 1140, 1200, 1249, 1250, 1279, 1280, 1339, 1340, 1366, 1439, 1440, 1479, 1480, 1920, 2560} {
 		p.do("the width", chromedp.EmulateViewport(w, 900))
 		want := "11 words on 1 rows, 2 beside them, no button"
-		if w <= 1249 {
+		if w < 1250 {
 			want = "0 words on 0 rows, 0 beside them, a button"
 		}
 		if got := eval[string](p, "the menu", `(() => { const seen = [...document.querySelectorAll("#menubar a")].filter((a) => a.checkVisibility()), l = seen.filter((a) => !a.closest(".aid")).map((a) => Math.round(a.getBoundingClientRect().top));

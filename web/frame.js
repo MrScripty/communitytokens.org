@@ -134,6 +134,22 @@
   for (const door of all('[popovertarget="menu"]')) {
     door.addEventListener("click", () => menu.classList.toggle("from-top", door.classList.contains("menu-door")));
   }
+  // The arrows go from line to line and round, Home and End to the first and the last. A link closes the menu, since it
+  // may lead to a part of this page.
+  menu.addEventListener("keydown", (e) => {
+    const lines = [...menu.querySelectorAll("a, button")].filter((l) => l.checkVisibility());
+    const at = lines.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[e.key];
+    if (to !== undefined) {
+      e.preventDefault();
+      lines.at(to % lines.length).focus();
+    }
+  });
+  menu.addEventListener("click", (e) => {
+    if (e.target.closest("a")) {
+      menu.hidePopover();
+    }
+  });
 
   // front is the element of list that somebody reads now: the last that has begun above the middle of the
   // screen, and where nothing more scrolls the last in sight. Before the first of them it is the first, and
@@ -164,10 +180,17 @@
   window.addEventListener("scroll", mark, { passive: true, capture: true });
   window.addEventListener("resize", mark);
 
-  // The button of the part that is in front is pressed in.
+  // The button of the part that is in front is pressed in. A page of one screen, with no street, marks its own.
   const parts = all('.task .parts a[href^="#"]').map((a) => ({ a: a, part: document.getElementById(a.hash.slice(1)) })).filter((p) => p.part);
   follow(() => {
-    const now = front(parts.map((p) => p.part));
+    if (!document.querySelector(".ground")) {
+      return;
+    }
+    // A window that fills the screen has the others behind it: its own part is in front, or the one it lies in.
+    const big = document.querySelector(".window.is-max");
+    const near = big ? parts.filter((p) => big.contains(p.part)) : parts;
+    const around = big && parts.find((p) => p.part.contains(big));
+    const now = near.length > 0 ? front(near.map((p) => p.part)) : around ? around.part : null;
     for (const p of parts) {
       p.a.setAttribute("aria-current", String(p.part === now));
     }
@@ -201,8 +224,9 @@
     }
   }
 
-  // A page with a map reads the count for it, and the site's settings too, and hands the count on.
-  if (!document.querySelector("[data-net-figure]")) {
+  // A page with a map reads the count for it, and the site's settings too, and hands the count on. The messenger on a
+  // box's own address reaches that box alone.
+  if (!document.querySelector("[data-net-figure]") && !document.body.hasAttribute("data-box")) {
     window.CT.poller(async () => {
       const r = await window.CT.call("GET", "/api/stats");
       awake(r.ok && r.data ? r.data.boxes_online : null);

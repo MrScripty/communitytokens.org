@@ -1,6 +1,6 @@
 {{define "invite-mail"}}mailto:{{computeInbox}}?subject=Community%20Tokens%20invite%20request&amp;body=Name%3A%0D%0A%0D%0AComputer%20and%20memory%3A%0D%0A%0D%0AModel%20I%20plan%20to%20share%3A%0D%0A%0D%0ABox%20name%20I%20would%20like%3A%0D%0A%0D%0AWhere%20did%20you%20hear%20of%20us%3F%3A%0D%0A{{end -}}
 {{define "founding"}}{{with .Founding}}<p class="founding">Computers that join by {{.}} are founding members.</p>{{end}}{{end -}}
-<a class="skip" href="#main">Skip to the page</a>
+<a class="skip" href="#main">Skip to the content</a>
 <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 
 <header class="window headbar">
@@ -14,12 +14,12 @@
         <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
       </picture>
     </a>
-    <button type="button" id="menu-toggle" class="btn menu-toggle" aria-label="Menu" aria-expanded="false" aria-controls="menubar" hidden><i></i></button>
+    <button type="button" id="menu-toggle" class="btn menu-toggle menu-door" aria-label="Menu" popovertarget="menu"><i></i></button>
     <nav aria-label="Sections">
       <ul id="menubar" class="menubar">
         <li><a href="#how-it-works">How it works</a></li>
-        <li><a href="#share-your-computer">Compute provider</a></li>
-        <li><a href="#get-an-api-key">AI user</a></li>
+        <li><a href="#share-your-computer">Share your computer</a></li>
+        <li><a href="#get-an-api-key">API key</a></li>
         <li><a href="/dashboard">Dashboard</a></li>
         <li><a href="/messenger">Messenger</a></li>
         <li><a href="/showcase">Showcase</a></li>
@@ -72,7 +72,7 @@
             <li class="all"><strong data-net-figure="tokens_all">–</strong> <span>Community<br> Tokens served</span></li>
           </ul>
           <div class="net-foot">
-            <p id="net-status" role="status">Waiting for the first figures.</p>
+            <p id="net-status" class="needs-js" role="status">Waiting for the first figures.</p>
             <p id="net-empty" hidden>Waiting for a box to come online.</p>
             <p id="net-key" class="legend-keys" hidden><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span></p>
             <details id="net-list" class="net-list" hidden>
@@ -107,7 +107,7 @@
           <ul id="home-events" class="home-events" role="list" hidden></ul>
           <p id="home-quiet" hidden></p>
           <div class="last-line">
-            <p id="home-events-status" role="status">Waiting for the first events.</p>
+            <p id="home-events-status" class="needs-js" role="status">Waiting for the first events.</p>
             <p id="home-events-span" hidden></p>
             <a href="/dashboard#activity-window">All activity on the dashboard</a>
           </div>
@@ -246,7 +246,7 @@
     <section class="door" id="share-your-computer" data-door="share" aria-labelledby="share-title"><i class="v between" aria-hidden="true"></i><div class="glowing">
       <div class="awning amber" aria-hidden="true"></div>
       <div class="win">
-        <div class="bar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><p>Compute provider</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
+        <div class="bar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><p>Join with your computer</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
         <div class="door-in">
           <div class="scene" aria-hidden="true">
             <i class="plank"></i><i class="light"></i>
@@ -258,6 +258,7 @@
             <h2 id="share-title">Share your computer</h2>
             <p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>
             <ul class="needs">
+              <li>A Mac, a Linux computer, or a PC with Windows 10 or 11</li>
               <li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>
               <li>An invite code, which we send you: write to <span class="mail">{{computeInbox}}</span></li>
             </ul>
@@ -271,7 +272,10 @@
             <p class="count" id="share-count">Step <b data-at>1</b> of 4</p>
             <p id="referral-note" class="note" hidden></p>
             <p id="invite-lost" class="message" role="status"></p>
-            <p id="invite-there"></p>
+            <div class="over-there">
+              <p id="invite-there">Take these steps on the computer you want to share: the last one is a command to paste there.</p>
+              <button type="button" class="btn needs-js" id="send-page">Send this page to that computer</button>
+            </div>
             {{template "founding" .}}
             <form id="enroll-form" novalidate>
 
@@ -280,7 +284,7 @@
                 <p>Start one on the computer you want to share. Our command looks for it in any of these four:</p>
                 <ul class="engines"><li>Ollama</li><li>LM Studio</li><li>vLLM</li><li>llama.cpp<small>its llama-server</small></li></ul>
                 <div class="pair">
-                  <div class="note"><b>Yes, it is running</b><p>Then you need <span class="for-code">an invite code and </span>a few minutes in Terminal. Press Next.</p></div>
+                  <div class="note"><b>Yes, it is running</b><p>Then you need <span class="for-code">an invite code and </span>a few minutes in Terminal, or in PowerShell on Windows. Press Next.</p></div>
                   <div class="note"><b>Not yet</b><p>Install one of the four and start a model in it. Come back to this page when it answers you.</p></div>
                 </div>
                 <p class="ask-code"><span><b>No invite code yet?</b> Write to <span class="mail">{{computeInbox}}</span>, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
@@ -346,10 +350,25 @@
               <div id="enroll-command" class="panel" hidden>
                 <h3 id="command-title" tabindex="-1" aria-describedby="share-count">Run one command on it</h3>
                 <p class="hint" id="command-note">Start your model before you paste this.</p>
-                <p>Paste this into Terminal on the computer you want to share. The code in it works once, for 10 minutes.</p>
-                <div class="copyable">
-                  <code id="command" class="code"></code>
-                  <button type="button" class="btn copy" data-copy="command" aria-label="Copy the command">Copy</button>
+                <div class="system">
+                  <div class="tabs small" role="group" aria-label="The system of that computer" data-tabs="system">
+                    <button type="button" aria-pressed="true" data-show="unix">Mac or Linux</button>
+                    <button type="button" aria-pressed="false" data-show="windows" id="on-windows">Windows</button>
+                  </div>
+                  <div class="leaf" data-leaf="system:unix">
+                    <p>Paste this into Terminal on the computer you want to share. The code in it works once, for 10 minutes.</p>
+                    <div class="copyable">
+                      <code id="command" class="code"></code>
+                      <button type="button" class="btn copy" data-copy="command" aria-label="Copy the command">Copy</button>
+                    </div>
+                  </div>
+                  <div class="leaf" data-leaf="system:windows" hidden>
+                    <p>Paste all of this into PowerShell on the computer you want to share, and press Enter. The code in it works once, for 10 minutes.</p>
+                    <div class="copyable">
+                      <code id="command-windows" class="code" tabindex="0"></code>
+                      <button type="button" class="btn copy" data-copy="command-windows" aria-label="Copy the command for Windows">Copy</button>
+                    </div>
+                  </div>
                 </div>
 
                 <div id="taken" class="taken" hidden>
@@ -397,11 +416,13 @@
               </div>
 
               <div id="enroll-live" class="panel" hidden>
-                <h3 id="live-title" tabindex="-1">Your box is live</h3>
-                <dl class="facts">
-                  <div class="wide"><dt>Address</dt><dd class="copyable"><code id="live-address" class="code"></code><button type="button" class="btn copy" data-copy="live-address" aria-label="Copy the address">Copy</button></dd></div>
-                  <div class="wide"><dt>API address</dt><dd class="copyable"><code id="live-api" class="code"></code><button type="button" class="btn copy" data-copy="live-api" aria-label="Copy the API address">Copy</button></dd></div>
-                </dl>
+                <div class="arrived">
+                  <div class="lit" aria-hidden="true"><img class="walls" src="/img/figures/room-plain-1.webp" width="138" height="108" alt="" loading="lazy"><img class="pet" id="live-figure" src="/img/figures/computer-pc.webp" width="96" height="84" alt="" loading="lazy"></div>
+                  <div>
+                    <h3 id="live-title" tabindex="-1">Your computer has joined</h3>
+                    <p><b id="live-name"></b> has a window in our house now, and a page of its own for its badges and all it does.</p>
+                  </div>
+                </div>
                 <div id="owner-key-once" class="once" hidden>
                   <p class="label">Owner key</p>
                   <div class="copyable">
@@ -414,7 +435,12 @@
                   <p class="warn">Save it now: it lets your own calls go first and proves you own this box. The page shows it once.</p>
                 </div>
                 <p id="owner-key-kept" class="note" hidden></p>
-                <p>Your card is on <a id="live-card-link" href="/dashboard">the dashboard</a>. It turns online when the agent connects.</p>
+                <div class="acts"><a class="btn default" id="live-hero-link" href="/hero" target="_blank" rel="noopener">See your window</a><a class="btn" id="live-friend-link" href="/hero" target="_blank" rel="noopener">Invite a friend</a></div>
+                <p>To invite a friend you need the owner key. The window lights up, and your card on <a id="live-card-link" href="/dashboard" target="_blank" rel="noopener">the dashboard</a> says online, once <code>ct-agent</code> has connected.</p>
+                <dl class="facts">
+                  <div class="wide"><dt>Address</dt><dd class="copyable"><code id="live-address" class="code"></code><button type="button" class="btn copy" data-copy="live-address" aria-label="Copy the address">Copy</button></dd></div>
+                  <div class="wide"><dt>API address</dt><dd class="copyable"><code id="live-api" class="code"></code><button type="button" class="btn copy" data-copy="live-api" aria-label="Copy the API address">Copy</button></dd></div>
+                </dl>
                 <p class="hint" id="live-stop-hint">To stop sharing at any time, press Ctrl-C in your terminal or run <code>ct-agent stop</code>. Run <code>ct-agent leave</code> to take the box off the network for good: its ledger rows and showcase pages stay public. Run <code>ct-agent uninstall</code> to remove local files alone.</p>
                 <button type="button" class="btn" id="share-another">Share another computer</button>
               </div>
@@ -446,7 +472,7 @@
     <section class="door" id="get-an-api-key" data-door="key" aria-labelledby="key-title"><i class="v between" aria-hidden="true"></i><div class="glowing">
       <div class="awning" aria-hidden="true"></div>
       <div class="win">
-        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>AI user</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
+        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>For your own code</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
         <div class="door-in">
           <div class="scene" aria-hidden="true">
             <i class="plank"></i><i class="light"></i>

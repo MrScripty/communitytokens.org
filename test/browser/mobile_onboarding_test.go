@@ -251,6 +251,7 @@ func TestRememberedSessionKey(t *testing.T) {
 	}
 
 	// 2. Clicking "Forget session" clears localStorage and returns to #quick-start.
+	p.click(`.task a[href="#toolbar"]`) // on a phone the key lies on the sheet above the taskbar
 	p.click("#key-forget")
 	p.wait("session forgotten", `!document.querySelector("#quick-start").hidden && document.querySelector("#key-held").hidden`, 5*time.Second)
 	if !p.check("storage cleared on forget", `localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === ""`) {
@@ -319,6 +320,7 @@ func TestRememberedSessionKey(t *testing.T) {
 	}
 
 	// 6. A 401 refusal clears any stored session key from localStorage.
+	p.click(`.task a[href="#toolbar"]`) // on a phone the key lies on the sheet above the taskbar
 	p.click("#key-forget")
 	p.open(s.origin + "/messenger")
 	waitConnected("messenger ready before 401 test")

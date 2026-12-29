@@ -267,7 +267,7 @@ func TestHomeSteps(t *testing.T) {
 			settles(p, "the code is missing", `document.querySelector("#confirm-message").textContent === "Type the confirmation code from your terminal first."`)
 			p.typeInto("#confirm-code", confirm)
 			p.press("Enter confirms", kb.Enter)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 
 			// A key that somebody showed is masked when its door closes.
 			p.click("#owner-key-show")
@@ -277,7 +277,7 @@ func TestHomeSteps(t *testing.T) {
 			p.click(".door.open [data-shut]")
 			p.stands("closed; share")
 			p.press("open it again", kb.Enter)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			if got := p.text("#owner-key-value") + p.text("#owner-key-show"); !regexp.MustCompile(`^ctk_\x{2022}{32}Show$`).MatchString(got) {
 				t.Errorf("after its door closed the owner key is %q", got)
 			}
@@ -460,7 +460,7 @@ func TestHomeStepsTaken(t *testing.T) {
 		p.stands("share 4; Step 4 of 4; #confirm-code")
 		p.typeInto("#confirm-code", code)
 		p.press("confirm", kb.Enter)
-		p.stands("share 4; Step 4 of 4; Your box is live")
+		p.stands("share 4; Step 4 of 4; Your computer has joined")
 		if got := eval[string](p, "the key's note", `document.querySelector("#owner-key-kept").textContent + document.querySelector("#owner-key-once").checkVisibility()`); got != note+"false" {
 			t.Errorf("a box that had its key says %q", got)
 		}
@@ -757,7 +757,7 @@ func TestHomeStepsWidths(t *testing.T) {
 			look("4-machine")
 			p.typeInto("#confirm-code", confirm)
 			p.press("confirm", kb.Enter)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			look("4-live-again")
 			p.click("#share-another")
 			p.toCommand(invited(t, s), "studio")
@@ -765,7 +765,7 @@ func TestHomeStepsWidths(t *testing.T) {
 			p.stands("share 4; Step 4 of 4; #confirm-code")
 			p.typeInto("#confirm-code", confirm)
 			p.press("confirm", kb.Enter)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			look("4-live")
 			p.click(".door.open [data-shut]")
 			look("closed")

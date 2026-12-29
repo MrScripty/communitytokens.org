@@ -730,6 +730,21 @@ func TestControlRoomEmpty(t *testing.T) {
 	}
 }
 
+// TestControlRoomPeopleWords: People online keeps the words that its list gave, for as long as nobody shares.
+func TestControlRoomPeopleWords(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	p := newTab(t, viewport{name: "control-people", width: 1440, height: 900, scale: 1})
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	const words = `document.querySelector("#people-empty").textContent`
+	p.wait("the list", words+`.startsWith("The list is empty right now.")`, 15*time.Second)
+	eval[bool](p, "write down what else it says", `(window.said = [], new MutationObserver(() => window.said.push(`+words+`)).observe(document.querySelector("#people-empty"), { childList: true, characterData: true, subtree: true }), true)`)
+	pause(t.Context(), 3*time.Second) // the page looks at its figures once a second
+	if got := eval[[]string](p, "what else it said", `window.said`); len(got) > 0 {
+		t.Errorf("People online changes its words: %q", got)
+	}
+}
+
 // TestControlRoomWithoutScripts: with scripts off the page says why it has no figures, and its sign is no empty box.
 func TestControlRoomWithoutScripts(t *testing.T) {
 	skipWithoutBrowser(t)
@@ -764,6 +779,37 @@ func TestControlRoomLedgerWhole(t *testing.T) {
 			}
 			p.snap("ledger", "")
 			p.finish(&site{port: f.port})
+		})
+	}
+}
+
+// TestControlRoomWindowsAway: a window that somebody closes takes nothing with it: the map, the console and the lists
+// keep most of their height. One that is rolled up is its title bar, as on every page, and no empty box.
+func TestControlRoomWindowsAway(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	for _, vp := range []viewport{{name: "away-1440", width: 1440, height: 900, scale: 1}, {name: "away-1920", width: 1920, height: 1080, scale: 1}} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+			p.wait("the control room", controlRoomReady, 20*time.Second)
+			for _, bad := range eval[[]string](p, "windows put away one by one", `(() => {
+				const out = [], all = [...document.querySelectorAll("main .window")], high = (w) => Math.round(w.getBoundingClientRect().height);
+				const press = (w, kind) => w.querySelector(":scope > .titlebar .tb-" + kind).click();
+				for (const w of all) {
+					const before = new Map(all.map((o) => [o, high(o)]));
+					press(w, "min");
+					const bar = w.querySelector(":scope > .titlebar").getBoundingClientRect().height;
+					if (high(w) > bar + 12) out.push(w.id + " rolled up is " + high(w) + " px high, and its bar " + Math.round(bar));
+					press(w, "min");
+					press(w, "close");
+					for (const o of all) if (o !== w && high(o) < before.get(o) * 0.6) out.push(o.id + " shrinks from " + before.get(o) + " to " + high(o) + " px when " + w.id + " closes");
+					w.dispatchEvent(new CustomEvent("ct-window", { detail: "open" }));
+					if (high(w) !== before.get(w)) out.push(w.id + " comes back " + high(w) + " px high, and was " + before.get(w));
+				}
+				return out; })()`) {
+				t.Errorf("%s: %s", vp.name, bad)
+			}
 		})
 	}
 }

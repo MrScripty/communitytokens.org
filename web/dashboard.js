@@ -42,7 +42,6 @@ function main(handed, takeKey) {
   const CONSOLE_MAX = 200;
   const RECENT_MAX = 20;
   const PAGE = 50; // activity events per request
-  const SAFE_ADDR = /^https?:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/;
   // rests tells whether nothing may move now: the visitor paused all motion or takes none (frame.js).
   const rests = () => !window.CTFrame || window.CTFrame.rests();
 
@@ -89,6 +88,8 @@ function main(handed, takeKey) {
     }
     showHealth();
   }
+  // The windows that wait with words of their own. People online writes its words itself (renderPeople).
+  const WAITING = new Map(["net-empty", "console-empty", "activity-empty", "load-empty", "top-empty"].map((id) => [$(id), $(id).textContent]));
   function showHealth() {
     const now = performance.now();
     const answered = LIVE_POLLS.every((name) => name in lastOK);
@@ -102,6 +103,10 @@ function main(handed, takeKey) {
     el.classList.toggle("on", answered && !stale);
     el.classList.toggle("off", !answered && !stale);
     $("main").classList.toggle("stale", stale); // the figures below the sign say so too
+    // Nothing came yet and the gateway does not answer: a window that waits says that, and no other reason.
+    for (const [line, words] of WAITING) {
+      setText(line, stale && !answered ? "The gateway does not answer. This page keeps trying." : words);
+    }
   }
   showHealth();
   window.setInterval(() => {
@@ -670,10 +675,10 @@ function main(handed, takeKey) {
     f.vouch.addEventListener("click", () => openVouch("box", name, f.vouch));
     f.invite.setAttribute("aria-label", "Invite a friend, as the owner of " + name);
     f.invite.href = "/hero/" + encodeURIComponent(name) + "#invite-a-friend";
-    const chatAddress = () => (entry.card && SAFE_ADDR.test(entry.card.address || "") ? entry.card.address : "");
-    keyOnClick(f.chat,
-      () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
-      () => chatAddress() + "/");
+    // Chat opens the site's messenger with this box chosen, where a visitor starts without a key. Its plain address
+    // shows on hover; the key, when this page holds one, joins the fragment only as the link is followed.
+    f.chat.href = "/messenger?box=" + encodeURIComponent(name);
+    keyOnClick(f.chat, () => (consumerKey ? "/messenger?box=" + encodeURIComponent(name) + "#k=" + encodeURIComponent(consumerKey) : ""));
     const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "", stickers: "", strips: "" };
     el.hidden = true; // until it is the one in view
     makeRow(entry, name);
@@ -924,16 +929,6 @@ function main(handed, takeKey) {
     setText(f.served, servedText(u));
     setText(f.queue, finite(c.queue) && finite(c.in_flight) ? num(c.queue) + " waiting, " + num(c.in_flight) + " running" : DASH);
     setText(f.address, c.api_base || "");
-    // Chat opens the box's messenger. Its plain address shows on hover; the key, when this page
-    // holds one, joins the fragment only as the link is followed (see makeCard).
-    if (SAFE_ADDR.test(c.address || "")) {
-      if (f.chat.getAttribute("href") !== c.address + "/") {
-        f.chat.setAttribute("href", c.address + "/");
-      }
-      show(f.chat, true);
-    } else {
-      show(f.chat, false);
-    }
     show(f["no-key"], !consumerKey); // one way to a key, or the form that uses it
     show(f.try, !!consumerKey);
     updateRow(entry, c);
@@ -2164,6 +2159,7 @@ function main(handed, takeKey) {
     const total = finite(view.total_gateways) ? view.total_gateways : view.gateways.length;
     setText($("constellation-summary"), online + " of " + plural(total, "gateway", "gateways") + " online · " +
       (finite(view.total_online_boxes) ? plural(view.total_online_boxes, "box", "boxes") : DASH + " boxes") + " serving across the constellation");
+    show("constellation-empty", view.gateways.length === 0);
     writeGateways(view.gateways.filter((gw) => gw && typeof gw === "object"));
   }
 
@@ -2174,6 +2170,7 @@ function main(handed, takeKey) {
       map.setGateways(r.data.gateways);
     } else if (!gatewaysCame) {
       setText($("constellation-summary"), "The gateways did not load. The page keeps trying.");
+      setText($("constellation-empty").querySelector("span"), "The gateway does not answer. This page keeps trying.");
     }
   }
 

@@ -204,6 +204,7 @@ func TestHomeFaceSizes(t *testing.T) {
 					.filter((el) => { const r = el.getBoundingClientRect(); return r.width < 24 || r.height < 24; }).map((el) => el.parentElement.dataset.box)`); len(small) > 0 {
 					t.Errorf("%s: under 24 px to press: %q", what, small)
 				}
+				p.do("the map in sight", chromedp.Evaluate[chromedp.Void](`document.querySelector("#net").scrollIntoView({ block: "center", behavior: "instant" })`))
 				if wrong := eval[[]string](p, "what a press meets", misses); len(wrong) > 0 {
 					t.Errorf("%s: presses that miss their box: %q", what, wrong)
 				}

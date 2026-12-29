@@ -44,8 +44,11 @@ and to the human team (ADR 0089).
 - Each address starts with the gateway's own, as `og:url` does, so Frankfurt lists its own pages and its own computers.
 - A date stands where the store has one: the day an entry was approved, and the day of a computer's newest badge,
   which its card shows already. The day a computer joined stays out, since ADR 0083 publishes it for its day as hero alone.
-- `robots.txt` keeps robots off `/api/`, `/v1/`, `/mcp`, `/_/`, `/agent/`, `/exec/` and `/dl/`. A robot that runs
-  scripts would count as a visitor through `/_/`.
+- `robots.txt` keeps robots off `/api/`, `/v1/`, `/mcp`, `/_/`, `/agent/`, `/exec/` and `/dl/`, and opens what the
+  pages in the sitemap read to draw themselves: the public lists under `/api/`, such as `/api/boxes` and `/api/heroes`,
+  and the messenger's sheet, script and pictures. Without them a search engine would read on every Hero Profile that
+  the server cannot be reached. Keys, enrolling, rooms, presence and `/_/visit` stay closed: a robot that runs scripts
+  would count as a visitor there. `TestRobots` reads the scripts of each page and asks for every address in them.
 - The list of computers is read once a minute. Robots may keep the sitemap for ten minutes and `robots.txt` for an hour.
 - When the computers or the entries cannot be read, the sitemap answers 503. A shorter list would say that the other
   pages are gone.
@@ -57,7 +60,6 @@ and to the human team (ADR 0089).
 - A page joins the sitemap with its entry in `web/preview.go`, which `TestEveryPageHasAPreview` asks for.
 - The addresses of boxes answer as before, so each still serves its messenger page to a robot that finds it. Our lists
   leave them out.
-- A search engine draws the messenger without its style sheet, since that is under `/_/`.
 - `feature-off` takes a Hero Profile off the list. The page itself stays open, and links to it work.
 - `/hero/<name>` for a name that no box has still answers 200 with the page of every profile (ADR 0081).
 

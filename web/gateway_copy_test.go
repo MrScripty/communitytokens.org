@@ -24,7 +24,7 @@ func TestPagesNameTheirOwnGateway(t *testing.T) {
 		}
 		return string(b)
 	}
-	pages := map[string]string{"chat/messenger.html": read(chatFiles, "chat/messenger.html"), "chat/messenger.js": read(chatFiles, "chat/messenger.js")}
+	pages := map[string]string{"chat/messenger.html": messengerSource, "chat/messenger.js": read(chatFiles, "chat/messenger.js")}
 	names, err := fs.Glob(files, "*.js")
 	if err != nil {
 		t.Fatal(err)

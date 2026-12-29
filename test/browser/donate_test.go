@@ -40,7 +40,7 @@ func fits(t *testing.T, p *tab, what string) {
 		t.Errorf("%s scrolls sideways by %.0f px", what, over)
 	}
 	wide := eval[[]string](p, what+" wide elements", `[...document.querySelectorAll("body *")]
-		.filter(el => !el.closest(".store .shop, .sky, .hall, .scene, .ground, .lintel, .mascot-row")) // the shelf scrolls in its own box, and frames and floors cut these pictures
+		.filter(el => !el.closest(".ticker, .store .shop, .sky, .hall, .scene, .ground, .lintel, .mascot-row")) // the ticker and the shelf scroll in a box of their own, and frames and floors cut these pictures
 		.filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 0.5)
 		.map(el => el.tagName.toLowerCase() + "." + el.className)`)
 	if len(wide) > 0 {
@@ -122,7 +122,7 @@ func donateWalk(t *testing.T, vp viewport) {
 	if got["goShown"] != false || got["footerShown"] != false {
 		t.Errorf("without a payment link the page shows a Stripe button or the footer Donate line: %v", got)
 	}
-	if got["mail"] != "To give now, email donations@communitytokens.org." || got["mailto"] != "mailto:donations@communitytokens.org" {
+	if got["mail"] != "To give now, email donations@communitytokens.org" || got["mailto"] != "mailto:donations@communitytokens.org" {
 		t.Errorf("email line %q linking %q", got["mail"], got["mailto"])
 	}
 	if got["h1"] != "Support the Future of Public AI" || got["people"] != "By the People. For the People." ||

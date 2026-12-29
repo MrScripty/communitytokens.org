@@ -112,36 +112,37 @@ func TestHandler(t *testing.T) {
 // links are the only addresses on another site a page may carry: anchors a reader follows. The
 // browser loads nothing from them (a <link rel="license"> is not fetched).
 var links = map[string]bool{
-	"https://fighters.app.communitytokens.org/":              true, // Box Fighters, our own app (ADR 0066)
-	"https://vancouver-pixels.app.communitytokens.org/":      true, // and the others on the showcase
-	"https://adventure.app.communitytokens.org/":             true,
-	"https://battlehorn.app.communitytokens.org/":            true,
-	"https://solnechnogorsk-pixels.app.communitytokens.org/": true,
-	"https://dronecommander.app.communitytokens.org/":        true,
-	"https://wisdomorb.app.communitytokens.org/":             true,
-	"https://www.openstreetmap.org/copyright":                true, // the credits for the open data that the two cities are drawn from
-	"https://opendata.vancouver.ca/pages/licence/":           true,
-	"https://registry.opendata.aws/terrain-tiles/":           true,
-	"https://open-meteo.com/":                                true,
-	"https://economyofwisdom.org/compute-community-centre/":  true,
-	"https://github.com/economyofwisdom/communitytokens.org": true,
-	"https://policies.google.com/technologies/partner-sites": true, // Google's terms ask for it where Analytics counts (ADR 0087)
-	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
-	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
-	"https://bc-ai.ca/":                                      true, // the partner the landing page's footer names (ADR 0027)
-	"https://x.com/communitytokens":                          true, // our official accounts, in the foot of every page
-	"https://bsky.app/profile/communitytokens.org":           true,
-	"https://www.youtube.com/@communitytokens":               true,
-	"https://www.twitch.tv/communitytokens":                  true,
-	"https://www.linkedin.com/showcase/communitytokens/":     true,
-	"mailto:donations@communitytokens.org":                   true, // the donation page's line for giving by email
-	"https://&lt;box&gt;.":                                   true, // the API address the AI user section shows as text, up to the site's host
-	"https://gateway.":                                       true, // the one for every computer, which the FAQ shows as text
-	"mailto:security@communitytokens.org":                    true, // the FAQ says where a weak spot goes, and whom a maker without a key asks
-	"mailto:showcase@communitytokens.org":                    true,
-	"https://schema.org/FAQPage":                             true, // names of schema.org's in the FAQ, which no browser opens
-	"https://schema.org/Question":                            true,
-	"https://schema.org/Answer":                              true,
+	"https://fighters.app.communitytokens.org/":                                      true, // Box Fighters, our own app (ADR 0066)
+	"https://vancouver-pixels.app.communitytokens.org/":                              true, // and the others on the showcase
+	"https://adventure.app.communitytokens.org/":                                     true,
+	"https://battlehorn.app.communitytokens.org/":                                    true,
+	"https://solnechnogorsk-pixels.app.communitytokens.org/":                         true,
+	"https://dronecommander.app.communitytokens.org/":                                true,
+	"https://wisdomorb.app.communitytokens.org/":                                     true,
+	"https://www.openstreetmap.org/copyright":                                        true, // the credits for the open data that the two cities are drawn from
+	"https://opendata.vancouver.ca/pages/licence/":                                   true,
+	"https://registry.opendata.aws/terrain-tiles/":                                   true,
+	"https://open-meteo.com/":                                                        true,
+	"https://economyofwisdom.org/compute-community-centre/":                          true,
+	"https://github.com/economyofwisdom/communitytokens.org":                         true,
+	"https://github.com/economyofwisdom/communitytokens.org/security/advisories/new": true, // where a fault is told in private
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/adr/0012-producer-tool-and-endpoint-controls.md": true,
+	"https://policies.google.com/technologies/partner-sites":                                                                true, // Google's terms ask for it where Analytics counts (ADR 0087)
+	"https://www.gnu.org/licenses/agpl-3.0.en.html":                                                                         true,
+	"https://creativecommons.org/licenses/by-nc-nd/4.0/":                                                                    true,
+	"https://bc-ai.ca/":                                  true, // the partner the landing page's footer names (ADR 0027)
+	"https://x.com/communitytokens":                      true, // our official accounts, in the foot of every page
+	"https://bsky.app/profile/communitytokens.org":       true,
+	"https://www.youtube.com/@communitytokens":           true,
+	"https://www.twitch.tv/communitytokens":              true,
+	"https://www.linkedin.com/showcase/communitytokens/": true,
+	"mailto:donations@communitytokens.org":               true, // the donation page's line for giving by email
+	"https://&lt;box&gt;.":                               true, // the API address that the key window shows as text, up to the site's host
+	"https://gateway.":                                   true, // the one for every computer, which the FAQ shows as text
+	"mailto:showcase@communitytokens.org":                true,
+	"https://schema.org/FAQPage":                         true, // names of schema.org's in the FAQ, which no browser opens
+	"https://schema.org/Question":                        true,
+	"https://schema.org/Answer":                          true,
 
 	"https://github.com/economyofwisdom/communitytokens.org/issues/new/choose":          true, // the Support page asks for bugs, code and words too
 	"https://github.com/economyofwisdom/communitytokens.org/blob/main/CONTRIBUTING.md":  true,
@@ -190,7 +191,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 // TestNoThirdPartyRequests: everything a page loads (scripts, styles, fonts, images, icons) comes
 // from the site itself; the only addresses elsewhere are the links a reader may follow.
 func TestNoThirdPartyRequests(t *testing.T) {
-	mailWithSubject := regexp.MustCompile(`^mailto:(sysop|compute|showcase)@communitytokens\.org\?subject=`)
+	mailWithSubject := regexp.MustCompile(`^mailto:((sysop|compute|showcase)@communitytokens\.org\?subject=|security@communitytokens\.org$)`)
 	attr := regexp.MustCompile(`(?is)<([a-z]+)\b([^>]*?)\s(src|srcset|href)="([^"]*)"`)
 	for _, page := range pages {
 		html := read(t, page)
@@ -198,7 +199,7 @@ func TestNoThirdPartyRequests(t *testing.T) {
 			tag, rest, name, val := strings.ToLower(m[1]), m[2], m[3], m[4]
 			for _, u := range strings.Split(val, ",") {
 				u = strings.Fields(strings.TrimSpace(u) + " x")[0]
-				// A mail link with its subject opens the reader's mail program and loads nothing.
+				// A mail link opens the reader's mail program and loads nothing.
 				if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "#") ||
 					tag == "a" && mailWithSubject.MatchString(u) {
 					continue
@@ -447,7 +448,7 @@ func TestKeyHandOff(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^  const handed = takeKey\(\);\n  document\.addEventListener\("DOMContentLoaded"`).MatchString(dash) {
 		t.Error("dashboard.js does not take the key as it loads, before the body exists")
 	}
-	if !strings.Contains(dash, `"/#k=" + `) {
+	if !strings.Contains(dash, `"/messenger?box=" + encodeURIComponent(name) + "#k=" + `) {
 		t.Error("a card's Chat link does not carry the key")
 	}
 	// The key joins a link's address only while the link is followed, so hovering shows no key.
@@ -634,11 +635,11 @@ func TestMapReadsPeers(t *testing.T) {
 	}
 }
 
-// TestWindowChrome: the title-bar buttons take clicks, and each stylesheet widens their hit area
+// TestWindowChrome: in the older look the title-bar buttons take clicks, and the sheet widens their hit area
 // to at least 24 px each way around the drawn face (TestWindowButtons checks the markup; the
-// browser test measures the hit areas).
+// browser test measures the hit areas, in the frame too).
 func TestWindowChrome(t *testing.T) {
-	for name, css := range map[string]string{"style.css": read(t, "style.css"), "chat/messenger.css": readChat(t, "messenger.css")} {
+	for name, css := range map[string]string{"style.css": read(t, "style.css")} {
 		if regexp.MustCompile(`pointer-events:\s*none`).MatchString(css) {
 			t.Errorf("%s turns clicks off", name)
 		}
@@ -813,6 +814,80 @@ func contrast(a, b string) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
+// TestSheetsContrast: in the sheets that the pages load, a rule that names both its ground and the colour of its words in
+// plain colours reaches WCAG AA, 4.5:1. The browser tests measure what the pages show, with the grounds that a rule
+// takes from elsewhere (TestShowcasePagesReadable).
+func TestSheetsContrast(t *testing.T) {
+	var sheets []string
+	for _, p := range sitePages {
+		for _, m := range regexp.MustCompile(`<link rel="stylesheet" href="/([a-z/_-]+\.css)"`).FindAllStringSubmatch(read(t, p.file), -1) {
+			sheets = append(sheets, m[1])
+		}
+	}
+	slices.Sort(sheets)
+	sheets = append(slices.Compact(sheets), "_/messenger.css")
+	if len(sheets) < 12 || !slices.Contains(sheets, "frame.css") {
+		t.Fatalf("the pages load %q", sheets)
+	}
+	comment, varOf := regexp.MustCompile(`(?s)/\*.*?\*/`), regexp.MustCompile(`^var\((--[a-z0-9-]+)\)$`)
+	named := map[string]string{"white": "#ffffff", "black": "#000000"}
+	pairs := 0
+	for _, name := range sheets {
+		css := ""
+		switch name {
+		case "entries.css":
+			css = served(t, "/entries.css")
+		case "_/messenger.css":
+			css = readChat(t, "messenger.css")
+		default:
+			css = read(t, name)
+		}
+		css = comment.ReplaceAllString(css, "")
+		vars := map[string]string{} // of the frame, and those of the sheet's own :root over them
+		for _, root := range regexp.MustCompile(`(?s):root\s*\{(.*?)\}`).FindAllStringSubmatch(comment.ReplaceAllString(read(t, "frame.css"), "")+css, -1) {
+			for _, m := range regexp.MustCompile(`(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{3,6})\s*;`).FindAllStringSubmatch(root[1], -1) {
+				vars[m[1]] = m[2]
+			}
+		}
+		colour := func(v string) string {
+			v = strings.TrimSpace(v)
+			if m := varOf.FindStringSubmatch(v); m != nil {
+				v = vars[m[1]]
+			}
+			if c, ok := named[v]; ok {
+				v = c
+			}
+			if !regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`).MatchString(v) {
+				return ""
+			}
+			return v
+		}
+		for _, r := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+			decl := map[string]string{}
+			for d := range strings.SplitSeq(r[2], ";") {
+				if k, v, ok := strings.Cut(d, ":"); ok {
+					decl[strings.TrimSpace(k)] = v
+				}
+			}
+			ground := colour(decl["background-color"])
+			if ground == "" {
+				ground = colour(decl["background"])
+			}
+			words := colour(decl["color"])
+			if ground == "" || words == "" {
+				continue
+			}
+			if pairs++; contrast(words, ground) < 4.5 {
+				t.Errorf("%s: %s: %s on %s is %.2f:1, under 4.5:1", name, squash(strings.TrimSpace(r[1])), words, ground, contrast(words, ground))
+			}
+		}
+	}
+	if pairs < 100 {
+		t.Errorf("only %d pairs of colours checked", pairs)
+	}
+	t.Logf("%d pairs in %d sheets", pairs, len(sheets))
+}
+
 func TestContrastFormula(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
@@ -855,10 +930,10 @@ func TestPageCopy(t *testing.T) {
 		"<h3>The gateway passes it on</h3> <p>It checks the key and its limits, then picks a shared computer.</p>",
 		"<h3>A shared computer answers</h3> <p>A volunteer shares it with one command. It calls out to us; nobody can call in to it. Whoever shares it can read what you send.</p>",
 		"<h3>A public ledger counts every answered call</h3> <p>A row holds the box, the model, the times, and how long the question and the answer were. It holds no prompt or answer text.</p>",
-		`<p>Compute provider</p>`, `<h2 id="share-title">Share your computer</h2>`,
+		`<p>Join with your computer</p>`, `<h2 id="share-title">Share your computer</h2>`,
 		"<p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>",
 		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", `<li>An invite code, which we send you: write to <span class="mail">compute@communitytokens.org</span></li>`, ">Begin, 4 steps<",
-		`<p>AI user</p>`, `<h2 id="key-title">Get an API key</h2>`,
+		`<p>For your own code</p>`, `<h2 id="key-title">Get an API key</h2>`,
 		"<p>Call the community's computers from your own code. Any OpenAI-compatible client can use the key.</p>",
 		"<li>One notice to read and accept</li>", ">Begin, 2 steps<", `href="/messenger">Chat in the browser<`,
 		"Start one on the computer you want to share. Our command looks for it in any of these four:",
@@ -873,14 +948,14 @@ func TestPageCopy(t *testing.T) {
 			"Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
 			"logged as counts, never as text.",
-		"Waiting for your computer", "Your box is live",
+		"Waiting for your computer", "Your computer has joined",
 		"This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key.",
 		"Type the confirmation code your terminal shows",
 		"Save it now: it lets your own calls go first and proves you own this box",
 		`<label for="location">Location (optional)</label>`,
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
-		`<li><a href="#share-your-computer">Compute provider</a></li>`, `<li><a href="#get-an-api-key">AI user</a></li>`,
+		`<li><a href="#share-your-computer">Share your computer</a></li>`, `<li><a href="#get-an-api-key">API key</a></li>`,
 		`<li><a href="#how-it-works">How it works</a></li>`,
 		`<div class="window how" id="how-it-works">`, `<h2 id="how-title">How it works</h2>`,
 		"/img/step-share.png", "/img/step-key.png", "/img/step-ledger.png",
@@ -937,7 +1012,7 @@ func TestPageCopy(t *testing.T) {
 		">Compute Load<", ">Top boxes<", ">Compute you can use<", ">Ledger<",
 		"Community Compute, Powered by People", "More compute. More inclusion. More possibilities.",
 		`<span id="net-empty" class="net-empty" hidden>Waiting for a box to come online.</span>`,
-		`<p id="load-empty" class="empty">Waiting for a box to come online.</p>`,
+		`<p id="load-empty" class="empty needs-js">Waiting for a box to come online.</p>`,
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
 		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
 		`<p id="net-places">Places are as each producer declared them.</p>`,
@@ -963,11 +1038,11 @@ func TestPageCopy(t *testing.T) {
 		`<h1 class="neon" id="badges-sign">Badges</h1>`,
 		`<h2 id="first-day-title">Your first day</h2>`, `<h2 id="badges-title">Rule badges</h2>`, `<h2 id="foundation-title">Foundation badges</h2>`,
 		`<h2 id="stickers-title">Modality stickers</h2>`, `<h2 id="icons-title">Icon library</h2>`,
-		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer needs-js">`,
+		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer">`,
 		`<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
 		"Badges mark what a producer's box has done, as the gateway records it.", "A box's own key is the owner key its producer got at enrollment.",
-		"Live capability stickers show at a glance what a box can handle right now: text chat, image generation, audio speech and transcription, or video. Each sticker follows the endpoints the box's agent advertises.",
+		"A sticker shows at a glance what a computer can do right now: chat, make pictures, speak and write down speech, or make videos. It comes and goes with what the computer offers.",
 		"The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.",
 	} {
 		if !strings.Contains(squash(read(t, "badges.html")), want) {
@@ -1016,6 +1091,12 @@ func TestPageCopy(t *testing.T) {
 	// The FAQ answers people in their own words, which Sev approved on 29 December 2026: whether this is a coin, what
 	// they earn, and which computers can join.
 	all["faq.html"] = regexp.MustCompile(`\bWindows\b|(?i)\b(coin|wallet|earn|my computer)\b`).ReplaceAllString(all["faq.html"], "")
+	// The joining steps name the system that a computer runs, for whoever has a PC. The look of the site has no such name.
+	asSystem := strings.NewReplacer("a PC with Windows 10 or 11", "", "in PowerShell on Windows", "", ">Windows</button>", "", "the command for Windows", "",
+		"The steps for Windows", "", "/Windows/.test(navigator.userAgent)", "")
+	for _, name := range []string{"index.html", "app.js"} {
+		all[name] = asSystem.Replace(all[name])
+	}
 	for name, s := range all {
 		for _, fault := range fileFaults(s) {
 			t.Errorf("%s has %s", name, fault)

@@ -104,7 +104,7 @@ func TestWindowButtons(t *testing.T) {
 		name, html, script string
 		windows            int
 	}
-	all := []page{{"chat/messenger.html", readChat(t, "messenger.html"), "/_/window-buttons.js", 1}}
+	all := []page{{"chat/messenger.html", readChat(t, "messenger.html"), "/window-buttons.js", 1}}
 	for _, p := range sitePages {
 		all = append(all, page{p.file, read(t, p.file), "/window-buttons.js", p.windows})
 	}

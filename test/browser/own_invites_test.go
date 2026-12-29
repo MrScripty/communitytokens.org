@@ -216,7 +216,7 @@ func TestInviteFriend(t *testing.T) {
 			p.hold("the code stays out of the title, the address and the stores", `![document.title, location.href, JSON.stringify(history.state),
 				JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), document.cookie].join(" ").includes("cti_")`)
 			p.hold("the code stands in one place on the page", `document.documentElement.outerHTML.split("cti_").length === 2`)
-			if got := p.list("#own-invite-open"); !regexp.MustCompile(`^Made .+, \d\d:\d\d\. Ends .+ 20\d\d\. This is the link above\. ?Take back$`).MatchString(got) {
+			if got := p.list("#own-invite-open"); !regexp.MustCompile(`^Made \d+ \w+ 20\d\d at \d\d:\d\d\. Ends \d+ \w+ 20\d\d\. This is the link above\. ?Take back$`).MatchString(got) {
 				t.Errorf("the open invites read %q", got)
 			}
 			if got := p.text("#own-invite-places"); got != "2 of 3 places free." {

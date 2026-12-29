@@ -180,13 +180,70 @@
 
 .chapter > header {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: 48px minmax(0, 1fr) auto;
   align-items: center;
   gap: 1.1rem;
-  margin-bottom: 1.6rem;
+  margin-bottom: 1rem;
 }
 
-.chapter > header img {
+/* somebody of the cast stands on the line under each question */
+.chapter > header {
+  border-bottom: 4px solid #a89f86;
+}
+
+.chapter > header .pet {
+  --k: 1;
+  width: 96px;
+  height: 84px;
+  margin-bottom: -2px;
+}
+
+/* the short answer, and the whole one folded under it */
+.short {
+  max-width: 44rem;
+  font-size: 1.3125rem;
+  line-height: 1.5;
+}
+
+.five {
+  display: grid;
+  gap: 0.4rem;
+  max-width: 44rem;
+  margin-top: 1rem;
+  padding-left: 1.6rem;
+  font-size: 1.125rem;
+  line-height: 1.45;
+  list-style: decimal;
+}
+
+.five ::marker {
+  color: var(--navy);
+  font: 500 1.125rem/1 var(--pixel);
+}
+
+.more {
+  margin-top: 1.2rem;
+}
+
+.more > summary {
+  display: inline-flex;
+  min-height: 2.75rem;
+  padding: 0.2rem 0.9rem 0.3rem 0.6rem;
+  background: var(--grey);
+  border: 2px solid;
+  border-image: url("/img/edge-thin.svg") 2 / 2px;
+  box-shadow: 0 0 0 1px #a89f86;
+}
+
+.more > summary:hover {
+  background: var(--light);
+}
+
+.answer p + p {
+  margin-top: 0.7rem;
+}
+
+.chapter > header img:not(.pet) {
   width: 48px;
   height: 48px;
 }
@@ -420,15 +477,30 @@
   }
 
   .chapter > header {
-    grid-template-columns: 24px minmax(0, 1fr);
-    align-items: start;
+    grid-template-columns: 24px minmax(0, 1fr) 72px;
+    align-items: end;
     gap: 0.7rem;
     margin-bottom: 1rem;
   }
 
-  .chapter > header img {
+  .chapter > header img:not(.pet) {
     width: 24px;
     height: 24px;
+    align-self: center;
+  }
+
+  .chapter > header .pet {
+    width: 72px;
+    object-position: -12px 0;
+    animation: none;
+  }
+
+  .short {
+    font-size: 1.125rem;
+  }
+
+  .five {
+    font-size: 1rem;
   }
 
   .chapter h3 {

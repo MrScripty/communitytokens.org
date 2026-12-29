@@ -168,7 +168,14 @@ func openNodePage(t *testing.T, name string) *nodePage {
 	p.contains("#cap-builtin", "available")
 	p.contains("#cap-webgpu", "stub")
 	p.contains("#cap-wasm", "Verified")
+	p.unfold()
 	return p
+}
+
+// unfold opens what the page keeps folded: the other models, how to share the tab, and what the browser can do.
+func (p *nodePage) unfold() {
+	p.t.Helper()
+	p.js("open the folds", `document.querySelectorAll("#bn-setup-window details").forEach((d) => { d.open = true; })`)
 }
 
 func (p *nodePage) contains(sel, want string) {

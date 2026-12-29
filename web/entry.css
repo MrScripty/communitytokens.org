@@ -1157,6 +1157,15 @@ figure:only-child .reel {
   padding: 4px 11px 6px;
 }
 
+/* A name that takes the whole line has its button in a line of its own, clear of who plays. */
+@media (min-width: 701px) and (max-width: 1439px) {
+  .more-boxes .slot[data-entry="solnechnogorsk-pixels"] .tag .btn {
+    grid-area: 4 / 1 / auto / -1;
+    justify-self: start;
+    margin-top: 0.4rem;
+  }
+}
+
 /* "Vancouver" stands whole beside Watch, the widest of the buttons. */
 @media (max-width: 1439px) {
   .more-boxes .tag h3 {

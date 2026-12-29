@@ -52,7 +52,7 @@
 
   function day(ts) {
     const d = new Date(ts);
-    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" }) : "";
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "";
   }
 
   // tiles is a row of labelled values: [label, value, what is under it].
@@ -480,7 +480,7 @@
 
   function minute(ts) {
     const d = new Date(ts);
-    return isNaN(d) ? DASH : d.toLocaleString("en-CA", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return isNaN(d) ? DASH : d.toLocaleString("en-GB", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   }
 
   const listOf = (v) => (Array.isArray(v) ? v : []);
@@ -683,6 +683,9 @@
     inviteBusy = false;
     drawInvites();
     say(result, end.words, end.bad);
+    if (!end.bad) {
+      say($("own-result"), ""); // it asked for the key and the press that made this
+    }
     if (next && (document.activeElement === document.body || document.activeElement === from)) {
       const to = end.refused ? field : next();
       const at = to.closest("[hidden]") ? $("own-invite-title") : to;
@@ -755,7 +758,7 @@
 
   // ---- The owner's own status (presence.js, ADR 0070) ----
 
-  const PLAN = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "long", day: "numeric" });
+  const PLAN = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "long", day: "numeric" });
 
   // drawShare sets the switch to what this browser shares for the box on the page. The line under it
   // answers a press, and goes once sharing starts or stops from somewhere else: the bar, another page

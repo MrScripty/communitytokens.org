@@ -213,13 +213,15 @@ func TestMessengerVouchedOnlyLast(t *testing.T) {
 	}
 	var list atomic.Value
 	list.Store([]map[string]any{card("aaa-locked", true), card("zzz-open", false)})
-	chat := web.Chat()
+	chat, site := web.Chat(), web.Handler()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cards, _ := list.Load().([]map[string]any)
 		var body any
 		switch r.URL.Path {
 		case "/api/boxes":
 			body = cards
+		case "/api/stats":
+			body = map[string]any{"boxes_online": 2}
 		case "/api/browser-nodes":
 			body = []any{}
 		case "/api/constellation":
@@ -233,7 +235,11 @@ func TestMessengerVouchedOnlyLast(t *testing.T) {
 				}
 			}
 			if body == nil {
-				chat.ServeHTTP(w, r)
+				if strings.HasPrefix(r.URL.Path, "/_/") || r.URL.Path == "/messenger" {
+					chat.ServeHTTP(w, r)
+				} else { // the files of the frame, as the site has them
+					site.ServeHTTP(w, r)
+				}
 				return
 			}
 		}

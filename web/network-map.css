@@ -62,7 +62,7 @@
   /* on: --map-night */
   /* A night-coloured edge round each letter keeps a link that runs under a label from cutting it. */
   stroke: var(--map-night);
-  stroke-width: 4px;
+  stroke-width: 8px;
   stroke-linejoin: round;
   paint-order: stroke;
 }

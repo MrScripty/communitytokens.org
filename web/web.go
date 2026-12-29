@@ -85,6 +85,10 @@ func isHeroBoxPath(p string) bool {
 // badge reaches every page within the week.
 const badgeCache = "public, max-age=604800"
 
+// dayCache lets a browser keep our fonts and pictures for a day. A page has dozens of them, and asking for each
+// again on every load would triple the requests; a picture that is drawn anew reaches everybody within the day.
+const dayCache = "public, max-age=86400"
+
 var types = map[string]string{
 	".html": "text/html; charset=utf-8",
 	".js":   "text/javascript; charset=utf-8",
@@ -146,7 +150,7 @@ func pagePath(file string) string { return "/" + strings.TrimSuffix(file, ".html
 // /showcase and the colours of its boxes at /entries.css, and each other embedded file at its own path;
 // every other path is 404, by the handler that Nowhere gave the request. The gateway answers / and /showcase itself, with the boxes of other makers too.
 // Each page carries the tags of its preview, under the address that At or As gave the request. Each file
-// carries an ETag, so a reload revalidates without downloading again, and our style sheets, scripts and
+// carries an ETag, so a reload revalidates without downloading again, and our pages, style sheets, scripts and
 // fonts go out packed to a browser that takes gzip.
 func Handler() http.Handler {
 	byPath, pages := map[string]file{}, map[string]file{}
@@ -160,12 +164,10 @@ func Handler() http.Handler {
 		}
 		f := newFile(body, types[path.Ext(name)])
 		switch {
-		case strings.HasPrefix(name, "fonts/"):
-			f.cache = "public, max-age=86400"
-		case strings.HasPrefix(name, "vendor/"):
+		case strings.HasPrefix(name, "vendor/"), strings.HasPrefix(name, "img/badges/") && !strings.HasPrefix(name, "img/badges/art/"):
 			f.cache = badgeCache
-		case strings.HasPrefix(name, "img/badges/") && !strings.HasPrefix(name, "img/badges/art/"):
-			f.cache = badgeCache
+		case strings.HasPrefix(name, "fonts/"), strings.HasPrefix(name, "img/"):
+			f.cache = dayCache
 		}
 		if ext := path.Ext(name); (ext == ".css" || ext == ".js" || ext == ".ttf") && !strings.HasPrefix(name, "vendor/") {
 			f = f.pack()
@@ -205,18 +207,23 @@ func Handler() http.Handler {
 		if isPage {
 			f = withPreview(r, page, name)
 		}
-		h := w.Header()
-		h.Set("Content-Type", f.ctype)
-		h.Set("ETag", f.etag)
-		h.Set("Cache-Control", f.cache)
-		body := f.body
-		if f.packed != nil {
-			h.Set("Vary", "Accept-Encoding")
-			if p := f.packed; TakesGzip(r) && r.Header.Get("Range") == "" && p() != nil { // a piece of a packed file opens for nobody
-				h.Set("Content-Encoding", "gzip")
-				body = p()
-			}
-		}
-		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+		f.serve(w, r)
 	})
+}
+
+// serve answers r with f, packed for a browser that takes gzip.
+func (f file) serve(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Type", f.ctype)
+	h.Set("ETag", f.etag)
+	h.Set("Cache-Control", f.cache)
+	body := f.body
+	if f.packed != nil {
+		h.Set("Vary", "Accept-Encoding")
+		if p := f.packed; TakesGzip(r) && r.Header.Get("Range") == "" && p() != nil { // a piece of a packed file opens for nobody
+			h.Set("Content-Encoding", "gzip")
+			body = p()
+		}
+	}
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 }

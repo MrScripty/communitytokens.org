@@ -359,6 +359,7 @@ func TestBrowserNodeWithoutScripts(t *testing.T) {
 	p := newTab(t, viewport{name: "tab-no-scripts", width: 1440, height: 900, scale: 1})
 	scriptsOff(p)
 	p.do("open", chromedp.Navigate(s.origin+"/browser-node"))
+	p.do("open the folds", chromedp.Evaluate[chromedp.Void](`document.querySelectorAll("#bn-setup-window details").forEach((d) => { d.open = true; })`))
 	settles(p, "the models", `document.querySelectorAll('[name="bn-model"]').length === 17 && document.querySelector("#bn-model").checkVisibility()`)
 	if !eval[bool](p, "the line", `document.querySelector("main").innerText.includes("BrowserNode.exe needs JavaScript.")`) {
 		t.Error("the page does not say that it needs JavaScript")

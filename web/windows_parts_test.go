@@ -45,7 +45,7 @@ func TestWindowsParts(t *testing.T) {
 	own := regexp.MustCompile(`border-color: #(404040|606060|808080) #fff|\bgroove\b|\bridge\b|accent-color`)
 	raised := regexp.MustCompile(`border-color: #fff #(404040|606060|808080)`)
 	seen := 0
-	sheets := map[string]string{"desk.css": string(deskStyle)} // the site does not serve the steward's
+	sheets := map[string]string{"desk.css": string(deskStyle), "chat/messenger.css": readChat(t, "messenger.css")} // the site serves neither
 	for _, name := range lookSheets() {
 		sheets[name] = read(t, name)
 	}

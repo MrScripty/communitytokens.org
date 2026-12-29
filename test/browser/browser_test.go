@@ -672,7 +672,7 @@ func walk(t *testing.T, vp viewport) {
 	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Share your computer|Get an API key" {
 		t.Errorf("form titles %q", got)
 	}
-	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Compute provider=#share-your-computer|AI user=#get-an-api-key" {
+	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Share your computer=#share-your-computer|API key=#get-an-api-key" {
 		t.Errorf("nav %q", got)
 	}
 	p.snap("page-top", "")
@@ -844,8 +844,8 @@ func walk(t *testing.T, vp viewport) {
 	p.do("clear the code", chromedp.Evaluate[chromedp.Void](`document.querySelector("#confirm-code").value = ""`))
 	p.typeInto("#confirm-code", strings.ToLower(confirmCode))
 	p.click("#confirm-button")
-	p.wait("Your box is live", `!document.querySelector("#enroll-live").hidden`, 10*time.Second)
-	if got := p.text("#live-title"); got != "Your box is live" {
+	p.wait("Your computer has joined", `!document.querySelector("#enroll-live").hidden`, 10*time.Second)
+	if got := p.text("#live-title"); got != "Your computer has joined" {
 		t.Errorf("live title %q", got)
 	}
 	// The owner key is masked on the screen; Copy copies it without showing it; Show shows it.
@@ -990,11 +990,11 @@ func walk(t *testing.T, vp viewport) {
 	if got := d.text(card + " .card-title"); got != "Studio laptop declared" {
 		t.Errorf("card title %q, want Studio laptop with its declared tag", got)
 	}
-	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
-		t.Errorf("Chat link without a key %q, want %q", got.Value, boxURL+"/")
+	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != "/messenger?box="+box {
+		t.Errorf("Chat link without a key %q, want the messenger with this box chosen", got.Value)
 	}
-	if got := followed(d, card+" [data-f=chat]"); got != boxURL+"/" {
-		t.Errorf("Chat followed without a key goes to %q, want %q", got, boxURL+"/")
+	if got := followed(d, card+" [data-f=chat]"); got != s.origin+"/messenger?box="+box {
+		t.Errorf("Chat followed without a key goes to %q, want the messenger, which needs none", got)
 	}
 	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
 	checkFits(t, d)
@@ -1111,11 +1111,11 @@ func walk(t *testing.T, vp viewport) {
 	if got := eval[int](d, "history", `history.length`); got < 1 {
 		t.Errorf("history length %d", got)
 	}
-	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
-		t.Errorf("Chat link shows %q on hover with a key held, want %q", got.Value, boxURL+"/")
+	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != "/messenger?box="+box {
+		t.Errorf("Chat link shows %q on hover with a key held, want its plain address", got.Value)
 	}
-	if got := followed(d, card+" [data-f=chat]"); got != boxURL+"/#k="+key {
-		t.Errorf("Chat followed goes to %q, want %q", got, boxURL+"/#k="+key)
+	if got := followed(d, card+" [data-f=chat]"); got != s.origin+"/messenger?box="+box+"#k="+key {
+		t.Errorf("Chat followed goes to %q, want the messenger with this box and the key", got)
 	}
 	d.pick(box)
 	if !eval[bool](d, "the form in place of the way to a key", `document.querySelector("`+card+` [data-f=no-key]").hidden && document.querySelector("`+card+` [data-f=send]").checkVisibility()`) {
@@ -1574,7 +1574,7 @@ func checkPage(t *testing.T, p *tab) {
 			t.Errorf("the page lays out %d px wide on a %d px phone: something is too wide", w, p.vp.width)
 		}
 		cols := run(p, "grid columns", chromedp.Evaluate[[]string](
-			`[".cards", ".consoles", ".two", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility())
+			`[".cards", ".consoles", ".two", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility() && getComputedStyle(document.querySelector(s)).display === "grid")
 				.map(s => s + ": " + getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
 		for _, c := range cols {
 			if _, v, _ := strings.Cut(c, ": "); strings.Contains(strings.TrimSpace(v), " ") {
