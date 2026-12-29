@@ -79,6 +79,14 @@ func TestBadgesPick(t *testing.T) {
 		t.Error("the code stands out of sight of the picked badge")
 	}
 
+	// The code stays in sight, clear of the taskbar, all the way down the long case.
+	for _, id := range []string{"speed-tuner", "growth-ambassador"} {
+		eval[bool](p, "go to "+id, `(document.getElementById(`+jsString(id)+`).scrollIntoView({ block: "center", behavior: "instant" }), true)`)
+		if got := eval[string](p, "where the code stands", `(() => { const r = document.querySelector("#holder").getBoundingClientRect(), foot = document.querySelector("nav.task").getBoundingClientRect().top; return r.top >= 0 && r.bottom <= foot ? "" : r.top + " to " + r.bottom + " of " + foot; })()`); got != "" {
+			t.Errorf("beside %s the code stands from %s", id, got)
+		}
+	}
+
 	eval[bool](p, "mark words", `(getSelection().selectAllChildren(document.querySelector("#ai-worker .badge-how")), document.querySelector("#ai-worker .badge-how").click(), true)`)
 	at("words marked with the pointer", "beside, embed-uptime-hero", "uptime-hero")
 	eval[bool](p, "unmark", `(getSelection().removeAllRanges(), true)`)
@@ -202,15 +210,15 @@ func TestBadgesFaults(t *testing.T) {
 	}
 	eval[bool](p, "let it answer", `(window.held.splice(0).forEach((go) => go()), window.held = null, true)`)
 	p.wait("the fault", `document.querySelector("#badges-error").textContent === "The books are shut."`, 5*time.Second)
-	const shown = `["#first-case", "#badges-window", "#group-admin", "#holder", "#sticker-list", "#icon-groups", '#first-day .go', '[data-again="badges"]', '[data-again="stickers"]', '.task a[href="#badges-window"]', '.task a[href="#group-admin"]'].map((q) => document.querySelector(q).checkVisibility()).join()`
-	if got := eval[string](p, "what shows", shown); got != "false,false,false,false,true,true,true,true,false,false,false" {
+	const shown = `["#first-case", "#badges-window", "#group-admin", "#holder", "#sticker-list", "#icon-groups", "#first-day .counter p", '#first-day .go', '[data-again="badges"]', '[data-again="stickers"]', '.task a[href="#badges-window"]', '.task a[href="#group-admin"]'].map((q) => document.querySelector(q).checkVisibility()).join()`
+	if got := eval[string](p, "what shows", shown); got != "false,false,false,false,true,true,false,true,true,false,false,false" {
 		t.Errorf("without badges the page shows %s", got)
 	}
 	p.snap("no-badges", "")
 	eval[bool](p, "mend it", `(window.wrong.clear(), true)`)
 	p.click(`[data-again="badges"]`)
 	p.wait("the badges", badgesReady, 5*time.Second)
-	if got := eval[string](p, "what shows", shown); got != "true,true,true,true,true,true,true,false,false,true,true" {
+	if got := eval[string](p, "what shows", shown); got != "true,true,true,true,true,true,true,true,false,false,true,true" {
 		t.Errorf("with badges again the page shows %s", got)
 	}
 	if got := eval[string](p, "the message", `document.querySelector("#badges-error").textContent + document.activeElement.id`); got != "first-day-title" {

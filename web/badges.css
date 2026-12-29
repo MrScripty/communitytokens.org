@@ -37,6 +37,12 @@
 
 .counter .acts {
   flex: none;
+  margin-left: auto;
+}
+
+/* the line speaks of the badges below it, so it goes when they did not come */
+#first-day:has(#first-case[hidden]) .counter > p {
+  display: none;
 }
 
 .says {
@@ -357,6 +363,7 @@
 
   .counter .acts {
     gap: 0.4rem;
+    margin-left: 0;
   }
 
   .counter .btn {

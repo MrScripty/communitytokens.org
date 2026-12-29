@@ -14,9 +14,9 @@ document.addEventListener("DOMContentLoaded", () => {
   // What a computer can hold on the day it joins, and what its owner does for each. A badge whose last day is
   // over leaves this place for its shelf.
   const FIRST_DAY = new Map([
-    ["genesis-member", "Join in time, and it is yours for good."],
+    ["genesis-member", "Join in time. A computer that joins later cannot get it."],
     ["compute-provider", "Leave your computer on. The first question from somebody else brings it."],
-    ["gpu-contributor", "Join with a computer that has a graphics chip. Every Mac with an Apple chip has one."],
+    ["gpu-contributor", "Join with a Mac, or with a computer that has an NVIDIA graphics card."],
   ]);
 
   // The shelves of the other rule badges, by what brings them. A rule badge that is new in the library stands on a last

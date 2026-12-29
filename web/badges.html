@@ -4,7 +4,7 @@
   <div class="desk">
     <div class="lintel">
       <h1 class="neon" id="badges-sign">Badges</h1>
-      <p class="plate">Badges mark what a producer's box has done, as the gateway records it. The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others. A box's own key is the owner key its producer got at enrollment.</p>
+      <p class="plate">Badges mark what a producer's box has done, as the gateway records it. The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.</p>
       <img class="pet far" src="/img/showcase/cast-raccoon.webp" width="96" height="84" alt="">
     </div>
 
@@ -15,7 +15,7 @@
           <p>These are for your first day. The gateway awards them by itself.</p>
           <div class="acts"><a class="btn go" href="/#share-your-computer">Share your computer</a><a class="btn" href="/#how-it-works">How it works</a></div>
         </div>
-        <noscript><p class="trouble">The badges need JavaScript.</p></noscript>
+        <noscript><p class="trouble">The badges, the stickers and the icons need JavaScript.</p></noscript>
         <div class="trouble"><p id="badges-error" class="message" role="status"></p><button type="button" class="btn sm" data-again="badges" hidden>Try again</button></div>
         <div class="case grand needs-js" id="first-case"><p class="case-note">Waiting for the badges.</p></div>
       </div>
@@ -25,7 +25,8 @@
       <div class="cases">
         <section class="window" id="badges-window" aria-labelledby="badges-title">
           <div class="titlebar"><h2 id="badges-title">Rule badges</h2>{{template "buttons" "Rule badges"}}</div>
-          <div class="window-body">
+          <div class="window-body" id="group-rule">
+            <p class="lede says">A box's own key is the owner key its producer got at enrollment. Calls made with it do not count here.</p>
             <div class="case needs-js" id="badge-list"><p class="case-note">Waiting for the badges.</p></div>
           </div>
         </section>

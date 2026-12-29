@@ -60,7 +60,7 @@ func TestBadgeShelves(t *testing.T) {
 // TestBadgesPageWithoutScript: the page says why its cases are empty, and its way to join still works.
 func TestBadgesPageWithoutScript(t *testing.T) {
 	page := parsePage(t, "badges.html", read(t, "badges.html"))
-	if note := page.find(byTag("noscript")); len(note) != 1 || !strings.Contains(words(note[0]), "JavaScript") {
+	if note := page.find(byTag("noscript")); len(note) != 1 || words(note[0]) != "The badges, the stickers and the icons need JavaScript." {
 		t.Error("without a script the page does not say why its cases are empty")
 	}
 	join := page.find(byID("first-day"))[0].find(func(n *node) bool { return n.tag == "a" && n.is("go") })
@@ -71,6 +71,27 @@ func TestBadgesPageWithoutScript(t *testing.T) {
 		if n := page.find(byID(id)); len(n) != 1 || !n[0].is("window") {
 			t.Errorf("the page has no window #%s", id)
 		}
+	}
+}
+
+// TestBadgesPromises: the lines in front promise what the rules give. On Linux and Windows ct-agent finds NVIDIA cards
+// alone (internal/hw), and a badge can be taken back, so the page says neither "a graphics chip" nor "for good".
+func TestBadgesPromises(t *testing.T) {
+	js := read(t, "badges.js")
+	for _, want := range []string{"Join in time. A computer that joins later cannot get it.", "Leave your computer on. The first question from somebody else brings it.",
+		"Join with a Mac, or with a computer that has an NVIDIA graphics card."} {
+		if !strings.Contains(js, `"`+want+`"`) {
+			t.Errorf("badges.js lacks %q", want)
+		}
+	}
+	page := parsePage(t, "badges.html", read(t, "badges.html"))
+	// "A key other than its own" stands on the labels of this window, so the window says what a box's own key is.
+	rules := page.find(byID("badges-window"))[0]
+	if !strings.Contains(words(rules), "A box's own key is the owner key its producer got at enrollment.") {
+		t.Error("the rule badges do not say what a box's own key is")
+	}
+	if len(rules.find(byID("group-rule"))) != 1 {
+		t.Error("the address /badges#group-rule of the older page leads nowhere")
 	}
 }
 
