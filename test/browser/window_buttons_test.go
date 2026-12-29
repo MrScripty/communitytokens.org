@@ -821,11 +821,11 @@ func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	w.expectTasks()
 }
 
-// drawn is a drawing's size on the screen and the size it was drawn at (its viewBox).
+// drawn is a drawing's size on the screen and the size it was drawn at (its viewBox, or data-drawn on the map).
 func (w *wbPage) drawn(sel string) string {
 	w.t.Helper()
 	return w.get("the drawing "+sel, `(() => { const s = document.querySelector(`+jsString(sel)+`);
-		return s.clientWidth + "x" + s.clientHeight + " drawn " + (s.getAttribute("viewBox") || "").split(" ").slice(2).join("x"); })()`)
+		return s.clientWidth + "x" + s.clientHeight + " drawn " + (s.getAttribute("viewBox") || "0 0 " + s.dataset.drawn).split(" ").slice(2).join("x"); })()`)
 }
 
 // redrawWalk maximizes a window and checks that its drawing is drawn at the new size, then restores
@@ -837,7 +837,7 @@ func (w *wbPage) redrawWalk(name, sel string) {
 	if before != size+" drawn "+size {
 		w.t.Errorf("%s: %s is %s before the test", w.name, sel, before)
 	}
-	drawnAtSize := `(() => { const s = document.querySelector(` + jsString(sel) + `), v = (s.getAttribute("viewBox") || "").split(" ");
+	drawnAtSize := `(() => { const s = document.querySelector(` + jsString(sel) + `), v = (s.getAttribute("viewBox") || "0 0 " + s.dataset.drawn).split(" ");
 		return v[2] === String(s.clientWidth) && v[3] === String(s.clientHeight); })()`
 	w.click("maximize "+name, btn(name, "max"))
 	w.waitState(name, "max")
@@ -877,7 +877,7 @@ func dashboardButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI, n int) {
 	w.expect("the map after two polls", `WB.state(`+jsString(net)+`) + " " + (window.__net === WB.win(`+jsString(net)+`))`, "min true")
 	w.click("minimize "+net+" again", btn(net, "min"))
 	w.waitState(net, "normal")
-	w.wait("the map drawn at its size again", `(() => { const s = document.querySelector("#net-svg"), v = (s.getAttribute("viewBox") || "").split(" ");
+	w.wait("the map drawn at its size again", `(() => { const s = document.querySelector("#net-svg"), v = (s.getAttribute("viewBox") || "0 0 " + s.dataset.drawn).split(" ");
 		return v[2] === String(s.clientWidth) && v[3] === String(s.clientHeight); })() && `+online, 3*time.Second)
 	if got := w.drawn("#net-svg"); got != netBefore {
 		t.Errorf("%s: the map was %s before it was minimized and %s after", w.name, netBefore, got)
