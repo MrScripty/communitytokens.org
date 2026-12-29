@@ -46,7 +46,7 @@ import (
 //go:embed badges.html badges.js
 
 // The leaderboard.
-//go:embed leaderboard.html leaderboard.js
+//go:embed leaderboard.js leaderboard.css img/arcade/*.webp img/arcade/confetti.svg
 
 // The heroes.
 //go:embed hero.html hero.js own-box.js

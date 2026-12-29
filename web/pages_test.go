@@ -52,7 +52,7 @@ var sitePages = []sitePage{
 	{
 		file:    "leaderboard.html",
 		path:    "/leaderboard",
-		scripts: "common.js presence.js leaderboard.js window-buttons.js",
+		scripts: "common.js presence.js frame.js leaderboard.js window-buttons.js",
 		windows: 4,
 	},
 	{
