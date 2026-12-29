@@ -121,6 +121,10 @@ type Shelf struct {
 	// Founding is the last day on which a computer that joins becomes a founding member, such as 31 December
 	// 2026. The landing page says so in its share door, and has no such line when this is empty.
 	Founding string
+
+	// Requests says that the landing page has the form with which somebody asks for an invite code. Without it
+	// the three ways to ask open an email.
+	Requests bool
 }
 
 // shelfPage is how many boxes of other makers one page holds. Plain links lead to the rest.

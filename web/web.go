@@ -36,7 +36,7 @@ import (
 //go:embed img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/figures/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
 
 // The landing page and its map.
-//go:embed invite-link.js app.js home.js home-heroes.js home.css home-heroes.css network-map.js network-map.css
+//go:embed invite-link.js invite-request.js app.js home.js home-heroes.js home.css home-heroes.css network-map.js network-map.css
 
 // The Showcase, the form for makers and the page of one entry.
 //go:embed showcase.js showcase-lights.js showcase-city.js showcase-add.js showcase-help.js letter.js entry.js showcase.css showcase-add.css showcase-help.css entry.css

@@ -1713,6 +1713,80 @@ html {
   user-select: all;
 }
 
+/* ---- The request for an invite code: a window over the page, and the whole screen on a phone ---- */
+
+.ask-in {
+  min-height: 0;
+  padding: 1rem 1.2rem 1.2rem;
+  overflow: auto;
+}
+
+.ask-in :is(form, #ask-sent, #ask-letter) {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.ask-in .groupbox {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem 1.2rem;
+}
+
+.ask-in .wide {
+  grid-column: 1 / -1;
+}
+
+.ask-in textarea {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  resize: vertical;
+}
+
+.ask-in ::placeholder {
+  color: #5a5a5a;
+}
+
+.ask-in input[aria-invalid="true"] {
+  border-color: #8b0000;
+  box-shadow: none;
+}
+
+.ask-in h3 {
+  font-size: 1.5rem;
+}
+
+.ask-in ul {
+  display: grid;
+  gap: 0.4rem;
+  padding-left: 1.2rem;
+  list-style: square;
+}
+
+#ask-to {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .ask-invite {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+  }
+
+  .ask-invite .title-buttons {
+    display: flex;
+  }
+
+  .ask-in {
+    padding: 0.9rem 0.9rem calc(1.2rem + env(safe-area-inset-bottom));
+  }
+
+  .ask-in .groupbox {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Once a computer ran the command, only the word on the wait stays of it, under the facts of that computer. */
 #enroll-command:has(~ #enroll-machine:not([hidden])) {
   order: 1;
