@@ -55,7 +55,7 @@ import (
 //go:embed browser-node.html browser-node.js browser-node-worker.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt
 
 // Support.
-//go:embed donate.html donate.js
+//go:embed donate.js donate.css img/papers/planters.webp
 
 // Security.
 //go:embed security.js security.css img/papers/stone.webp img/papers/bars.webp img/papers/lantern.webp

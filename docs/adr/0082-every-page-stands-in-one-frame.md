@@ -66,6 +66,10 @@ its first one for a window that somebody closed.
   pages meets in no line.
 - **Security is the first page to move.** Its words are the ones it had, less the colon after each
   bold lead that has become a heading, and with a new sentence on the pause.
+- **On Support a computer has as much room as money.** Two halves of one size stand side by side, each
+  with its billboard, its window and its big button, and the lime button of the page is the one that
+  begins sharing. Time has a window of its own, with three ways to begin. One line tells whoever looks
+  for help where to write.
 
 ## Consequences
 

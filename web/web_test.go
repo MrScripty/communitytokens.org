@@ -125,6 +125,9 @@ var links = map[string]bool{
 	"https://bc-ai.ca/":                                      true, // the partner the landing page's footer names (ADR 0027)
 	"mailto:sev@economyofwisdom.com":                         true, // the donation page's line for giving by email
 	"https://&lt;box&gt;.":                                   true, // the API address the AI user section shows as text, up to the site's host
+
+	"https://github.com/economyofwisdom/communitytokens.org/issues/new/choose":         true, // the Support page asks for bugs, code and words too
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/CONTRIBUTING.md": true,
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no

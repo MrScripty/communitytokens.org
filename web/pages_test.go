@@ -70,7 +70,7 @@ var sitePages = []sitePage{
 	{
 		file:    "donate.html",
 		path:    "/donate",
-		scripts: "common.js presence.js donate.js window-buttons.js",
+		scripts: "common.js presence.js frame.js donate.js window-buttons.js",
 		windows: 4,
 	},
 	{
