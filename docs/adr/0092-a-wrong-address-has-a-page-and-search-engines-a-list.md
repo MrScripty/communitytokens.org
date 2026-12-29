@@ -31,8 +31,8 @@ and to the human team as soon as the site has that page.
   or its beginning, counts as well, and a few other words lead to a page, such as "chat". The hint shows the site's own words for the
   place. Under `/showcase/` and `/hero/` the names there come first.
 - The gateway writes and packs the page once, and keeps it. With a hint it is written for the request.
-- No search engine keeps it (`noindex`, in the page and in the header), and a browser asks again each time, since a
-  page may stand there tomorrow.
+- Search engines are told to leave it out (`noindex`, in the page and in the header), and a browser asks again each
+  time, since a page may stand there tomorrow.
 
 **The gateway writes `/robots.txt` and `/sitemap.xml` from what it holds.**
 
@@ -53,8 +53,8 @@ and to the human team as soon as the site has that page.
 - On the laptop that ran the tests (28 December 2026) a wrong address costs 0.03 ms, one with a hint 0.2 ms, and the landing page 0.7 ms
   (`BenchmarkLost`).
 - A page joins the sitemap with its entry in `web/preview.go`, which `TestEveryPageHasAPreview` asks for.
-- The addresses of boxes answer as before, so each still serves its messenger page to a robot that finds it. No list of
-  ours names them.
+- The addresses of boxes answer as before, so each still serves its messenger page to a robot that finds it. Our lists
+  leave them out.
 - A search engine draws the messenger without its style sheet, since that is under `/_/`.
 - `feature-off` takes a Hero Profile off the list. The page itself stays open, and links to it work.
 - `/hero/<name>` for a name that no box has still answers 200 with the page of every profile (ADR 0081).

@@ -160,6 +160,7 @@ func (g *Gateway) nearest(r *http.Request) *web.Near {
 	if len(word) < 3 {
 		return nil
 	}
+	ctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	var best *web.Near
 	far := 0
 	try := func(n web.Near, names ...string) {
@@ -177,8 +178,8 @@ func (g *Gateway) nearest(r *http.Request) *web.Near {
 			try(web.Near{Kind: web.NearGame, Name: e.Title, Address: "/showcase/" + e.Name}, e.Name)
 		}
 	}
-	computers := func() {
-		boxes, _ := g.boxesShown(context.WithoutCancel(r.Context())) // it says in the log what is wrong
+	computers := func(ctx context.Context) {
+		boxes, _ := g.boxesShown(ctx) // it says in the log what is wrong
 		for _, b := range boxes {
 			try(web.Near{Kind: web.NearComputer, Name: b.name, Address: "/hero/" + b.name}, b.name)
 		}
@@ -187,7 +188,7 @@ func (g *Gateway) nearest(r *http.Request) *web.Near {
 	case strings.HasPrefix(r.URL.Path, "/showcase/"):
 		games()
 	case strings.HasPrefix(r.URL.Path, "/hero/"):
-		computers()
+		computers(ctx)
 	}
 	if best != nil {
 		return best
@@ -203,7 +204,7 @@ func (g *Gateway) nearest(r *http.Request) *web.Near {
 		try(p, cleaned(p.Name), cleaned(cmp.Or(u.Fragment, u.Path)))
 	}
 	games()
-	computers()
+	computers(ctx)
 	return best
 }
 
