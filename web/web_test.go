@@ -921,7 +921,7 @@ func TestPageCopy(t *testing.T) {
 		`Community Tokens served<span class="visually-hidden"> today</span>`,
 		`Community Tokens served<span class="visually-hidden">, all time</span>`,
 		"<p>Completion tokens per minute</p>", ">60 minutes ago<",
-		"Try it on each card uses your key until you close the page.",
+		"Try it uses your key until you close the page.",
 		`<a href="/#get-an-api-key">`,
 		`<p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.`,
 		`<li><a href="/badges">Badges</a></li>`,

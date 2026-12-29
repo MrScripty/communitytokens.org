@@ -789,14 +789,13 @@ main {
   margin-left: 0;
 }
 
-.racks .pad {
-  display: grid;
-  align-content: start;
-  gap: 0.7rem;
+/* what stands between the tools and the list */
+.racks .window-body > :is(.keyline, .message, .empty) {
+  margin: 10px 10px 0;
 }
 
-.racks .lede {
-  max-width: none;
+.racks .window-body > .empty {
+  margin-bottom: 10px;
 }
 
 .keyline {
@@ -805,67 +804,272 @@ main {
 }
 
 #key-held {
-  font-weight: 700;
+  white-space: normal;
 }
 
 .trust-line {
   flex-wrap: wrap;
 }
 
-.cards {
+.racks .tools > .lede {
+  margin: 0 0 0.75rem auto;
+}
+
+.find {
+  flex: 0 1 19.5rem;
+  margin-bottom: 0.45rem;
+}
+
+.find input {
+  min-height: 2.4rem;
+}
+
+/* the list, and the one in view beside it */
+.panes {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr));
+  grid-template-columns: 42rem minmax(0, 1fr);
   gap: 10px;
+  padding: 10px;
+  border-top: 3px solid #fff;
+}
+
+.racks .tools {
+  margin-bottom: -3px;
+}
+
+.chooser {
+  position: sticky;
+  top: 10px;
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  min-width: 0;
+  max-height: max(24rem, 100vh - var(--task) - 10.8rem); /* the whole window stands over the taskbar */
+}
+
+.heads,
+.rows .row {
+  --cols: minmax(0, 1fr) 7.4rem 9.4rem 7.3rem;
+  display: grid;
+  grid-template-columns: var(--cols);
+}
+
+.heads {
+  flex: none;
+  overflow: hidden;
+  background: var(--grey);
+  scrollbar-gutter: stable; /* as wide as the rows under it */
+}
+
+.heads button {
+  padding: 0.35rem 0.6rem;
+  background: var(--grey);
+  color: #000;
+  border: 2px solid;
+  border-color: #fff #808080 #808080 #fff;
+  font: 700 1rem/1.2 var(--title);
+  text-align: left;
+  cursor: pointer;
+}
+
+.heads button:hover {
+  background: var(--light);
+}
+
+.heads button:focus-visible {
+  outline-offset: -5px;
+}
+
+.heads button[aria-pressed="true"]::after {
+  content: "";
+  display: inline-block;
+  margin-left: 0.5rem;
+  border: solid transparent;
+  border-width: 7px 6px 0;
+  border-top-color: #000;
+  vertical-align: 2px;
+}
+
+#cards-rows {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.rows > li:last-child {
+  border-bottom: 0;
+}
+
+#cards-rows .row {
+  position: relative;
+  min-height: 3.05rem;
+  padding: 0.15rem 0 0.2rem 4.3rem;
+}
+
+#cards-rows .row > :not(.row-fig) {
+  min-width: 0;
+  padding-right: 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+#cards-rows .row > :nth-child(n + 3) {
+  padding-left: 0.6rem;
+}
+
+/* its computer, awake or asleep, half as large as in the card, and whoever stands beside it */
+.row-fig {
+  position: absolute;
+  inset: 0 auto 0 0.5rem;
+  display: flex;
+  align-items: center;
+}
+
+.mini {
+  width: 48px;
+  max-width: none;
+  height: 42px;
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+.mini + .mini { /* whoever stands beside it, a little in front */
+  width: 40px;
+  height: 35px;
+  margin: 7px 0 0 -30px;
+}
+
+.rows .row b {
+  display: block;
+  font: 700 1rem/1.2 var(--title);
+}
+
+.rows .row small {
+  display: block;
+  color: #404040;
+  font: 1.1875rem/1 var(--term);
+}
+
+.rows .row[aria-current="true"] small,
+.rows .row[aria-expanded="true"] small {
+  color: #d5dbff;
+}
+
+.rows .row > .row-hw,
+.row-busy {
+  font-size: 1rem;
+  line-height: 1.2;
+}
+
+.row-can {
+  display: flex;
+  gap: 2px;
+}
+
+.kind {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.row-busy small {
+  padding-left: calc(16px + 0.45rem);
+}
+
+/* a sleeper stands back */
+.rows .row:has(.mark.off):not([aria-current="true"], [aria-expanded="true"], :hover) {
+  background: #ececec;
+}
+
+.rows .row:has(.mark.off) .kind {
+  filter: grayscale(1);
+}
+
+#cards-none:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  padding: 0.9rem;
+  background: #fff;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+}
+
+/* One computer, whole: what it is on the left, what one does with it on the right */
+.view:not([hidden]) {
+  display: grid;
+  min-width: 0;
+  background: var(--light);
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
 }
 
 .card {
   display: grid;
-  align-content: start;
-  gap: 0.8rem;
+  grid-template-columns: minmax(0, 1fr) 19rem;
+  grid-template-rows: auto 1fr;
+  align-items: start;
   min-width: 0;
-  padding: 0.8rem 0.9rem 0.95rem;
-  background: var(--light);
-  border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
-  scroll-margin-top: 0.75rem;
 }
 
-.card[data-status="online"] {
-  box-shadow: inset 0 5px 0 var(--lime-dark);
+.card[hidden] {
+  display: none;
+}
+
+.card-head,
+.card-use,
+.card > .facts {
+  padding: 0.9rem 1rem;
 }
 
 .card-head {
-  display: flex;
-  gap: 0.9rem;
+  padding-bottom: 0;
 }
 
-/* its computer on a shelf of the rack, awake or asleep */
+.card-use {
+  display: grid;
+  grid-area: 1 / 2 / span 2;
+  align-content: start;
+  align-self: stretch;
+  gap: 0.8rem;
+  border-left: 2px groove #fff;
+}
+
+.card > .facts {
+  margin-top: 0.8rem;
+  border-top: 2px groove #fff;
+}
+
+.card h4 {
+  font: 500 1.3125rem/1 var(--pixel);
+}
+
+.card-address {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.card-address h4 {
+  font: 700 1rem/1.3 var(--title);
+}
+
+/* its computer on a shelf of the rack, awake or asleep, and whoever stands beside it */
 .card-stage {
   display: flex;
-  flex: none;
-  align-self: start;
   align-items: flex-end;
   justify-content: center;
-  height: 104px;
-  padding: 0 4px 6px;
+  height: 188px;
+  padding-bottom: 8px;
   overflow: hidden;
-  background: linear-gradient(transparent 88px, #6a5a80 88px 90px, #403451 90px), url("/img/tower/racks.webp") 0 0 / 264px 224px;
+  background: linear-gradient(transparent 166px, #6a5a80 166px 169px, #403451 169px), url("/img/tower/racks.webp") 50% 0 / 264px 224px;
   border: 2px solid;
   border-color: #404040 #fff #fff #404040;
   image-rendering: pixelated;
 }
 
-.card-stage .pet {
-  --k: 1;
-}
-
 .card-stage .pet + .pet {
-  margin-left: -1.5rem;
-}
-
-.card-titles {
-  flex: 1;
-  min-width: 0;
+  margin-left: -3.6rem;
 }
 
 /* A producer's name: the body font, which has every script and unambiguous digits */
@@ -935,19 +1139,18 @@ main {
 
 .card-links {
   display: grid;
-  grid-template-columns: 1.3fr 1fr 1.6fr;
+  grid-template-columns: 1fr 1.7fr;
   gap: 6px;
+}
+
+.card-links .btn:first-child {
+  grid-column: 1 / -1;
 }
 
 .card-links .btn {
   min-height: 2.75rem;
   padding-inline: 0.3rem;
   font-size: 1.125rem;
-}
-
-.card .facts {
-  padding-top: 0.8rem;
-  border-top: 2px groove #fff;
 }
 
 .card :is(.badge-row, .sticker-row) img {
@@ -977,9 +1180,14 @@ main {
   min-width: 5.6rem;
 }
 
-.try {
+.try,
+.try form:not([hidden]),
+.no-key:not([hidden]) {
   display: grid;
   gap: 0.6rem;
+}
+
+.try {
   padding-top: 0.7rem;
   border-top: 2px groove #fff;
 }
@@ -1004,7 +1212,6 @@ main {
   padding-inline: 0.3rem;
 }
 
-.try .hint:empty,
 .try-meta:empty {
   display: none;
 }
@@ -1309,6 +1516,66 @@ body:has(.presence-bar:not([hidden])) .control {
   }
 }
 
+/* The list is narrower, and what a box can do stands under how busy it is. */
+@media (max-width: 1399px) {
+  .panes {
+    grid-template-columns: 23rem minmax(0, 1fr);
+  }
+
+  .racks .tools {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .racks .tools > .lede { /* over the tabs, which stand on the list */
+    flex: 1 0 100%;
+    order: -1;
+    margin: 0 0 0.2rem;
+  }
+}
+
+@media (min-width: 961px) and (max-width: 1399px) {
+  .heads,
+  .rows .row {
+    --cols: minmax(0, 1fr) 7.6rem;
+  }
+
+  .heads :is([data-sort="can"], [data-sort="hardware"]),
+  .rows .row > .row-hw {
+    display: none;
+  }
+
+  #cards-rows .row > .row-who {
+    grid-row: 1 / span 2;
+  }
+
+  #cards-rows .row > .row-busy {
+    grid-area: 1 / 2;
+  }
+
+  #cards-rows .row > .row-can {
+    grid-area: 2 / 2;
+  }
+}
+
+@media (max-width: 1199px) and (min-width: 961px) {
+  .card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .card-use {
+    grid-area: auto;
+    margin-top: 0.8rem;
+    border-top: 2px groove #fff;
+    border-left: 0;
+  }
+
+  .card > .facts {
+    margin-top: 0;
+  }
+}
+
 @media (min-width: 1301px) and (max-width: 1439px) {
   .control > .desk {
     grid-template-rows: auto auto minmax(30rem, 1fr);
@@ -1410,6 +1677,40 @@ body:has(.presence-bar:not([hidden])) .control {
 
   .room > span {
     display: none;
+  }
+
+  /* a card opens under its row, and the row stays at the top of the screen while somebody reads it */
+  .panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chooser {
+    position: static;
+    max-height: none;
+  }
+
+  #cards-rows,
+  .heads {
+    overflow: visible;
+  }
+
+  #cards-rows {
+    overflow-anchor: none; /* press() keeps the row in place itself */
+  }
+
+  .rows .row[aria-expanded="true"] {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+
+  .rows .card {
+    background: var(--light);
+    border-bottom: 6px solid var(--navy);
+  }
+
+  .card :is(a, button, select, textarea) {
+    scroll-margin-top: 5rem;
   }
 
   /* the plate stands on the front of the desk */
@@ -1626,21 +1927,82 @@ body:has(.presence-bar:not([hidden])) .control {
     font-size: 1rem;
   }
 
-  .racks .pad,
   .books .pad {
     padding-inline: 6px;
   }
 
+  .panes {
+    padding: 6px;
+  }
+
+  .racks .tools {
+    gap: 0.5rem;
+    padding: 0.5rem 6px 0;
+  }
+
+  .racks .tools > * {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+
+  /* first what it is, then how to find one, and the tabs on the list */
+  .racks .tools > .tabs {
+    order: 1;
+  }
+
+  .heads,
+  .rows .row {
+    --cols: minmax(0, 1fr) 7.8rem;
+  }
+
+  .heads :is([data-sort="can"], [data-sort="hardware"]),
+  .rows .row > .row-hw {
+    display: none;
+  }
+
+  #cards-rows .row {
+    min-height: 3.9rem;
+    padding-left: 3.9rem;
+  }
+
+  #cards-rows .row > .row-who {
+    grid-row: 1 / span 2;
+  }
+
+  #cards-rows .row > .row-busy {
+    grid-area: 1 / 2;
+  }
+
+  #cards-rows .row > .row-can {
+    grid-area: 2 / 2;
+  }
+
+  .row-fig {
+    left: 0.35rem;
+  }
+
+  .row-busy small { /* one line: how busy, and who waits */
+    padding-left: calc(16px + 0.45rem);
+  }
+
   .card {
-    padding-inline: 0.65rem;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
   }
 
-  .card-head {
-    flex-wrap: wrap;
+  .card-head,
+  .card-use,
+  .card > .facts {
+    padding-inline: 0.7rem;
   }
 
-  .card-titles {
-    flex-basis: 9rem;
+  .card-use {
+    grid-area: auto;
+    border-left: 0;
+  }
+
+  .card > .facts {
+    margin-top: 0;
   }
 
   .books .tools {
@@ -1701,14 +2063,6 @@ body:has(.presence-bar:not([hidden])) .control {
   .ledger-actions .btn {
     padding-inline: 0.3rem;
     font-size: 1rem;
-  }
-
-  .card-links {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .card-links .btn:last-child {
-    grid-column: 1 / -1;
   }
 }
 

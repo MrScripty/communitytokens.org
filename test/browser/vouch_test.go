@@ -182,6 +182,7 @@ func vouchWindowWalk(t *testing.T, vp viewport) {
 	p.wait("shut", `!`+win+`.open`, 5*time.Second)
 
 	// A card's Vouch button opens it for that box, and Close gives the focus back to the button.
+	p.pick("bob")
 	p.click("#box-bob [data-f=vouch]")
 	p.wait("the window for bob", win+`.open && document.querySelector("#vouch-kind-box").checked &&
 		document.querySelector("#vouch-subject").value === "bob"`, 5*time.Second)

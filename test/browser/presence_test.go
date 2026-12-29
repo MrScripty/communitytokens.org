@@ -106,6 +106,7 @@ func TestOwnerStatus(t *testing.T) {
 			checkNames(t, visitor)
 			owner.snap("bar", "header.window")
 			owner.snap("switch", "#own-window")
+			visitor.pick("alice")
 			visitor.snap("card-online", "#box-alice")
 			visitor.snapPart("people-online", "people-window") // its tab stays open, for the focus below
 			profile.snap("profile-online", "#hero-window")

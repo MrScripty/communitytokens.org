@@ -443,9 +443,12 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 		// The screen as it stood, to see why.
 		if b, serr := chromedp.Run(p.ctx, chromedp.CaptureScreenshot()); serr == nil {
 			name := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(what), "-"), "-")
-			path := filepath.Join(p.dir, fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name))
-			if os.WriteFile(path, b, 0o600) == nil {
-				p.t.Logf("screenshot %s", path)
+			name = fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name)
+			if dir, derr := os.OpenRoot(p.dir); derr == nil {
+				if dir.WriteFile(name, b, 0o600) == nil {
+					p.t.Logf("screenshot %s", filepath.Join(p.dir, name))
+				}
+				_ = dir.Close()
 			}
 		}
 		p.t.Fatalf("waiting %v for %s: %v", d, what, err)
@@ -954,6 +957,7 @@ func walk(t *testing.T, vp viewport) {
 	}
 	checkIsolated(t, d, box, place)
 	card := "#box-" + box
+	d.pick(box)
 	d.wait("the card online", `document.querySelector("`+card+`")?.dataset.status === "online"`, 3*live)
 	// The badges the box holds from Confirm (GPU Contributor, as its card reports a GPU, and Genesis
 	// Member before the deadline) show on its card, in award order.
@@ -971,7 +975,7 @@ func walk(t *testing.T, vp viewport) {
 	cardText := d.text(card)
 	for _, want := range []string{"Studio laptop", "Box: online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
 		"Ollama", model + " (56.8B, nvfp4, context 1,048,576, model maximum)", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
-		"Get an API key on the home page to try this box."} {
+		"It takes an API key: get one on the home page, then open the dashboard from its link."} {
 		if !strings.Contains(cardText, want) {
 			t.Errorf("card %q lacks %q", cardText, want)
 		}
@@ -1002,7 +1006,7 @@ func walk(t *testing.T, vp viewport) {
 	d.snap("card-online", card)
 	// The agent prints https://<site>/#<box>: the dashboard follows that to the card.
 	d.do("follow #"+box, chromedp.Evaluate[chromedp.Void](`location.hash = "#`+box+`"`))
-	d.wait("the card scrolled to the top", `Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`, 5*time.Second)
+	d.wait("the card in sight", cardInSight(box), 5*time.Second)
 
 	// ---- Consumer: accept the notice, get a key, hand it to the dashboard ----
 	if got := d.text(`[data-stat="keys_today"]`); got != "0" {
@@ -1115,8 +1119,9 @@ func walk(t *testing.T, vp viewport) {
 	if got := followed(d, card+" [data-f=chat]"); got != boxURL+"/#k="+key {
 		t.Errorf("Chat followed goes to %q, want %q", got, boxURL+"/#k="+key)
 	}
-	if got := d.text(card + " [data-f=note]"); got != "" {
-		t.Errorf("card note with a key %q", got)
+	d.pick(box)
+	if !eval[bool](d, "the form in place of the way to a key", `document.querySelector("`+card+` [data-f=no-key]").hidden && document.querySelector("`+card+` [data-f=send]").checkVisibility()`) {
+		t.Error("with a key held the card still leads to one, or shows no form")
 	}
 
 	// Try it from the card. While the call is in flight the node pulses (without motion here,
@@ -1285,8 +1290,8 @@ func walk(t *testing.T, vp viewport) {
 	}
 	d.wait("the node offline", `document.querySelector('`+node+`')?.getAttribute("data-status") === "offline"`, offlineAfter)
 	t.Logf("node grey on the dashboard %.1f s after the agent stopped", time.Since(stopped).Seconds())
-	if got := eval[string](d, "screen colour", `getComputedStyle(document.querySelector('`+node+` .screen')).fill`); got != "rgb(64, 64, 64)" {
-		t.Errorf("offline screen fill %q, want grey rgb(64, 64, 64)", got)
+	if got := eval[string](d, "the face and the screen", `document.querySelector('`+node+`').dataset.face + " " + getComputedStyle(document.querySelector('`+node+` .screen')).fill`); got != "asleep rgb(16, 20, 58)" {
+		t.Errorf("offline the computer is %q, want asleep with its screen dark, rgb(16, 20, 58)", got)
 	}
 	d.wait("the card offline", `document.querySelector("`+card+`")?.dataset.status === "offline"`, 3*live)
 	if got := d.text(card + " .status"); got != "Box: offline" {
@@ -1383,7 +1388,7 @@ func walk(t *testing.T, vp viewport) {
 	arrived := false
 	for deadline := time.Now().Add(10 * time.Second); !arrived && time.Now().Before(deadline); pause(t.Context(), 200*time.Millisecond) {
 		ok, err := chromedp.Run(p.ctx, chromedp.Evaluate[bool](`location.pathname === "/dashboard" && location.hash === "#`+box+`" &&
-			document.querySelector("`+card+`") !== null && Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`))
+			`+cardInSight(box)))
 		arrived = err == nil && ok
 	}
 	if !arrived {

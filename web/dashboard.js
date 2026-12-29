@@ -33,7 +33,7 @@
 
 function main(handed, takeKey) {
   let consumerKey = handed;
-  const { $, num, BOX_RE, show, setText, say, clock, secs, plural, errorOf, call, poller, keyOnClick, svgEl, place, isolated, who, served, tokensOf, eventText: recentText } = CT;
+  const { $, num, BOX_RE, show, setText, say, announce, clock, secs, plural, errorOf, call, poller, keyOnClick, svgEl, place, isolated, who, served, tokensOf, eventText: recentText } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
   const TOP_EVERY = 5000; // Top boxes, as often as the leaderboard page reads /api/leaderboard
@@ -259,14 +259,14 @@ function main(handed, takeKey) {
 
   let cards = [];
   let firstCards = true;
-  const cardEls = new Map(); // box name -> {el, f, card, ctl, models, badges}
+  const cardEls = new Map(); // box name -> {el, f, card, ctl, models, badges}, and its row (makeRow)
 
   async function pollBoxes() {
     const r = await call("GET", "/api/boxes");
     const err = $("cards-error");
     health("boxes", r.ok && Array.isArray(r.data));
     if (!r.ok || !Array.isArray(r.data)) {
-      say(err, r.status === 0 ? "Cannot reach the server. These cards may be out of date." : r.message || "The cards did not load.", true);
+      say(err, r.status === 0 ? "Cannot reach the server. This list may be out of date." : r.message || "The list did not load.", true);
       renderPeople(null);
       for (const entry of cardEls.values()) { // the cards stay, without the people: they may have left
         delete entry.card.owner_status;
@@ -614,10 +614,8 @@ function main(handed, takeKey) {
       }
       return;
     }
-    const entry = BOX_RE.test(name) ? cardEls.get(name) : null;
-    if (entry) {
-      bringBack(entry.el);
-      entry.el.scrollIntoView({ block: "start", behavior: "instant" });
+    if (BOX_RE.test(name) && cardEls.has(name)) {
+      goToBox(name);
     }
   }
 
@@ -635,7 +633,7 @@ function main(handed, takeKey) {
     entry.strips = key;
     entry.f.stage.replaceChildren(...strips.map((src) => {
       const img = el("img", "pet");
-      img.loading = "lazy";
+      img.loading = "lazy"; // and so are its badges: a card that is out of view loads none
       img.width = 96;
       img.height = 84;
       img.alt = "";
@@ -675,6 +673,8 @@ function main(handed, takeKey) {
       () => (consumerKey && chatAddress() ? chatAddress() + "/#k=" + encodeURIComponent(consumerKey) : ""),
       () => chatAddress() + "/");
     const entry = { el: el, f: f, card: null, ctl: null, models: "", badges: "", stickers: "", strips: "" };
+    el.hidden = true; // until it is the one in view
+    makeRow(entry, name);
     f.try.addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (entry.ctl) {
@@ -703,16 +703,13 @@ function main(handed, takeKey) {
     return h.toFixed(1) + " hours";
   }
 
-  // What nvidia-smi said in place of a GPU, on the cards of old agents (common.js has the same list for kindOf).
-  const NO_GPU = /^(no devices were found|nvidia-smi has failed|failed to initialize nvml|nvml library version|unable to determine the device handle)/i;
-
   // hardwareText begins with the GPU, which is what most calls run on. A Mac names its chip once.
   function hardwareText(h) {
     if (!h) {
       return "";
     }
     const parts = [];
-    if (typeof h.gpu === "string" && h.gpu && h.gpu !== h.chip && !NO_GPU.test(h.gpu)) {
+    if (typeof h.gpu === "string" && h.gpu && h.gpu !== h.chip && !CT.noGPU(h.gpu)) {
       parts.push(h.gpu);
     }
     if (h.chip) {
@@ -782,6 +779,7 @@ function main(handed, takeKey) {
       a.setAttribute("aria-label", said);
       a.title = said;
       const img = document.createElement("img");
+      img.loading = "lazy";
       img.src = b.image;
       img.srcset = b.image_2x + " 2x";
       img.width = 88;
@@ -814,6 +812,7 @@ function main(handed, takeKey) {
       a.setAttribute("aria-label", tip);
       a.title = tip;
       const img = document.createElement("img");
+      img.loading = "lazy";
       img.src = s.image;
       img.srcset = s.image_2x + " 2x";
       img.width = 88;
@@ -930,60 +929,347 @@ function main(handed, takeKey) {
     } else {
       show(f.chat, false);
     }
-    f.note.textContent = consumerKey ? "" : "Get an API key on the home page to try this box.";
+    show(f["no-key"], !consumerKey); // one way to a key, or the form that uses it
+    show(f.try, !!consumerKey);
+    updateRow(entry, c);
   }
 
+  // ---- One list of all computers, and one of them in view (ADR 0084) ----
+
+  // On a wide screen the card of the picked box stands beside the list. On a narrow one it opens under its row,
+  // and the page opens with the list alone, so that whoever looks for a box has the others at hand. Each card is
+  // made once and stays in the page while it is out of view: a draft, a running answer and its Stop with it.
+  const narrow = window.matchMedia("(max-width: 960px)");
+  const rowList = $("cards-rows");
+  const finder = { kind: "all", words: [], sort: "" };
+  let inView = ""; // the box whose card is in view
+  let byHand = false; // whether somebody picked it
+
+  // The picture of each thing that a box can do. Text has a speech bubble of its own, drawn here.
+  const KIND_ICONS = { "modality-images": "/img/icons/picture-24.png", "modality-audio": "/img/icons/sound-wave-24.png", "modality-video": "/img/icons/film-frame-24.png" };
+  function kindIcon(s) {
+    if (s.id === "modality-text") {
+      const svg = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, "kind");
+      svg.append(svgEl("path", { d: "M4 3h16v1h1v1h1v10h-1v1h-1v1h-9v1h-1v1H9v1H8v1H4v-1h1v-1h1v-2H4v-1H3v-1H2V5h1V4h1z", fill: "#000" }, ""),
+        svgEl("path", { d: "M4 5h16v10H9v1H8v1H7v-2H4z", fill: "#fff" }, ""), svgEl("path", { d: "M6 9h2v2H6zM11 9h2v2h-2zM16 9h2v2h-2z", fill: "#000080" }, ""));
+      return svg;
+    }
+    if (!KIND_ICONS[s.id]) {
+      return "";
+    }
+    const img = el("img", "kind");
+    img.width = 24;
+    img.height = 24;
+    img.alt = "";
+    img.src = KIND_ICONS[s.id];
+    return img;
+  }
+
+  const hidden = (text) => span("visually-hidden", text);
+
+  function makeRow(entry, name) {
+    const parts = { fig: span("row-fig", ""), title: document.createElement("bdi"), under: document.createElement("small"), can: span("row-can", ""), hardware: span("row-hw", ""), busy: span("row-busy", "") };
+    parts.fig.setAttribute("aria-hidden", "true");
+    const row = el("button", "row", parts.fig, el("span", "row-who", el("b", "", parts.title), hidden(", "), parts.under), parts.can, parts.hardware, parts.busy);
+    row.type = "button";
+    row.addEventListener("click", () => press(name));
+    entry.row = row;
+    entry.li = el("li", "", row);
+    entry.li.dataset.box = name;
+    entry.parts = parts;
+    entry.said = "";
+  }
+
+  // shortHardware is the part that most calls run on, by the name people know it by.
+  function shortHardware(h) {
+    const gpu = h && typeof h.gpu === "string" && !CT.noGPU(h.gpu) ? h.gpu : "";
+    return String(gpu || (h && h.chip) || "").replace(/NVIDIA (GeForce )?/g, "").replace(/ \(\d+ GB\)/g, "");
+  }
+
+  function updateRow(entry, c) {
+    const stickers = CT.stickersOf(c);
+    const h = c.hardware || {};
+    const loc = typeof c.location === "string" ? c.location : ""; // bidi: shown below through place()
+    const says = JSON.stringify([c.display_name, loc, c.status, stickers.map((s) => s.id), shortHardware(h), h.memory_gb, c.in_flight, c.queue, entry.strips]);
+    if (says === entry.said) {
+      return;
+    }
+    entry.said = says;
+    const p = entry.parts;
+    p.fig.replaceChildren(...[...entry.f.stage.children].map((img) => {
+      const small = img.cloneNode();
+      small.className = "mini";
+      return small;
+    }));
+    setText(p.title, c.display_name || c.name);
+    const under = (c.display_name || c.name) === c.name ? [] : [c.name];
+    p.under.replaceChildren(...under.concat(under.length && loc ? " · " : [], loc ? place(loc) : []));
+    p.can.replaceChildren(hidden(", can do: "), ...stickers.flatMap((s, i) => {
+      const kind = el("span", "", kindIcon(s), hidden((i ? ", " : "") + s.label));
+      kind.title = s.alt;
+      return [kind];
+    }));
+    p.hardware.replaceChildren(hidden(", "), place(shortHardware(h) || "Not reported"), ...(h.memory_gb ? [hidden(", "), el("small", "", num(h.memory_gb) + " GB memory")] : []));
+    p.busy.replaceChildren(...(c.status === "online"
+      ? [hidden(", online, "), span("mark on", n(c.in_flight) + " running"), hidden(", "), el("small", "", n(c.queue) + " waiting")]
+      : [hidden(", "), span("mark off", "Offline")]));
+  }
+
+  const shownName = (c) => c.display_name || c.name;
+  const busyness = (c) => (c.status === "online" ? (finite(c.in_flight) ? c.in_flight : 0) + (finite(c.queue) ? c.queue : 0) : -1);
+  const SORTS = {
+    name: (a, b) => shownName(a).localeCompare(shownName(b), "en-CA", { numeric: true }),
+    can: (a, b) => CT.stickersOf(b).length - CT.stickersOf(a).length,
+    hardware: (a, b) => shortHardware(a.hardware).localeCompare(shortHardware(b.hardware), "en-CA", { numeric: true }),
+    busy: (a, b) => busyness(b) - busyness(a),
+  };
+
+  // fits tells whether a box belongs in the list now: by its tab, and by the words that somebody looks for.
+  function fits(c) {
+    if (finder.kind !== "all" && (c.status === "online") !== (finder.kind === "online")) {
+      return false;
+    }
+    const h = c.hardware || {};
+    const text = [c.name, c.display_name, c.location, h.gpu, h.chip, ...(c.models || []).map((m) => m && m.name), ...CT.stickersOf(c).map((s) => s.label)].join(" ").toLowerCase(); // bidi: searched, never shown
+    return finder.words.every((w) => text.includes(w));
+  }
+
+  // layRows puts the rows in their order, and hides those that do not fit. While a hand or the focus is in the
+  // list a refresh leaves the rows where they stand, so that none moves away under a press; a box that joins then
+  // goes last. asked: somebody sorted or searched, and the rows follow at once.
+  function layRows(asked) {
+    const held = !asked && (rowList.contains(document.activeElement) || rowList.matches(":hover"));
+    let list = finder.sort ? cards.slice().sort(SORTS[finder.sort]) : cards;
+    if (held) {
+      const now = new Map(cards.map((c) => [c.name, c]));
+      const stood = [...rowList.children].map((li) => now.get(li.dataset.box)).filter(Boolean);
+      list = stood.concat(list.filter((c) => !stood.includes(c)));
+    }
+    for (const c of list) {
+      const li = cardEls.get(c.name).li;
+      if (!held || !li.isConnected) {
+        li.hidden = !fits(c);
+      }
+    }
+    const answer = inView ? cardEls.get(inView).f.answer : null;
+    const read = answer ? answer.scrollTop : 0;
+    arrange(rowList, list.map((c) => cardEls.get(c.name).li));
+    if (answer && answer.scrollTop !== read) { // an element that moves in the page forgets where it stood
+      answer.scrollTop = read;
+    }
+    const some = list.filter((c) => !cardEls.get(c.name).li.hidden).length;
+    show("cards-none", some === 0);
+    show(rowList, some > 0);
+    const online = cards.filter((c) => c.status === "online").length;
+    for (const [kind, count] of [["all", cards.length], ["online", online], ["offline", cards.length - online]]) {
+      setText($("cards-tabs").querySelector('[data-show="' + kind + '"] span'), num(count));
+    }
+    rove();
+    return some;
+  }
+
+  // The list is one stop of Tab: the row that has the focus, else the one in view, else the first.
+  function rove() {
+    const rows = [...cardEls.values()].filter((e) => !e.li.hidden);
+    const lead = rows.find((e) => e.row === document.activeElement) || rows.find((e) => e.li.dataset.box === inView) || cardEls.get(rowList.querySelector("li:not([hidden])")?.dataset.box);
+    for (const e of cardEls.values()) {
+      e.row.tabIndex = e === lead ? 0 : -1;
+    }
+  }
+
+  // move puts a card into its row or beside the list, with the focus, the caret and the scroll it had.
+  function move(entry, home) {
+    if (entry.el.parentElement === home) {
+      return;
+    }
+    const active = entry.el.contains(document.activeElement) ? document.activeElement : null;
+    const caret = active && active === entry.f.prompt ? [active.selectionStart, active.selectionEnd] : null;
+    const read = entry.f.answer.scrollTop;
+    home.append(entry.el);
+    entry.f.answer.scrollTop = read;
+    if (active) {
+      active.focus({ preventScroll: true });
+      if (caret) {
+        active.setSelectionRange(caret[0], caret[1]);
+      }
+    }
+  }
+
+  // showOne brings the card of a box in view and takes the one before out of it; "" shows none.
+  function showOne(name) {
+    inView = name;
+    for (const [key, entry] of cardEls) {
+      const on = key === name;
+      entry.el.hidden = !on;
+      move(entry, on && narrow.matches ? entry.li : $("cards-view"));
+      entry.row.toggleAttribute("aria-expanded", false);
+      entry.row.toggleAttribute("aria-current", false);
+      if (narrow.matches) {
+        entry.row.setAttribute("aria-expanded", String(on));
+      } else if (on) {
+        entry.row.setAttribute("aria-current", "true");
+      }
+    }
+    show("cards-view", !narrow.matches);
+    rove();
+  }
+
+  // press is a press on a row: it brings its card in view, and on a narrow screen a second one puts it away. There
+  // the card of a row above closes at the same time, so the page scrolls by as much and the row stays in place. A
+  // row at the foot of the screen comes up, so that its card is in sight.
+  function press(name) {
+    const { row, el: card } = cardEls.get(name);
+    byHand = true;
+    if (!narrow.matches) {
+      showOne(name);
+      if (card.getBoundingClientRect().top < 0) {
+        $("cards").scrollIntoView({ block: "start", behavior: "instant" });
+      }
+      announce(isolated(shownName(cardEls.get(name).card)) + " is in view.");
+      return;
+    }
+    const stood = row.getBoundingClientRect().top;
+    showOne(inView === name ? "" : name);
+    const box = row.closest(".window.is-max > .window-body") || document.scrollingElement;
+    box.scrollBy({ top: row.parentElement.getBoundingClientRect().top - Math.max(0, stood), behavior: "instant" });
+    if (inView && row.getBoundingClientRect().bottom > window.innerHeight * 0.4) {
+      row.parentElement.scrollIntoView({ block: "start", behavior: rests() ? "instant" : "smooth" });
+    }
+  }
+
+  // goToBox follows the address of a box, which wins over a tab or a search that hides its row.
+  function goToBox(name) {
+    const { li } = cardEls.get(name);
+    if (li.hidden) {
+      seek("all", "");
+    }
+    byHand = true;
+    showOne(name);
+    bringBack($("cards"));
+    if (narrow.matches) {
+      li.scrollIntoView({ block: "start", behavior: "instant" });
+    } else {
+      $("compute-you-can-use").scrollIntoView({ block: "start", behavior: "instant" });
+      rowList.scrollTop = li.offsetTop - (rowList.clientHeight - li.offsetHeight) / 2;
+    }
+  }
+
+  // seek shows the boxes of a tab that hold each of the words, and says how many they are.
+  let telling = 0;
+  function seek(kind, words) {
+    finder.kind = kind;
+    finder.words = words.toLowerCase().split(/\s+/).filter(Boolean);
+    if ($("cards-find").value !== words) {
+      $("cards-find").value = words;
+    }
+    for (const b of $("cards-tabs").children) {
+      b.setAttribute("aria-pressed", String(b.dataset.show === kind));
+    }
+    const some = layRows(true);
+    window.clearTimeout(telling);
+    telling = window.setTimeout(() => {
+      setText($("cards-found"), finder.words.length || kind !== "all" ? "Showing " + num(some) + " of " + plural(cards.length, "box", "boxes") + "." : "");
+    }, 500);
+  }
+  $("cards-find").addEventListener("input", (e) => seek(finder.kind, e.target.value));
+  $("cards-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b) {
+      seek(b.dataset.show, $("cards-find").value);
+    }
+  });
+  $("cards-none").querySelector("button").addEventListener("click", () => {
+    seek("all", "");
+    $("cards-find").focus({ preventScroll: true });
+  });
+  // A second press on a head goes back to the order of the gateway, online boxes first.
+  $("cards-heads").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) {
+      return;
+    }
+    finder.sort = finder.sort === b.dataset.sort ? "" : b.dataset.sort;
+    for (const other of $("cards-heads").children) {
+      other.setAttribute("aria-pressed", String(other.dataset.sort === finder.sort));
+    }
+    layRows(true);
+    rowList.scrollTop = 0;
+  });
+  rowList.addEventListener("keydown", (e) => {
+    const rows = [...rowList.querySelectorAll(":scope > li:not([hidden]) > .row")];
+    const at = rows.indexOf(e.target);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[e.key];
+    if (at < 0 || to === undefined || e.ctrlKey || e.metaKey || e.altKey) {
+      return;
+    }
+    e.preventDefault();
+    if (rows[to]) {
+      rows[to].focus();
+      rove();
+    }
+  });
+  narrow.addEventListener("change", () => {
+    if (narrow.matches && !byHand) {
+      inView = "";
+    }
+    showOne(inView || (narrow.matches || !cards.length ? "" : cards[0].name));
+  });
+
   function renderCards(list) {
-    const container = $("cards");
-    const seen = new Set();
+    let changed = false;
     for (const c of list) {
       let entry = cardEls.get(c.name);
       if (!entry) {
         entry = makeCard(c.name);
         cardEls.set(c.name, entry);
+        changed = true;
       }
       updateCard(entry, c);
-      seen.add(c.name);
     }
+    const names = new Set(list.map((c) => c.name));
+    let lost = false; // whether the focus was in what goes now
+    let left = "";
     for (const [name, entry] of cardEls) {
-      if (!seen.has(name)) {
+      if (!names.has(name)) {
         if (entry.ctl) {
           entry.ctl.abort();
         }
-        entry.el.remove();
-        cardEls.delete(name);
-      }
-    }
-    const want = list.map((c) => cardEls.get(c.name).el);
-    const have = Array.from(container.children);
-    if (want.length !== have.length || want.some((el, i) => el !== have[i])) {
-      // Moving a card would drop the focus and the caret of someone typing in it; put them back.
-      const active = document.activeElement;
-      const caret = active && "selectionStart" in active ? [active.selectionStart, active.selectionEnd] : null;
-      for (const el of want) {
-        container.append(el);
-      }
-      if (active && active !== document.activeElement && container.contains(active)) {
-        active.focus({ preventScroll: true });
-        if (caret) {
-          try {
-            active.setSelectionRange(caret[0], caret[1]);
-          } catch (e) {
-            // not a text field
-          }
+        lost = lost || entry.li.contains(document.activeElement) || entry.el.contains(document.activeElement);
+        if (name === inView) {
+          left = isolated(shownName(entry.card)) + " has left the list.";
+          inView = "";
+          byHand = false;
         }
+        entry.el.remove();
+        entry.li.remove();
+        cardEls.delete(name);
+        changed = true;
       }
     }
+    if (!inView && !narrow.matches && list.length) {
+      inView = list[0].name;
+      changed = true;
+      left = left && left + " " + isolated(shownName(list[0])) + " is in view.";
+    }
+    if (changed) {
+      showOne(inView);
+    }
+    if (left) {
+      announce(left);
+    }
+    show("cards-wait", false);
     show("cards-empty", list.length === 0);
+    show("cards-tools", list.length > 0);
+    show("cards", list.length > 0);
+    layRows();
+    if (lost) {
+      (rowList.querySelector('.row[tabindex="0"]') || $("cards-find")).focus({ preventScroll: true });
+    }
   }
 
   async function tryIt(entry) {
     const f = entry.f;
     const card = entry.card;
-    if (!consumerKey) {
-      say(f.meta, "Get an API key on the home page first.", true);
-      return;
-    }
     const prompt = f.prompt.value.trim();
     if (!prompt) {
       say(f.meta, "Type a prompt first.", true);
@@ -1441,7 +1727,6 @@ function main(handed, takeKey) {
 
   function showKey() {
     show("key-held", !!consumerKey);
-    show("key-missing", !consumerKey);
   }
   showKey();
 
@@ -1550,7 +1835,7 @@ function main(handed, takeKey) {
   }
   // The focus goes back to the button that opened the window, or to the Community trust line's.
   vw.win.addEventListener("close", () => {
-    const back = vw.opener && vw.opener.isConnected ? vw.opener : $("vouch-open");
+    const back = vw.opener && vw.opener.getClientRects().length > 0 ? vw.opener : $("vouch-open"); // its card may be out of view
     vw.opener = null;
     back.focus();
   });

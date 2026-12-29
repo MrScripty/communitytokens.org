@@ -159,6 +159,7 @@ func TestInviteFriend(t *testing.T) {
 			// The way there: the card in the dashboard, then the button on the profile.
 			p.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 			p.wait("the box's card", `!!document.querySelector("#box-sev a[data-f=invite]")`, 10*time.Second)
+			p.pick("sev")
 			p.click("#box-sev a[data-f=invite]")
 			const atKey = `document.activeElement?.id === "own-key" &&
 				document.querySelector("#own-result").textContent === "Enter the owner key of sev, then press Make an invite link."`

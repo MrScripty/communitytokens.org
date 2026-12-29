@@ -133,9 +133,10 @@ func TestBadgeRow(t *testing.T) {
 			d.name = "dash"
 			d.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 			card := "#box-" + box
-			d.wait("the badges on the cards", `document.fonts.status === "loaded" &&
+			d.pick(box)
+			d.wait("the badges on the card", `document.fonts.status === "loaded" &&
 				document.querySelectorAll("`+card+` .badge-row img").length === 7 &&
-				[...document.querySelectorAll(".badge-row img")].every((i) => i.complete && i.naturalWidth > 0) &&
+				[...document.querySelectorAll("`+card+` .badge-row img")].every((i) => i.complete && i.naturalWidth > 0) &&
 				document.querySelector("#dash-status").textContent.startsWith("Live")`, 10*time.Second)
 
 			var row []struct {
