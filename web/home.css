@@ -167,9 +167,17 @@ html {
   white-space: nowrap;
 }
 
+/* the promise, on a lit display like those of the counters */
 .tagline b {
-  color: var(--navy);
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0.1rem 0.6rem 0.2rem;
+  border: 1px solid;
+  border-color: #808080 #fff #fff #808080;
+  background: #000018;
+  color: var(--lime);
   font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .headbar .donate-head {
@@ -2426,7 +2434,8 @@ a.gateway-option .gateway-name {
 }
 
 @media (max-width: 1439px) {
-  .menubar a {
+  .menubar a,
+  .tagline {
     font-size: 1rem;
   }
 }
@@ -2442,7 +2451,7 @@ a.gateway-option .gateway-name {
   }
 
   .tagline {
-    font-size: 1rem;
+    font-size: 0.9375rem;
   }
 
   .say {

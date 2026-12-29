@@ -919,7 +919,7 @@ func TestPageCopy(t *testing.T) {
 	for _, want := range []string{
 		"<title>Community Tokens</title>",
 		`<link rel="stylesheet" href="/frame.css"> <link rel="stylesheet" href="/network-map.css"> <link rel="stylesheet" href="/showcase.css"> <link rel="stylesheet" href="/entries.css"> <link rel="stylesheet" href="/home.css">`,
-		"<span>Community Compute.</span> <span>Community Access.</span><br> <span>Community Empowerment.</span>",
+		"<span>Community Compute.</span> <span>Community Access.</span> <span>Community Empowerment.</span><br>",
 		"By the People. For the People.",
 		"<h1>AI that runs on computers people share</h1>", "<p>Ask a question. A volunteer's computer answers.</p>",
 		`<b>Try Public AI</b> <small>Chat in your browser. Free, <span class="nowrap">no sign-up.</span></small>`,
