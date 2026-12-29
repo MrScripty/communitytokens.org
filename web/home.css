@@ -2611,6 +2611,12 @@ a.gateway-option .gateway-name {
   }
 }
 
+@media (max-width: 1299px) {
+  .wordmark {
+    font-size: 2rem;
+  }
+}
+
 @media (max-width: 1249px) {
   .tagline {
     display: none;
