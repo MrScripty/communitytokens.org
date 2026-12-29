@@ -952,21 +952,24 @@ func TestPageCopy(t *testing.T) {
 			t.Errorf("badges.html lacks %q", want)
 		}
 	}
-	// The leaderboard: the head like the other pages', the two windows its script fills, the
-	// invitation, the notice, and the nav with this page marked.
+	// The leaderboard: the neon sign, the two windows its script fills, the notice, the invitation,
+	// and the machines, one for each computer.
 	for _, want := range []string{
 		"<title>Community Leaderboard · Community Tokens</title>",
-		`<h1 class="wordmark">Community Leaderboard</h1>`,
-		`<h2 id="hall-title">Community Leaderboard</h2>`, `<h2 id="contrib-title">Top Contributors</h2>`,
-		`<h2 id="new-player-title">New Player Detected</h2>`,
-		">Hall of Fame<", ">Founding Players<", ">Insert compute to join<", "Your community needs you.",
-		`<a class="button go" href="/#share-your-computer">Share your computer</a>`,
-		`<a class="button" href="/#get-an-api-key">Get an API key</a>`,
+		`<h1 class="neon" id="board-sign">Community Leaderboard</h1>`,
+		`<h2 id="hall-title">Hall of Fame</h2>`, `<h2 id="contrib-title">Top Contributors</h2>`,
+		`<h2 id="new-player-title">New Player Detected</h2>`, `<h2 id="join-title">Insert compute to join</h2>`,
+		">Founding Players<", "Your community needs you.",
+		"The ten boxes that answered the most calls for consumers, then served the most tokens. A producer's own calls are not counted. Refreshed every 5 seconds.",
+		`<a class="btn go" href="/#share-your-computer">Share your computer</a>`,
+		`<a class="btn" href="/#get-an-api-key">Get an API key</a>`,
 		"Ready to power the future? Your GPU could help build Public AI.",
-		`<a class="button go" href="/#share-your-computer">Yes!</a>`, `<a class="button" href="/#how-it-works">Tell me more</a>`,
-		`<p id="lb-status" class="lb-status">`, `<ol id="hall-rows" class="lb-rows">`, `<ol id="contrib-rows" class="lb-rows">`,
-		`<li><a href="/leaderboard" aria-current="page">Leaderboard</a></li>`, `<li><a href="/badges">Badges</a></li>`,
-		`<li><a href="/dashboard">Dashboard</a></li>`,
+		`<a class="btn" href="/#share-your-computer">Yes!</a>`, `<a class="btn" href="/#how-it-works">Tell me more</a>`,
+		`<p>There is room for your computer.</p><a class="btn go sm" href="/#share-your-computer">Share yours</a>`,
+		`id="lb-status"`, `id="board-error"`, `<tbody id="hall-rows" class="lb-rows" role="rowgroup"></tbody>`,
+		`<tbody id="contrib-rows" class="lb-rows" role="rowgroup"></tbody>`, `<ol id="machines"`,
+		"This page needs JavaScript to read the scores.",
+		`<li><a href="/dashboard">Dashboard</a></li>`, `<li><a href="/badges">Badges</a></li>`,
 	} {
 		if !strings.Contains(squash(read(t, "leaderboard.html")), want) {
 			t.Errorf("leaderboard.html lacks %q", want)

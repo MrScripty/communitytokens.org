@@ -141,14 +141,14 @@ func TestNothingPastTheRightEdge(t *testing.T) {
 		const name = (e) => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (typeof e.className === "string" && e.className.trim() ? "." + e.className.trim().split(/\s+/).join(".") : "");
 		if (document.documentElement.scrollWidth > W) out.push("scrollWidth " + document.documentElement.scrollWidth);
 		for (const e of document.querySelectorAll("body *")) {
-			// The ledger's table and the shelf scroll inside their own box. The city, the hall and the lights are pictures that their frame cuts.
-			if (e.closest(".table-wrap, .store .shop, .sky, .hall, .bulbs, .ground, .scene, .glow")) continue;
+			// The ledger's table, the shelf and the aisle of the arcade scroll inside their own box. The city, the hall and the lights are pictures that their frame cuts.
+			if (e.closest(".table-wrap, .store .shop, .aisle, .sky, .hall, .bulbs, .ground, .scene, .glow")) continue;
 			const r = e.getBoundingClientRect();
 			if (r.width > 0 && r.right > W + 1) out.push(name(e) + " right=" + Math.round(r.right));
 		}
 		const must = ["header a.donate-head", "header .tagline", ".menubar a", ".begin a.btn", ".door [data-open]"];
 		for (const sel of must) for (const e of document.querySelectorAll(sel)) {
-			if (document.querySelector(".headbar, header.top") && e.matches("header a.donate-head, header .tagline") && !e.checkVisibility()) continue; // a phone has them in the Start menu and the foot
+			if (document.querySelector(".headbar, nav.task") && e.matches("header a.donate-head, header .tagline") && !e.checkVisibility()) continue; // a phone has them in the Start menu and the foot
 			const r = e.getBoundingClientRect();
 			if (r.width === 0 || r.left < -1 || r.right > W + 1) out.push(sel + " not inside: " + Math.round(r.left) + ".." + Math.round(r.right));
 		}

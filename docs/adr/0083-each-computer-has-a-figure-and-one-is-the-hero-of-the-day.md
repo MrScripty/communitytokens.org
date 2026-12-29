@@ -83,8 +83,9 @@ hero's name, or the title in its line, tells of a chip or an amount of memory ("
 
 **The steward has two commands.** `ct-gateway admin feature-off BOX` takes a box out of the hero of the
 day and the list, which gives the front page its windows and its lines, from the next request on.
-`feature-on BOX` brings it back. Its card, its Hero Profile, its badges and its place on the
-leaderboard stay as they are. A release drops the choice with the box.
+`feature-on BOX` brings it back. Its card, its Hero Profile, its badges and its rows on the
+leaderboard stay as they are. The machines below those rows are drawn from the same list as the front page's
+windows, so the box has none there while it is off. A release drops the choice with the box.
 
 ## Consequences
 

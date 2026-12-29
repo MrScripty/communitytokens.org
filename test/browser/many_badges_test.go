@@ -112,14 +112,14 @@ func TestManyBadges(t *testing.T) {
 			p.snap("card", "#box-"+box)
 
 			p.do("open the leaderboard", chromedp.Navigate(s.origin+"/leaderboard"))
-			p.wait("the hall", `document.fonts.status === "loaded" && document.querySelectorAll("#hall-rows li img").length > 0 &&
-				[...document.images].every((i) => i.complete)`, 10*time.Second)
-			row("the leaderboard row", "#hall-rows li:first-child .lb-badges", onRow, rowMore, profile)
-			row("studio's row", "#hall-rows li:nth-child(2) .lb-badges", studio, "", "")
+			p.wait("the hall", `document.fonts.status === "loaded" && document.querySelectorAll("#hall-rows tr img").length > 0 &&
+				[...document.images].every((i) => i.complete || i.loading === "lazy")`, 10*time.Second)
+			row("the leaderboard row", "#hall-rows tr:first-child .lb-badges", onRow, rowMore, profile)
+			row("studio's row", "#hall-rows tr:nth-child(2) .lb-badges", studio, "", "")
 			if hit := eval[string](p, "the shield's room", `(() => {
-				const s = document.querySelector("#hall-rows li:first-child .lb-shield").getBoundingClientRect();
+				const s = document.querySelector("#hall-rows tr:first-child .lb-shield").getBoundingClientRect();
 				const g = document.createRange();
-				g.selectNodeContents(document.querySelector("#hall-rows li:first-child .lb-class"));
+				g.selectNodeContents(document.querySelector("#hall-rows tr:first-child .lb-class"));
 				return [...g.getClientRects()].some((r) => r.left < s.right && s.left < r.right && r.top < s.bottom && s.top < r.bottom)
 					? "the class runs into the shield" : "";
 			})()`); hit != "" {
