@@ -2447,11 +2447,7 @@ a.gateway-option .gateway-name {
   }
 
   .wordmark {
-    font-size: 2.125rem;
-  }
-
-  .tagline {
-    padding-left: 0.8rem;
+    font-size: 2.25rem;
   }
 
   .say {
@@ -2611,9 +2607,14 @@ a.gateway-option .gateway-name {
   }
 }
 
-@media (max-width: 1299px) {
+/* The three aims stand on one line beside the site's name. */
+@media (min-width: 1250px) and (max-width: 1299px) {
   .wordmark {
     font-size: 2rem;
+  }
+
+  .tagline {
+    padding-left: 0.8rem;
   }
 }
 
