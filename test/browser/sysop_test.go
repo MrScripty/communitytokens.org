@@ -109,7 +109,10 @@ func TestSysopLooks(t *testing.T) {
 			if low := eval[[]string](p, "targets", `[...document.querySelectorAll("main :is(.btn, .topics label, textarea)")].filter((el) => el.checkVisibility() && el.getBoundingClientRect().height < 43.5).map((el) => el.textContent.trim() + " " + el.getBoundingClientRect().height)`); len(low) > 0 {
 				t.Errorf("too low for a thumb: %q", low)
 			}
-			for _, sel := range []string{"#sysop-title", ".who", `label[for="topic-technical"]`} {
+			for _, sel := range []string{"#sysop-title", ".who", `label[for="topic-technical"]`, `label[for="topic-other"]`} {
+				if vp.width == 320 && sel == `label[for="topic-other"]` {
+					continue // the smallest phone shows the head of the menu
+				}
 				if !eval[bool](p, sel, `(() => { const r = document.querySelector(`+jsString(sel)+`).getBoundingClientRect(); return r.top >= 0 && r.bottom <= document.querySelector("nav.task").getBoundingClientRect().top; })()`) {
 					t.Errorf("%s is not on the first screen", sel)
 				}
@@ -119,7 +122,7 @@ func TestSysopLooks(t *testing.T) {
 				return r.width < 60 || r.left < 0 ? "is cut" : r.left < t.right && r.right > t.left && r.top < t.bottom && r.bottom > t.top ? "stands behind the terminal" : ""; })()`); got != "" {
 				t.Errorf("the lamp %s", got)
 			}
-			p.click(`label[for="topic-fault"]`)
+			p.click(`label[for="topic-feedback"]`)
 			p.fill("#letter-text", "The clock on the dashboard stands still.\nI use a phone.")
 			eval[bool](p, "no copying", noCopy)
 			p.click(`#letter [data-take="address"]`)
@@ -136,6 +139,30 @@ func TestSysopLooks(t *testing.T) {
 			p.finish(s)
 		})
 	}
+}
+
+// TestSysopAddresses: a link to a topic opens the page with that topic chosen, also one from before the topics had
+// the names of today.
+func TestSysopAddresses(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startShelves(t)
+	p := newTab(t, viewport{name: "sysop-addresses", width: 1280, height: 800, scale: 1})
+	openSysop(p, s.origin+"/sysop")
+	for hash, want := range map[string]string{
+		"technical": "Technical support", "joining": "Join our compute network", "showcasing": "Showcase your creation", "feedback": "Website feedback",
+		"fault": "Website feedback", "partnership": "Partnership opportunities", "other": "General inquiries",
+	} {
+		eval[bool](p, "go to "+hash, `(location.hash = `+jsString(hash)+`, true)`)
+		p.wait("the topic of #"+hash, `document.querySelector('[name="topic"]:checked').closest("label").querySelector("span").textContent === `+jsString(want), 5*time.Second)
+		if _, subject, _ := mailOf(p, "#letter"); subject != "Message to the Sysop: "+want {
+			t.Errorf("#%s gives the subject %q", hash, subject)
+		}
+	}
+	// Whoever found a security problem has one press to the address for it.
+	p.click(`.note a[href="/security#report"]`)
+	p.wait("the address for a security problem", `location.pathname === "/security" && (() => { const a = document.querySelector('a[href^="mailto:security@"]'), r = a?.getBoundingClientRect();
+		return !!a && a.checkVisibility() && r.top >= 0 && r.bottom <= document.querySelector("nav.task").getBoundingClientRect().top; })()`, 10*time.Second)
+	p.finish(s)
 }
 
 // TestSysopLetter: the topic and the words make the letter, in the visitor's mail program and as a copy. A key
@@ -158,19 +185,19 @@ func TestSysopLetter(t *testing.T) {
 		}
 	}
 
-	expect("Message to the Sysop: A fault on the site", "")
-	if got := p.text("#letter-hint"); got != "Tell us which page it is on, what you did, and what happened." {
+	expect("Message to the Sysop: Website feedback", "")
+	if got := p.text("#letter-hint"); got != "If something did not work, tell us the page, what you tried and what happened." {
 		t.Errorf("the hint is %q", got)
 	}
 	p.typeInto("#letter-text", "Hello & goodbye?\nÇa va, 100%")
-	expect("Message to the Sysop: A fault on the site", "Hello & goodbye?\r\nÇa va, 100%")
+	expect("Message to the Sysop: Website feedback", "Hello & goodbye?\r\nÇa va, 100%")
 	p.click(`label[for="topic-partnership"]`)
-	expect("Message to the Sysop: Partnership", "Hello & goodbye?\r\nÇa va, 100%")
+	expect("Message to the Sysop: Partnership opportunities", "Hello & goodbye?\r\nÇa va, 100%")
 	p.click("#letter [data-mail]")
-	says("If your email opened, read the message there and press Send.")
+	says("If your email app opened, read the message there and press Send.")
 	p.click(`#letter [data-take="letter"]`)
 	says("Copied. Paste it into a new email to " + web.Inbox)
-	if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Partnership\n\nHello & goodbye?\nÇa va, 100%"; got != want {
+	if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Partnership opportunities\n\nHello & goodbye?\nÇa va, 100%"; got != want {
 		t.Errorf("copied %q, want %q", got, want)
 	}
 	p.click(`#letter [data-take="address"]`)
@@ -344,7 +371,7 @@ func TestWayToAHuman(t *testing.T) {
 			p.fill("#letter-text", "Hello")
 			p.click(`#letter [data-take="letter"]`)
 			p.wait("the copy", `document.querySelector("#letter [data-told]").textContent.startsWith("Copied.")`, 5*time.Second)
-			if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Help with something technical\n\nHello"; got != want {
+			if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Technical support\n\nHello"; got != want {
 				t.Errorf("copied %q, want %q", got, want)
 			}
 
@@ -448,7 +475,7 @@ func TestSysopWithoutScripts(t *testing.T) {
 	if to, subject, _ := mailOf(p, "#letter"); to != web.Inbox || subject != "Message to the Sysop" {
 		t.Errorf("the mail link goes to %q about %q", to, subject)
 	}
-	if got := eval[[]string](p, "what shows", `[...document.querySelectorAll("#letter :is([data-address], [data-mail], button, textarea, .topics)")].filter((el) => el.checkVisibility()).map((el) => el.textContent)`); !slices.Equal(got, []string{"Open it in my email", web.Inbox}) {
+	if got := eval[[]string](p, "what shows", `[...document.querySelectorAll("#letter :is([data-address], [data-mail], button, textarea, .topics)")].filter((el) => el.checkVisibility()).map((el) => el.textContent)`); !slices.Equal(got, []string{"Open in email app", web.Inbox}) {
 		t.Errorf("without scripts the window shows %q", got)
 	}
 	p.snap("first", "")

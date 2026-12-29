@@ -89,7 +89,7 @@ var previews = []Preview{
 	},
 	{
 		Path: "/sysop", Title: "Message the Sysop",
-		Line:    "Ask our human team for help, joining, the Showcase or a fault on the site. You need no key.",
+		Line:    "Ask for help, join the compute network, show your creation, or tell us what you think. You need no key.",
 		Picture: "/img/preview/sysop.png",
 		Alt:     "A desk at night with its green lamp lit, a cat, and a screen that says: Message the Sysop, our human team",
 	},

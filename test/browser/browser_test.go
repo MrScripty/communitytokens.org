@@ -855,7 +855,7 @@ func walk(t *testing.T, vp viewport) {
 	p.expect("/api/enroll/confirm", 403)
 	p.typeInto("#confirm-code", wrong)
 	p.click("#confirm-button")
-	p.wait("the wrong-code message", `document.querySelector("#confirm-message").textContent === "confirmation code does not match"`, 10*time.Second)
+	p.wait("the wrong-code message", `document.querySelector("#confirm-message").textContent === "This code differs from the one in your terminal. Check it there, and type it again."`, 10*time.Second)
 	p.snap("wrong-code", "#enroll-machine")
 	p.do("clear the code", chromedp.Evaluate[chromedp.Void](`document.querySelector("#confirm-code").value = ""`))
 	p.typeInto("#confirm-code", strings.ToLower(confirmCode))
@@ -1315,7 +1315,7 @@ func walk(t *testing.T, vp viewport) {
 		document.querySelector('[data-stat="boxes_online"]').textContent === "0" && !document.querySelector("#net-empty").hidden`, 3*live)
 	d.expect("/v1/chat/completions", 503)
 	d.click(card + " button[type=submit]")
-	d.wait("the offline message", `document.querySelector("`+card+` [data-f=meta]").textContent === "box offline"`, 10*time.Second)
+	d.wait("the offline message", `document.querySelector("`+card+` [data-f=meta]").textContent === "This computer is offline now. Try again later, or pick another one."`, 10*time.Second)
 	d.wait("the refused call in the console", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.includes(`+jsString("call ended "+box)+`) && l.textContent.endsWith("status 503"))`, 3*live)
 	d.snap("card-offline", card)
 	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
@@ -1335,7 +1335,7 @@ func walk(t *testing.T, vp viewport) {
 	p.next()
 	p.click("#start-button")
 	p.wait("the taken note", `!document.querySelector("#taken").hidden`, 10*time.Second)
-	if got := p.text("#taken .note"); got != "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." {
+	if got := p.text("#taken .note"); got != "This name is taken. Is the box yours? Run the command on the computer that serves it, or enter its owner key. Otherwise press Start again and choose another name." {
 		t.Errorf("taken note %q", got)
 	}
 	p.wait("the location filled in", `document.querySelector("#location").value === `+jsString(place), 5*time.Second)
@@ -1377,11 +1377,11 @@ func walk(t *testing.T, vp viewport) {
 		p.do("clear the code", chromedp.Evaluate[chromedp.Void](`document.querySelector("#confirm-code").value = ""`))
 		p.typeInto("#confirm-code", wrong)
 		p.click("#confirm-button")
-		p.wait(fmt.Sprintf("wrong code %d", i), `document.querySelector("#confirm-message").textContent.startsWith("confirmation code does not match") &&
+		p.wait(fmt.Sprintf("wrong code %d", i), `/^(This code differs|That was the fifth code)/.test(document.querySelector("#confirm-message").textContent) &&
 			!document.querySelector("#confirm-button").disabled`, 10*time.Second)
 	}
 	p.wait("Start again", `!document.querySelector("#enroll-expired").hidden`, 10*time.Second)
-	if got := p.text("#expired-message"); got != "confirmation code does not match: that was the fifth wrong code, so this enrollment has expired; start again" {
+	if got := p.text("#expired-message"); got != "That was the fifth code that did not match, so this command has ended. Press Start again for a new one." {
 		t.Errorf("expired message %q", got)
 	}
 	p.snap("expired-start-again", "#share-your-computer")

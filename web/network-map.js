@@ -1684,7 +1684,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     const line = $("net-places");
     const rest = own ? "in the list below." : "on its dashboard.";
     if (!moved.length) {
-      setText(line, "Places are as each producer declared them.");
+      setText(line, "Places are as each owner declared them.");
       return;
     }
     const write = (list) => {

@@ -10,7 +10,7 @@ var browserNodeSource string
 var _ = stand(browserNodeSource, Frame{
 	Path:    "/browser-node",
 	Title:   "BrowserNode.exe · Community Tokens",
-	Line:    "Run a small local WebAssembly or on-device AI model in your browser tab, and optionally lend it as a vouched community compute worker.",
+	Line:    "Run a small AI model in a browser tab, on your own device, and lend the tab to the community if you like.",
 	Name:    "BrowserNode",
 	Sheets:  []string{"/browser-node.css"},
 	Modules: []string{"/browser-node.js"},

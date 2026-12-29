@@ -1,9 +1,10 @@
 // The reception desk at /sysop: the topic of a message gives its subject and a hint on what helps us answer.
-// /sysop#fault, or another topic's name, opens the page with that topic chosen.
+// /sysop#feedback, or another topic's name, opens the page with that topic chosen.
 "use strict";
 
 (function () {
   const { $, setText } = window.CT;
+  const BEFORE = new Map([["fault", "feedback"]]); // the names that older links give a topic
   const form = $("letter");
   const text = $("letter-text");
   const topic = () => form.querySelector('[name="topic"]:checked');
@@ -19,7 +20,8 @@
   }
 
   function choose() {
-    const asked = $("topic-" + window.location.hash.slice(1));
+    const name = window.location.hash.slice(1);
+    const asked = $("topic-" + (BEFORE.get(name) || name));
     if (asked) {
       asked.checked = true;
     }

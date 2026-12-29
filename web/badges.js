@@ -247,9 +247,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // came writes what a request brought into its window, or says why it brought nothing and offers to ask again.
-  function came(what, r, fault) {
+  function came(what, r, missing) {
     const good = r.ok && Array.isArray(r.data);
-    say($(what + "-error"), good ? "" : r.message || fault, !good);
+    say($(what + "-error"), good ? "" : r.words || missing, !good);
     document.querySelector('[data-again="' + what + '"]').hidden = good;
     return good;
   }

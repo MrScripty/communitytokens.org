@@ -117,7 +117,7 @@ func TestGatewayChoice(t *testing.T) {
 			if got, want := p.eval("choices", choices), "Vancouver Community Gateway|||Online, 0 of 0 boxes online|"+host(s.origin)+"|chosen"; got != want {
 				t.Errorf("one gateway:\n%s\nwant\n%s", got, want)
 			}
-			if got, want := p.eval("the form's gateway", enrollsOn), "This form enrolls on Vancouver Community Gateway, "+host(s.origin)+"."; got != want {
+			if got, want := p.eval("the form's gateway", enrollsOn), "Your computer will join Vancouver Community Gateway, "+host(s.origin)+"."; got != want {
 				t.Errorf("form says %q, want %q", got, want)
 			}
 
@@ -155,7 +155,7 @@ func TestGatewayChoice(t *testing.T) {
 			p.click(`#enroll-form [data-back]`)
 			p.click(`#gateway-list a`)
 			p.wait("the other gateway's page", `location.origin === "`+peer.origin+`" && `+listed, 10*time.Second)
-			if got, want := p.eval("the form's gateway", enrollsOn), "This form enrolls on Frankfurt Community Gateway, "+host(peer.origin)+"."; got != want {
+			if got, want := p.eval("the form's gateway", enrollsOn), "Your computer will join Frankfurt Community Gateway, "+host(peer.origin)+"."; got != want {
 				t.Errorf("form says %q, want %q", got, want)
 			}
 			if got := p.eval("what came along", `[location.search, document.referrer, document.querySelector("#invite").value, document.querySelector("#box").value,
@@ -183,7 +183,7 @@ func TestGatewayChoice(t *testing.T) {
 			p.expect("/api/constellation", http.StatusServiceUnavailable)
 			p.open(broken.origin + "/")
 			p.wait("the failure", `document.querySelector("#gateway-status").textContent.includes("did not load")`, 10*time.Second)
-			if got, want := p.eval("the form's gateway", enrollsOn), "This form enrolls on "+host(broken.origin)+"."; got != want {
+			if got, want := p.eval("the form's gateway", enrollsOn), "Your computer will join "+host(broken.origin)+"."; got != want {
 				t.Errorf("form says %q, want %q", got, want)
 			}
 			var inv bytes.Buffer
