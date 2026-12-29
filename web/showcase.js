@@ -1,5 +1,5 @@
-// The shelves of /showcase. The games and apps are in the page when it arrives. This script filters
-// them with the tabs, and stands the stories and guides that volunteers published beside them, from
+// The shelves of /showcase. What we and other makers have on them is in the page when it arrives. This script
+// filters it with the tabs, and stands the stories and guides that volunteers published among the books, from
 // /api/showcase. A story opens in a window of its own: its preview in a sandbox, and its credits.
 "use strict";
 
@@ -8,14 +8,20 @@
 
   // ---- The tabs ----
 
-  const TABS = { all: "Everything", games: "Games", apps: "Apps", stories: "Stories and guides" };
-  // The kinds of boxes that each tab shows. The note about the lime strip fills the row beside the app, and
-  // the empty box ("room") stands wherever a maker's box may.
-  const KINDS = { all: ["game", "app", "note", "room"], games: ["game", "room"], apps: ["app", "note", "room"], stories: [] };
+  const TABS = { all: "Everything", games: "Games", apps: "Apps", books: "Books", media: "Creative media" };
+  // What each tab shows of the first shelf, by data-shelf. The note about the lime strip fills the row beside
+  // the few, and the empty box ("room") stands wherever a maker's box may. The books have a shelf of their own.
+  const SHOWS = { all: ["games", "apps", "media", "note", "room"], games: ["games", "room"], apps: ["apps", "note", "room"], media: ["media", "note", "room"], books: [] };
+  const FRONTS = { games: "Your game here", apps: "Your app here" }; // on the empty box; it says creation on the other tabs
+  // What a shelf with none on it says over the empty box.
+  const WAITS = { games: "This shelf waits for its first game.", apps: "This shelf waits for its first app.", media: "This shelf waits for its first song, film or picture." };
   const tabs = [...document.querySelectorAll("[data-show]")];
   const boxes = [...$("play").children];
-  // The games and apps on all pages of the shelves, as the gateway counted them.
-  const entries = ["games", "apps"].reduce((n, tab) => n + Number(document.querySelector('[data-show="' + tab + '"] span').textContent), 0);
+  const count = (tab) => document.querySelector('[data-show="' + tab + '"] span');
+  // How many stand on each shelf of all pages, as the gateway counted them. A number that it did not give stays
+  // unknown (NaN), and so does every sum with it.
+  const counted = (text) => (text ? Number(text) : NaN);
+  const tally = { games: counted(count("games").textContent), apps: counted(count("apps").textContent), media: counted(count("media").textContent), books: counted(count("books").dataset.makers) };
   const turns = [...document.querySelectorAll(".turn")]; // the links to the pages before and after
 
   // keep is an address of the shelves that opens on tab.
@@ -33,14 +39,17 @@
     for (const b of tabs) {
       b.setAttribute("aria-pressed", String(b.dataset.show === tab));
     }
+    const none = Object.hasOwn(WAITS, tab) && !boxes.some((b) => b.dataset.shelf === tab);
     for (const b of boxes) {
-      b.hidden = !KINDS[tab].includes(b.dataset.kind);
+      b.hidden = !SHOWS[tab].includes(b.dataset.shelf) || (none && b.dataset.shelf === "note"); // the empty box alone
     }
     if ($("room-for")) {
-      setText($("room-for"), tab === "apps" ? "Your app here" : "Your game here");
+      setText($("room-for"), FRONTS[tab] || "Your creation here");
     }
-    $("games").hidden = tab === "stories";
-    $("stories").hidden = tab !== "all" && tab !== "stories";
+    setText($("empty"), none && tally[tab] > 0 ? "They stand on another page of the shelves." : none ? WAITS[tab] : "");
+    $("empty").hidden = !none;
+    $("games").hidden = tab === "books";
+    $("stories").hidden = tab !== "all" && tab !== "books";
     for (const a of turns) {
       a.href = keep(a.href, tab);
     }
@@ -56,14 +65,15 @@
     b.addEventListener("click", () => {
       choose(b.dataset.show);
       const n = b.querySelector("span").textContent;
-      announce(TABS[b.dataset.show] + (n ? ": " + plural(Number(n), "box", "boxes") : "") + ".");
+      announce(TABS[b.dataset.show] + (n ? ": " + n : "") + "." + ($("empty").hidden ? "" : " " + $("empty").textContent));
     });
   }
-  const asked = new URLSearchParams(window.location.search).get("show") || "";
+  // The books had a tab called stories once, and links to it go on working.
+  const asked = (new URLSearchParams(window.location.search).get("show") || "").replace(/^stories$/, "books");
   if (Object.hasOwn(TABS, asked)) {
     show(asked);
   }
-  // The taskbar leads to the stories from any tab.
+  // The taskbar leads to the books from any tab.
   document.querySelector('.task a[href="#stories"]').addEventListener("click", () => {
     if ($("stories").hidden) {
       choose("all");
@@ -221,13 +231,14 @@
       return;
     }
     const list = r.data.filter((it) => it && it.id && safePath(it.preview_url));
-    say(list.length === 0 ? "This shelf is empty." : "", false);
+    say(list.length === 0 && !$("authors") ? (tally.books > 0 ? "They stand on another page of the shelves." : "This shelf waits for its first book.") : "", false);
     const books = list.map(book);
-    $("books").replaceChildren(...books);
+    $("books").prepend(...books); // before the empty book
     window.CTShowcase.lean(books);
     window.CTShowcase.rest(books);
-    for (const [tab, n] of [["stories", list.length], ["all", list.length + entries]]) {
-      setText(document.querySelector('[data-show="' + tab + '"] span'), num(n));
+    const total = tally.books + list.length;
+    for (const [tab, n] of [["books", total], ["all", total + tally.games + tally.apps + tally.media]]) {
+      setText(count(tab), Number.isNaN(n) ? "" : num(n));
     }
     if (pressed && books.length > 0) {
       announce(plural(books.length, "story or guide is", "stories and guides are") + " on the shelf.");
@@ -255,11 +266,23 @@
     });
   }
 
+  // The help beside the form works without its script too: its button is a link to the reception desk.
+  async function help() {
+    await fetched("link", { rel: "stylesheet", href: "/showcase-help.css" });
+    try {
+      await fetched("script", { src: "/letter.js" });
+      await fetched("script", { src: "/showcase-help.js" });
+    } catch (e) {
+      // the link stays a link
+    }
+  }
+
   async function open(body) {
     try {
       await Promise.all([
         fetched("link", { rel: "stylesheet", href: "/showcase-add.css" }),
         $("add-form") ? fetched("script", { src: "/showcase-add.js" }) : null,
+        $("add-help") ? help() : null,
       ]);
     } catch (e) {
       const late = $("add-late");

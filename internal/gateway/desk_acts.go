@@ -11,6 +11,7 @@ import (
 
 	"github.com/past5/communitytokens.org/internal/preview"
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 // stewardStore is what the steward's powers over the showcase reach (ADR 0090): the entries that makers
@@ -62,7 +63,8 @@ type dressed struct {
 
 // dressOf is the look that a version has, or the one that it starts with. A new version of a live entry
 // begins with the lettering and the place of the live one, and with its crop and colour too while the
-// picture is the same. Everything else is automatic.
+// picture is the same. Everything else is automatic. What shows its cover whole, such as a book or a film,
+// starts without our letters, since such a cover nearly always has its title in it.
 func (s steward) dressOf(ctx context.Context, e store.ShowcaseEntry) (dressed, error) {
 	l, err := s.st.ShowcaseLookOf(ctx, e.Revision)
 	if err == nil {
@@ -76,6 +78,10 @@ func (s steward) dressOf(ctx context.Context, e store.ShowcaseEntry) (dressed, e
 		return dressed{}, fmt.Errorf("the picture of %s cannot be read: %w", e.Revision, err)
 	}
 	d := preview.Automatic(m, e.Title)
+	whole := web.KindOf(e.Kind).Whole()
+	if whole {
+		d.Letters = preview.None
+	}
 	live, err := s.st.LiveShowcaseEntry(ctx, e.Name)
 	switch {
 	case errors.Is(err, store.ErrNoRows):
@@ -84,9 +90,11 @@ func (s steward) dressOf(ctx context.Context, e store.ShowcaseEntry) (dressed, e
 	case live.Look.ID != "" && live.Revision != e.Revision:
 		was := dressFrom(live.Look)
 		if bytes.Equal(live.Cover, e.Cover) {
-			d = was
+			d.Side, d.Closer, d.X, d.Y = was.Side, was.Closer, was.X, was.Y
 		}
-		d.Letters, d.Place = was.Letters, was.Place
+		if web.KindOf(live.Kind).Whole() == whole { // a game that was a book gets its title
+			d.Letters, d.Place = was.Letters, was.Place
+		}
 	}
 	return dressed{d, false}, nil
 }

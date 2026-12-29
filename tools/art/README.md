@@ -178,6 +178,18 @@ go test ./web/ -run 'TestAssetsEmbedded|TestFiguresLicensed'
 - To give a computer a character, draw its strip in `figures.py`, add the file, and name the box in
   `CHARACTERS` in `web/common.js`.
 
+## The reception desk
+
+`desk.py` draws the furniture of `/sysop` (ADR 0089): the wallpaper, the desk in three parts that tile, the
+lamp, the rack for letters, the bell, the mug and the letters. It writes lossless WebP to
+`web/img/showcase/desk-*.webp`, and the same bytes on each run. The page shows one pixel of them as two of the
+screen's. `page_previews.py` uses the same files for the page's preview, so run it after a change:
+
+```sh
+python3 tools/art/desk.py
+python3 tools/art/page_previews.py sysop
+```
+
 ## Previews of the pages
 
 `page_previews.py` draws the picture that a shared link to a page shows in WhatsApp, on LinkedIn and
@@ -191,9 +203,9 @@ go test ./web/ -run Preview
 
 A new page needs both of these, and `TestEveryPageHasAPreview` fails without them:
 
-1. An entry in the table in `web/preview.go`: the page's path, a title and a line of its own that say
-   what one finds there, the picture, and what the picture shows. The gateway writes the tags into the
-   page. A page that is a template of its own calls `web.PreviewTags(path, site)`, and a page that
+1. An entry in the table in `web/preview.go`: the page's path, a title and a line of its own that begin
+   with what the visitor can do there, the picture, and what the picture shows. The gateway writes the
+   tags into the page. A page that is a template of its own calls `web.PreviewTags(path, site)`, and a page that
    stands for one thing among many, such as one computer, gives `web.As` a preview of its own.
 2. A scene in `page_previews.py`, a function under `@scene` named after the picture. It draws on 400 by
    210 pixels, which the script enlarges three times to 1200 by 630.
@@ -206,9 +218,20 @@ A scene follows these rules:
 - It has a place of its own, built from the site's art, and holds no figure that changes.
 - The file stays under 300 KB, above which WhatsApp shows no picture.
 
+## The pictures of our own games and apps
+
+`entry_words.py` letters `web/img/showcase/<name>-wide.png`, which a shared link to one of our entries
+shows: the lime strip on the box, and the short line beside it. Run it after a change of a `verb` or a
+`brief` in `web/entries.json`, and look at the pictures. The box and the name in them stay as they are.
+
+```sh
+python3 tools/art/entry_words.py
+go test ./web/ -run 'Preview|Invite'
+```
+
 ## Previews that the gateway draws
 
-A Hero Profile and a maker's game or app have a picture that the gateway draws while it runs
+A Hero Profile and a maker's entry have a picture that the gateway draws while it runs
 (`internal/preview`, ADR 0081). `previews.py` makes the scenes behind them from the site's art: the
 roof with the smiling computer and the empty sign, and the shelf with and without the lime light. The
 places in them, such as the face of the sign, stand in the Go code too, so change both together, and

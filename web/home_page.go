@@ -36,6 +36,9 @@ func homePage(s Shelf) []byte {
 		d.Entries = d.Entries[:len(d.Entries)-over]
 	}
 	d.More -= len(d.First) + len(d.Entries) + len(d.Makers)
+	if s.Uncounted {
+		d.More = 0
+	}
 	d.Credits = creditsOf(slices.Concat(d.Entries, d.First, d.Makers))
 	return fill("home", d)
 }
@@ -44,7 +47,7 @@ func homePage(s Shelf) []byte {
 type homeShelves struct {
 	First           []Entry // the big box of another maker, or none
 	Entries, Makers []Entry
-	More            int // how many more boxes stand on the showcase
+	More            int // how many more creations stand on the showcase, 0 where nobody counted them
 	Add             Add
 	Credits         credits
 	Founding        string // as Shelf has it

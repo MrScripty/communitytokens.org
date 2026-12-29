@@ -25,6 +25,7 @@ import (
 
 	"github.com/past5/communitytokens.org/internal/gateway"
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 const deskDomain = "steward." + domain
@@ -548,5 +549,60 @@ func TestDeskWithoutScripts(t *testing.T) {
 	p.wait("the approval", `location.pathname === "/n/quiet-water"`, 15*time.Second)
 	if e := must2(t)(s.st.LiveShowcaseEntry(t.Context(), "quiet-water")); e.Look.Letters != "leaf" {
 		t.Errorf("approved in %q", e.Look.Letters)
+	}
+}
+
+// TestDeskKinds: each of the nine categories has its page on the desk, on a phone and a laptop, with its own
+// words, its extra links as buttons, and its object in the frame. Approve alone leaves the cover of a book as its
+// maker sent it.
+func TestDeskKinds(t *testing.T) {
+	skipWithoutBrowser(t)
+	for _, vp := range []viewport{
+		{name: "desk-kinds-1440", width: 1440, height: 900, scale: 1},
+		{name: "desk-kinds-390", width: 390, height: 844, scale: 2, mobile: true},
+		{name: "desk-kinds-320", width: 320, height: 568, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			s, revisions := startDesk(t, ofEveryKind(t, false))
+			p := newTab(t, vp)
+			p.dir = stewardDir(t)
+			phone(p, true)
+			register(p, s, deskCode(t, s, "Sev's phone"))
+			p.snap("home", "main")
+			for i, k := range web.Kinds() {
+				openDesk(p, deskAt(s, "/e/"+revisions[i]))
+				frameReady(p)
+				deskFaults(t, p, k.Word)
+				want := []string{k.Opens()}
+				for _, o := range []web.Offer{k.Trailer, k.Shop} {
+					if o.Verb != "" {
+						want = append(want, o.Verb)
+					}
+				}
+				if got := eval[[]string](p, "the buttons that open it", `[...document.querySelectorAll(".under .btn")].filter((b) => b.checkVisibility()).map((b) => b.firstChild.data)`); !slices.Equal(got, want) {
+					t.Errorf("%s: the buttons say %q, want %q", k.Word, got, want)
+				}
+				if k.Object != "box" && !eval[bool](p, "the object in the frame", `document.querySelector("#stage").contentDocument.querySelector(".as-`+k.Object+`") !== null`) {
+					t.Errorf("a %s stands as a box in the frame", k.Word)
+				}
+				if !onScreen(p, ".decide .big") {
+					t.Errorf("%s: Approve is out of sight", k.Word)
+				}
+				p.snap(k.Word, "main")
+				p.click(`.views [value="page"]`)
+				frameReady(p)
+				p.snap(k.Word+"-page", ".stage-win")
+			}
+			openDesk(p, deskAt(s, "/e/"+revisions[2]))
+			p.click(".decide .big")
+			p.wait("the approval", `location.pathname === "/n/book-one"`, 20*time.Second)
+			settleDesk(p)
+			deskFaults(t, p, "the live book")
+			p.snap("book-live", "main")
+			if e := must2(t)(s.st.LiveShowcaseEntry(t.Context(), "book-one")); e.Look.Letters != "none" || !bytes.Equal(e.Look.Cover, e.Cover) {
+				t.Errorf("the book went live as %q with a cover of its own: %v", e.Look.Letters, !bytes.Equal(e.Look.Cover, e.Cover))
+			}
+			deskFinish(p, s)
+		})
 	}
 }

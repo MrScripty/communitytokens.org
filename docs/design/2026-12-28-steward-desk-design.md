@@ -213,7 +213,7 @@ public repository.
    is what visitors will. The frames run no scripts, and their links lead nowhere.
 2. **Open the game**, in a new tab with `noopener noreferrer`. The word follows the category. A trailer and a shop
    link (ADR 0088) have buttons of their own. A link shows the picture as it was sent.
-3. **The slip**: who sent it and when, where it opens, what it costs, whether the maker claims community computers,
+3. **The slip**: who sent it and when, where it and its two other links open, what it costs, whether the maker claims community computers,
    how it was made, and each `check` in yellow. For a change to a live entry, the slip shows the old and the new
    words side by side where they differ.
 4. **Dress the box**, closed on a phone with its values in the bar, open on a laptop.
@@ -283,7 +283,7 @@ set titles on three pictures, the one now live and a Russian title among them, a
   PRIX" and "BIOMETRICS" in it, and neither is its title.
 - **A title that the pixel font lacks letters for**, such as a Chinese one, gets no lettering, and the desk says why.
   The font has Latin, Greek and Cyrillic letters.
-- **An artwork** (ADR 0088) starts with None, since it hangs in a frame.
+- **What shows its cover whole** (ADR 0088), such as a book, a film or an artwork, starts with None.
 - **The crop** works within the 720x960 that the maker saw and sent. At 160 % it keeps 450 pixels across, and the
   widest box on the shelf shows 320.
 
@@ -478,20 +478,21 @@ command in place of the link.
 | Sev presses Confirm in the mail from AWS | Sev pastes that link into `create-alerts.sh --confirm`, which sets `AuthenticateOnUnsubscribe` | The link at the foot of each mail would end the mails for a thief of one, or for a scanner that opens links |
 | An answer of AWS beside 200, 429 and 5xx sets the mail aside | Only `InvalidParameter` does. For a missing right, topic or signature the mail stays and the unit fails | Such an answer says nothing about the mail, which the next minutes could send |
 | The page of a version begins with the box, and that of a live entry too | The checks, and a word that the version is newer, stand above the box. After an approval Undo and the place in front come first | Approve is in sight from the start, and the checks were not |
+| An artwork alone starts with None | So do a book, a blog, music and a film | Their covers show whole and nearly always have the title in them. A box of a game or an app keeps our letters |
+| The title's room is 624 pixels wide, 40 from the end | It is 600 wide and 48 from the end | The fronts have several shapes, and the cover fills each. The narrowest one cuts 6% from each side, and the strip cuts 3% from the top and the foot |
+| The desk says "Open the game" | It says "Play the game", "Read the book" or "Look at the artwork" | Each category has its verb in `web/kinds.go` |
+| "I saw it call community computers" | For a finished work it says "I saw the calls of its maker's key in the ledger" | A book makes no calls. `showcase-queue` has the label of the key, which is out of the desk's reach |
+| The button counts "9 more boxes" | "9 more creations" | Books and pictures in frames stand there too |
 | The gateway deletes nothing in the mail folder | It deletes a mail that waited three days, and a refused one after seven, each hour | The unit starts for a mail alone |
-
-The desk names games and apps. Once ADR 0088 is on main, `deskNoun` in `internal/gateway/desk.go` takes the noun
-from its `web/kinds.go`, the slip gets the trailer and the shop link, the frame shows the strip's words of the
-category, and an artwork starts with None.
 
 ## What only Sev can answer
 
 | Question | Assumed meanwhile |
 |---|---|
 | Which address gets the mails? | The one where Sev reads reports today. It is typed at the prompt, and a second one can be added |
-| Does the title go on the cover unless Sev says None? | Yes, so that Approve alone gives a full box |
+| Does the title go on the cover unless Sev says None? | Yes on the box of a game or an app, so that Approve alone gives a full box. A book or a film starts with None |
 | May a maker's box take the big place of Vancouver Pixels? | Yes, as a tick that is off at first |
 | May a declined picture stay for 30 minutes, for Undo? | Yes, with "Forget it now" for one that should go |
 | Does anyone else decide, April for one? | Sev alone. Another person would get a passkey of their own |
 | Is one reminder after a day right? | Yes |
-| Should makers read that we may set their title on the cover? | Yes, one line at the picture in the form, once ADR 0088 has shipped |
+| Should makers read that we may set their title on the cover? | Yes. The form says so at the picture to whoever sends a box, and an author reads no such line |

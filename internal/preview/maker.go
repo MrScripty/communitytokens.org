@@ -10,7 +10,7 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// Box is what the preview of a maker's game or app shows: its box on the lit shelf, and its title and
+// Box is what the preview of a maker's entry shows: its box on the lit shelf, and its title and
 // line beside it.
 type Box struct {
 	Entry string // the entry's name of a to z, digits and hyphens
@@ -19,7 +19,11 @@ type Box struct {
 	Cover []byte // the PNG or JPEG that the gateway made of the maker's picture, 3 by 4
 	Side  color.RGBA
 	Ink   color.RGBA // the letters on the side
-	Pool  bool       // community computers play it, so the box wears the lime strip
+	Pool  bool       // the steward saw community computers at work in it, so the box wears the lime strip
+	Strip string     // what the strip says, such as "Written with community computers"
+	Pages bool       // a book, which has pages on top where a box has its lid
+
+	Framed bool // a picture in a frame shows whole, on a mat
 }
 
 // The box in the scenes shelf and shelf-lit, where the boxes of our own games stand on their pictures.
@@ -36,9 +40,10 @@ const (
 var (
 	lime  = color.RGBA{0x39, 0xff, 0x14, 255}
 	white = color.RGBA{255, 255, 255, 255}
+	paper = color.RGBA{0xf6, 0xec, 0xd2, 255}
+	sheet = color.RGBA{0xcb, 0xb8, 0x88, 255}
+	mat   = color.RGBA{0xef, 0xe3, 0xc4, 255}
 )
-
-const stripText = "Played by community computers"
 
 // most is the most that a picture weighs, a little under what WhatsApp takes.
 const most = 290_000
@@ -122,8 +127,12 @@ func (b Box) box(to *image.RGBA, letters *lettering) {
 	for y := backY0; y < frontY0; y++ {
 		part := float64(y-backY0) / (frontY0 - backY0)
 		from, end := backX+int(part*(frontX0-backX)), lidX+int(part*(frontX1-lidX))
+		row := lid
+		if b.Pages && y >= backY0+3 && y < frontY0-2 { // the paper between the two covers, sheet by sheet
+			row = [3]color.RGBA{paper, paper, sheet}[(y-backY0)%3]
+		}
 		for x := from; x < end; x++ {
-			to.SetRGBA(x, y, lid)
+			to.SetRGBA(x, y, row)
 		}
 		if y == backY0 {
 			fill(to, image.Rect(from, y, end, y+1), mix(lid, ink, 0.5))
@@ -200,26 +209,25 @@ func (b Box) spine(letters *lettering) *image.Alpha {
 func (b Box) front(to *image.RGBA, cover image.Image, dot int) error {
 	face := image.Rect(frontX0, frontY0, frontX1, frontY1)
 	fill(to, face, b.Side)
-	size := cover.Bounds().Size()
-	high := face.Dy()
+	at := face
 	if b.Pool {
-		high -= stripH
+		at.Max.Y -= stripH
 	}
-	// The whole cover shows, as on the shelf: as wide as the box when it stays clear of the strip.
-	at := image.Rect(0, 0, face.Dx(), size.Y*face.Dx()/size.X)
-	if at.Dy() > high {
-		at = image.Rect(0, 0, size.X*high/size.Y, high)
+	seen := Shown(cover.Bounds(), at.Size())
+	if b.Framed {
+		fill(to, at, mat)
+		seen = cover.Bounds()
+		at = Shown(at, seen.Size())
 	}
-	at = at.Add(face.Min).Add(image.Pt((face.Dx()-at.Dx())/2, (high-at.Dy())/2))
 	few := image.NewRGBA(image.Rect(0, 0, max(1, at.Dx()/dot), max(1, at.Dy()/dot)))
-	draw.CatmullRom.Scale(few, few.Rect, cover, cover.Bounds(), draw.Src, nil)
+	draw.CatmullRom.Scale(few, few.Rect, cover, seen, draw.Src, nil)
 	draw.NearestNeighbor.Scale(to, at, few, few.Rect, draw.Src, nil)
 
 	if b.Pool {
 		strip := image.Rect(face.Min.X, face.Max.Y-stripH, face.Max.X, face.Max.Y)
 		fill(to, strip, lime)
 		fill(to, image.Rect(strip.Min.X, strip.Min.Y, strip.Max.X, strip.Min.Y+3), mix(white, lime, 0.2))
-		text, words, err := plainIn(stripText, 18)
+		text, words, err := plainIn(b.Strip, 18)
 		if err != nil {
 			return err
 		}

@@ -64,12 +64,13 @@ func (p *coverPress) take() bool {
 func (p *coverPress) leave() { <-p.slot }
 
 // normalCover turns the picture a maker sent into the one the gateway serves: 720x960, upright, at
-// most 150 KB, a PNG or a JPEG that holds the pixels alone. The error is one of the refusals above.
-func normalCover(raw []byte) (out []byte, ctype string, err error) {
-	return coverDesk.normal(raw)
+// most 150 KB, a PNG or a JPEG that holds the pixels alone. With whole it shows all of the picture, and
+// otherwise the picture fills the front and loses what stands over. The error is one of the refusals above.
+func normalCover(raw []byte, whole bool) (out []byte, ctype string, err error) {
+	return coverDesk.normal(raw, whole)
 }
 
-func (p *coverPress) normal(raw []byte) (out []byte, ctype string, err error) {
+func (p *coverPress) normal(raw []byte, whole bool) (out []byte, ctype string, err error) {
 	pic, err := readCover(raw)
 	if err != nil {
 		return nil, "", err
@@ -79,7 +80,7 @@ func (p *coverPress) normal(raw []byte) (out []byte, ctype string, err error) {
 	}
 	defer p.leave()
 
-	m, err := pic.draw(raw)
+	m, err := pic.draw(raw, whole)
 	if pic.memory > 32<<20 {
 		// The decoded picture is garbage now. Hand it back before the next one is decoded.
 		debug.FreeOSMemory()
@@ -259,9 +260,31 @@ func exifTurn(tiff []byte) int {
 	return 1
 }
 
+// maxCoverCut is what a whole picture may lose all the same: one part in this many of a side. A cover that is
+// almost of the shape of the front fills it, where thin bars beside it would look like a mistake.
+const maxCoverCut = 30
+
+// wholeSize is the size at which all of a picture stands on a front of w by h, never larger than it is. It is
+// false for a picture that is large enough to fill the front and almost of its shape. wholeSize in
+// web/showcase-add.js shows the maker the same.
+func wholeSize(size image.Point, w, h int) (image.Point, bool) {
+	wide, tall := size.X*h, size.Y*w
+	if size.X >= w && size.Y >= h && maxCoverCut*max(wide-tall, tall-wide) <= max(wide, tall) {
+		return image.Point{}, false
+	}
+	switch {
+	case size.X <= w && size.Y <= h:
+		return size, true
+	case wide > tall:
+		return image.Pt(w, max(1, (tall+size.X/2)/size.X)), true
+	}
+	return image.Pt(max(1, (wide+size.Y/2)/size.Y), h), true
+}
+
 // draw decodes the picture and draws the cover: scaled down to fill 720x960 and cut from the
-// middle. A picture with a side that is too short keeps its size, and coverGround fills the rest.
-func (pic coverPicture) draw(raw []byte) (*image.RGBA, error) {
+// middle. A picture with a side that is too short keeps its size, and coverGround fills the rest. With whole
+// the picture is scaled down until all of it stands on the front.
+func (pic coverPicture) draw(raw []byte, whole bool) (*image.RGBA, error) {
 	decode := jpeg.Decode
 	if pic.png {
 		decode = png.Decode
@@ -283,7 +306,9 @@ func (pic coverPicture) draw(raw []byte) (*image.RGBA, error) {
 	size := m.Bounds().Size()
 	cut := image.Pt(min(size.X, w), min(size.Y, h))
 	small := cut
-	if size.X >= w && size.Y >= h {
+	if all, ok := wholeSize(size, w, h); whole && ok {
+		cut, small = size, all
+	} else if size.X >= w && size.Y >= h {
 		small = image.Pt(w, h)
 		if size.X*h > size.Y*w {
 			cut = image.Pt((size.Y*w+h/2)/h, size.Y)

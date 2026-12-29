@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -59,18 +58,22 @@ func TestShowcaseInFront(t *testing.T) {
 	}
 }
 
-// TestHomePageCounts: the way to the Showcase says how many boxes stand there beside the ones on the page.
+// TestHomePageCounts: the way to the Showcase says how many creations stand there beside the ones on the page.
 func TestHomePageCounts(t *testing.T) {
 	for n, want := range map[int]string{
-		0: "See the whole Showcase",
-		1: "See the whole Showcase, one more box", // the last of ours made room
-		6: "See the whole Showcase, 2 more boxes", // four of six stand here
-		9: fmt.Sprintf("See the whole Showcase, %d more boxes", 5),
+		0: "",
+		1: ", one more creation", // the last of ours made room
+		6: ", 2 more creations",  // four of six stand here
+		9: ", 5 more creations",
 	} {
 		s := homeShelf(t, string(HomePage(Shelf{Makers: guests(n), Add: Add{Takes: true}})))
 		links := s.find(byTag("a"))
+		want = "See the whole Showcase with books and creative media" + want
 		if a := links[len(links)-1]; a.attr["href"] != "/showcase" || words(a) != want {
 			t.Errorf("with %d boxes of makers the button says %q, want %q", n, words(a), want)
 		}
+	}
+	if strings.Contains(string(HomePage(Shelf{Uncounted: true, Makers: guests(9), Add: Add{Takes: true}})), "more creations") {
+		t.Error("the button counts entries that the gateway could not read")
 	}
 }

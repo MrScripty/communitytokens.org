@@ -21,7 +21,7 @@ A target's gateway has the same parts as the hub, on its own server, with these 
 | What | For the hub | For a target | Source |
 |---|---|---|---|
 | Uploaded files | the checkout's, as they are | a temporary copy of the Caddyfile, `ct-gateway.service` and `remote.sh` with the target's domain and name filled in | `deploy/deploy.sh:98-126` |
-| `ct-gateway serve` | `--showcase-entries --alert-dir /var/lib/ct-alert --alias vancouver.communitytokens.org` | `--domain` and `--gateway-name` in their place, so the hub alone takes games and apps from makers and mails its steward (ADR 0078, ADR 0090) | `deploy/ct-gateway.service:11-17` |
+| `ct-gateway serve` | `--showcase-entries --alert-dir /var/lib/ct-alert --alias vancouver.communitytokens.org` | `--domain` and `--gateway-name` in their place, so the hub alone takes entries from makers and mails its steward (ADR 0078, ADR 0090) | `deploy/ct-gateway.service:11-17` |
 | Heartbeat to the hub | none: the hub keeps the list | `ct-beacon.service`, started once the gateway is enrolled at the hub | `deploy/deploy.sh:345-346`; `deploy/remote.sh:357-393` |
 | Names in AWS | `ct-gateway` | `ct-gateway-NAME` | `deploy/aws/create-infra.sh:180` |
 | DNS | `communitytokens.org` and `*.communitytokens.org` | `NAME.communitytokens.org` and `*.NAME.communitytokens.org`; a change that names anything else is refused | `deploy/aws/create-infra.sh:72-88`; `deploy/target.sh` |

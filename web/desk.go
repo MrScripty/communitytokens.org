@@ -103,6 +103,22 @@ func DeskName(letters string) string {
 	return string(letters[0]-'a'+'A') + letters[1:]
 }
 
+// Spoken is how the desk speaks of a work of this category, after "the" and after "New".
+func (k Kind) Spoken() string { return strings.ToLower(k.Called) }
+
+// Opens is what the desk's button says that opens the work: "Read the book".
+func (k Kind) Opens() string {
+	to := map[string]string{"Listen": " to", "Look": " at"}[k.Verb]
+	return k.Verb + to + " the " + k.Spoken()
+}
+
+// Front is the maker's own word for the picture: cover, poster or picture.
+func (k Kind) Front() string { return strings.ToLower(strings.Fields(k.Cover)[0]) }
+
+// Finished says that community computers helped to make the work, which itself makes no calls. The steward
+// looks for them in the ledger then.
+func (k Kind) Finished() bool { return k.Strip == "Written with" || k.Strip == "Made with" }
+
 // DeskChange is a field that a new version of a live entry changes.
 type DeskChange struct{ What, Was, Now string }
 
@@ -119,13 +135,15 @@ type DeskEntry struct {
 	New         bool // no version of it is live
 	Asked       bool // it was sent back for a change
 	Newer       bool // the maker sent this one while the steward looked at another
-	Noun, Sent  string
+	Sent        string
 	Costs, Pool string
 	StripStays  bool
-	Address     string // spelled out in ASCII
 	Checks      []string
 	Changes     []DeskChange
 	Dress       DeskDress
+
+	// The three links, spelled out in ASCII. The last two are empty where the maker gave none.
+	Address, Trailer, Shop string
 
 	// Of a live entry, and of one that has its answer now.
 	Action string // where the form of the box goes
@@ -174,19 +192,24 @@ func (e DeskEntry) Side(n int) DeskSide { return DeskSide{n, n == e.Dress.Side} 
 func (e DeskEntry) Sheets() []DeskReason {
 	var out []DeskReason
 	for _, what := range []string{"decline", "ask"} {
-		out = append(out, DeskReason{Revision: e.Revision, Title: e.Entry.Title, What: what, Ready: DeskReady(what)})
+		out = append(out, DeskReason{Revision: e.Revision, Title: e.Entry.Title, What: what, Ready: DeskReady(what, e.Entry)})
 	}
 	return out
 }
 
-// DeskReady are the words that the steward can take up with one press.
-func DeskReady(what string) []string {
-	if what == "ask" {
-		return []string{"The picture is hard to read when it is small. Please send a simpler one.",
-			"The link opens something else. Please send the address of the work itself.",
-			"It costs money. Please tick that box, so that people know before they press."}
+// DeskReady are the words about e that the steward can take up with one press.
+func DeskReady(what string, e Entry) []string {
+	k := e.Category()
+	if what != "ask" {
+		return []string{"It does not follow the Community Rules.", "The link does not work.", "We cannot tell that the " + k.Spoken() + " is yours to show."}
 	}
-	return []string{"It does not follow the Community Rules.", "The link does not work.", "We cannot tell that it is yours to show."}
+	out := []string{"The " + k.Front() + " is hard to read when it is small. Please send a simpler one.",
+		"The link opens something else. Please send the address of the " + k.Spoken() + " itself."}
+	for _, x := range e.Extras() {
+		out = append(out, "The link for “"+x.Verb+"” opens something else. Please check it.")
+	}
+	return append(out, "It costs money. Please tick that box, so that people know before they press.",
+		"Another category fits it better. Please choose that one.")
 }
 
 // DeskFront says until when an entry stands in front.
@@ -225,7 +248,7 @@ func DeskShelf(e Entry) []byte {
 
 // DeskEntryPage is the entry's own page on the showcase as visitors would see it.
 func DeskEntryPage(e Entry) []byte {
-	page := deskScripts.ReplaceAll(EntryPage(EntryHead{Guest: true, Title: e.Title, Line: e.Line, Body: EntryBody(e)}), nil)
+	page := deskScripts.ReplaceAll(EntryPage(EntryHead{Guest: true, Kind: e.Kind, Verb: e.Verb, Title: e.Title, Line: e.Line, Body: EntryBody(e)}), nil)
 	return bytes.ReplaceAll(page, []byte(" autofocus"), nil)
 }
 

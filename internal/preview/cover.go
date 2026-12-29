@@ -297,11 +297,30 @@ func (d Dress) Cut(cover image.Rectangle) image.Rectangle {
 	return image.Rect(x, y, x+w, y+h).Add(cover.Min)
 }
 
+// letterRoom is where the letters of a title may stand. The fronts on the site have several shapes, and every
+// one of them shows all of it (Shown).
+var letterRoom = image.Rect((CoverW-titleRoomW)/2, titleEdge, (CoverW+titleRoomW)/2, CoverH-titleEdge)
+
+// Shown is the part of a cover that a front of that size shows. The one rule, for the dressed cover and the
+// maker's own, with the strip and without it, on a phone and a laptop: the cover fills the front, and what
+// stands over is cut from both sides alike. showcase.css says the same with object-fit. A picture in a frame
+// alone shows whole, on a mat.
+func Shown(cover image.Rectangle, front image.Point) image.Rectangle {
+	size := cover.Size()
+	if wide := size.X*front.Y - size.Y*front.X; wide > 0 {
+		size.X = size.Y * front.X / front.Y
+	} else {
+		size.Y = size.X * front.Y / front.X
+	}
+	at := cover.Min.Add(cover.Size().Sub(size).Div(2))
+	return image.Rectangle{Min: at, Max: at.Add(size)}
+}
+
 const (
-	titleRoomW = 624
+	titleRoomW = 600
 	titleRoomH = 270
 	calm, full = 3.0, 12.0 // how busy a picture is where the dusk begins, and where it is as dark as it gets
-	titleEdge  = 40        // from the end of the cover to the letters
+	titleEdge  = 48        // from the end of the cover to the letters
 	mostDot    = 21        // pixels in a dot of a short title
 )
 
@@ -326,12 +345,12 @@ func (d Dress) Front(cover image.Image, title string) (*image.RGBA, error) {
 	t := letters.largest(words(pixelFont, title), image.Pt(titleRoomW, titleRoomH), mostDot)
 	side, _ := web.SideColours(max(1, d.Side))
 	dusk(out, t.H+titleEdge+96, d.Place == Foot, mix(side, ink, 0.72))
-	y := titleEdge
+	y := letterRoom.Min.Y
 	if d.Place == Foot {
-		y = CoverH - titleEdge - t.H
+		y = letterRoom.Max.Y - t.H
 	}
 	t.middle = titleRoomW
-	t.draw(out, image.Pt((CoverW-titleRoomW)/2, y), letterings[at].ramp)
+	t.draw(out, image.Pt(letterRoom.Min.X, y), letterings[at].ramp)
 	return out, nil
 }
 

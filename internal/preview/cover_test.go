@@ -4,7 +4,10 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -31,7 +34,7 @@ func striped(m *image.RGBA, part image.Rectangle) *image.RGBA {
 
 var (
 	teal  = color.RGBA{R: 20, G: 120, B: 124, A: 255}
-	paper = color.RGBA{R: 250, G: 249, B: 246, A: 255}
+	cream = color.RGBA{R: 250, G: 249, B: 246, A: 255}
 	coal  = color.RGBA{R: 5, G: 6, B: 9, A: 255}
 )
 
@@ -53,7 +56,7 @@ func TestAutomaticDress(t *testing.T) {
 		{"busy at the foot", "Moss", busyFoot, Top, false},
 		{"Russian", "Снежный двор", calm, Top, false},
 		{"Chinese", "月の庭", calm, Top, true},
-		{"white", "Moss", painted(paper, image.Rectangle{}, paper), Top, false},
+		{"white", "Moss", painted(cream, image.Rectangle{}, cream), Top, false},
 		{"black", "Moss", painted(coal, image.Rectangle{}, coal), Top, false},
 	} {
 		d := Automatic(c.cover, c.title)
@@ -67,7 +70,7 @@ func TestAutomaticDress(t *testing.T) {
 		}
 	}
 	for want, c := range map[int]color.RGBA{11: {R: 200, G: 40, B: 40, A: 255}, 29: {R: 40, G: 160, B: 40, A: 255}} {
-		cover := painted(paper, image.Rect(0, 400, CoverW, CoverH), c)
+		cover := painted(cream, image.Rect(0, 400, CoverW, CoverH), c)
 		if near := SidesNear(cover); near[0] != want {
 			t.Errorf("on %v the best side is %d of %v, want %d", c, near[0], near, want)
 		}
@@ -77,8 +80,8 @@ func TestAutomaticDress(t *testing.T) {
 // TestSidesNear: there are four different sides to choose from on any picture.
 func TestSidesNear(t *testing.T) {
 	t.Parallel()
-	for i, m := range []image.Image{painted(paper, image.Rectangle{}, paper), painted(coal, image.Rectangle{}, coal),
-		painted(teal, image.Rect(0, 0, 300, 900), paper), striped(painted(coal, image.Rectangle{}, coal), image.Rect(0, 0, CoverW, CoverH))} {
+	for i, m := range []image.Image{painted(cream, image.Rectangle{}, cream), painted(coal, image.Rectangle{}, coal),
+		painted(teal, image.Rect(0, 0, 300, 900), cream), striped(painted(coal, image.Rectangle{}, coal), image.Rect(0, 0, CoverW, CoverH))} {
 		near := SidesNear(m)
 		seen := slices.Clone(near)
 		slices.Sort(seen)
@@ -134,16 +137,19 @@ func TestFront(t *testing.T) {
 			}
 		}
 	}
-	// A box without the strip is a little taller than the picture on a phone, and its front cuts up to 6% from
-	// each side then (web/showcase.css). The widest title stands clear of that.
+	// The letters keep to their room, whatever their number and at both ends.
 	bare := painted(teal, image.Rectangle{}, teal)
 	for n := 1; n <= 24; n++ { // some length fills the room
-		m, err := (Dress{Letters: "gold", Place: Top, Side: 1, Closer: 100, X: 50, Y: 50}).Front(bare, strings.Repeat("W", n))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cut := CoverW * 6 / 100; differs(m, bare, image.Rect(0, 0, cut, CoverH)) || differs(m, bare, image.Rect(CoverW-cut, 0, CoverW, CoverH)) {
-			t.Errorf("a title of %d letters reaches into the %d pixels that a phone cuts off", n, cut)
+		for _, place := range []string{Top, Foot} {
+			m, err := (Dress{Letters: "gold", Place: place, Side: 1, Closer: 100, X: 50, Y: 50}).Front(bare, strings.Repeat("W", n))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, out := range []image.Rectangle{image.Rect(0, 0, letterRoom.Min.X, CoverH), image.Rect(letterRoom.Max.X, 0, CoverW, CoverH), image.Rect(0, 0, CoverW, letterRoom.Min.Y), image.Rect(0, letterRoom.Max.Y, CoverW, CoverH)} {
+				if differs(m, bare, out) {
+					t.Errorf("a title of %d letters at the %s leaves its room, in %v", n, place, out)
+				}
+			}
 		}
 	}
 	calm := painted(teal, image.Rectangle{}, teal)
@@ -207,6 +213,56 @@ func TestDressValid(t *testing.T) {
 		change(&d)
 		if d.Valid() {
 			t.Errorf("%+v passes", d)
+		}
+	}
+}
+
+// TestLettersInSight: the front of every box on the site shows all of the letters, with the strip and without
+// it. The sizes of the boxes are those of the style sheets.
+func TestLettersInSight(t *testing.T) {
+	t.Parallel()
+	number := func(rule, name string) int {
+		m := regexp.MustCompile(`--` + name + `: (\d+)px`).FindStringSubmatch(rule)
+		if m == nil {
+			return 0
+		}
+		n, _ := strconv.Atoi(m[1]) // digits
+		return n
+	}
+	faces := map[image.Point]bool{}
+	for _, name := range []string{"showcase.css", "home.css", "entry.css"} {
+		css, err := os.ReadFile("../../web/" + name) //nolint:gosec // G304: the site's own files
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rule := range regexp.MustCompile(`\{[^{}]*--art-h[^{}]*\}`).FindAllString(string(css), -1) {
+			w, h, strip := number(rule, "box-w"), number(rule, "art-h"), number(rule, "strip-h")
+			if strip == 0 {
+				strip = 40 // the rule leaves it to another one: the highest there is
+			}
+			if w == 0 {
+				continue // a rule that sets the height by the width
+			}
+			faces[image.Pt(w, h)], faces[image.Pt(w, h+strip)] = true, true
+		}
+	}
+	if len(faces) < 10 {
+		t.Fatalf("the style sheets have %d faces", len(faces))
+	}
+	for f := range faces {
+		if seen := Shown(image.Rect(0, 0, CoverW, CoverH), f); !letterRoom.In(seen) {
+			t.Errorf("a face of %v shows %v of the cover and cuts the letters in %v", f, seen, letterRoom)
+		}
+	}
+}
+
+// TestShown: a face is filled, and what stands over is cut from both sides alike.
+func TestShown(t *testing.T) {
+	t.Parallel()
+	cover := image.Rect(0, 0, 720, 960)
+	for face, want := range map[image.Point]image.Rectangle{{X: 300, Y: 400}: cover, {X: 320, Y: 400}: image.Rect(0, 30, 720, 930), {X: 160, Y: 240}: image.Rect(40, 0, 680, 960)} {
+		if got := Shown(cover, face); got != want {
+			t.Errorf("a face of %v shows %v, want %v", face, got, want)
 		}
 	}
 }

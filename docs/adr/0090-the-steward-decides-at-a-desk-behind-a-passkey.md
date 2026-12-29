@@ -2,12 +2,13 @@
 
 ## Status
 
-Proposed. It amends ADR 0003 (the web gets one page with a few of the operator's powers) and ADR 0078
-(the gateway tells the steward, and a picture goes within 30 minutes of a decision).
+Proposed. It amends ADR 0003 (the web gets one page with a few of the operator's powers), ADR 0078
+(the gateway tells the steward, and a picture goes within 30 minutes of a decision) and ADR 0088 (how a
+cover fills the front, and whose title is set on it).
 
 ## Context
 
-ADR 0078 lets anyone send a game or an app, and the steward decides with admin commands over SSH. The
+ADR 0078 lets anyone send an entry, and the steward decides with admin commands over SSH. The
 gateway told nobody. The first outside maker sent a game, and Sev learned of it from the maker.
 
 Sev, 28 December 2026: "send me alerts" and "everything should be done remotely from the phone or any
@@ -41,6 +42,15 @@ The design is `docs/design/2026-12-28-steward-desk-design.md`.
 - **The gateway draws the box at approval.** It sets the title on the maker's picture in one of five letterings or none, and
   gives the side one of 48 colours that is near the picture's own. A busy picture gets a band of dusk behind the title, and a calm one stays as it is. Automatic values come first. The drawn cover is stored
   beside the maker's picture, which stays as it is, and shared links show the same box.
+- **The title is for boxes.** Games, apps, interactive experiences and other projects get it. A book, a blog, music, a film and
+  an artwork start with None, since their covers nearly always have the title in them. The steward may set it there too. The form
+  tells whoever sends a box that we may set their title on the front.
+- **The desk speaks of each category in its own words,** from `web/kinds.go`: its name, the button that opens it, the checks and the
+  ready reasons. The links to a trailer and a shop stand there spelled out, as the address does, and a new one on a live entry
+  asks for a second look.
+- **One rule for how a cover fills a front.** On every size of box, with the strip and without it, the cover fills the front and loses
+  what stands over at its edges, at most 6% of a side. The letters keep to the middle 600 by 864 pixels, which every front shows, and
+  a test reads the sizes from the style sheets. A picture in a frame shows whole on a mat. The preview of a shared link does the same.
 - **An entry can stand in front,** for 14 days unless Sev picks another end: first of the makers' boxes on the landing page
   and the Showcase, and as the big box of the landing page when Sev ticks it. Three may stand in front, and one of the
   landing page's four places for makers stays with the newest.

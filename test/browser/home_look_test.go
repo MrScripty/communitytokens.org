@@ -422,21 +422,22 @@ func TestHomeBoxesApart(t *testing.T) {
 	p.finish(s)
 }
 
-// TestHomeMenuRow: the menu stands on one row, or folded behind its button, at every width.
+// TestHomeMenuRow: at every width the pages of the menu stand on one row with the two for giving and for help
+// beside them, or the menu is folded behind its button.
 func TestHomeMenuRow(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
 	p := newTab(t, viewport{name: "menu-row", width: 1440, height: 900, scale: 1})
 	openHome(p, f)
-	for _, w := range []int64{701, 768, 1024, 1140, 1159, 1160, 1199, 1280, 1366, 1440, 1920, 2560} {
+	for _, w := range []int64{701, 768, 1024, 1140, 1200, 1201, 1249, 1250, 1280, 1366, 1440, 1920, 2560} {
 		p.do("the width", chromedp.EmulateViewport(w, 900))
-		want := "11 words on 1 rows, no button"
-		if w < 1160 {
-			want = "0 words on 0 rows, a button"
+		want := "10 words on 1 rows, 2 beside them, no button"
+		if w <= 1200 {
+			want = "0 words on 0 rows, 0 beside them, a button"
 		}
-		if got := eval[string](p, "the menu", `(() => { const l = [...document.querySelectorAll("#menubar a")].filter((a) => a.checkVisibility()).map((a) => Math.round(a.getBoundingClientRect().top));
+		if got := eval[string](p, "the menu", `(() => { const seen = [...document.querySelectorAll("#menubar a")].filter((a) => a.checkVisibility()), l = seen.filter((a) => !a.closest(".aid")).map((a) => Math.round(a.getBoundingClientRect().top));
 			const m = document.querySelector("#menubar");
-			return l.length + " words on " + new Set(l).size + " rows, " + (m.scrollWidth > m.clientWidth ? "too wide, " : "") + (document.querySelector("#menu-toggle").checkVisibility() ? "a button" : "no button"); })()`); got != want {
+			return l.length + " words on " + new Set(l).size + " rows, " + (seen.length - l.length) + " beside them, " + (m.scrollWidth > m.clientWidth ? "too wide, " : "") + (document.querySelector("#menu-toggle").checkVisibility() ? "a button" : "no button"); })()`); got != want {
 			t.Errorf("at %d px the menu has %s, want %s", w, got, want)
 		}
 	}

@@ -66,7 +66,7 @@ func TestEntryPageShowsTextAsTyped(t *testing.T) {
 // made, the kinds of computers with the day they were read, and the way to the other entries. What an
 // entry lacks leaves no empty heading behind.
 func TestEntryBody(t *testing.T) {
-	strip, costs := "Played by <br>community computers", "costs money"
+	strip, costs := "Thinks on <br>community computers", "costs money"
 	full := Entry{
 		Name: "full", Kind: "app", Title: "Full", Line: "One line.", Address: "https://full.example.org/start?a=1", By: "A Maker", Verb: "Talk", Pool: true, Paid: true,
 		About: []string{"First of what.", "Second of what."}, Made: []string{"How it came about."},

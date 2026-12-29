@@ -14,9 +14,10 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
-// The games and apps that makers send for the showcase. Each version sent waits in the store until
+// What makers send for the showcase: games, apps, books and creative media. Each version sent waits in the store until
 // the steward decides on it with an admin command, and the public sees the approved ones alone.
 
 const (
@@ -43,6 +44,8 @@ type entryView struct {
 	By         string    `json:"by"`
 	Pool       bool      `json:"pool"`
 	Paid       bool      `json:"paid"`
+	Trailer    string    `json:"trailer,omitempty"`
+	Shop       string    `json:"shop,omitempty"`
 	Cover      string    `json:"cover"`
 	ApprovedAt time.Time `json:"approved_at"`
 }
@@ -63,6 +66,8 @@ type myEntryView struct {
 	Pool       bool      `json:"pool"`
 	ClaimsPool bool      `json:"claims_pool"`
 	Paid       bool      `json:"paid"`
+	Trailer    string    `json:"trailer,omitempty"`
+	Shop       string    `json:"shop,omitempty"`
 	Cover      string    `json:"cover,omitempty"`
 	SentAt     time.Time `json:"sent_at"`
 	DecidedAt  time.Time `json:"decided_at,omitzero"`
@@ -70,7 +75,8 @@ type myEntryView struct {
 
 func myEntryViewOf(e store.ShowcaseEntry) myEntryView {
 	v := myEntryView{Revision: e.Revision, Name: e.Name, State: e.State, Reason: e.Reason, Kind: e.Kind, Title: e.Title, Line: e.Line,
-		Address: e.Address, By: e.By, Made: e.Made, Pool: e.Pool, ClaimsPool: e.ClaimsPool, Paid: e.Paid, SentAt: e.SentAt, DecidedAt: e.DecidedAt}
+		Address: e.Address, By: e.By, Made: e.Made, Pool: e.Pool, ClaimsPool: e.ClaimsPool, Paid: e.Paid, Trailer: e.Trailer, Shop: e.Shop,
+		SentAt: e.SentAt, DecidedAt: e.DecidedAt}
 	if e.State == store.EntryLive {
 		v.Cover = entryCoverPath(e)
 	}
@@ -95,7 +101,7 @@ func (g *Gateway) listEntries(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, e := range es {
 			out = append(out, entryView{Name: e.Name, Kind: e.Kind, Title: e.Title, Line: e.Line, Address: e.Address, By: e.By,
-				Pool: e.Pool, Paid: e.Paid, Cover: entryCoverPath(e), ApprovedAt: e.DecidedAt})
+				Pool: e.Pool, Paid: e.Paid, Trailer: e.Trailer, Shop: e.Shop, Cover: entryCoverPath(e), ApprovedAt: e.DecidedAt})
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -166,7 +172,7 @@ func (g *Gateway) myEntries(w http.ResponseWriter, r *http.Request) {
 // address.
 func (g *Gateway) takesEntries(w http.ResponseWriter) bool {
 	if !g.ShowcaseEntries {
-		writeError(w, http.StatusNotFound, "this gateway takes no games or apps for the showcase: the hub's showcase is at https://"+hubDomain+"/showcase")
+		writeError(w, http.StatusNotFound, "this gateway takes no entries for the showcase: the hub's showcase is at https://"+hubDomain+"/showcase")
 	}
 	return g.ShowcaseEntries
 }
@@ -269,7 +275,7 @@ func (g *Gateway) sendEntry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if e.Cover, e.CoverType, ok = g.takeCover(w, req.Cover); !ok {
+	if e.Cover, e.CoverType, ok = g.takeCover(w, req.Cover, web.KindOf(e.Kind).Whole()); !ok {
 		return
 	}
 	e.Revision, e.KeyID, e.IP, e.State, e.SentAt = "rev_"+randomB32(10), k.ID, ip, store.EntryWaiting, g.now().UTC()
@@ -348,10 +354,10 @@ func standingEntries(es []store.ShowcaseEntry, name string, states ...string) []
 }
 
 // coverMaker makes the served cover from the picture a maker sent, as normalCover does.
-type coverMaker func(raw []byte) (out []byte, ctype string, err error)
+type coverMaker func(raw []byte, whole bool) (out []byte, ctype string, err error)
 
 // takeCover makes the served cover from the base64 text a maker sent, or answers what is wrong.
-func (g *Gateway) takeCover(w http.ResponseWriter, sent string) (cover []byte, ctype string, ok bool) {
+func (g *Gateway) takeCover(w http.ResponseWriter, sent string, whole bool) (cover []byte, ctype string, ok bool) {
 	raw, err := base64.StdEncoding.DecodeString(sent)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "cover must be a picture in base64")
@@ -361,7 +367,7 @@ func (g *Gateway) takeCover(w http.ResponseWriter, sent string) (cover []byte, c
 		writeError(w, http.StatusBadRequest, "cover is required: a PNG or a JPEG in base64")
 		return nil, "", false
 	}
-	cover, ctype, err = g.cover(raw)
+	cover, ctype, err = g.cover(raw, whole)
 	switch {
 	case err == nil:
 		return cover, ctype, true
@@ -396,7 +402,7 @@ func refuseEntry(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrEntryQueueFull):
 		writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("the queue is full, with %d entries waiting: try again in a few days", lim.Waiting))
 	case errors.Is(err, store.ErrEntryShelfFull):
-		writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("the showcase is full, with %d games and apps: it has no room for a new one now", lim.Live))
+		writeError(w, http.StatusServiceUnavailable, fmt.Sprintf("the showcase is full, with %d entries: it has no room for a new one now", lim.Live))
 	default:
 		internalError(w, "send showcase entry", err)
 	}

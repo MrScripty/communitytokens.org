@@ -83,7 +83,7 @@ func TestSecurityPageCopy(t *testing.T) {
 		"raw.githubusercontent.com",
 		"Cache Storage",
 		// Q3: what an entry for the showcase keeps, who sees it and for how long (ADR 0078)
-		"Games and apps that makers send",
+		"What makers send",
 		"the id of your key",
 		"the network address that you sent it from while it waits",
 		"its picture goes within 30 minutes and its text 30 days later",

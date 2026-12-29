@@ -107,7 +107,7 @@ func parseServe(args []string) (serveConfig, error) {
 		"https://donate.stripe.com/...; unset, the page shows none")
 	fs.StringVar(&c.receiptKey, "receipt-key", "", "the gateway's Ed25519 receipt key, made with mode 0600 when absent\n"+
 		"(default "+receiptKeyFile+" beside --db)")
-	fs.BoolVar(&c.showcaseEntries, "showcase-entries", false, "take the games and apps that makers send for the showcase; unset, the gateway\n"+
+	fs.BoolVar(&c.showcaseEntries, "showcase-entries", false, "take what makers send for the showcase; unset, the gateway\n"+
 		"refuses them with the hub's address and lists none")
 	fs.StringVar(&c.alertDir, "alert-dir", "", "the `folder` through which the gateway mails the steward what waits for the showcase: it writes\n"+
 		"each mail as a file into out/ there, and ct-alert.service sends it; unset, it mails nobody")

@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/gateway"
+	"github.com/past5/communitytokens.org/web"
 )
 
 // stewardDir is where the pictures of the desk and of the dressed boxes go.
@@ -99,5 +101,39 @@ func TestDressedBoxes(t *testing.T) {
 				p.finish(s)
 			})
 		}
+	}
+}
+
+// TestFormFrontFills: in the form the picture stands on the front as it will on the shelf: it fills a box, a book,
+// a record and a tape, with the strip and without it, and shows whole in a frame. Whoever sends the box of a game
+// reads that we may set the title on it, and an author reads no such line.
+func TestFormFrontFills(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startAdd(t)
+	for _, vp := range []viewport{{name: "front-1440", width: 1440, height: 900, scale: 1}, {name: "front-390", width: 390, height: 844, scale: 2, mobile: true}} {
+		p := newTab(t, vp)
+		openAdd(p, s)
+		typeEntry(p, "Moss Garden", pictureFile(t, "moss.png", 720, 960))
+		for _, k := range web.Kinds() {
+			// The buttons of the first step answer from the second too.
+			eval[bool](p, "choose "+k.Word, `(document.getElementById("add-`+k.Word+`").click(), true)`)
+			for _, strip := range []bool{false, true} {
+				eval[bool](p, "the strip", `(() => { const c = document.getElementById("add-pool"); if (c.checked !== `+strconv.FormatBool(strip)+`) c.click(); return true; })()`)
+				got := eval[string](p, "the front", `(() => {
+					const cover = document.querySelector("#add-box .cover"), pic = cover.querySelector("canvas"), strip = cover.querySelector(".lime"), at = pic.getBoundingClientRect();
+					const low = strip && strip.checkVisibility() ? strip.offsetTop : cover.clientHeight;
+					return getComputedStyle(pic).objectFit + " " + (Math.abs(pic.offsetWidth - cover.clientWidth) <= 1 && Math.abs(pic.offsetHeight - low) <= 1 ? "all" : pic.offsetWidth + "x" + pic.offsetHeight + " of " + cover.clientWidth + "x" + low);
+				})()`)
+				want := map[bool]string{true: "contain all", false: "cover all"}[k.Object == "frame"]
+				if got != want {
+					t.Errorf("%s, %s, strip %v: the front is %q, want %q", vp.name, k.Word, strip, got, want)
+				}
+			}
+			says := eval[string](p, "of the title", `document.getElementById("add-titled").textContent`)
+			if want := map[bool]string{false: "We may set your title on it."}[k.Whole()]; says != want {
+				t.Errorf("%s: the form says %q of the title, want %q", k.Word, says, want)
+			}
+		}
+		p.finish(s)
 	}
 }

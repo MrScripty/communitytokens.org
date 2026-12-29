@@ -72,7 +72,7 @@
 </section>{{end}}
 <section class="window" id="shelf" aria-labelledby="shelf-title">
   <div class="titlebar"><h2 id="shelf-title">On the shelf</h2></div>
-  <div class="in">{{if .Live}}<ul class="cards">{{range .Live}}{{template "desk-card" .}}{{end}}</ul>{{else}}<p>No maker has a box there yet.</p>{{end}}</div>
+  <div class="in">{{if .Live}}<ul class="cards">{{range .Live}}{{template "desk-card" .}}{{end}}</ul>{{else}}<p>The shelf waits for the first work of another maker.</p>{{end}}</div>
 </section>
 <section class="window" id="mails" aria-labelledby="mails-title">
   <div class="titlebar"><h2 id="mails-title">The mails</h2></div>
@@ -92,14 +92,15 @@
 {{/* The box as visitors would see it, in a frame of its own. */}}
 {{define "desk-stage"}}
 <section class="window stage-win" aria-labelledby="stage-title">
-  <div class="titlebar"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><h2 id="stage-title">The box</h2>
+  <div class="titlebar"><img src="/img/showcase/icon-{{.Entry.Category.Word}}.svg" width="20" height="20" alt=""><h2 id="stage-title">The {{.Entry.Category.Object}}</h2>
     <div class="views" role="group" aria-label="Show it">
       {{range $v := .Views}}<button form="dress" formmethod="get" formaction="{{$.Here}}" formnovalidate name="view" value="{{$v.Name}}" aria-pressed="{{eq $v.Name $.View}}">{{$v.Label}}</button>{{end}}
     </div></div>
-  <div class="view {{.View}}" id="view"><iframe id="stage" title="The box as visitors see it" sandbox="allow-same-origin" tabindex="-1" src="/e/{{.Revision}}/view/{{.View}}?{{.QueryURL}}"></iframe></div>
+  <div class="view {{.View}}" id="view"><iframe id="stage" title="The {{.Entry.Category.Object}} as visitors see it" sandbox="allow-same-origin" tabindex="-1" src="/e/{{.Revision}}/view/{{.View}}?{{.QueryURL}}"></iframe></div>
   <div class="under">
-    <a class="btn open" href="{{.Entry.Address}}" target="_blank" rel="noopener noreferrer nofollow">Open the {{.Noun}}<img src="/img/showcase/icon-out.svg" width="14" height="14" alt=""><span class="visually-hidden"> in a new tab</span></a>
-    <a class="link" href="/e/{{.Revision}}/picture" target="_blank" rel="noopener">The picture as it was sent</a>
+    <a class="btn open" href="{{.Entry.Address}}" target="_blank" rel="noopener noreferrer nofollow">{{.Entry.Category.Opens}}<img src="/img/showcase/icon-out.svg" width="14" height="14" alt=""><span class="visually-hidden"> in a new tab</span></a>
+    {{range .Entry.Extras}}<a class="btn" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow">{{.Verb}}<img src="/img/showcase/icon-out.svg" width="14" height="14" alt=""><span class="visually-hidden"> in a new tab</span></a>
+    {{end}}    <a class="link" href="/e/{{.Revision}}/picture" target="_blank" rel="noopener">The picture as it was sent</a>
   </div>
 </section>
 {{end}}
@@ -107,12 +108,12 @@
 {{define "desk-side"}}<label data-side="{{.N}}"><input type="radio" name="side" value="{{.N}}"{{if .On}} checked{{end}}><span class="visually-hidden">Side {{.N}}</span></label>{{end}}
 
 {{define "desk-dress"}}
-<details class="window dress"{{if .DressOpen}} open{{end}}><summary class="titlebar"><h2>Dress the box</h2><span class="so" id="so">{{.Dress.Words}}</span></summary>
+<details class="window dress"{{if .DressOpen}} open{{end}}><summary class="titlebar"><h2>Dress the {{.Entry.Category.Object}}</h2><span class="so" id="so">{{.Dress.Words}}</span></summary>
   <div class="in">
     <p class="mini needs-js"><img id="mini" src="/e/{{.Revision}}/box?{{.QueryURL}}" width="96" height="128" alt=""><span>The front as you dress it</span></p>
     <fieldset{{if not .Dress.Lettered}} disabled{{end}}><legend>Lettering</legend>
       <div class="picks letters">{{range .Dress.Letterings}}<label><input type="radio" name="letters" value="{{.}}"{{if eq . $.Dress.Letters}} checked{{end}}><span class="ab {{.}}" aria-hidden="true"><b>Aa</b></span><span>{{deskName .}}</span></label>{{end}}<label><input type="radio" name="letters" value="none"{{if eq "none" $.Dress.Letters}} checked{{end}}><span class="ab none" aria-hidden="true"></span><span>None</span></label></div>
-      <p class="hint">{{if .Dress.Lettered}}Choose None when the picture has its title in it.{{else}}The site's letters cannot write this title, so the front stays without it.{{end}}</p>
+      <p class="hint">{{if and .Dress.Lettered .Entry.Category.Whole}}It starts with None: {{if eq .Entry.Category.Object "frame"}}an artwork hangs without letters on it{{else}}a {{.Entry.Category.Front}} nearly always has its title in it{{end}}.{{else if .Dress.Lettered}}Choose None when the picture has its title in it.{{else}}The site's letters cannot write this title, so the front stays without it.{{end}}</p>
     </fieldset>
     <fieldset{{if not .Dress.Lettered}} disabled{{end}}><legend>The title stands</legend><div class="picks">
       <label><input type="radio" name="place" value="top"{{if ne .Dress.Place "foot"}} checked{{end}}>At the top</label><label><input type="radio" name="place" value="foot"{{if eq .Dress.Place "foot"}} checked{{end}}>At the foot</label></div></fieldset>
@@ -132,11 +133,13 @@
 
 {{define "desk-slip"}}
 <section class="slip" aria-labelledby="slip-title">
-  <p class="stamp">{{if .Asked}}Sent back{{else if .New}}New {{.Noun}}{{else}}A change{{end}}</p>
+  <p class="stamp">{{if .Asked}}Sent back{{else if .New}}New {{.Entry.Category.Spoken}}{{else}}A change{{end}}</p>
   <h1 id="slip-title"><bdi>{{.Entry.Title}}</bdi></h1>
   <p class="by">From <bdi>{{.Entry.By}}</bdi>, sent {{.Sent}}</p>
   <dl>
     <div><dt>Opens</dt><dd class="addr">{{.Address}}</dd></div>
+    {{with .Trailer}}<div><dt>Trailer</dt><dd class="addr">{{.}}</dd></div>{{end}}
+    {{with .Shop}}<div><dt>Shop</dt><dd class="addr">{{.}}</dd></div>{{end}}
     <div><dt>Costs</dt><dd>{{.Costs}}</dd></div>
     <div><dt>Community computers</dt><dd>{{.Pool}}</dd></div>
   </dl>
@@ -163,11 +166,12 @@
 <section class="window checks" aria-labelledby="check-title">
   <div class="titlebar"><h2 id="check-title">Look before you decide</h2></div>
   <div class="in"><ul>
-    <li><label><input type="checkbox"><span>It is the {{.Noun}} that the words and the picture describe.</span></label></li>
+    <li><label><input type="checkbox"><span>It is the {{.Entry.Category.Spoken}} that the words and the picture describe.</span></label></li>
+    {{if .Entry.Extras}}<li><label><input type="checkbox"><span>The other links lead where their names say.</span></label></li>{{end}}
     <li><label><input type="checkbox"><span>It follows the <a href="{{.Rules}}" target="_blank" rel="noopener">Community Rules</a>, the picture too.</span></label></li>
     <li><label><input type="checkbox"><span>If it costs money, it says so.</span></label></li>
     <li><label><input type="checkbox"><span>It is its maker's to show, as far as you can tell.</span></label></li></ul>
-    {{if .StripStays}}<p class="strip">It keeps the lime strip, since it opens at the same address as before.</p>{{else}}<label class="strip"><input type="checkbox" name="pool" value="1"><span>I saw it call community computers. <b>Give it the lime strip.</b></span></label>{{end}}</div>
+    {{if .StripStays}}<p class="strip">It keeps the lime strip, since it opens at the same address as before.</p>{{else}}<label class="strip"><input type="checkbox" name="pool" value="1"><span>{{if .Entry.Category.Finished}}I saw the calls of its maker's key in the ledger.{{else}}I saw it call community computers.{{end}} <b>Give it the lime strip, “{{.Entry.Category.Strip}} community computers”.</b></span></label>{{end}}</div>
 </section>
 </form>
 </div>
@@ -225,14 +229,14 @@
 
 <section class="window" aria-labelledby="front-title"><div class="titlebar"><h2 id="front-title">{{if .Front}}It stands in front{{else}}Put it in front{{end}}</h2></div>
 <div class="in">
-  {{if .Front}}<p>{{with .Front.Until}}Until {{.}}{{else}}Until you stop it{{end}}{{if .Front.Big}}, as the big box of the landing page{{end}}.</p>
+  {{if .Front}}<p>{{with .Front.Until}}Until {{.}}{{else}}Until you stop it{{end}}{{if .Front.Big}}, as the big {{.Entry.Category.Object}} of the landing page{{end}}.</p>
   <form method="post" action="/n/{{.Entry.Name}}/unfront"><button class="btn wide-btn">Stop it</button></form>
   {{else if .Full}}<p>Three stand in front already, which is as many as may. Stop one of them first.</p>
-  {{else}}<p>It then stands before the other makers' boxes.</p>{{end}}
+  {{else}}<p>It then stands before the works of the other makers.</p>{{end}}
   {{if or .Front (not .Full)}}<form method="post" action="/n/{{.Entry.Name}}/front">
     <fieldset><legend>{{if .Front}}From today{{else}}For how long{{end}}</legend><div class="picks">
       <label><input type="radio" name="days" value="7">7 days</label><label><input type="radio" name="days" value="14" checked>14 days</label><label><input type="radio" name="days" value="30">30 days</label><label><input type="radio" name="days" value="0">Until I stop it</label></div></fieldset>
-    <label class="strip plainly"><input type="checkbox" name="big" value="1"{{if .Front}}{{if .Front.Big}} checked{{end}}{{end}}><span><b>As the big box</b> on the landing page, in place of {{.Big}}, which moves one place on.</span></label>
+    <label class="strip plainly"><input type="checkbox" name="big" value="1"{{if .Front}}{{if .Front.Big}} checked{{end}}{{end}}><span><b>As the big {{.Entry.Category.Object}}</b> on the landing page, in place of {{.Big}}, which moves one place on.</span></label>
     <button class="btn{{if not .Front}} go{{end}} wide-btn">{{if .Front}}Change it{{else}}Put it in front{{end}}</button>
   </form>{{end}}
 </div></section>

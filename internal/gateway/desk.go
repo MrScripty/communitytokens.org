@@ -475,7 +475,7 @@ func (d *desk) home(w http.ResponseWriter, r *http.Request, s steward) {
 	p.Mails.Test = r.URL.Query().Has("test")
 	for _, e := range queue {
 		p.Queue = append(p.Queue, web.DeskCard{Href: "/e/" + e.Revision, Picture: "/e/" + e.Revision + "/picture", Title: e.Title, By: e.By,
-			Text: web.DeskName(deskNoun(e.Kind)) + ", sent " + deskTime(e.SentAt, now)})
+			Text: web.DeskName(web.KindOf(e.Kind).Spoken()) + ", sent " + deskTime(e.SentAt, now)})
 	}
 	for _, e := range frontsFirst(live, now) {
 		p.Live = append(p.Live, web.DeskCard{Href: "/n/" + e.Name, Picture: "/e/" + e.Revision + "/box", Title: e.Title, By: e.By,
@@ -492,13 +492,6 @@ func (d *desk) nowhere(w http.ResponseWriter, r *http.Request, _ steward) {
 }
 
 // ---- One version ----
-
-func deskNoun(kind string) string {
-	if kind == "app" {
-		return "app"
-	}
-	return "game"
-}
 
 // dressFields are the values of the form for a box, in the order in which an address has them.
 var dressFields = []string{"closer", "letters", "place", "side", "x", "y"}
@@ -639,8 +632,8 @@ func (d *desk) about(ctx context.Context, s steward, e store.ShowcaseEntry, try 
 	if err != nil {
 		dress, trying = have.Dress, false
 	}
-	p := web.DeskEntry{Entry: boxed(e, dress), Revision: e.Revision, View: try.Get("view"), Query: dressQuery(dress), Trying: trying, Noun: deskNoun(e.Kind),
-		Rules: d.site + rulesPath, Sent: deskTime(e.SentAt, d.now()), Address: asciiAddress(e.Address)}
+	p := web.DeskEntry{Entry: boxed(e, dress), Revision: e.Revision, View: try.Get("view"), Query: dressQuery(dress), Trying: trying,
+		Rules: d.site + rulesPath, Sent: deskTime(e.SentAt, d.now()), Address: asciiAddress(e.Address), Trailer: asciiAddress(e.Trailer), Shop: asciiAddress(e.Shop)}
 	if p.View != "laptop" && p.View != "page" {
 		p.View = "phone"
 	}
@@ -716,7 +709,14 @@ func (d *desk) entry(w http.ResponseWriter, r *http.Request, s steward) {
 	p.New, p.Asked, p.Newer = live.Revision == "", e.State == store.EntryAsk, r.URL.Query().Has("newer")
 	p.Costs = map[bool]string{true: "It costs money, the maker says", false: "Free, the maker says"}[e.Paid]
 	p.StripStays = live.Pool && live.Address == e.Address
-	p.Pool = map[bool]string{true: "Claimed, so look for the calls", false: "Not claimed"}[e.ClaimsPool]
+	switch {
+	case !e.ClaimsPool:
+		p.Pool = "Not claimed"
+	case web.KindOf(e.Kind).Finished():
+		p.Pool = "Claimed, so look for the calls in the ledger, by the label of the maker's key. The command showcase-queue has it"
+	default:
+		p.Pool = "Claimed, so look for the calls"
+	}
 	for _, c := range entryChecks(e, live) {
 		p.Checks = append(p.Checks, c.Text)
 	}
@@ -731,8 +731,9 @@ func entryChanges(live, e store.ShowcaseEntry) []web.DeskChange {
 	money := map[bool]string{true: "Money", false: "Free"}
 	var out []web.DeskChange
 	for _, c := range []web.DeskChange{{What: "Title", Was: live.Title, Now: e.Title}, {What: "Line", Was: live.Line, Now: e.Line}, {What: "By", Was: live.By, Now: e.By},
-		{What: "Address", Was: asciiAddress(live.Address), Now: asciiAddress(e.Address)}, {What: "Costs", Was: money[live.Paid], Now: money[e.Paid]},
-		{What: "Kind", Was: deskNoun(live.Kind), Now: deskNoun(e.Kind)}, {What: "Made", Was: live.Made, Now: e.Made}} {
+		{What: "Address", Was: asciiAddress(live.Address), Now: asciiAddress(e.Address)},
+		{What: "Trailer", Was: asciiAddress(live.Trailer), Now: asciiAddress(e.Trailer)}, {What: "Shop", Was: asciiAddress(live.Shop), Now: asciiAddress(e.Shop)}, {What: "Costs", Was: money[live.Paid], Now: money[e.Paid]},
+		{What: "Kind", Was: web.KindOf(live.Kind).Spoken(), Now: web.KindOf(e.Kind).Spoken()}, {What: "Made", Was: live.Made, Now: e.Made}} {
 		if c.Was != c.Now {
 			out = append(out, c)
 		}
@@ -811,7 +812,7 @@ func (d *desk) reasonPage(w http.ResponseWriter, r *http.Request, _ steward) {
 func (d *desk) reasonSheet(w http.ResponseWriter, r *http.Request, status int, e store.ShowcaseEntry, text, fault string) {
 	what := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
 	page(w, status, web.DeskPage("reason", web.DeskReason{DeskFrame: d.frame(r.Context(), e.Title), Revision: e.Revision, Title: e.Title, What: what,
-		Ready: web.DeskReady(what), Text: text, Fault: fault}))
+		Ready: web.DeskReady(what, makerEntry(e)), Text: text, Fault: fault}))
 }
 
 // reasoned sends a version back or declines it, with the words that its maker reads.
@@ -893,7 +894,7 @@ func (d *desk) dressLive(w http.ResponseWriter, r *http.Request, s steward) {
 		return
 	}
 	if r.PostForm.Get("revision") != e.Revision {
-		d.word(w, r, http.StatusConflict, "Another version is live now", "It was approved after this page opened. Look at its box first.", "/n/"+e.Name, "See it")
+		d.word(w, r, http.StatusConflict, "Another version is live now", "It was approved after this page opened. Look at it first.", "/n/"+e.Name, "See it")
 		return
 	}
 	have, err := s.dressOf(ctx, e)
@@ -987,7 +988,7 @@ func (d *desk) undo(w http.ResponseWriter, r *http.Request, s steward) {
 }
 
 func (d *desk) overdue(w http.ResponseWriter, r *http.Request) {
-	d.word(w, r, http.StatusConflict, "That is over", "The decision cannot be taken back now: 30 minutes have passed, or its maker sent another version. A box on the shelf can still be taken down on its page.", "/", "Back to the desk")
+	d.word(w, r, http.StatusConflict, "That is over", "The decision cannot be taken back now: 30 minutes have passed, or its maker sent another version. What is on the shelf can still be taken down on its page.", "/", "Back to the desk")
 }
 
 func (d *desk) forget(w http.ResponseWriter, r *http.Request, s steward) {

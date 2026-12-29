@@ -13,12 +13,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 // maxEntryReason is the most characters of a reason that the maker reads.
 const maxEntryReason = 500
 
-// adminEntries runs the commands for the games and apps that makers send for the showcase. Each
+// adminEntries runs the commands for what makers send for the showcase. Each
 // writes its decision to the database, which the serving gateway reads on every request.
 func adminEntries(ctx context.Context, st *store.Store, cmd string, rest []string, out io.Writer, now func() time.Time) error {
 	done := func(format string, a ...any) error {
@@ -188,9 +189,9 @@ func approveEntry(ctx context.Context, s steward, revision string, pool bool) (s
 	again := "run showcase-approve " + e.Revision + " --pool\n"
 	switch {
 	case before.Pool && before.Address != e.Address:
-		line += "the address is new, so the strip is gone: once you have seen it call community computers there, " + again
+		line += "the address is new, so the strip is gone: once you have seen the calls there, " + again
 	case e.ClaimsPool:
-		line += "the maker says that it calls community computers: once you have seen it do so, " + again
+		line += "the maker asks for the strip: once you have seen the calls, " + again
 	}
 	return line, nil
 }
@@ -349,7 +350,7 @@ func columnsOf(r rune) int {
 }
 
 // entryCheck is something about a version that asks the steward for a second look. About is what it
-// concerns: the title, the address, the maker's name in by, or the strip.
+// concerns: the kind, the title, the address, the maker's name in by, the trailer, the shop, or the strip.
 type entryCheck struct{ About, Text string }
 
 // entryChecks looks over a waiting version, for the terminal's queue, the mail and the desk alike. live is
@@ -364,10 +365,23 @@ func entryChecks(e, live store.ShowcaseEntry) []entryCheck {
 			out = append(out, entryCheck{about, fmt.Sprintf("%s has letters that the checks do not know: %+q", what, text)})
 		}
 	}
+	if _, known := web.KindNamed(e.Kind); !known {
+		out = append(out, entryCheck{"kind", fmt.Sprintf("this gateway does not know the category %q", cleanEntryLine(e.Kind))})
+	}
 	letters("title", "the title", cleanEntryLine(e.Title))
 	moved := live.Revision != "" && live.Address != e.Address
 	if moved {
 		out = append(out, entryCheck{"address", "the address is new: the live version is at " + asciiAddress(live.Address)})
+	}
+	for _, l := range []struct{ about, now, was string }{{"trailer", e.Trailer, live.Trailer}, {"shop", e.Shop, live.Shop}} {
+		if live.Revision == "" || l.now == "" || l.now == l.was {
+			continue
+		}
+		was := "none"
+		if l.was != "" {
+			was = asciiAddress(l.was)
+		}
+		out = append(out, entryCheck{l.about, "the link to a " + l.about + " is new: the live version has " + was})
 	}
 	letters("by", "the maker's name", cleanEntryLine(e.By))
 	if live.Pool && moved {
@@ -393,7 +407,7 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 		for _, c := range checks {
 			switch {
 			case c.About != about:
-			case about == "address": // it holds one, which stays in one piece
+			case about == "address", about == "trailer", about == "shop": // it holds one, which stays in one piece
 				whole("check", c.Text)
 			case about == "strip":
 				field("check", c.Text+" with --pool")
@@ -402,12 +416,14 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 			}
 		}
 	}
+	kind := web.KindOf(e.Kind)
 	changes := live.Revision != ""
 	if changes {
-		fmt.Fprintf(b, "%s  a change to a live %s\n", e.Revision, e.Kind)
+		fmt.Fprintf(b, "%s  a change to a live %s\n", e.Revision, kind.Noun)
 	} else {
-		fmt.Fprintf(b, "%s  a new %s\n", e.Revision, e.Kind)
+		fmt.Fprintf(b, "%s  a new %s\n", e.Revision, kind.Noun)
 	}
+	check("kind")
 	title, by := cleanEntryLine(e.Title), cleanEntryLine(e.By)
 	field("title", title)
 	check("title")
@@ -415,6 +431,12 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 	whole("address", asciiAddress(e.Address))
 	moved := changes && live.Address != e.Address
 	check("address")
+	for _, l := range []struct{ label, address string }{{"trailer", e.Trailer}, {"shop", e.Shop}} {
+		if l.address != "" {
+			whole(l.label, asciiAddress(l.address))
+		}
+		check(l.label)
+	}
 	field("by", by)
 	check("by")
 	if made := cleanEntryText(e.Made); made != "" {
@@ -435,7 +457,7 @@ func writeQueued(b *strings.Builder, e, live store.ShowcaseEntry, k store.Key) {
 	case live.Pool && !moved:
 		field("strip", "given, and it stays with this address")
 	case e.ClaimsPool:
-		field("strip", "claimed: the maker says that it calls community computers")
+		field("strip", fmt.Sprintf("claimed: the maker ticked %q", kind.Pool))
 	default:
 		field("strip", "not claimed")
 	}

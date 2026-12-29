@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 // The mails that tell the steward what waits (ADR 0090). The gateway writes them into a folder (mailbox.go).
@@ -144,9 +145,9 @@ func (g *Gateway) alertMail(ctx context.Context, about []store.ShowcaseEntry, re
 	}
 	what := func(i int) string {
 		if lives[i].Revision != "" {
-			return "a change to a live " + deskNoun(lives[i].Kind)
+			return "a change to a live " + web.KindOf(lives[i].Kind).Noun
 		}
-		return "a new " + deskNoun(about[i].Kind)
+		return "a new " + web.KindOf(about[i].Kind).Noun
 	}
 	subject := ""
 	switch {
@@ -194,8 +195,11 @@ func alertEntry(b *strings.Builder, e, live store.ShowcaseEntry) {
 		b.WriteString("Check: " + defang(c.Text) + ".\n")
 	}
 	b.WriteString("\nWhat the maker typed. Links in it are broken on purpose:\n")
-	for _, f := range [][2]string{{"Title", cleanEntryLine(e.Title)}, {"By", cleanEntryLine(e.By)}, {"Line", cleanEntryLine(e.Line)}, {"Opens", asciiAddress(e.Address)}} {
-		b.WriteString("> " + f[0] + ": " + defang(f[1]) + "\n")
+	for _, f := range [][2]string{{"Title", cleanEntryLine(e.Title)}, {"By", cleanEntryLine(e.By)}, {"Line", cleanEntryLine(e.Line)}, {"Opens", asciiAddress(e.Address)},
+		{"Trailer", asciiAddress(e.Trailer)}, {"Shop", asciiAddress(e.Shop)}} {
+		if f[1] != "" || f[0] != "Trailer" && f[0] != "Shop" {
+			b.WriteString("> " + f[0] + ": " + defang(f[1]) + "\n")
+		}
 	}
 }
 
