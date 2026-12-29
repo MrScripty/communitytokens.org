@@ -708,7 +708,8 @@ func TestNetworkMapMoves(t *testing.T) {
 		touch(input.DispatchTouchEventTypeTouchMove, x-20-4*i, y+6*i, x+20+4*i, y+6*i)
 	}
 	touch(input.DispatchTouchEventTypeTouchEnd)
-	pause(t.Context(), 100*time.Millisecond)
+	// The map draws at the next frame, which a busy computer brings late.
+	q.do("two frames", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))`, chromedp.EvalAwaitPromise))
 	if m := eval[[]float64](q, "after two fingers", matrix); m[0] < 1.8 || m[0] > 2.2 || m[2] >= 0 {
 		t.Errorf("two fingers spread to twice their distance give %v, want about twice the size", m)
 	}
