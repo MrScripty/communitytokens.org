@@ -251,6 +251,9 @@
   for (const type of ["wheel", "touchmove", "keydown"]) {
     window.addEventListener(type, () => (moved = true), { passive: true, once: true });
   }
+  // Chrome may be on its own smooth way to that part. It adds what it went in the meantime to the place where land
+  // puts the page, a frame later, so the last time waits two frames more.
+  const frame = () => new Promise(requestAnimationFrame);
   function land() {
     const to = !moved && location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
     if (to && to.compareDocumentPosition(list) & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINED_BY)) {
@@ -266,7 +269,7 @@
     }
     if (full && !whole) {
       whole = true;
-      document.fonts.ready.then(() => {
+      document.fonts.ready.then(frame).then(frame).then(() => {
         land();
         moved = true;
       });
