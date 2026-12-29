@@ -6,7 +6,6 @@ package browser
 
 import (
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -132,9 +131,8 @@ func TestHeroPageChatFollowsStatus(t *testing.T) {
 	if !chat() {
 		t.Error("the chat button did not come back with the box")
 	}
-	want := "http://harbour." + domain
-	if got := eval[string](p, "the chat address", `document.getElementById("hero-chat-link").href`); !strings.HasPrefix(got, want) {
-		t.Errorf("the chat button opens %q", got)
+	if got, want := eval[string](p, "the chat address", `document.getElementById("hero-chat-link").getAttribute("href")`), "/messenger?box=harbour"; got != want {
+		t.Errorf("the chat button opens %q, want %q, where nobody needs a key", got, want)
 	}
 
 	f.set([]standIn{{"kits", "Vancouver"}}, nil)

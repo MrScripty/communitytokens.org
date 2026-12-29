@@ -153,7 +153,7 @@ func TestHomeInviteLink(t *testing.T) {
 			}
 			p.typeInto("#confirm-code", p.runs(s))
 			p.press("confirm", kb.Enter)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			if !eval[bool](p, "the used code", `document.querySelector("#invite").value === "" && !document.querySelector("#share-your-computer").classList.contains("placed")`) {
 				t.Error("the used code stays in its field once the box is live")
 			}

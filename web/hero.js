@@ -53,16 +53,6 @@ document.addEventListener("DOMContentLoaded", () => {
     return q.length >= 3 && q.length <= 32 && BOX_RE.test(q) ? q : "";
   }
 
-  // safeBoxAddress is the box's own address under this gateway's name, "" where the site has a number or localhost.
-  function safeBoxAddress(name) {
-    const host = location.hostname.replace(/^www\./, "");
-    if (!host || host === "localhost" || /^[0-9.]+$/.test(host) || host.includes(":")) {
-      return "";
-    }
-    const port = location.port ? ":" + location.port : "";
-    return location.protocol + "//" + name + "." + host + port + "/";
-  }
-
   function validBadge(b) {
     return !!b && ID_RE.test(b.id) && typeof b.label === "string" && typeof b.how_earned === "string" &&
       BADGE_IMG.test(b.image) && BADGE_IMG.test(b.image_2x);
@@ -288,9 +278,8 @@ document.addEventListener("DOMContentLoaded", () => {
     $("hero-owner").className = "hero-status mark " + (owner === "online" ? "on" : "away");
     $("hero-owner").hidden = owner === "";
     const chatLink = $("hero-chat-link");
-    const boxAddr = safeBoxAddress(card.name);
-    if (online && boxAddr) {
-      chatLink.href = boxAddr;
+    if (online) { // the site's messenger with this box chosen, where nobody needs a key
+      chatLink.href = "/messenger?box=" + encodeURIComponent(card.name);
       chatLink.hidden = false;
     } else {
       if (document.activeElement === chatLink) {

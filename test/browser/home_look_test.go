@@ -122,10 +122,10 @@ func TestHomeBehindDoor(t *testing.T) {
 			p.wait("the answer held", `!!window.go`, 5*time.Second)
 			p.click(".door.open [data-shut]")
 			p.do("let it through", chromedp.Evaluate[chromedp.Void](`void (window.hold = "", window.go())`))
-			const live = "Your box is live. Continue here to save its owner key: the page shows it once."
+			const live = "Your computer has joined. Continue here to save its owner key: the page shows it once."
 			p.wait("the news that the box is live", news+` === "`+live+`|`+lime+`|`+live+`" && document.querySelector("#announce").textContent === "`+live+`"`, 10*time.Second)
 			p.click(`[data-open="share"]`)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			p.finish(s)
 		})
 	}

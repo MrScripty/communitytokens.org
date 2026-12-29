@@ -59,20 +59,18 @@ func TestSecurityPageCopy(t *testing.T) {
 		"Are my prompts logged or stored?",
 		"How much power, bandwidth, or GPU does it use, and can I stop anytime?",
 		"Who runs CommunityTokens.org?",
-		// Q1: outbound-only, loopback, --allow-tools off by default, ADR 0012 caveat
+		// Q1: outbound-only, loopback, --allow-tools off by default, tools inside the engine
 		"zero listening ports",
 		"127.0.0.1",
 		"--allow-tools",
-		"ADR 0012",
 		// Q2: local model boundaries, --vouched-only, Ctrl-C, --slots, disable-box, the NSFC tool checks
 		"--vouched-only",
 		"Ctrl-C",
 		"--slots",
 		"disable-box",
 		"NSFC",
-		// Q3: exact prompt-handling wording, ADR 0029 (Proposed), ledger fields, Showcase, Co-Create rooms, /browser-node CSP & Cache Storage
+		// Q3: exact prompt-handling wording, ledger fields, Showcase, Co-Create rooms, /browser-node CSP & Cache Storage
 		"The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The producer's computer can read your prompt.",
-		"ADR 0029",
 		"6-character",
 		"Showcase",
 		"45 minutes",
@@ -101,21 +99,25 @@ func TestSecurityPageCopy(t *testing.T) {
 		"Those that have answered a call take turns as hero of the day.",
 		"Search engines get a list of the Hero Profiles.", // ADR 0092
 		"To have yours left off, write to sysop@communitytokens.org",
-		// Q4: scheduling #229
-		"#229",
-		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, federated gateways #55, #167
+		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, the gateways that run today
 		"Economy of Wisdom Foundation",
 		"AGPL-3.0",
 		"CC BY-NC-ND 4.0",
-		"#55",
-		"#167",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("security.html visible text lacks %q", want)
 		}
 	}
-	if strings.Contains(text, "ADR 0021") {
-		t.Error("security.html references ADR 0021 instead of ADR 0029")
+	// It tells what runs today, in words for people: no number of an issue or a decision, and no plan.
+	if m := regexp.MustCompile(`#[0-9]+|\bADR\b|(?i)\bplanned\b`).FindString(text); m != "" {
+		t.Errorf("security.html says %q, which tells a visitor nothing of what runs today", m)
+	}
+	// Each question has a short answer, and the whole one folded under it.
+	for _, part := range regexp.MustCompile(`(?s)<article id="([^"]+)".*?</article>`).FindAllStringSubmatch(page, -1) {
+		short := regexp.MustCompile(`<p class="short">([^<]+)</p>`).FindStringSubmatch(part[0])
+		if short == nil || len(strings.Fields(short[1])) > 45 || !strings.Contains(part[0], `<details class="fold more">`) {
+			t.Errorf("%s has no short answer over its whole one", part[1])
+		}
 	}
 
 	// Linked from index.html nav and inside #share-your-computer.
@@ -139,7 +141,6 @@ func TestSecurityPageCopy(t *testing.T) {
 		"Community Rules &amp; Acceptable Use",
 		"prior written authorization",
 		"Your activity is your responsibility",
-		"#381",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("security.html Community Rules lacks %q", want)

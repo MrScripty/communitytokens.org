@@ -11,6 +11,21 @@
   fold();
   wide.addEventListener("change", fold);
 
+  // A link to a part that lies folded opens what holds it. The rules open whole for whoever comes to read them.
+  const reveal = () => {
+    const to = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+    if (!to) {
+      return;
+    }
+    const folded = to.closest(".more") || (to.id === "community-rules" && to.querySelector(".more"));
+    if (folded && !folded.open) {
+      folded.open = true;
+      to.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  };
+  reveal();
+  window.addEventListener("hashchange", reveal);
+
   const links = [...jump.querySelectorAll(".row")];
   const parts = links.map((a) => document.getElementById(a.hash.slice(1)));
   window.CTFrame.follow(() => {

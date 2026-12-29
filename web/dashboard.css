@@ -107,6 +107,29 @@ main {
   min-height: min(62rem, calc(100vh - var(--above) - var(--task) - 0.6rem));
 }
 
+/* each keeps its row when somebody closes the one above it */
+.control .lintel {
+  grid-row: 1;
+}
+
+#stats-window {
+  grid-row: 2;
+}
+
+.consoles {
+  grid-row: 3;
+}
+
+/* rolled up, a window is its title bar here too */
+:is(.consoles, .two) > .window.is-min {
+  align-self: start;
+}
+
+#who-window.is-min {
+  flex: none;
+  height: auto;
+}
+
 .control .lintel {
   align-items: center;
   min-height: 0;

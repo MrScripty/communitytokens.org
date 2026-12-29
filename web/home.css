@@ -1589,15 +1589,70 @@ html {
   display: none;
 }
 
-/* A link in a message often opens on a phone, and the command is hard to carry from there to the computer. */
-#invite-there {
+/* Many begin on a phone, and the command is hard to carry from there to the computer. Whoever has an invite has its
+   link in a message already. */
+.over-there {
   display: none;
 }
 
 @media (hover: none) and (pointer: coarse) {
-  .placed[data-now="1"] #invite-there {
-    display: block;
+  [data-now="1"] .over-there {
+    display: grid;
+    justify-items: start;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
   }
+
+  .placed #send-page {
+    display: none;
+  }
+}
+
+/* the command for each system lies behind a tab */
+.system .leaf {
+  display: grid;
+  gap: 0.9rem;
+  padding-top: 0.9rem;
+}
+
+#command-windows {
+  max-height: 11rem;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* the computer at home, once it has joined */
+.arrived {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.2rem;
+}
+
+.arrived h3 {
+  margin-bottom: 0.4rem;
+}
+
+.lit {
+  position: relative;
+  width: 220px;
+  height: 172px;
+  overflow: hidden;
+  border: 4px solid #6a5a80;
+  box-shadow: 0 0 0 3px #0c0818, 0 0 0 5px var(--lime);
+}
+
+.lit .walls {
+  width: 100%;
+  height: 100%;
+}
+
+.lit .pet {
+  --k: 1;
+  position: absolute;
+  left: calc(50% - 48px);
+  bottom: 8px;
 }
 
 #invite-placed {
@@ -2546,7 +2601,7 @@ a.gateway-option .gateway-name {
     padding-bottom: 0.5rem;
   }
 
-  .menu-toggle:not([hidden]) {
+  .menu-toggle {
     display: inline-flex;
     width: 48px;
     min-height: 45px;
@@ -2559,41 +2614,8 @@ a.gateway-option .gateway-name {
     background: linear-gradient(#000, #000) 0 0 / 100% 4px no-repeat, linear-gradient(#000, #000) 0 50% / 100% 4px no-repeat, linear-gradient(#000, #000) 0 100% / 100% 4px no-repeat;
   }
 
+  /* the button opens the Start menu, which has all of these places and works without scripts */
   .headbar nav {
-    margin: 0;
-    border: 0;
-    box-shadow: none;
-  }
-
-  .menubar {
-    display: grid;
-    grid-template-columns: repeat(4, auto);
-    align-items: start;
-    margin: 0.5rem 0 0;
-    border-top: 2px solid #808080;
-  }
-
-  .menubar .aid {
-    display: contents;
-  }
-
-  .menubar a,
-  .menubar .aid a {
-    padding: 0.6rem 0.4rem;
-    font-size: 1.125rem;
-  }
-
-  .menubar .aid small {
-    display: block;
-    margin-top: 0.2rem;
-    font: 1rem/1.2 var(--title);
-    white-space: normal;
-  }
-}
-
-/* It folds before the first paint where scripts run. Without scripts it stands open. */
-@media (max-width: 1200px) and (scripting: enabled) {
-  .menubar:not(.open) {
     display: none;
   }
 }
@@ -3016,30 +3038,13 @@ a.gateway-option .gateway-name {
     height: 28px;
   }
 
-  .menu-toggle:not([hidden]) {
+  .menu-toggle {
     width: 44px;
     min-height: 44px;
   }
 
   .btn.shut {
     min-height: 2.75rem;
-  }
-
-  .menubar {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    margin: 0.4rem 0 0;
-    border-top: 2px solid #808080;
-  }
-
-  .menubar a,
-  .menubar .aid a {
-    padding: 0.7rem 0.4rem;
-    font-size: 1.125rem;
-  }
-
-  .menubar .aid a {
-    padding-right: 0; /* the second line fits in one */
   }
 
   .headbar .presence-bar {
@@ -3599,8 +3604,29 @@ a.gateway-option .gateway-name {
   }
 }
 
-/* A short phone still has the lime button on its first screen. */
+/* A short phone has the ways in ahead of the map, so that the lime button is on its first screen. */
 @media (max-width: 700px) and (max-height: 780px) {
+  .opening {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ways {
+    display: contents;
+  }
+
+  .begin {
+    order: 1;
+  }
+
+  .netwin {
+    order: 2;
+  }
+
+  .home-activity {
+    order: 3;
+  }
+
   .say {
     padding-block: 0.3rem 0.4rem;
   }
