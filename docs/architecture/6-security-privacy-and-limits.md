@@ -179,6 +179,10 @@ A version that its maker changes or takes down loses its picture at once. One th
 
 [ADR 0090](../adr/0090-the-steward-decides-at-a-desk-behind-a-passkey.md) records the steward's desk and the mails. A mail holds the title, the line, the maker's name, the address and the links to a trailer and a shop, with each link in them broken. It waits in `/var/lib/ct-alert/out` for at most three days, goes to AWS SNS, and from there to the steward's mailbox. The steward's address lives at AWS alone. A thief of a mail can read those words; the link in it opens a page that asks for a passkey, and the one that SNS adds ends nothing once the subscription is confirmed with a signature (`create-alerts.sh --confirm`).
 
+### Requests for an invite
+
+[ADR 0098](../adr/0098-a-request-for-an-invite-is-one-mail-and-one-press.md) records the form on the landing page. A request goes into one mail to the steward: no row and no log line holds any of it. The mail waits in `/var/lib/ct-alert/out` like those about the Showcase. Its link has the name, the address and the box name behind a `#`, which a browser sends to no server. When the steward presses "Make the invite", the desk sends the name alone, and it becomes the invite's note (`invites.note`). The limits hold network addresses and hashes of requests in memory for 24 hours (`internal/gateway/invite_requests.go`).
+
 ### In Co-Create rooms
 
 [ADR 0032](../adr/0032-co-create-rooms-take-a-key.md) records what a room holds and why.
@@ -311,6 +315,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Owner-key re-enrollment starts without an invite | 5 per minute and 20 per 24 hours per owner key id (gateway memory); 20 failed uninvited starts and failed leaves together per minute per client address; 429 with `Retry-After: 60` past either cap | `internal/gateway/enroll.go`, `internal/gateway/leave.go`, `internal/gateway/api.go` |
 | Owners' invites | 3 places for a box, once it has answered a call for another key: an open invite takes one, and so does the new box until it answers its first call for another key. Each works for 30 days. All of them together bring at most 50 boxes in 24 hours on a gateway. Admin `owner-invites PLACES DAYS BOXES` changes all three | `internal/store/invites.go` |
 | Owners' invites asked for | 10 a minute and 30 in 24 hours for an owner key, then 20 a minute and 100 in 24 hours for a client address, an IPv6 /64 counted as one (gateway memory); past them 429 with `Retry-After` for the limit that refused | `internal/gateway/invites.go` |
+| Requests for an invite | 3 in 24 hours from a client address, an IPv6 /64 counted as one, and 20 in all (gateway memory); then 429 with `Retry-After`. The same request again gets the same answer and makes no second mail. At least 3 seconds from opening the form, 16 KiB of JSON, name 60 characters, address 254, computer and model 120 each, box name 32, where they heard of us 200, message 1,000. A browser on another site gets 403, and a gateway whose mails do not go out answers 503 | `internal/gateway/invite_requests.go` |
 | Reading a box's invites and taking them back | 30 a minute for an owner key (gateway memory); then 429 | `internal/gateway/invites.go` |
 | Enrollments started with one owner's invite | 10 a minute and 40 in 24 hours (gateway memory); then 429. We haven't found code that deletes expired enrollments | `internal/gateway/enroll.go` |
 | Enrollment code | 10 minutes from start to Confirm; Confirm moves its expiry to the end of the token window, so a code can be in use for up to about 20 minutes | `internal/gateway/api.go:36`; `internal/gateway/enroll.go:285-289`, `:311`, `:492`; `internal/store/store.go:843-846`, `:860` |

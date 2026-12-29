@@ -253,6 +253,29 @@ the ledger rows, ct-agent stops at its next connect with "the operator has
 disabled NAME", and no command undoes it. `box-off` and `box-on` refuse a
 disabled box. The decision is ADR 0036.
 
+## Requests for an invite
+
+"Request an invite code" on the landing page opens a form (ADR 0098). Each request is
+one mail to you, with the subject "Community Tokens: somebody asks for an invite code".
+The mail is the only copy, so keep it until you have answered.
+
+1. Press the link in the mail. The desk asks for your passkey when it has to, and shows
+   the name, the address and the box name. Compare them with the mail: anybody can write
+   such a link.
+2. Press **Make the invite**. The answer is ready, with a new code in it.
+3. Press **Open it in my mail program**, choose `compute@communitytokens.org` in the From
+   line, and send it. **Copy the answer** is for any other way to write.
+
+The page shows the code once. When it is gone, press the link again and make another: an
+invite that nobody uses does no harm. To turn a request down, leave it or write back by
+hand.
+
+At most three requests come from a network address in 24 hours, and twenty in all. The
+twentieth mail says so. The page then opens an email in place of the form, as it does on
+the other gateways, when no mail ever went out, and while one has waited for 15 minutes
+("No mail comes", below). The limits stand at the head of
+`internal/gateway/invite_requests.go`, and a restart of the gateway begins them anew.
+
 ## Owners' invites
 
 The owner of a box makes invites with their owner key, at YourBox.exe on the
@@ -689,7 +712,8 @@ phone's camera.
 
 ### Every day
 
-A mail names what waits and leads to it. The link decides nothing: the desk asks for
+A mail names what waits and leads to it. (One about an invite code: "Requests for an
+invite", above.) The link decides nothing: the desk asks for
 the passkey the first time, and a device then stays signed in for 30 days after each
 use. **Sign out** at the foot of the first page ends that at once, and `desk-close` ends
 it on every device. A burst of entries makes one mail. Mails are 15 minutes apart, at most 12 go out in 24 hours, and an entry that still
