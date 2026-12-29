@@ -1,0 +1,10 @@
+# Starts ct-alert.service each minute, installed by a deploy to the hub as /etc/systemd/system/ct-alert.timer.
+[Unit]
+Description=Look each minute for mails to the steward
+
+[Timer]
+OnCalendar=*-*-* *:*:30
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

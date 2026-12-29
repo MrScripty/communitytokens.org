@@ -9,12 +9,15 @@
 **1999: The People Shared Music. 2026: The People Share Compute.**
 **Public AI. By the People. For the People.**
 
+Chat, play, or watch home computers play. Share your computer, or build a living world on the ones people share.
+
 *An open-source initiative under the [Economy of Wisdom Foundation](https://economyofwisdom.org/compute-community-centre/)*
 
 <p>
   <a href="https://communitytokens.org"><strong>Live Network</strong></a> ·
   <a href="https://communitytokens.org/dashboard"><strong>Dashboard</strong></a> ·
   <a href="https://communitytokens.org/messenger"><strong>Messenger</strong></a> ·
+  <a href="https://communitytokens.org/showcase"><strong>Showcase</strong></a> ·
   <a href="https://communitytokens.org/browser-node"><strong>BrowserNode.exe</strong></a> ·
   <a href="https://communitytokens.org/badges"><strong>Badges</strong></a> ·
   <a href="https://communitytokens.org/leaderboard"><strong>Leaderboard</strong></a> ·
@@ -26,17 +29,21 @@
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/compute-provider@2x.png" width="88" height="31" alt="Compute Provider"></a>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/gpu-contributor@2x.png" width="88" height="31" alt="GPU Contributor"></a>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/friend-bringer@2x.png" width="88" height="31" alt="Friend Bringer"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-text@2x.png" width="88" height="31" alt="Text"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-images@2x.png" width="88" height="31" alt="Images"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-audio@2x.png" width="88" height="31" alt="Audio"></a>
-  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-video@2x.png" width="88" height="31" alt="Video"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-text@2x.png" width="88" height="31" alt="Text chat"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-images@2x.png" width="88" height="31" alt="Image generation"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-audio@2x.png" width="88" height="31" alt="Audio speech and transcription"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/modality-video@2x.png" width="88" height="31" alt="Video generation"></a>
 </p>
 
-<a href="https://communitytokens.org"><img src="web/img/hero.png" width="760" alt="Community Tokens Vancouver retro pixel banner"></a>
+<a href="https://communitytokens.org"><img src="docs/img/hero.png" width="760" alt="Community Tokens Vancouver retro pixel banner"></a>
 
 </div>
 
 ---
+
+## Why
+
+Community Tokens puts people in control of the intelligence they use. Members share the models on their own computers, and the network brings their judgement and those models together.
 
 ## How Public AI works
 
@@ -53,14 +60,14 @@
       Get a free community key at <a href="https://communitytokens.org/#get-an-api-key">communitytokens.org</a>.
     </td>
     <td align="center" width="25%">
-      <img src="web/img/step-relay.png" width="64" alt="Relay over WSS"><br>
+      <img src="docs/img/step-relay.png" width="64" alt="Relay over WSS"><br>
       <strong>3. Talk to local AI</strong><br>
       Chat in Messenger, call OpenAI-compatible <code>/v1</code> endpoints, or connect via MCP.
     </td>
     <td align="center" width="25%">
       <img src="web/img/step-ledger.png" width="64" alt="Public ledger"><br>
       <strong>4. Transparent ledger</strong><br>
-      Prompts stay private (zero storage). Counts and timings feed live stats, badges and the Hall of Fame.
+      The gateway stores no prompt or answer text. The computer that answers can read your prompt. Counts and timings feed live stats, badges and the Hall of Fame.
     </td>
   </tr>
 </table>
@@ -102,7 +109,7 @@ flowchart LR
     <td align="center" width="33%" valign="top">
       <img src="web/img/bunny.png" width="76" alt="AI User Bunny"><br>
       <strong>Use Public AI</strong><br><br>
-      Chat in <a href="https://communitytokens.org/messenger">Public AI Messenger</a> (1-on-1, voice, Co-Create rooms) or point any OpenAI SDK at <code>https://&lt;box&gt;.communitytokens.org/v1</code>.<br><br>
+      Chat in <a href="https://communitytokens.org/messenger">Public AI Messenger</a> (1-on-1, voice, Co-Create rooms) or point any OpenAI SDK at <code>https://gateway.communitytokens.org/v1</code>. Building a web app? See <a href="docs/web-apps.md">docs/web-apps.md</a>.<br><br>
       Supports chat, images, speech, transcription, video and MCP (<code>/mcp</code>): seven read-only directory tools for anyone, and approved community tools for a vouched key. Community tools run on Execution Nodes, behind one permission chain.
     </td>
   </tr>
@@ -125,6 +132,19 @@ Start a local model (Ollama, LM Studio, vLLM or llama-server), get a one-time co
 ```sh
 curl -fsSL https://communitytokens.org/install.sh | sh -s -- CODE
 ```
+
+**Choose your gateway.** The enrollment form lists the community gateways, and so does `ct-agent gateways`, which also times each one from your computer. You pick, and `ct-agent` never changes it by itself. An invite works only on the gateway that made it. With `ct-agent` installed, join a listed gateway with a code from its own page:
+
+```sh
+ct-agent gateways
+ct-agent enroll CODE --gateway ID
+```
+
+To move a box while `ct-agent` is open, enroll on the new gateway, then restart the agent with the two commands it prints. A second gateway on one computer takes a second `--config PATH` ([ADR 0063](docs/adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)).
+
+**Invite a friend.** Once your box has answered a call for somebody else, open its Hero Profile, `https://communitytokens.org/hero/<box>`, and press Invite a friend. Your owner key makes a link that lets one computer in and works for 30 days ([ADR 0086](docs/adr/0086-owners-hand-out-invites.md)).
+
+**Leave the network.** `ct-agent leave` takes your box off for good. It asks for your owner key, and it offers to delete the local files. Your ledger rows stay public under the box's name, and your showcase pages stay published ([ADR 0069](docs/adr/0069-a-producer-takes-their-own-box-off-the-network.md)).
 
 **Instructions for Windows:** see [docs/windows.md](docs/windows.md) for Windows 10/11 PowerShell setup.
 
@@ -170,9 +190,10 @@ go run ./cmd/ct-gateway serve \
 | `internal/fetch` | A plugin's one way out: the host-checked HTTP request |
 | `internal/store` | SQLite ledger, box registry, vouches, awards, showcases and browser-tab counts |
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
+| `internal/preview` | The pictures of shared links to a Hero Profile and to a maker's entry on the showcase |
 | `internal/hw` | Hardware detection for box cards |
 | `web/` | Retro Windows-98 site: landing page, dashboard, messenger, BrowserNode.exe, HeroProfile.exe, showcase, badges, leaderboard, donate |
-| `examples/` | Multi-node agent examples: portfolio builder, photo catalog, community chronicles, CivicBrief (Vancouver council votes from the City's open data, every roll call kept), Modelfiles |
+| `examples/` | Multi-node agent examples: portfolio builder, photo catalog, community chronicles, `FieldGuide.exe` (`examples/field-guide.py`, Pacific Northwest illustrated public art field guide from City of Vancouver Open Data), `ResilienceKit.exe` (`examples/resilience-kit.py`), CivicBrief (Vancouver council votes from the City's open data, every roll call kept), Modelfiles |
 | `deploy/` | Production deploy script, `install.sh`, Caddyfile and systemd units |
 | `docs/` | Architecture guides, ADRs (`docs/adr/`), `operations.md` and `repo-settings.md` |
 | `test/` | Integration, end-to-end and headless Chrome browser tests |
@@ -212,17 +233,21 @@ go run ./cmd/ct-gateway serve \
 </div>
 
 - **Contribute:** Read [CONTRIBUTING.md](CONTRIBUTING.md) (branch rules, local gates and PR review workflow).
+- **Community Rules:** Read the [Community Rules & Acceptable Use](https://communitytokens.org/security#community-rules) for everyone who uses the network or shares a computer on it.
 - **Community standards:** Read [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **Security:** Report vulnerabilities privately via [SECURITY.md](SECURITY.md).
+- **Our official accounts:** [X](https://x.com/communitytokens) · [Bluesky](https://bsky.app/profile/communitytokens.org) · [YouTube](https://www.youtube.com/@communitytokens) · [Twitch](https://www.twitch.tv/communitytokens) · [LinkedIn](https://www.linkedin.com/showcase/communitytokens/)
 - **PR gates:** Pull requests to `main` must pass `ci-status` and receive one maintainer approval (repository administrators may merge directly to keep maintenance and releases moving).
 
 ### Licences
 
 - **Source code (`LICENSE`):** [GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE). Copyright 2026 Economy of Wisdom Foundation.
-- **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/`, including April's mascots, pixel badges, stickers and banners.
-- **Third-party components:** Go modules, web fonts (`web/fonts/OFL-*.txt`) and vendored `@mlc-ai/web-llm` (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) keep their own licences.
+- **Artwork, mascots, badges and branding (`LICENSE-ARTWORK`):** [CC BY-NC-ND 4.0](LICENSE-ARTWORK). Protects original visual assets under `web/img/`, `web/chat/img/` and `tools/art/` and the banner and relay picture in `docs/img/`, including April's mascots, pixel badges, stickers and banners.
+- **Third-party components:** Go modules, web fonts (`web/fonts/OFL-*.txt`) and vendored `@mlc-ai/web-llm` (`web/vendor/LICENSE-web-llm.txt`, Apache-2.0) keep their own licences. Each release carries `LICENSE` and `THIRD_PARTY_NOTICES`, which holds the licence texts of everything its binaries contain; the site serves both under `/dl/` ([ADR 0067](docs/adr/0067-a-release-carries-its-licence-texts.md)).
 - **Partner logos:** the logos under `web/img/partners/` belong to their owners and sit outside both licences ([ADR 0027](docs/adr/0027-partner-logos-sit-outside-the-artwork-licence.md)).
-- **City of Vancouver data:** the council voting records under `test/integration/testdata/civic-brief/` are under the [Open Government Licence - Vancouver](https://opendata.vancouver.ca/pages/licence/) (see that folder's `README.md`).
+- **Map data of the two pixel cities:** the pictures of Vancouver Pixels and Solnechnogorsk Pixels under `web/img/showcase/` are drawn from data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), information licensed under the [Open Government Licence – Vancouver](https://opendata.vancouver.ca/pages/licence/) and [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/). The showcase's pages and the landing page give these credits, and `LICENSE-ARTWORK` lists them.
+- **Artificial Analysis data:** the scores, ranks, model names and model ids that `cmd/ct-catalog-refresh` reads from [Artificial Analysis](https://artificialanalysis.ai) into `internal/recommend/catalog.json` remain theirs and sit outside the AGPL-3.0 licence. Each output that shows them credits Artificial Analysis and says the tiers and picks are Community Tokens' own.
+- **City of Vancouver data:** the council voting records under `test/integration/testdata/civic-brief/` and public art records fetched by `examples/field-guide.py` are under the [Open Government Licence - Vancouver](https://opendata.vancouver.ca/pages/licence/) (see `test/integration/testdata/civic-brief/README.md`).
 
 ---
 

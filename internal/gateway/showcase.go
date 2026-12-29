@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -14,9 +15,8 @@ import (
 )
 
 const (
-	maxShowcaseItems   = 6
-	maxShowcaseHTML    = 4 << 20 // 4 MiB self-contained HTML bundle (with embedded images)
-	maxShowcaseBody    = 5 << 20 // JSON envelope around HTML
+	maxShowcaseHTML    = 25 << 20 // one page with its pictures, video and sound; the server holds a page in memory for each viewer (ADR 0064)
+	maxShowcaseBody    = 30 << 20 // JSON envelope around HTML
 	showcaseMinGap     = 5 * time.Second
 	maxShowcaseTitle   = 80
 	maxShowcaseSummary = 200
@@ -27,7 +27,8 @@ const (
 	// showcasePreviewCSP locks every published HTML portfolio inside a full browser sandbox with
 	// zero JavaScript execution, zero external network access, and an opaque origin so untrusted
 	// model-generated HTML can never run code on or read cookies/storage from the gateway domain.
-	showcasePreviewCSP = "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; " +
+	// Pictures, video and sound load only from data: URLs inside the page (ADR 0064).
+	showcasePreviewCSP = "sandbox; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; " +
 		"font-src 'none'; script-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 )
 
@@ -77,7 +78,7 @@ func (g *Gateway) authShowcasePublisher(ctx context.Context, w http.ResponseWrit
 		return "", "", "", false
 	}
 	if trust == trustOwner {
-		return "box:" + k.OwnerBox, k.OwnerBox, k.OwnerBox, true
+		return store.ShowcaseOwnerBox + k.OwnerBox, k.OwnerBox, k.OwnerBox, true
 	}
 	if k.OwnerBox != "" {
 		// The owner key of a disabled or missing box publishes nothing, whatever vouches it holds.
@@ -92,7 +93,7 @@ func (g *Gateway) authShowcasePublisher(ctx context.Context, w http.ResponseWrit
 	if pub == "" {
 		pub = "vouched-key"
 	}
-	return "key:" + k.ID, "", pub, true
+	return store.ShowcaseOwnerKey + k.ID, "", pub, true
 }
 
 // showcaseState holds per-publisher rate-limit timestamps; published portfolios persist in SQLite.
@@ -151,12 +152,11 @@ func (g *Gateway) listShowcase(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// postShowcase publishes or updates an ephemeral multi-node community portfolio (POST /api/showcase).
+// postShowcase publishes or updates a multi-node community portfolio (POST /api/showcase).
 // Requires an active enrolled box owner key or a peer-vouched consumer API key.
 func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context())
-	ownerID, ownerBox, publisher, ok := g.authShowcasePublisher(sctx, w, r)
-	if !ok {
+	if _, _, _, ok := g.authShowcasePublisher(sctx, w, r); !ok { // before the body is read
 		return
 	}
 	var req struct {
@@ -172,6 +172,11 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		HTML       string         `json:"html"`
 	}
 	if !decodeJSON(w, r, maxShowcaseBody, &req) {
+		return
+	}
+	// The body may take minutes to arrive, and the key can lose its box or its vouch meanwhile.
+	ownerID, ownerBox, publisher, ok := g.authShowcasePublisher(sctx, w, r)
+	if !ok {
 		return
 	}
 	slug := strings.ToLower(strings.TrimSpace(req.Slug))
@@ -198,7 +203,7 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(html) > maxShowcaseHTML {
-		writeError(w, http.StatusRequestEntityTooLarge, "html exceeds 4 MiB limit")
+		writeError(w, http.StatusRequestEntityTooLarge, "html exceeds 25 MiB limit")
 		return
 	}
 	codeBox := strings.ToLower(strings.TrimSpace(req.CodeBox))
@@ -267,7 +272,7 @@ func (g *Gateway) postShowcase(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:  now,
 		HTML:       html,
 	}
-	if err := g.st.UpsertShowcase(sctx, sc, maxShowcaseItems); errors.Is(err, store.ErrShowcaseOwner) {
+	if err := g.st.UpsertShowcase(sctx, sc); errors.Is(err, store.ErrShowcaseOwner) {
 		writeError(w, http.StatusForbidden, "that showcase slug belongs to another publisher")
 		return
 	} else if err != nil {
@@ -307,7 +312,7 @@ func (g *Gateway) previewShowcase(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(sc.HTML))
+	_, _ = io.WriteString(w, sc.HTML) // no second copy of a large page
 }
 
 // downloadShowcase serves a published portfolio's self-contained HTML file as a download attachment.
@@ -325,5 +330,5 @@ func (g *Gateway) downloadShowcase(w http.ResponseWriter, r *http.Request) {
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(sc.HTML))
+	_, _ = io.WriteString(w, sc.HTML) // no second copy of a large page
 }

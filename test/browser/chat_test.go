@@ -135,6 +135,9 @@ func startChatSiteWith(t *testing.T, wrap func(http.Handler) http.Handler) *chat
 	if err := gw.SetOrigin(origin); err != nil {
 		t.Fatal(err)
 	}
+	if err := gw.RecordSite(t.Context()); err != nil { // as serve does: admin commands read the http origin
+		t.Fatal(err)
+	}
 	srv.Start()
 	t.Cleanup(func() {
 		hub.Close()
@@ -701,12 +704,6 @@ func (p *chatTab) typeInto(sel, s string) {
 
 func newChatTab(t *testing.T, vp chatViewport) *chatTab {
 	t.Helper()
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
-	t.Cleanup(cancel)
-	ctx, cancel := chromedp.NewContext(actx)
-	t.Cleanup(cancel)
-	ctx, cancelT := context.WithTimeout(ctx, 4*time.Minute)
-	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -715,10 +712,8 @@ func newChatTab(t *testing.T, vp chatViewport) *chatTab {
 	for _, f := range old {
 		_ = os.Remove(f)
 	}
+	ctx := startChrome(t, 4*time.Minute, chromeOptions(int(vp.width), int(vp.height)))
 	p := &chatTab{t: t, ctx: ctx, vp: vp, dir: dir}
-	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
-		t.Fatal(err)
-	}
 	p.listen()
 	vopts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.scale)}
 	if vp.mobile {

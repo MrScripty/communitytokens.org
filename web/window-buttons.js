@@ -11,6 +11,15 @@
 // stands; Maximize fixes it over the screen, with the page behind it out of reach; Close takes it
 // off the page. The stylesheets draw each state from the classes set here: is-min and is-max on
 // the window, has-max and has-taskbar on the root.
+//
+// A page with a taskbar of its own, a nav.task, may keep a place in it for a window: a link to the window or
+// a button, with the window's id in data-window. Such a window needs no second taskbar. Rolled up, it still
+// stands on the page. Closed, it comes back from that place, whose class "gone" says so. Where the screen
+// has no room for the button, the link that its data-beside names does its work.
+//
+// A page can open or put away a window of its own with an event on it: ct-window with the detail
+// "open" shows it, out of the taskbar too, and puts the focus on its title; "away" hides it and
+// takes its taskbar button off.
 "use strict";
 
 (function () {
@@ -41,14 +50,14 @@
       body.id = freeId((win.id || "window-" + (all.length + 1)) + "-body");
     }
     const w = { win: win, head: head, body: body, title: title, min: min, max: max, name: title.textContent.trim(),
-      state: "normal", task: null, scrolls: [] };
+      state: "normal", task: null, scrolls: [], place: placeOf(win) };
     min.setAttribute("aria-controls", body.id);
     min.setAttribute("aria-expanded", "true");
     min.addEventListener("click", () => set(w, w.state === "min" ? "normal" : "min"));
     max.addEventListener("click", () => set(w, w.state === "max" ? "normal" : "max"));
     close.addEventListener("click", () => {
       set(w, "closed");
-      w.task.focus();
+      (w.place ? doorOf(w.place) : w.task).focus();
     });
     head.addEventListener("mousedown", (e) => {
       if (e.detail > 1 && !control(e.target)) {
@@ -60,7 +69,29 @@
         set(w, w.state === "max" ? "normal" : "max");
       }
     });
+    win.addEventListener("ct-window", (e) => {
+      if (e.detail === "open") {
+        win.hidden = false;
+        reopen(w);
+      } else if (e.detail === "away") {
+        set(w, "normal");
+        win.hidden = true;
+      }
+    });
+    if (w.place && w.place.matches("button")) {
+      w.place.addEventListener("click", () => reopen(w));
+    }
     all.push(w);
+  }
+
+  // placeOf is a window's place in the page's own taskbar, or null.
+  function placeOf(win) {
+    return win.id ? document.querySelector('nav.task [data-window="' + win.id + '"]') : null;
+  }
+
+  // doorOf is what a visitor presses to bring a window back from its place.
+  function doorOf(place) {
+    return place.getClientRects().length > 0 || !place.dataset.beside ? place : document.querySelector('nav.task a[href="#' + place.dataset.beside + '"]');
   }
 
   // A double-click on a window or taskbar button acts once. After the first click the window may
@@ -69,7 +100,7 @@
   // clicks reach nothing. A press of Enter or Space makes a click of detail 0.
   document.addEventListener("mousedown", (e) => {
     if (e.detail <= 1) {
-      first = e.target instanceof Element ? e.target.closest(".titlebar button, .taskbar button") : null;
+      first = e.target instanceof Element ? e.target.closest(".titlebar button, .taskbar button, nav.task [data-window]") : null;
     } else if (first) {
       e.preventDefault();
     }
@@ -110,8 +141,20 @@
     if (maxed && maxed !== w) {
       set(maxed, "normal");
     }
+    const back = all.filter((x) => x.place && (x.state === "closed" ? doorOf(x.place) : x.state === "min" ? x.place : null) === a);
     if (w && (w.state === "min" || w.state === "closed")) {
       set(w, "normal");
+    }
+    if (back.length > 0) {
+      back.forEach((x) => set(x, "normal"));
+      const own = back.find((x) => x.place === a);
+      if (own) {
+        window.setTimeout(() => { // the browser goes to the part first, and drops the focus
+          if (document.activeElement === document.body || document.activeElement === a) {
+            focusTitle(own);
+          }
+        });
+      }
     }
   });
 
@@ -214,6 +257,10 @@
   // task shows or takes away a window's taskbar button, keeping the buttons in page order, and
   // shows the taskbar while it holds any.
   function task(w, on) {
+    if (w.place) {
+      w.place.classList.toggle("gone", w.state === "closed");
+      return;
+    }
     if (on && !w.task) {
       w.task = document.createElement("button");
       w.task.type = "button";
@@ -254,6 +301,10 @@
     }
     set(w, "normal");
     w.head.scrollIntoView({ block: "nearest" });
+    focusTitle(w);
+  }
+
+  function focusTitle(w) {
     const t = w.title;
     if (!t.hasAttribute("tabindex")) {
       t.setAttribute("tabindex", "-1");

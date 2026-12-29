@@ -222,6 +222,77 @@ case_hygiene_shellcheck_directive_without_reason() {
   ok
 }
 
+case_hygiene_conflict_markers() {
+  case_name=hygiene_conflict_markers
+  reset_copy
+  printf '# Planted\n\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> 1234567 (planted)\n' | plant docs/zz_planted.md
+  run_check hygiene
+  must_fail
+  must_show "docs/zz_planted.md:3"
+  must_show "docs/zz_planted.md:5"
+  must_show "docs/zz_planted.md:7"
+  ok
+}
+
+# A file whose name reads as a grep option leaves the scan as it is.
+case_hygiene_conflict_markers_option_names() {
+  case_name=hygiene_conflict_markers_option_names
+  reset_copy
+  printf 'quiet\n' >"${repo}/-q"
+  printf '# Planted\n\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> 1234567 (planted)\n' | plant docs/zz_planted.md
+  run_check hygiene
+  must_fail
+  must_show "docs/zz_planted.md:3"
+  must_show "docs/zz_planted.md:5"
+  must_show "docs/zz_planted.md:7"
+  reset_copy
+  printf 'inverted\n' >"${repo}/-v"
+  run_check hygiene
+  must_pass
+  ok
+}
+
+# A file grep cannot read fails the stage. Root reads every file, so the case needs another user.
+case_hygiene_conflict_scan_error() {
+  case_name=hygiene_conflict_scan_error
+  reset_copy
+  printf '# Planted\n' | plant docs/zz_planted.md
+  chmod 000 "${repo}/docs/zz_planted.md"
+  if [[ -r "${repo}/docs/zz_planted.md" ]]; then
+    echo "skip ${case_name}: this user reads a file of mode 000"
+    return 0
+  fi
+  run_check hygiene
+  must_fail
+  must_show "conflict-marker scan failed (grep exit 2)"
+  must_show "docs/zz_planted.md"
+  ok
+}
+
+# Markers in a file with CRLF line endings count too, with or without a label. A longer rule of =
+# is no marker.
+case_hygiene_conflict_markers_crlf() {
+  case_name=hygiene_conflict_markers_crlf
+  reset_copy
+  printf '<<<<<<< HEAD\r\nours\r\n||||||| base\r\n=======\r\ntheirs\r\n>>>>>>> 1234567 (planted)\r\n' | plant docs/zz_labels.md
+  printf '<<<<<<<\r\n|||||||\r\n=======\r\n>>>>>>>\r\n' | plant docs/zz_bare.md
+  run_check hygiene
+  must_fail
+  must_show "docs/zz_labels.md:1"
+  must_show "docs/zz_labels.md:3"
+  must_show "docs/zz_labels.md:4"
+  must_show "docs/zz_labels.md:6"
+  must_show "docs/zz_bare.md:1"
+  must_show "docs/zz_bare.md:2"
+  must_show "docs/zz_bare.md:3"
+  must_show "docs/zz_bare.md:4"
+  reset_copy
+  printf 'Title\r\n========\r\n\r\n======= text\r\n' | plant docs/zz_planted.md
+  run_check hygiene
+  must_pass
+  ok
+}
+
 case_hygiene_hooks_path_unset() {
   case_name=hygiene_hooks_path_unset
   reset_copy
@@ -465,6 +536,19 @@ case_test_coverage_floor() {
   run_check test
   must_fail
   must_show "below the floor"
+  ok
+}
+
+case_test_package_time_limit() {
+  local runs
+  case_name=test_package_time_limit
+  reset_copy
+  : >"${out}"
+  # GitHub's runners differ: internal/gateway took 213 s on one and passed 300 s on a slower one, with its
+  # tests still passing. The CI job ends after 10 minutes, so the limit stays below that. Both modules' runs
+  # carry it.
+  runs=$(grep -c -E 'go (-C tools )?test -race -shuffle=on -count=1 -timeout=480s ' "${repo}/check.sh" || true)
+  [[ "${runs}" -eq 2 ]] || fail_case "check.sh test does not give each package 480 s in both modules"
   ok
 }
 
@@ -981,6 +1065,10 @@ main() {
   case_hygiene_nolint_without_reason
   case_hygiene_nolint_with_reason
   case_hygiene_shellcheck_directive_without_reason
+  case_hygiene_conflict_markers
+  case_hygiene_conflict_markers_option_names
+  case_hygiene_conflict_scan_error
+  case_hygiene_conflict_markers_crlf
   case_hygiene_hooks_path_unset
   case_lint_clean
   case_lint_new_go_finding
@@ -998,6 +1086,7 @@ main() {
   case_test_clean_and_sandboxed
   case_test_failing_test
   case_test_coverage_floor
+  case_test_package_time_limit
   case_test_keeps_live_variables_out
   case_engine_needs_an_engine_test
   case_secrets_clean

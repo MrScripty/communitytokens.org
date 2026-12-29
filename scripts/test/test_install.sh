@@ -4,7 +4,8 @@
 # arguments). Covers: the right download for each platform, under sh, dash and bash --posix; a
 # tampered download (checksum mismatch: exit non-zero, nothing run, nothing installed); unsupported
 # platforms; a missing or malformed code; no checksum tool; a script cut short; refused CT_SERVER
-# values. The code never appears in the script's output.
+# values; and the command a gateway other than communitytokens.org prints, run as it is pasted. The
+# code never appears in the script's output.
 #
 # Usage: scripts/test/test_install.sh
 # bash 3.2 (macOS) or later; needs go, curl, shasum, and dash when it is installed.
@@ -13,7 +14,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/ct-install-test.XXXXXX")
 gateway_pid=
+region_pid=
 cleanup() {
+	if [[ -n "${region_pid}" ]]; then
+		kill "${region_pid}" 2>/dev/null || true
+		wait "${region_pid}" 2>/dev/null || true
+	fi
 	if [[ -n "${gateway_pid}" ]]; then
 		kill "${gateway_pid}" 2>/dev/null || true
 		wait "${gateway_pid}" 2>/dev/null || true
@@ -230,11 +236,13 @@ for row in "Linux riscv64" "Linux i686" "Linux armv7l" "FreeBSD amd64" "MINGW64_
 	expect "uname ${s} ${m}: nothing downloaded or run" untouched
 done
 
-# Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps in the README.
+# Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps, which the repo
+# holds at that path (cmd/ct-agent reads them in its tests), and names the gateway to set there.
 for s in MINGW64_NT-10.0-19045 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-22631; do
 	newhome
 	run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" "FAKE_UNAME_S=${s}" "FAKE_UNAME_M=x86_64" -- "${code}"
-	expect "uname ${s} points to the README's Windows steps" failed_with "#share-from-windows"
+	expect "uname ${s} points to the Windows steps" failed_with "/blob/main/docs/windows.md"
+	expect "uname ${s} names the gateway to set there" failed_with "set \$server to ${base}"
 	expect "uname ${s}: nothing downloaded or run" untouched
 done
 
@@ -255,6 +263,19 @@ for bad in "-x" "abc;touch ${work}/pwned" "abc def" '$(id)'; do
 	run_install "${home}" /bin/sh -- "${bad}"
 	expect "code ${bad} is refused" failed_with "characters codes never have"
 	expect "code ${bad}: nothing downloaded or run" untouched
+done
+
+# The message sends a producer back to the gateway they are enrolling at.
+for server in https://frankfurt.communitytokens.org https://frankfurt.communitytokens.org/ ""; do
+	page=${server:-https://communitytokens.org}
+	page=${page%/}
+	newhome
+	run_install "${home}" /bin/sh "CT_SERVER=${server}" --
+	expect "CT_SERVER '${server}': a missing code points to ${page}" failed_with "from ${page}: it ends with the code"
+	newhome
+	run_install "${home}" /bin/sh "CT_SERVER=${server}" -- "bad code!"
+	expect "CT_SERVER '${server}': a malformed code points to ${page}" failed_with "from ${page} again."
+	expect "CT_SERVER '${server}': nothing downloaded or run" untouched
 done
 
 # The checksum tool: either one works; with neither, nothing is installed.
@@ -316,6 +337,47 @@ for cut in $((size / 4)) $((size / 2)) $((size * 3 / 4)) $((size - last)); do
 	set -e
 	expect "install.sh cut to ${cut} of ${size} bytes downloads and runs nothing" untouched
 done
+
+# One-command update mode: --update refreshes the binary without running enroll or run, and keeps
+# the installed binary untouched if the download is tampered.
+newhome
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+expect "--update installs the agent without enrolling" installed linux-amd64
+expect "--update runs version check and skips enroll/run" ran "linux-amd64 version"
+printf '#!/bin/sh\nexit 0\n' >"${dl}/ct-agent-linux-amd64"
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- --update
+stage
+expect "--update refuses a tampered download" failed_with "does not match"
+expect "--update keeps the installed agent after a tampered download" installed linux-amd64
+
+# The command a gateway other than communitytokens.org prints, run as a producer pastes it, with no
+# CT_SERVER of the producer's own: the download, the checksum and the enrollment all use that gateway.
+# It prints its --origin, whose port is known only once it listens, so the test puts the port in.
+"${work}/ct-gateway" serve --db "${work}/region.db" --listen 127.0.0.1:0 --internal-listen 127.0.0.1:0 \
+	--dl "${dl}" --domain 127.0.0.1 --origin http://127.0.0.1:9 2>"${work}/region.log" &
+region_pid=$!
+port=
+for _ in $(seq 50); do
+	port=$(sed -n 's/.* on 127\.0\.0\.1:\([0-9][0-9]*\), internal on .*/\1/p' "${work}/region.log")
+	if [[ -n "${port}" ]]; then break; fi
+	sleep 0.1
+done
+region=http://127.0.0.1:${port}
+invite=$("${work}/ct-gateway" admin --db "${work}/region.db" invite "a producer")
+printf '{"invite":"%s","box":"regionbox"}' "${invite}" >"${work}/start.json"
+started=$(curl -sS -H 'Content-Type: application/json' --data-binary "@${work}/start.json" "${region}/api/enroll/start")
+command=$(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' <<<"${started}")
+issued=$(sed -n 's/.*"code":"\([^"]*\)".*/\1/p' <<<"${started}")
+want="curl -fsSL http://127.0.0.1:9/install.sh | CT_SERVER=http://127.0.0.1:9 sh -s -- ${issued}"
+expect "another gateway's command names that gateway" test -n "${issued}" -a "${command}" = "${want}"
+newhome
+: >"${agentlog}"
+env -u CT_SERVER HOME="${home}" CT_TEST_LOG="${agentlog}" PATH="${shim}:${PATH}" FAKE_UNAME_S=Darwin FAKE_UNAME_M=arm64 \
+	/bin/sh -c "${command//127.0.0.1:9/127.0.0.1:${port}}" >"${work}/out" 2>&1 || true
+expect "another gateway's command, pasted, enrolls at that gateway" ran "darwin-arm64 enroll ${issued} --server ${region}" "darwin-arm64 run"
+kill "${region_pid}"
+wait "${region_pid}" 2>/dev/null || true
+region_pid=
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

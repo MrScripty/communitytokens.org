@@ -68,7 +68,9 @@ producer's enrollment is shown on a projector.
   offline, which the demo shows. A launchd or systemd user service comes
   after the demo (design, "After the demo").
 - A producer who loses both the agent's configuration and the owner key needs
-  Sev to release the name.
+  Sev to release the name. Amended by ADR 0069: a producer who holds both takes
+  the box off the network themselves with `ct-agent leave`, and one who lost
+  either needs the operator to release the name.
 
 ## Options turned down
 

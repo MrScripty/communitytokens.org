@@ -41,6 +41,9 @@ const (
 	nodeName     = "node-e2e"
 )
 
+// directoryTools is how many tools a client without a key sees.
+const directoryTools = 8
+
 // The manifests' timeouts. A call that must answer gets the highest limit a manifest takes, the
 // one the execnode tests give such calls: one fresh instance of the test plugin, a Go program,
 // takes 200 ms to 750 ms on a loaded machine. The spin call alone runs under the short limit it
@@ -366,16 +369,16 @@ func TestToolsEndToEnd(t *testing.T) {
 
 	echo := map[string]any{"do": "echo", "text": resultMarker, "note": argMarker}
 
-	// A keyless client sees the seven directory tools and cannot call a plugin tool.
+	// A keyless client sees the directory tools and cannot call a plugin tool.
 	anon := keyedClient(t, srv.URL, "")
-	if n, names := listCount(t, anon); n != 7 || slices.Contains(names, "test_echo") {
-		t.Fatalf("a keyless client lists %d tools %v, want the 7 directory tools", n, names)
+	if n, names := listCount(t, anon); n != directoryTools || slices.Contains(names, "test_echo") {
+		t.Fatalf("a keyless client lists %d tools %v, want the %d directory tools", n, names, directoryTools)
 	}
 	if _, _, err := callText(t, anon, "test_echo", echo); err == nil {
 		t.Fatal("a keyless call to test_echo succeeded, want an unknown-tool error")
 	}
 
-	// An unvouched key lists the plugin tools beside the seven, and its call is refused.
+	// An unvouched key lists the plugin tools beside the directory tools, and its call is refused.
 	var issued struct {
 		Key   string `json:"key"`
 		KeyID string `json:"key_id"`
@@ -390,8 +393,8 @@ func TestToolsEndToEnd(t *testing.T) {
 		t.Fatalf("POST /api/keys = %d %s", resp.StatusCode, body)
 	}
 	user := keyedClient(t, srv.URL, issued.Key)
-	if n, _ := listCount(t, user); n != 7+len(manifests) {
-		t.Fatalf("an unvouched key lists %d tools, want %d", n, 7+len(manifests))
+	if n, _ := listCount(t, user); n != directoryTools+len(manifests) {
+		t.Fatalf("an unvouched key lists %d tools, want %d", n, directoryTools+len(manifests))
 	}
 	wantText(t, user, "test_echo", echo, toolRefused, true)
 

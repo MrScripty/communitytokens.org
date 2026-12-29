@@ -7,7 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -24,19 +24,191 @@ const (
 	stopPollEvery      = 25 * time.Millisecond
 )
 
-// parseLockHolder parses a lock file's "PID [BOX]" line.
-func parseLockHolder(s string) (pid int, box string) {
+// maxLockLine is how much of a lock file is read. A gateway's address cut short there matches none.
+const maxLockLine = 1024
+
+// lockHeld is what a lock file says of the run that holds it. A field the file lacks, or holds in
+// another shape, is empty: ct-agent before 0.1.23 wrote no server, and older ones no box.
+type lockHeld struct {
+	pid    int
+	box    string
+	server string
+}
+
+// lockLine is the line a run writes in its lock file, "PID BOX SERVER".
+func lockLine(pid int, box, server string) string { return fmt.Sprintf("%d %s %s\n", pid, box, server) }
+
+// parseLock reads a lock file's "PID [BOX [SERVER]]" line. The file is the agent's own, and the
+// checks keep anything else written there out of the messages.
+func parseLock(s string) (held lockHeld) {
 	fields := strings.Fields(s)
 	if len(fields) == 0 {
-		return 0, ""
+		return held
 	}
 	if n, err := strconv.Atoi(fields[0]); err == nil && n > 0 {
-		pid = n
+		held.pid = n
 	}
 	if len(fields) >= 2 && validBox(fields[1]) {
-		box = fields[1]
+		held.box = fields[1]
 	}
-	return pid, box
+	if len(fields) == 3 && cleanLine(fields[2], maxLockLine) == fields[2] {
+		if server, err := checkServer(fields[2]); err == nil && server == fields[2] {
+			held.server = server
+		}
+	}
+	return held
+}
+
+// serves reports whether the lock says that its run serves box on server. Such a run takes a new
+// enrollment for them from the configuration (runner.reload).
+func (h lockHeld) serves(box, server string) bool { return h.box == box && h.server == server }
+
+func (h lockHeld) String() string {
+	if h.pid > 0 {
+		return fmt.Sprintf("another ct-agent run (process %d)", h.pid)
+	}
+	return "another ct-agent run"
+}
+
+// restartText says what the open run serves, what the configuration names now, and how to restart
+// the agent so it serves that. supervised says that another program passes run its box token.
+func (h lockHeld) restartText(env Env, box, server string, supervised bool) string {
+	what := " is serving " + h.box + " on " + h.server
+	switch {
+	case h.box == "":
+		what = " is open, and its lock file does not say which box it serves"
+	case h.server == "":
+		what = " is serving " + h.box + ", and its lock file does not say on which gateway (ct-agent before 0.1.23 leaves that out)"
+	}
+	return fmt.Sprintf("%s%s. %s now names %s on %s. To serve that, restart ct-agent:\n%s", h, what, env.ConfigPath, box, server,
+		restartSteps(env, supervised))
+}
+
+// restartSteps are the commands that restart the agent for this configuration: stop, which ends the
+// run whether a terminal or the service started it, then the installed service or run. A plain run
+// may have no box token when a supervisor passes it, so then that program does the second step.
+func restartSteps(env Env, supervised bool) string {
+	exe, err := os.Executable()
+	if err != nil {
+		exe = "ct-agent"
+	}
+	config := configArg(env)
+	if supervised {
+		return "  " + agentCommand(runtime.GOOS, exe, "stop", config) +
+			"\nThen start ct-agent run again from the program that supervises it, which passes the box token with " + supervisorFlags + "."
+	}
+	return restartCommands(runtime.GOOS, exe, config, serviceRestart(env))
+}
+
+// configArg is what --config takes for env's configuration, "" for the default one.
+func configArg(env Env) string {
+	if def, err := DefaultConfigPath(); err == nil && env.ConfigPath == def {
+		return ""
+	}
+	return env.ConfigPath
+}
+
+// serviceRestart is the command that restarts the installed service that runs env's configuration, ""
+// when there is none.
+func serviceRestart(env Env) string {
+	if !unitServesConfig(env, installedUnit()) {
+		return ""
+	}
+	_, service := installedServiceHint()
+	return service
+}
+
+// installedUnit is the text of the installed service unit, "" when there is none.
+func installedUnit() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	path, err := serviceUnitPath(runtime.GOOS, home)
+	if err != nil {
+		return ""
+	}
+	unit, err := os.ReadFile(path) //nolint:gosec // G304: the agent's own service unit under the home folder
+	if err != nil {
+		return ""
+	}
+	return string(unit)
+}
+
+// unitServesConfig reports whether unit, as installedUnit reads it, runs env's configuration.
+func unitServesConfig(env Env, unit string) bool {
+	return unit != "" && unitServes(runtime.GOOS, unit, env.ConfigPath, configArg(env) == "")
+}
+
+// unitServes reports whether a service unit that ServiceInstall wrote runs config, a full path. A
+// unit that names no configuration runs the default one. ct-agent before 0.1.29 wrote the path as it
+// was typed, so the two are compared as files: a relative one starts at the home folder, where
+// systemd starts a user's service.
+func unitServes(goos, unit, config string, isDefault bool) bool {
+	named, ok := unitConfig(goos, unit)
+	if !ok {
+		return isDefault
+	}
+	if home, err := os.UserHomeDir(); err == nil && !filepath.IsAbs(named) {
+		named = filepath.Join(home, named)
+	}
+	return filepath.Clean(named) == filepath.Clean(config)
+}
+
+// unitConfig is what a unit that renderServiceUnit wrote passes with --config, and whether it passes any.
+func unitConfig(goos, unit string) (string, bool) {
+	if goos == "darwin" {
+		_, rest, ok := strings.Cut(unit, "<string>--config</string>")
+		_, rest, _ = strings.Cut(rest, "<string>")
+		text, _, _ := strings.Cut(rest, "</string>")
+		return html.UnescapeString(text), ok // it reads what xmlEscape writes
+	}
+	_, rest, ok := strings.Cut(unit, " --config ")
+	text, _, _ := strings.Cut(rest, "\n")
+	if quoted, isQuoted := strings.CutPrefix(text, `"`); isQuoted { // as systemdQuote writes it
+		text = strings.NewReplacer(`\\`, `\`, `\"`, `"`).Replace(strings.TrimSuffix(quoted, `"`))
+	}
+	return text, ok
+}
+
+// restartCommands writes the steps as goos's shell takes them. service is the command that restarts
+// the installed service, "" for none. A unit file can be there with no service loaded from it, so run
+// follows it as the way out.
+func restartCommands(goos, exe, config, service string) string {
+	cmd := func(verb string) string { return agentCommand(goos, exe, verb, config) }
+	if service != "" {
+		return "  " + cmd("stop") + "\n  " + service +
+			"\nThe second command restarts the installed service. If it finds no service, run this in its place:\n  " + cmd("run")
+	}
+	return "  " + cmd("stop") + "\n  " + cmd("run")
+}
+
+// agentCommand is one ct-agent command as goos's shell takes it; config "" is the default one.
+func agentCommand(goos, exe, verb, config string) string {
+	s := shellWord(goos, exe) + " " + verb
+	if goos == "windows" && strings.HasPrefix(s, `"`) {
+		s = "& " + s // PowerShell runs a quoted path only after &
+	}
+	if config != "" {
+		s += " --config " + shellWord(goos, config)
+	}
+	return s
+}
+
+// shellWord quotes s for a POSIX shell, or for PowerShell on Windows, when it holds more than the
+// characters every path has.
+func shellWord(goos, s string) string {
+	const plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+:@"
+	if goos == "windows" {
+		if strings.Trim(s, plain+`\`) == "" {
+			return s
+		}
+		return `"` + strings.NewReplacer("`", "``", "$", "`$").Replace(s) + `"`
+	}
+	if s != "" && strings.Trim(s, plain) == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // Stop finds the ct-agent run process holding the configuration's lock file and asks it to shut
@@ -61,7 +233,8 @@ func Stop(ctx context.Context, env Env) error {
 // release. It reports whether a running agent was found and stopped.
 func stopRunning(ctx context.Context, env Env) (bool, error) {
 	lockPath := env.ConfigPath + ".lock"
-	pid, box, running, err := lockHolder(lockPath)
+	held, running, err := lockHolder(lockPath)
+	pid, box := held.pid, held.box
 	if err != nil {
 		return false, fmt.Errorf("checking %s: %w", lockPath, err)
 	}
@@ -76,7 +249,7 @@ func stopRunning(ctx context.Context, env Env) (bool, error) {
 	}
 	deadline := env.Now().Add(stopWait)
 	for {
-		_, _, stillRunning, err := lockHolder(lockPath)
+		_, stillRunning, err := lockHolder(lockPath)
 		if err != nil || !stillRunning {
 			if box != "" {
 				env.printf("Stopped ct-agent for %s (process %d).\n", box, pid)
@@ -184,10 +357,14 @@ func renderServiceUnit(goos, binPath, configPath, logPath string) (string, error
 // ServiceInstall writes an opt-in user launchd agent (macOS) or systemd user unit (Linux) for
 // ct-agent run and prints the command to enable or load it.
 func ServiceInstall(env Env, binPath string) error {
-	explicitConfig := env.ConfigPath
+	explicit := env.ConfigPath != ""
 	env, err := env.withDefaults()
 	if err != nil {
 		return err
+	}
+	unitConfig := "" // the default one
+	if explicit {
+		unitConfig = env.ConfigPath
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -201,7 +378,7 @@ func ServiceInstall(env Env, binPath string) error {
 		binPath = "ct-agent"
 	}
 	logPath := filepath.Join(filepath.Dir(env.ConfigPath), "ct-agent.log")
-	content, err := renderServiceUnit(runtime.GOOS, binPath, explicitConfig, logPath)
+	content, err := renderServiceUnit(runtime.GOOS, binPath, unitConfig, logPath)
 	if err != nil {
 		return err
 	}
@@ -223,7 +400,7 @@ func ServiceInstall(env Env, binPath string) error {
 }
 
 // ServiceRemove deletes the user launchd agent (macOS) or systemd user unit (Linux) and prints the
-// unload or disable command. Removing an absent unit succeeds cleanly.
+// command that ends the service. Removing an absent unit succeeds cleanly.
 func ServiceRemove(env Env) error {
 	env, err := env.withDefaults()
 	if err != nil {
@@ -239,6 +416,8 @@ func ServiceRemove(env Env) error {
 	return nil
 }
 
+// removeServiceUnit deletes the unit file and prints the command that ends a service still loaded
+// from it. That command names the service, since launchctl unload and systemctl disable read the file.
 func removeServiceUnit(env Env) (removed bool, unitPath string, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -256,70 +435,73 @@ func removeServiceUnit(env Env) (removed bool, unitPath string, err error) {
 	switch runtime.GOOS {
 	case "darwin":
 		env.printf("Removed launchd agent: %s\n", unitPath)
-		env.printf("Unload it if loaded: launchctl unload -w %s\n", unitPath)
+		env.printf("Unload it if loaded: launchctl bootout gui/%d/%s\n", os.Getuid(), darwinServiceLabel)
 	case "linux":
 		env.printf("Removed systemd user unit: %s\n", unitPath)
-		env.printf("Disable it if running: systemctl --user disable --now %s && systemctl --user daemon-reload\n", linuxServiceName)
+		env.printf("Stop it if running: systemctl --user stop %s && systemctl --user daemon-reload\n", linuxServiceName)
 	}
 	return true, unitPath, nil
 }
 
-// Uninstall stops a running ct-agent for this configuration, removes any installed user service
-// unit, deletes the local ~/.communitytokens directory (or configured config files), and prints
-// what remains public on the network. When yes is false, Uninstall asks on env.In first.
+// Uninstall stops a running ct-agent for this configuration, removes its user service unit, deletes
+// the local ~/.communitytokens directory (or the configured config files, when another enrollment
+// needs that folder), and prints what remains public on the network. When yes is false, Uninstall asks on
+// env.In first.
 func Uninstall(ctx context.Context, env Env, yes bool) error {
 	env, err := env.withDefaults()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(env.ConfigPath)
-	removeDir := filepath.Base(dir) == ".communitytokens"
-	target := env.ConfigPath
-	if removeDir {
-		target = dir
-	}
 	if !yes {
 		if env.In == nil {
 			return errors.New("refusing to uninstall without a terminal: pass --yes to confirm")
 		}
+		env.printf("Uninstall deletes the box token. Unless you ran ct-agent leave, the box stays on the network, and leaving needs " +
+			"that token: to take the box off, run ct-agent leave first.\n")
+		target, _ := localFiles(env)
 		env.printf("Remove local ct-agent files at %s and any user service unit? [y/N] ", target)
-		r := bufio.NewReader(env.In)
-		line, err := r.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
+		ok, err := readYes(ctx, bufio.NewReader(env.In))
+		if err != nil {
 			return err
 		}
-		ans := strings.ToLower(strings.TrimSpace(line))
-		if ans != "y" && ans != "yes" {
+		if !ok {
 			env.printf("Uninstall cancelled.\n")
 			return nil
 		}
 	}
+	if err := removeLocal(ctx, env); err != nil {
+		return err
+	}
+	env.printf("\nWhat stays public on the network:\n")
+	env.printf("  Public ledger rows stay public.\n")
+	env.printf("  Unless you ran ct-agent leave, your box card stays listed offline until an operator releases the name.\n")
+	return nil
+}
 
+// removeLocal stops a running ct-agent for this configuration, removes the user service unit that
+// runs it, and deletes the local files.
+func removeLocal(ctx context.Context, env Env) error {
 	if _, err := stopRunning(ctx, env); err != nil {
 		return err
 	}
-	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+	dir, wholeFolder := localFiles(env)
+	if unitServesConfig(env, installedUnit()) {
 		if _, _, err := removeServiceUnit(env); err != nil {
 			return err
 		}
 	}
-
-	if removeDir {
+	if wholeFolder {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("removing %s: %w", dir, err)
 		}
 		env.printf("Removed %s.\n", dir)
-	} else {
-		for _, p := range []string{env.ConfigPath, env.ConfigPath + ".lock"} {
-			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("removing %s: %w", p, err)
-			}
-		}
-		env.printf("Removed %s.\n", env.ConfigPath)
+		return nil
 	}
-
-	env.printf("\nWhat stays public on the network:\n")
-	env.printf("  Public ledger rows stay public.\n")
-	env.printf("  Your box card stays listed offline until an operator releases the name.\n")
+	for _, p := range []string{env.ConfigPath, env.ConfigPath + ".lock"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("removing %s: %w", p, err)
+		}
+	}
+	env.printf("Removed %s.\n", env.ConfigPath)
 	return nil
 }
