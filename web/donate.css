@@ -437,6 +437,7 @@
 .framed {
   position: relative;
   overflow: hidden;
+  background: #1a1230;
   border: 14px solid;
   border-color: #a86a30 #6e3f1a #5e3416 #8a5226;
   box-shadow: 0 0 0 2px #0c0818, 0 6px 0 2px #0c0818, 10px 14px 0 rgb(3 4 24 / 0.45);
@@ -450,6 +451,13 @@
   object-fit: cover;
   object-position: 40% 60%;
   image-rendering: auto;
+}
+
+/* The largest picture of the page loads when somebody comes near it (donate.js). Without a script it loads by itself. */
+@media (scripting: enabled) {
+  .framed:not(.near) img {
+    display: none;
+  }
 }
 
 #sustainability {

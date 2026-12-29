@@ -146,6 +146,23 @@ func TestSupportMarks(t *testing.T) {
 	is("the market", "#pathways")
 }
 
+// TestSupportHallWaits: the picture of the hall, the largest one of the page itself, stays out of what a
+// visitor fetches first, and is there by the time somebody comes to it.
+func TestSupportHallWaits(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	p := newTab(t, viewport{name: "support-hall", width: 1440, height: 900, scale: 1})
+	openShowcase(p, s.origin+"/donate")
+	pause(t.Context(), 700*time.Millisecond) // the browser goes on to fetch what is close to the screen
+	const fetched = `performance.getEntriesByType("resource").some((r) => r.name.endsWith("/img/hall.webp"))`
+	if eval[bool](p, "the picture", fetched) {
+		t.Error("the page fetches the picture of the hall before anybody scrolls")
+	}
+	eval[bool](p, "scroll to the market", `(document.getElementById("pathways").scrollIntoView({ behavior: "instant" }), true)`)
+	p.wait("the picture, before one reaches it", fetched, 5*time.Second)
+	p.wait("the picture in its frame", `(() => { const i = document.querySelector(".framed img"); return i.checkVisibility() && i.complete && i.naturalWidth === 1536; })()`, 5*time.Second)
+}
+
 // TestSupportWithoutScripts: the page tells how to give, how to share and how to help, and shows one mail line.
 func TestSupportWithoutScripts(t *testing.T) {
 	skipWithoutBrowser(t)
@@ -153,7 +170,7 @@ func TestSupportWithoutScripts(t *testing.T) {
 	p := newTab(t, viewport{name: "support-no-scripts", width: 1440, height: 900, scale: 1})
 	scriptsOff(p)
 	p.do("open", chromedp.Navigate(s.origin+"/donate"))
-	settles(p, "the parts", `["#support-give h1", "#give-compute .btn.go", ".stalls", ".funds", "#give-time .rows"].every((sel) => { const e = document.querySelector(sel); return e && e.checkVisibility(); })`)
+	settles(p, "the parts", `["#support-give h1", "#give-compute .btn.go", ".stalls", ".funds", ".framed img", "#give-time .rows"].every((sel) => { const e = document.querySelector(sel); return e && e.checkVisibility(); })`)
 	if got := eval[int](p, "mail lines", `[...document.querySelectorAll(".donate-mail")].filter((e) => e.checkVisibility()).length`); got != 1 {
 		t.Errorf("%d lines tell how to give by mail, want one", got)
 	}

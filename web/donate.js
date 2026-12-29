@@ -4,6 +4,18 @@
 
 CT.siteInfo();
 
+// The picture of the hall comes when it is less than a screen away.
+(function () {
+  const frame = document.querySelector(".framed");
+  const near = new IntersectionObserver((list) => {
+    if (list.some((e) => e.isIntersecting)) {
+      frame.classList.add("near");
+      near.disconnect();
+    }
+  }, { rootMargin: "80%" });
+  near.observe(frame);
+})();
+
 // Money and compute stand side by side on a wide screen, so the frame's rule for the taskbar, the last part
 // that has begun, cannot tell them apart. The one that fills the screen is marked, or the one that the
 // address names.
