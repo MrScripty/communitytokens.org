@@ -20,8 +20,9 @@ import (
 // and drawn once for each colour.
 func calmCover(t *testing.T, c color.Color) string {
 	t.Helper()
-	if sent, ok := calmCovers.Load(c); ok {
-		return sent.(string)
+	held, _ := calmCovers.Load(c)
+	if sent, ok := held.(string); ok {
+		return sent
 	}
 	sent := base64.StdEncoding.EncodeToString(coverPNG(t, coverPlain(720, 960, c)))
 	calmCovers.Store(c, sent)

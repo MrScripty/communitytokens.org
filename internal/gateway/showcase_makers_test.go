@@ -46,8 +46,9 @@ func pressedOnce(normal func(raw []byte, whole bool) ([]byte, string, error)) fu
 	}
 	return func(raw []byte, whole bool) ([]byte, string, error) {
 		key := fmt.Sprintf("%x %t", sha256.Sum256(raw), whole)
-		if c, ok := pressed.Load(key); ok {
-			return slices.Clone(c.(cover).out), c.(cover).ctype, nil
+		held, _ := pressed.Load(key)
+		if c, ok := held.(cover); ok {
+			return slices.Clone(c.out), c.ctype, nil
 		}
 		out, ctype, err := normal(raw, whole)
 		if err == nil {
