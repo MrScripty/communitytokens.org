@@ -6,11 +6,6 @@ main {
   --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
 }
 
-/* the head has eight links beside the longest name of all pages */
-.top .pages a {
-  padding-inline: 0.25rem;
-}
-
 /* ---- The room under the roof ---- */
 
 .attic {

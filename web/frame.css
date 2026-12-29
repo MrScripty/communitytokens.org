@@ -444,7 +444,7 @@ i {
 
 .top .pages a {
   display: block;
-  padding: 0.55rem 0.25rem;
+  padding: 0.55rem 0.4rem;
   font: 700 1rem/1.2 var(--title);
   text-decoration: none;
   white-space: nowrap;
@@ -1752,11 +1752,11 @@ table.grid {
   }
 }
 
-/* Beside all the links the image is a size smaller. */
+/* Beside all the links the name of the page stands under that of the site, as the two at the end stand one above
+   the other, so a long name has room too. */
 @media (min-width: 1440px) {
-  .donate-head img {
-    width: 6rem;
-    height: 2rem;
+  .top .home b {
+    display: block;
   }
 }
 
