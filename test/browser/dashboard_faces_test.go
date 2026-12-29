@@ -89,6 +89,25 @@ func TestMapFacesNamed(t *testing.T) {
 	}
 }
 
+// TestMapFacesFollowTheirFrame: when the line under the map takes one more line, the drawing gets lower, and the
+// computers are laid out anew at once. No window changes its size then, and the next answer of the gateway is up
+// to two seconds away.
+func TestMapFacesFollowTheirFrame(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	p := newTab(t, viewport{name: "map-follows-1024", width: 1024, height: 768, scale: 1})
+	p.openList(f, "", 15)
+	eval[bool](p, "stop the reads", `(window.fetch = () => new Promise(() => {}), true)`)
+	pause(t.Context(), 300*time.Millisecond) // an answer under way
+	const height = `document.querySelector("#net-svg").clientHeight`
+	before := eval[float64](p, "the drawing", height)
+	eval[bool](p, "more lines under the map", `(document.querySelector("#net-places").textContent = "Declared places: " + "a town with a long name, ".repeat(5), true)`)
+	p.wait("a lower drawing", height+fmt.Sprintf(` < %.0f`, before), 2*time.Second)
+	p.wait("the map laid out for it", `document.querySelector("#net-svg").dataset.drawn.split(" ")[1] === String(`+height+`)`, 2*time.Second)
+	checkMap(t, p, "after the line under it grew")
+	p.finish(&site{port: f.port})
+}
+
 // TestMapFacesNamedOnPhones: each computer has its whole name on phones of every width, too, with the boxes in the
 // order and the places of the public list.
 func TestMapFacesNamedOnPhones(t *testing.T) {

@@ -76,8 +76,8 @@ has to work after, and none of them slower or further away.
   written whole wherever the drawing has room for it, on two lines when it breaks at a hyphen. With more than ten
   boxes on a phone they stand in two columns, a long name opposite a short one, and the drawing is 36rem high
   there, which gives each of fifteen boxes its name.
-- **Lime marks what answers now.** Chat is lime while its box is online and grey otherwise, where the link
-  stays. Send and Open Messenger are grey.
+- **Lime marks what answers now.** Chat on the card in view is lime while its box is online and grey otherwise,
+  where the link stays. On the cards of browser tabs, which stand side by side, it is grey. Send and Open Messenger are grey.
 - **What waits is drawn.** Where a box or a browser tab will stand, a computer sleeps on a shelf beside the
   words that say what wakes one. Gateways that begin, such as Frankfurt, open with this page.
 - **A typed text turns only itself round.** Names, models and hardware come from other people's computers

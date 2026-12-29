@@ -2054,7 +2054,7 @@ function main(handed, takeKey) {
     const trust = el("p", "bn-card-trust");
     const meta = el("p", "bn-card-meta");
     const apiCode = document.createElement("code");
-    const chat = el("a", "btn sm go", "Chat in Messenger");
+    const chat = el("a", "btn sm", "Chat in Messenger");
     chat.href = "/messenger?tab=" + encodeURIComponent(bn.id);
     const card = el("article", "bn-card sunk", el("div", "bn-card-head", title, pill), trust, meta, el("p", "bn-card-meta", "API: ", apiCode), el("div", "acts", chat));
     return {

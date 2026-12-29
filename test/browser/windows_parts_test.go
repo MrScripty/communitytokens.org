@@ -49,9 +49,7 @@ const partFaults = `((narrow) => {
 	for (const b of all(".title-buttons button")) want(b, "the edge of a title bar's button is", edge(b), "edge-thin");
 	for (const w of all(".win, .window")) {
 		const go = [...w.querySelectorAll(".btn.go:not(.soft)")].filter((b) => b.checkVisibility());
-		const loose = go.filter((b) => !b.closest(".card")); // the card of a computer that answers now has one of its own (ADR 0084)
-		if (loose.length > 1) out.push(name(w) + ": " + loose.length + " green buttons at once");
-		for (const c of w.querySelectorAll(".card")) if (go.filter((b) => c.contains(b)).length > 1) out.push(name(c) + ": more than one green button");
+		if (go.length > 1) out.push(name(w) + ": " + go.length + " green buttons at once");
 	}
 	for (const f of all(':is(.win, .window) :is([type="text"], [type="url"], [type="search"], [type="password"], [type="email"], [type="checkbox"], .tick [type="radio"], select, textarea):not([aria-invalid="true"])')) {
 		const s = of(f);

@@ -510,6 +510,16 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   function refresh() {
     draw();
     summarize();
+    if (outgrown()) {
+      draw();
+      summarize();
+    }
+  }
+
+  // outgrown tells whether the drawing has another size than the one it is drawn for: the line under it takes a
+  // second line where the places need it.
+  function outgrown() {
+    return !!svg.clientHeight && svg.dataset.drawn !== svg.clientWidth + " " + svg.clientHeight;
   }
 
   function draw() {
@@ -1872,6 +1882,11 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   if (alone) {
     return map; // it stays where it opened, so the page keeps every key, wheel and finger
   }
+  new ResizeObserver(() => {
+    if (svg.dataset.drawn && outgrown()) {
+      soon();
+    }
+  }).observe(svg);
 
   // ---- Hands on the map ----
 

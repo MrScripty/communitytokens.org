@@ -474,6 +474,28 @@ func TestControlRoomCards(t *testing.T) {
 	}
 }
 
+// TestControlRoomOneGreen: with many computers and two browser tabs that answer, each window shows one green
+// button at the most (ADR 0091): Chat on the card in view.
+func TestControlRoomOneGreen(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	first, ok := f.tabs[0].(map[string]any)
+	if !ok {
+		t.Fatal("the control room has no browser tab")
+	}
+	second := maps.Clone(first)
+	second["id"], second["display_name"] = "tab-porch", "porch-tablet"
+	f.tabs = append(f.tabs, second)
+	p := newTab(t, viewport{name: "control-green-1440", width: 1440, height: 900, scale: 1})
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("the cards", `document.querySelectorAll(".bn-card").length === 2 && document.querySelectorAll("#cards .card").length === 15`, 20*time.Second)
+	sameParts(p, "/dashboard with two browser tabs")
+	if got := eval[string](p, "the green one", `[...document.querySelectorAll("#compute-you-can-use .btn.go")].filter((b) => b.checkVisibility()).map((b) => b.textContent).join()`); got != "Chat" {
+		t.Errorf("the green buttons beside the list are %q, want Chat alone", got)
+	}
+	p.finish(&site{port: f.port})
+}
+
 // TestControlRoomReadable: with a network in the page all of its words stand on a ground that they can be read
 // on, on every floor, and on the amber sign too.
 func TestControlRoomReadable(t *testing.T) {
