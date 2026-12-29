@@ -30,9 +30,9 @@ const (
 	hubDomain = "communitytokens.org"
 )
 
-// entryInput is what a maker sends about a game or an app, beside its cover and the tick.
+// entryInput is what a maker sends, beside the cover and the tick.
 type entryInput struct {
-	Kind    string `json:"kind"` // "game" or "app"
+	Kind    string `json:"kind"` // the word of a category (web.Kinds)
 	Name    string `json:"name"` // the entry's name in its address; empty makes one from the title
 	Title   string `json:"title"`
 	Line    string `json:"line"`
@@ -41,6 +41,8 @@ type entryInput struct {
 	Made    string `json:"made"`
 	Pool    bool   `json:"pool"` // the maker says that it calls community computers
 	Paid    bool   `json:"paid"`
+	Trailer string `json:"trailer"` // two more links, for the categories that have them
+	Shop    string `json:"shop"`
 
 	Domain string `json:"-"` // the gateway's own domain, set by the gateway
 }
@@ -54,8 +56,13 @@ var routeEntryNames = []string{"entries", "mine", "new", "add"}
 // HTML included, without its control, direction and invisible characters. An error starts with the
 // field it is about and is written for the maker. The gateway never opens the address.
 func cleanEntry(in entryInput) (store.ShowcaseEntry, error) {
-	if in.Kind != "game" && in.Kind != "app" {
-		return store.ShowcaseEntry{}, errors.New(`kind must be "game" or "app"`)
+	kind, ok := web.KindNamed(in.Kind)
+	if !ok {
+		var words []string
+		for _, k := range web.Kinds() {
+			words = append(words, k.Word)
+		}
+		return store.ShowcaseEntry{}, errors.New("kind must be one of these: " + strings.Join(words, ", "))
 	}
 	e := store.ShowcaseEntry{Kind: in.Kind, Paid: in.Paid, ClaimsPool: in.Pool}
 	for _, f := range []struct {
@@ -79,7 +86,7 @@ func cleanEntry(in entryInput) (store.ShowcaseEntry, error) {
 		return store.ShowcaseEntry{}, errors.New("title must not claim to be Community Tokens or the Economy of Wisdom Foundation")
 	}
 	if ownEntry(e.Title) {
-		return store.ShowcaseEntry{}, errors.New("title belongs to a game or an app that is already on the showcase")
+		return store.ShowcaseEntry{}, errors.New("title belongs to something that is already on the showcase")
 	}
 	if claimsUs(e.By) {
 		return store.ShowcaseEntry{}, errors.New("by must not claim to be Community Tokens or the Economy of Wisdom Foundation")
@@ -87,6 +94,21 @@ func cleanEntry(in entryInput) (store.ShowcaseEntry, error) {
 	var err error
 	if e.Address, err = cleanEntryAddress(in.Address, in.Domain); err != nil {
 		return store.ShowcaseEntry{}, err
+	}
+	for _, l := range []struct {
+		field, typed string
+		has          web.Offer
+		to           *string
+	}{{"trailer", in.Trailer, kind.Trailer, &e.Trailer}, {"shop", in.Shop, kind.Shop, &e.Shop}} {
+		if strings.TrimSpace(l.typed) == "" {
+			continue
+		}
+		if l.has.Label == "" {
+			return store.ShowcaseEntry{}, fmt.Errorf("%s is a link that this category has no place for: leave it out", l.field)
+		}
+		if *l.to, err = cleanEntryLink(l.field, l.typed, in.Domain); err != nil {
+			return store.ShowcaseEntry{}, err
+		}
 	}
 	if e.Name, err = cleanEntryName(in.Name, e.Title); err != nil {
 		return store.ShowcaseEntry{}, err
@@ -176,47 +198,56 @@ func cleanEntryText(s string) string {
 	return b.String()
 }
 
-// cleanEntryAddress checks the address of a maker's own site and returns it with its host in lower
-// case. A browser follows it, so a form that browsers and Go read in two ways is refused.
+// cleanEntryAddress checks the address of a maker's own site and returns it with its host in lower case.
 func cleanEntryAddress(raw, domain string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if strings.TrimSpace(raw) == "" {
 		return "", errors.New("address is required")
 	}
-	tooLong := fmt.Errorf("address must be %d characters or fewer", maxEntryAddress)
+	return cleanEntryLink("address", raw, domain)
+}
+
+// cleanEntryLink checks a link that stands in field, as cleanEntryAddress has it. A browser follows it, so a
+// form that browsers and Go read in two ways is refused. A refusal starts with the field.
+func cleanEntryLink(field, raw, domain string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	refuse := func(why string) (string, error) { return "", errors.New(field + " " + why) }
+	tooLong := fmt.Sprintf("must be %d characters or fewer", maxEntryAddress)
 	if len(raw) > maxEntryAddress {
-		return "", tooLong
+		return refuse(tooLong)
 	}
 	if strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' || strings.ContainsRune("\\\"<>`", r) }) {
-		return "", errors.New("address must be in the form a browser copies it: ASCII letters, digits and signs, without spaces")
+		return refuse("must be in the form a browser copies it: ASCII letters, digits and signs, without spaces")
 	}
 	u, err := url.Parse(raw)
 	if _, bad := errors.AsType[url.EscapeError](err); bad {
-		return "", errors.New("address has a % that is no part of a code like %20: write it as %25")
+		return refuse("has a % that is no part of a code like %20: write it as %25")
 	}
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", errors.New("address must be a full web address that starts with https://")
+		return refuse("must be a full web address that starts with https://")
 	}
 	if u.User != nil {
-		return "", errors.New("address must not hold a login")
+		return refuse("must not hold a login")
 	}
 	host := strings.ToLower(u.Host)
 	if strings.Contains(host, ":") {
-		return "", errors.New("address must use a domain name without a port")
+		return refuse("must use a domain name without a port")
 	}
 	if !proto.PublicHost(host) {
-		return "", errors.New("address must use a public domain name in ASCII letters, digits and hyphens: " +
+		return refuse("must use a public domain name in ASCII letters, digits and hyphens: " +
 			"a name in another script goes in its ASCII form, which starts with xn--")
 	}
 	for _, own := range []string{hubDomain, strings.ToLower(domain)} {
 		if own != "" && (host == own || strings.HasSuffix(host, "."+own)) {
-			return "", errors.New("address must be on your own site: this one is on ours")
+			if field == "address" {
+				return refuse("must be on your own site: this one is on ours")
+			}
+			return refuse("must be on another site: this one is ours")
 		}
 	}
 	u.Host = host
 	out := u.String()
 	if len(out) > maxEntryAddress {
-		return "", tooLong
+		return refuse(tooLong)
 	}
 	return out, nil
 }

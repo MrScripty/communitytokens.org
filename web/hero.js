@@ -416,12 +416,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     };
 
-    const inviteBtn = $("hero-copy-invite");
-    if (inviteBtn) {
-      inviteBtn.onclick = () => {
-        CT.copyText(inviteBtn, location.origin + "/?ref=" + encodeURIComponent(card.name) + "#share-your-computer");
-      };
-    }
+    $("hero-invite").onclick = () => CT.inviteFriend();
 
     // Self-service owner profile editing (PATCH /api/boxes/{name}).
     const editToggle = $("hero-edit-toggle");
@@ -531,12 +526,17 @@ document.addEventListener("DOMContentLoaded", () => {
       $("hero-badges-list").replaceChildren(el("p", "empty", "Badges appear automatically once the gateway records qualifying compute or Foundation awards."));
     }
 
-    if (!shown) {
+    const first = !shown;
+    if (first) {
       shown = card.name;
       window.setTimeout(() => statuses.start(), 5000);
     }
     wireEmbedGenerator(card.name, card.display_name, held);
     CT.ownBox(card.name);
+    // The box's card in the dashboard leads here. The fonts set the heights above it.
+    if (first && location.hash === "#invite-a-friend") {
+      document.fonts.ready.then(() => CT.inviteFriend());
+    }
     // A link to the badges finds their window hidden until now. The fonts set the heights above it.
     if (location.hash === "#hero-badges-window") {
       document.fonts.ready.then(() => $("hero-badges-window").scrollIntoView({ block: "start" }));

@@ -3,7 +3,7 @@
 // (sysop.js) and the help in the form for makers (showcase-help.js) write theirs with it.
 //
 // CT.letter(root, compose) wires the parts it finds in root: the link [data-mail], the buttons
-// [data-take="letter"] and [data-take="address"], the line [data-says], the line [data-guard] that tells of a key
+// [data-take="letter"] and [data-take="address"], the line [data-told], the line [data-guard] that tells of a key
 // left out, and the address in [data-address]. root's data-to is the address, which the server writes there.
 // compose gives the subject and the body as they stand, and the function that comes back reads them again.
 "use strict";
@@ -40,7 +40,7 @@
       mail.target = "_blank";
       mail.rel = "noopener";
     }
-    const says = (words) => setText(part("says"), words);
+    const says = (words) => setText(part("told"), words);
 
     function now() {
       const { subject, body } = compose();

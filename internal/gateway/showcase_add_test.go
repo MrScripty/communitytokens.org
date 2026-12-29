@@ -15,6 +15,8 @@ func TestAddFormLimits(t *testing.T) {
 	page := string(e.do("GET", "/showcase", nil).want(t, http.StatusOK).body)
 	for field, want := range map[string]string{
 		"add-link":    fmt.Sprintf(`data-most="%d"`, maxEntryAddress),
+		"add-trailer": fmt.Sprintf(`data-most="%d"`, maxEntryAddress),
+		"add-shop":    fmt.Sprintf(`data-most="%d"`, maxEntryAddress),
 		"add-name":    fmt.Sprintf(`data-most="%d"`, maxEntryTitle),
 		"add-line":    fmt.Sprintf(`data-most="%d"`, maxEntryLine),
 		"add-by":      fmt.Sprintf(`data-most="%d"`, maxEntryBy),

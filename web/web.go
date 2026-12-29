@@ -6,8 +6,8 @@
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
 // the shop that they stand in and the reception desk of /sysop (sysop.go, ADR 0089), the figures of the computers in img/figures (ADR 0083),
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
-// title-bar buttons, and presence.js, which says that a box's owner is here, are served here and by
-// the messenger (Chat).
+// title-bar buttons, presence.js, which says that a box's owner is here, and visits.js, which counts a
+// visit (visits.go), are served here and by the messenger (Chat).
 package web
 
 import (
@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-//go:embed dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js home.js invite-link.js home-heroes.js network-map.js own-box.js presence.js browser-node.js browser-node-worker.js security.js letter.js sysop.js showcase-help.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js network-map.css style.css showcase.css showcase-add.css entry.css home.css home-heroes.css sysop.css showcase-help.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/figures/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
+//go:embed dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js home.js invite-link.js home-heroes.js network-map.js own-box.js presence.js visits.js browser-node.js browser-node-worker.js security.js letter.js sysop.js showcase-help.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js network-map.css style.css showcase.css showcase-add.css entry.css home.css home-heroes.css sysop.css showcase-help.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/figures/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
 var files embed.FS
 
 var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)

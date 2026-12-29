@@ -64,6 +64,6 @@
   window.addEventListener("pagehide", () => {
     text.value = "";
     written = "";
-    setText(box.querySelector("[data-says]"), "");
+    setText(box.querySelector("[data-told]"), "");
   });
 })();

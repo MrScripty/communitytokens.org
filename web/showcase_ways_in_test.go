@@ -6,7 +6,8 @@ import (
 )
 
 // TestAddWaysIn: where makers can send, the opening, the shelf and the taskbar each lead to the window
-// for makers. The empty box follows the note about the strip and stands before the boxes of other makers.
+// for makers. The empty box follows the note about the strip and stands before the boxes of other makers,
+// and the empty book stands with the books.
 // The hub without the form has none of them, and its taskbar leads next door.
 func TestAddWaysIn(t *testing.T) {
 	guest := Entry{Guest: true, Name: "moss", Kind: "game", Title: "Moss", Line: "Grow moss.", Address: "https://moss.example.org/", Verb: "Play", Cover: "/api/showcase/entries/moss/cover?v=rev_1"}
@@ -25,7 +26,7 @@ func TestAddWaysIn(t *testing.T) {
 		}
 		var want []string
 		if c.want {
-			want = []string{"hero: Add yours", "shelf: Room for yours, add your game or app", "parts: Add yoursAdd"}
+			want = []string{"hero: Add yours", "shelf: Create living worlds, and add yours here", "shelf: Room for yours, add your book", "parts: Add yoursAdd"}
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("a gateway that %s: the ways in are %q, want %q", name, got, want)

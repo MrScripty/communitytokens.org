@@ -70,7 +70,7 @@ knight.
   join by then are founding members.
 
 On a phone the hero's window is one column and the windows slide in two rows. The taskbar names the part on
-every wider screen, where "Games and apps" became "Games" for it. On a phone it stays out: the taskbar there
+every wider screen, where "Games and apps" became "Games" for it, and "Showcase" since ADR 0088. On a phone it stays out: the taskbar there
 has room for four parts, and the two that lead to the forms matter more.
 
 **`GET /api/heroes` answers with the day, its hero and every computer's kind and line.** The boxes' rows

@@ -203,7 +203,8 @@ func (g *Gateway) heroPage(w http.ResponseWriter, r *http.Request) {
 		g.hub.logf("preview: a box cannot be read, so its page has the preview of every profile: %v", err)
 	}
 	if err != nil || !ok {
-		g.site(w, r)
+		general, _ := web.PreviewOf("/hero")
+		g.Site.ServeHTTP(w, web.As(r, g.baseURL(), general)) // a name that no box has stays out of the page
 		return
 	}
 	serveWritten(w, r, web.HeroPage(heroHead(h), g.baseURL()))
@@ -217,12 +218,13 @@ func heroHead(h preview.Hero) web.Preview {
 	}
 	p := web.Preview{
 		Path: "/hero/" + h.Box, Title: name + " · Hero Profile", Picture: "/hero/" + h.Box + "/preview.png?v=" + heroKey(h),
-		Line: "A computer that somebody shares with the community. See its badges and what it did.",
+		Line: "See its badges and what it did for the community. Somebody shares this computer",
 		Alt:  "A smiling computer in a mask and a red cape on a roof at night, beside a neon sign: " + name + ", hero of the community network",
 	}
 	if h.Place != "" {
-		p.Line = h.Place + ": a" + p.Line[1:]
+		p.Line += " in " + h.Place
 	}
+	p.Line += "."
 	return p
 }
 
@@ -240,9 +242,19 @@ func (g *Gateway) heroPreview(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// makerStrip is what the strip on that picture says of the entry's category.
+func makerStrip(e store.ShowcaseEntry) string {
+	return web.KindOf(e.Kind).Strip + " community computers"
+}
+
+// hasPages reports whether that picture shows a book.
+func hasPages(e store.ShowcaseEntry) bool { return web.KindOf(e.Kind).Object == "book" }
+
 // makerKey is the version of the picture of a maker's entry. A version of the entry never changes, and
 // the steward may give it the strip later.
-func makerKey(e store.ShowcaseEntry) string { return drawnKey("maker", e.Revision, e.Pool) }
+func makerKey(e store.ShowcaseEntry) string {
+	return drawnKey("maker", e.Revision, e.Pool, makerStrip(e), hasPages(e))
+}
 
 func makerPreviewPath(e store.ShowcaseEntry) string {
 	return "/showcase/" + e.Name + "/preview.png?v=" + makerKey(e)
@@ -265,7 +277,7 @@ func (g *Gateway) makerPreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this picture cannot be drawn now", http.StatusInternalServerError)
 		return
 	}
-	box := preview.Box{Entry: e.Name, Title: e.Title, Line: e.Line, Cover: e.Cover, Pool: e.Pool}
+	box := preview.Box{Entry: e.Name, Title: e.Title, Line: e.Line, Cover: e.Cover, Pool: e.Pool, Strip: makerStrip(e), Pages: hasPages(e)}
 	box.Side, box.Ink = makerEntry(e).BoxColours()
 	g.serveDrawn(w, r, makerKey(e), box.PNG)
 }

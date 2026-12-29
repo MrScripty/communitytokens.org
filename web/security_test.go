@@ -83,7 +83,7 @@ func TestSecurityPageCopy(t *testing.T) {
 		"raw.githubusercontent.com",
 		"Cache Storage",
 		// Q3: what an entry for the showcase keeps, who sees it and for how long (ADR 0078)
-		"Games and apps that makers send",
+		"What makers send",
 		"the id of your key",
 		"the network address that you sent it from while it waits",
 		"its picture goes at once and its text 30 days later",
@@ -178,6 +178,31 @@ func TestCommunityRules(t *testing.T) {
 	}
 	if !strings.Contains(string(readme), "https://communitytokens.org/security#community-rules") {
 		t.Error("README.md lacks a link to the Community Rules")
+	}
+}
+
+// TestSecurityPageOnVisits: the page says who counts the visits, what Google hears, what stays here and how
+// to be left out (ADR 0087).
+func TestSecurityPageOnVisits(t *testing.T) {
+	text := visible(read(t, "security.html"))
+	for _, want := range []string{
+		"Counting visits:", "Google Analytics", "the page's public address and title", "whether an invite link brought you",
+		"your network address, browser, system, language and screen size", "your country and city",
+		"Your keys, invites, questions, answers and whatever you type stay out of it",
+		"leaves no cookie", "cookies that it holds from Google's own sites", "2 or 14 months", "in the United States and elsewhere",
+		"Global Privacy Control or Do Not Track", "googletagmanager.com", "This gateway does so now.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
+	// Google's terms ask for this link, and the page says so of itself on a gateway that counts.
+	html := read(t, "security.html")
+	for _, want := range []string{`href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer"`,
+		`<span id="visits-now" hidden>This gateway does so now.</span>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("security.html lacks %s", want)
+		}
 	}
 }
 

@@ -466,28 +466,74 @@ def shop_wall(s, dark=0.0):
         s.shade(dark)
 
 
+def cloth_book(name, side, w=62):
+    """A book of the showcase: the block of its pages above, the back in cloth, and the groove of the cover."""
+    h = w * 4 // 3
+    cover = Image.open(SHOP / f"{name}-360.webp").convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
+    deep, up = 9, 6
+    im = Image.new("RGBA", (w + deep, h + up))
+    d = ImageDraw.Draw(im)
+    dark = tuple(round(c * 0.8) for c in rgb(side))
+    for x in range(deep):  # the back, with two gold bands
+        top, foot = round(up * x / deep), h - round((deep - x) * 0.9) + up - 1
+        d.line((x, top, x, foot), fill=dark if x else INK)
+        for y in (top + 10, foot - 12):
+            d.line((x, y, x, y + 1), fill=GOLD)
+        d.point((x, foot), fill=INK)
+    for y in range(up):  # the pages, between two boards
+        x0 = round(deep * y / up)
+        d.line((x0, y, w + x0 - 1, y), fill=INK if y == 0 else side if y == up - 1 else ("#fffdf2" if y % 2 else "#d8c9a0"))
+    im.paste(cover, (deep, up))
+    d.line((deep + 3, up, deep + 3, h + up - 1), fill=INK)
+    d.line((deep + 4, up, deep + 4, h + up - 1), fill="#8fa4d8")
+    d.rectangle((deep, up, w + deep - 1, h + up - 1), outline=INK)
+    return im
+
+
+def gold_frame(name, at, w=78, h=82):
+    """A picture of the site in a gold frame, as artwork stands on the shelf. at is the piece of it shown."""
+    im = Image.new("RGBA", (w, h), INK)
+    d = ImageDraw.Draw(im)
+    for i, c in enumerate(("#ffe9a0", "#ffd84a", "#e8a21c", "#e8a21c", "#b87a10", "#6a4208")):
+        d.rectangle((1 + i, 1 + i, w - 2 - i, h - 2 - i), outline=c)
+    for x, y in ((3, 3), (w - 6, 3), (3, h - 6), (w - 6, h - 6)):
+        d.rectangle((x, y, x + 2, y + 2), fill="#fff3c4")
+    pw, ph = w - 18, h - 18
+    d.rectangle((7, 7, w - 8, h - 8), fill="#f4efe0")
+    piece = art(name, 2).crop(at).resize((pw, ph), Image.Resampling.LANCZOS)
+    d.rectangle((8, 8, w - 9, h - 9), fill=INK)
+    im.paste(piece, (9, 9))
+    return im
+
+
 @scene
 def showcase():
+    """The sign says what one can do there. A story and a picture stand between the games, inside the middle square."""
     s = Scene()
     shop_wall(s, 0.15)
-    s.light(200, 30, 230, 80, LIME, 0.45, 7)
-    for x in (56, 153, 250):
-        s.lamp(x, 57, 84, 44, 0.5)
+    s.light(200, 40, 250, 110, LIME, 0.5, 7)
     board = art("showcase/board.webp", 2)
     s.tile(board, 0, 170, W, H)
     s.light(200, 210, 260, 46, INK, 0.35)
-    for (name, side), x in zip([("battlehorn", "#4a1d3a"), ("vancouver-pixels", "#241a6a"), ("bear-bunny-lizard", "#1d4a22"),
-                                ("box-fighters", "#3a1a6a")], (7, 104, 201, 298)):
-        s.glow(x + 52, 184, 62, 17, LIME, 0.95)
-        s.put(game_box(name, side), x, 76)
-    x0, x1 = 84, 316
-    s.box(x0 - 3, 4, x1 - x0 + 6, 50, INK)
-    s.box(x0 - 2, 5, x1 - x0 + 4, 48, "#3b3150")
-    s.box(x0, 7, x1 - x0, 44, "#05071f")
-    s.d.rectangle((x0 + 1, 8, x1 - 2, 49), outline="#1f9c12", width=4)
-    s.d.rectangle((x0 + 2, 9, x1 - 3, 48), outline=LIME, width=2)
-    s.words("Games & apps", 200, 11, 3, WHITE, LIME_DARK, None, drop=2, space=2)
-    s.stand(cast("cat", 1), 352, 81)
+    floor = 185
+    row = [(game_box("vancouver-pixels", "#241a6a", 66), 3, True), (game_box("battlehorn", "#4a1d3a", 66), 82, True),
+           (cloth_book("book-echo", "#1c2f6e", 66), 163, False), (gold_frame("showcase/solnechnogorsk-evening.webp", (200, 62, 290, 158)), 241, False),
+           (game_box("box-fighters", "#3a1a6a", 66), 323, True)]
+    for im, x, lit in row:
+        if lit:
+            s.glow(x + im.width // 2 + 3, floor - 1, 50, 15, LIME, 0.95)
+        else:
+            s.light(x + im.width // 2, floor, 48, 12, INK, 0.7)
+        s.put(im, x, floor - im.height)
+    x0, y0, x1, y1 = 88, 6, 312, 83
+    s.box(x0 - 3, y0 - 3, x1 - x0 + 6, y1 - y0 + 6, INK)
+    s.box(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4, "#3b3150")
+    s.box(x0, y0, x1 - x0, y1 - y0, "#05071f")
+    s.d.rectangle((x0 + 1, y0 + 1, x1 - 2, y1 - 2), outline="#1f9c12", width=4)
+    s.d.rectangle((x0 + 2, y0 + 2, x1 - 3, y1 - 3), outline=LIME, width=2)
+    s.words("Play, watch,", 200, 7, 3, WHITE, LIME_DARK, None, drop=2, space=2)
+    s.words("read, make", 200, 41, 3, "#8dff7a", LIME_DARK, None, drop=2, space=2)
+    s.stand(cast("cat", 1), 366, floor - 88)
     return s
 
 

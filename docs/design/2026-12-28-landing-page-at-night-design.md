@@ -50,9 +50,10 @@ other pages' look, and the pictures of the Showcase.
    and "Ask a question. A volunteer's computer answers."; the lime button **Try
    Public AI**, "Chat in your browser. Free, no sign-up."; Share your computer, Get
    an API key, Join the Community; and Recent Activity (ADR 0075).
-4. **Games and apps.** The neon sign, the awning and the shelf of the Showcase: our
+4. **The Showcase.** The neon sign, which since ADR 0088 names games, apps, books and
+   creative media, the awning and the shelf of the Showcase: our
    seven boxes, up to four of the newest boxes that makers sent, and the empty box
-   "Your game here". "See the whole Showcase" leads on. On a phone the shelf slides
+   "Your creation here". "See the whole Showcase" leads on. On a phone the shelf slides
    sideways, and a bar says which box is in sight.
 5. **How it works.** Three steps on one line (You ask, The gateway passes it on, A
    shared computer answers), and the public ledger under them.
@@ -62,9 +63,9 @@ other pages' look, and the pictures of the Showcase.
    players, the Compute Community Centre and its proposal, Donate.
 8. **The street and the footer,** with the partners and the licences as today.
 9. **The taskbar,** as on the Showcase, fixed to the bottom of the screen: Start with its
-   menu, the parts of this page (Network, Games and apps, How it works, Share your
+   menu, the parts of this page (Network, Showcase, How it works, Share your
    computer, Get an API key), Pause motion, the count of computers awake, and the clock.
-   On a phone: Start, Network, Games, Share, Key. Sev, 28 December, on the live
+   On a phone: Start, Network, Showcase, Share, Key. Sev, 28 December, on the live
    Showcase: "I love the new design thing when the start button for Windows at the
    bottom. Can we revamp all the pages then in the same style?"
 

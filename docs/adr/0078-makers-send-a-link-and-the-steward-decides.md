@@ -2,7 +2,10 @@
 
 ## Status
 
-Proposed. Amended by ADR 0089: help from the community team stands beside the form.
+Proposed. Amended by ADR 0088: makers send books and creative media too, with up to two more
+links, and the form makes a key for whoever has none.
+Amended by ADR 0089: help from the community team stands beside the form.
+
 
 ## Context
 
@@ -36,13 +39,14 @@ The design is
   `showcase-queue`, `showcase-picture`, `showcase-approve`, `showcase-ask`,
   `showcase-decline`, `showcase-decline-key` and `showcase-remove`. The maker
   reads the state and the reason with their key.
-- **The strip "Played by community computers" is the steward's to give**, with
+- **The lime strip, "Play with community computers", is the steward's to give**, with
   `--pool`, after seeing the game call them. The maker's claim shows in the queue
   alone. A new address drops the strip.
 - **The gateway makes the picture it serves.** It opens the PNG or JPEG that was
   sent, one at a time and within limits, and writes a new file of 720x960. What
   the original file held beside the picture is left behind. A picture that is too
-  small for that keeps its size, and a soft, darker copy of it fills the rest.
+  small for that keeps its size, and a soft, darker copy of it fills the rest. ADR
+  0088 has the covers that are shown whole.
 - **A name belongs to the first key that sent it**, for good, removed or not.
   The names of our own games and the words the routes use are reserved. A title,
   a name or a maker that claims to be Community Tokens or the Foundation is

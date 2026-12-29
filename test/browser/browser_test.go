@@ -226,6 +226,12 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	return enrollWithInvite(t, s, strings.TrimSpace(inv.String()), name, location, card)
+}
+
+// enrollWithInvite is enrollCardOverHTTP with an invite the caller has.
+func enrollWithInvite(t *testing.T, s *site, invite, name, location string, card proto.Card) string {
+	t.Helper()
 	post := func(path string, body any, hdr map[string]string, out any) {
 		t.Helper()
 		b, _ := json.Marshal(body)
@@ -251,7 +257,7 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 		Code          string `json:"code"`
 		BrowserSecret string `json:"browser_secret"`
 	}
-	start := map[string]string{"invite": strings.TrimSpace(inv.String()), "box": name}
+	start := map[string]string{"invite": invite, "box": name}
 	if location != "" {
 		start["location"] = location
 	}
@@ -427,8 +433,9 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 	for {
 		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
 			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
-		// A page that has just loaded can drop the context the poll started in; poll again.
-		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+		// A page that has just loaded can drop the context the poll started in, before it or during it; poll again.
+		dropped := err != nil && (strings.Contains(err.Error(), "Cannot find context") || strings.Contains(err.Error(), "Inspected target navigated"))
+		if !dropped || time.Now().After(deadline) {
 			break
 		}
 		pause(p.t.Context(), 100*time.Millisecond)

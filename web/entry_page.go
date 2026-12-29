@@ -17,9 +17,13 @@ import (
 type EntryHead struct {
 	Title, Line, URL, Image string
 	ImageW, ImageH          int
-	Guest                   bool // another maker sent the entry
+	Guest                   bool   // another maker sent the entry
+	Kind, Verb              string // the entry's own
 	Body                    template.HTML
 }
+
+// Category is the entry's category with its words.
+func (h EntryHead) Category() Kind { return KindOf(h.Kind) }
 
 // Tags are the tags of the page's preview (preview.go).
 func (h EntryHead) Tags() template.HTML {
@@ -37,7 +41,8 @@ func EntryBody(e Entry) template.HTML {
 
 // Head is the entry's page as a gateway at site, such as https://communitytokens.org, serves it.
 func (e Entry) Head(site string) EntryHead {
-	h := EntryHead{Title: e.Title, Line: e.Line, URL: site + "/showcase/" + e.Name, Image: site + pictureAddress(e.Wide), Body: EntryBody(e)}
+	h := EntryHead{Title: e.Title, Line: e.Line, URL: site + "/showcase/" + e.Name, Image: site + pictureAddress(e.Wide),
+		Kind: e.Kind, Verb: e.Verb, Body: EntryBody(e)}
 	f, err := files.Open(strings.TrimPrefix(e.Wide, "/"))
 	if err != nil {
 		panic(err) // compiled in, and TestShowcaseEntryPages reads every entry's
@@ -55,8 +60,10 @@ func (e Entry) Head(site string) EntryHead {
 type entryBody struct{ Entry }
 
 // Host is the name of the site that Play opens, in its parts, so that a narrow card breaks it between two.
-func (e Entry) Host() []string {
-	u, err := url.Parse(e.Address)
+func (e Entry) Host() []string { return hostOf(e.Address) }
+
+func hostOf(address string) []string {
+	u, err := url.Parse(address)
 	if err != nil || u.Host == "" {
 		return nil
 	}

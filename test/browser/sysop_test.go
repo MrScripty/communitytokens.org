@@ -123,7 +123,7 @@ func TestSysopLooks(t *testing.T) {
 			p.fill("#letter-text", "The clock on the dashboard stands still.\nI use a phone.")
 			eval[bool](p, "no copying", noCopy)
 			p.click(`#letter [data-take="address"]`)
-			p.wait("the words for a browser that does not copy", `document.querySelector("#letter [data-says]").textContent.includes("so you can copy it by hand")`, 5*time.Second)
+			p.wait("the words for a browser that does not copy", `document.querySelector("#letter [data-told]").textContent.includes("so you can copy it by hand")`, 5*time.Second)
 			if got := eval[string](p, "what is selected", `getSelection().toString()`); got != web.Inbox {
 				t.Errorf("selected for copying by hand: %q, want the address", got)
 			}
@@ -149,7 +149,7 @@ func TestSysopLetter(t *testing.T) {
 	eval[bool](p, "stay", stayHere)
 	says := func(want string) {
 		t.Helper()
-		p.wait("the words "+want, `document.querySelector("#letter [data-says]").textContent.startsWith(`+jsString(want)+`)`, 5*time.Second)
+		p.wait("the words "+want, `document.querySelector("#letter [data-told]").textContent.startsWith(`+jsString(want)+`)`, 5*time.Second)
 	}
 	expect := func(subject, body string) {
 		t.Helper()
@@ -340,7 +340,7 @@ func TestWayToAHuman(t *testing.T) {
 			p.wait("the desk", `location.pathname === "/sysop" && !!document.querySelector("#letter [data-mail]")?.href.includes("&body=")`, 10*time.Second)
 			p.fill("#letter-text", "Hello")
 			p.click(`#letter [data-take="letter"]`)
-			p.wait("the copy", `document.querySelector("#letter [data-says]").textContent.startsWith("Copied.")`, 5*time.Second)
+			p.wait("the copy", `document.querySelector("#letter [data-told]").textContent.startsWith("Copied.")`, 5*time.Second)
 			if got, want := clipboard(p), "To: "+web.Inbox+"\nSubject: Message to the Sysop: Help with something technical\n\nHello"; got != want {
 				t.Errorf("copied %q, want %q", got, want)
 			}
@@ -559,7 +559,7 @@ func TestHelpInTheForm(t *testing.T) {
 			}
 			p.fill("#help-text", got+looksLikeAKey+" and https://communitytokens.org/#invite=cti_abc")
 			p.click(`#help-letter [data-take="letter"]`)
-			p.wait("the copy", `document.querySelector("#help-letter [data-says]").textContent.startsWith("Copied.")`, 5*time.Second)
+			p.wait("the copy", `document.querySelector("#help-letter [data-told]").textContent.startsWith("Copied.")`, 5*time.Second)
 			_, _, body := mailOf(p, "#help-letter")
 			for what, s := range map[string]string{"mail link": body, "copy": clipboard(p)} {
 				if strings.Contains(s, "ctk_") || strings.Contains(s, "cti_") {

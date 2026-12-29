@@ -107,11 +107,17 @@ that answers calls.
   is why reading has a limit.
 - After a rollback the open invites answer "does not know this code", and they
   work again once the gateway is back on this release.
-- The landing page takes the code from the link into its form (ADR 0079). The
-  dashboard comes in a later pull request, and until then an owner makes invites
-  with a request of their own.
+- **An owner makes invites at YourBox.exe,** on their box's Hero Profile, under
+  the field for the owner key. The page shows a link once, keeps it in memory
+  alone, and drops it with the key. The open invites and the boxes that came
+  stand under it. "Invite a friend", on the Hero Profile and on the box's card in
+  the dashboard, leads there. It takes the place of "Copy invite link" on both,
+  which copied a link without a code. The links already sent credit their box as
+  before.
+- The landing page takes the code from the link into its form (ADR 0079).
 - A script on the page can read the code from the address. `web/invite-link.js`
   stands first on the landing page and takes it out before another script runs.
   The browser keeps the first address in its own history, and in the navigation
-  entry of `performance`, which a page cannot clear. A script from elsewhere,
-  such as one that counts visits, could read it there, so the page loads none.
+  entry of `performance`, which a page cannot clear. A script from elsewhere
+  could read it there, so the page itself loads none. Google's, which counts
+  visits, runs in a frame with an origin of its own and reads neither (ADR 0087).

@@ -147,7 +147,7 @@ func coverNoise(w, h int, grey bool) *image.RGBA {
 // pressCover runs a picture through a press of the test's own and decodes what comes out.
 func pressCover(t *testing.T, raw []byte) (image.Image, []byte, string) {
 	t.Helper()
-	out, ctype, err := newCoverPress().normal(raw)
+	out, ctype, err := newCoverPress().normal(raw, false)
 	if err != nil {
 		t.Fatalf("refused: %v", err)
 	}
@@ -456,7 +456,7 @@ func TestCoverRefusals(t *testing.T) {
 		{"a JPEG in 64 scans", coverJPEGHead(100, 100, 0xc2, 3, 64), errCoverBusy},
 		{"a JPEG in 65 scans", coverJPEGHead(100, 100, 0xc2, 3, 65), errCoverUnread},
 	} {
-		out, ctype, err := held.normal(tt.raw)
+		out, ctype, err := held.normal(tt.raw, false)
 		if !errors.Is(err, tt.want) || out != nil || ctype != "" {
 			t.Errorf("%s: %d bytes of %q, %v; want %v", tt.name, len(out), ctype, err, tt.want)
 		}
@@ -464,7 +464,7 @@ func TestCoverRefusals(t *testing.T) {
 
 	// Damage inside a whole file shows when it is decoded.
 	for name, raw := range map[string][]byte{"PNG": coverPNGHead(10, 10, 8, 2, 0), "JPEG": coverJPEGHead(10, 10, 0xc0, 3, 1)} {
-		if _, _, err := newCoverPress().normal(raw); !errors.Is(err, errCoverUnread) {
+		if _, _, err := newCoverPress().normal(raw, false); !errors.Is(err, errCoverUnread) {
 			t.Errorf("a damaged %s: %v", name, err)
 		}
 	}
@@ -555,7 +555,7 @@ func TestCoverPress(t *testing.T) {
 		p := newCoverPress()
 		p.slot <- struct{}{}
 		time.AfterFunc(4900*time.Millisecond, func() { <-p.slot })
-		if _, _, err := p.normal(raw); err != nil {
+		if _, _, err := p.normal(raw, false); err != nil {
 			t.Errorf("a turn that came after 4.9 s: %v", err)
 		}
 		if len(p.slot) != 0 {
@@ -564,7 +564,7 @@ func TestCoverPress(t *testing.T) {
 
 		p.slot <- struct{}{}
 		start := time.Now()
-		if _, _, err := p.normal(raw); !errors.Is(err, errCoverBusy) {
+		if _, _, err := p.normal(raw, false); !errors.Is(err, errCoverBusy) {
 			t.Errorf("a press held for good: %v", err)
 		}
 		if d := time.Since(start); d != 5*time.Second {
@@ -572,7 +572,7 @@ func TestCoverPress(t *testing.T) {
 		}
 		<-p.slot
 
-		if _, _, err := p.normal(coverPNGHead(10, 10, 8, 2, 0)); !errors.Is(err, errCoverUnread) {
+		if _, _, err := p.normal(coverPNGHead(10, 10, 8, 2, 0), false); !errors.Is(err, errCoverUnread) {
 			t.Errorf("a damaged picture: %v", err)
 		}
 		if len(p.slot) != 0 {
@@ -583,7 +583,7 @@ func TestCoverPress(t *testing.T) {
 	if p := newCoverPress(); cap(p.slot) != 1 || cap(coverDesk.slot) != 1 || p.wait != 5*time.Second {
 		t.Errorf("a press takes %d at a time and waits %v", cap(p.slot), p.wait)
 	}
-	out, ctype, err := normalCover(raw)
+	out, ctype, err := normalCover(raw, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +610,7 @@ func FuzzNormalCover(f *testing.F) {
 		if p, err := readCover(raw); err == nil && p.memory > 4<<20 {
 			t.Skip("a large picture takes the fuzzer's time and the same path")
 		}
-		out, ctype, err := press.normal(raw)
+		out, ctype, err := press.normal(raw, false)
 		if err == nil {
 			openCover(t, out, ctype)
 			return

@@ -9,12 +9,15 @@
 **1999: The People Shared Music. 2026: The People Share Compute.**
 **Public AI. By the People. For the People.**
 
+Chat, play, or watch home computers play. Share your computer, or build a living world on the ones people share.
+
 *An open-source initiative under the [Economy of Wisdom Foundation](https://economyofwisdom.org/compute-community-centre/)*
 
 <p>
   <a href="https://communitytokens.org"><strong>Live Network</strong></a> ·
   <a href="https://communitytokens.org/dashboard"><strong>Dashboard</strong></a> ·
   <a href="https://communitytokens.org/messenger"><strong>Messenger</strong></a> ·
+  <a href="https://communitytokens.org/showcase"><strong>Showcase</strong></a> ·
   <a href="https://communitytokens.org/browser-node"><strong>BrowserNode.exe</strong></a> ·
   <a href="https://communitytokens.org/badges"><strong>Badges</strong></a> ·
   <a href="https://communitytokens.org/leaderboard"><strong>Leaderboard</strong></a> ·
@@ -139,6 +142,8 @@ ct-agent enroll CODE --gateway ID
 
 To move a box while `ct-agent` is open, enroll on the new gateway, then restart the agent with the two commands it prints. A second gateway on one computer takes a second `--config PATH` ([ADR 0063](docs/adr/0063-a-person-chooses-the-gateway-and-the-hub-vouches-for-its-address.md)).
 
+**Invite a friend.** Once your box has answered a call for somebody else, open its Hero Profile, `https://communitytokens.org/hero/<box>`, and press Invite a friend. Your owner key makes a link that lets one computer in and works for 30 days ([ADR 0086](docs/adr/0086-owners-hand-out-invites.md)).
+
 **Leave the network.** `ct-agent leave` takes your box off for good. It asks for your owner key, and it offers to delete the local files. Your ledger rows stay public under the box's name, and your showcase pages stay published ([ADR 0069](docs/adr/0069-a-producer-takes-their-own-box-off-the-network.md)).
 
 **Instructions for Windows:** see [docs/windows.md](docs/windows.md) for Windows 10/11 PowerShell setup.
@@ -185,7 +190,7 @@ go run ./cmd/ct-gateway serve \
 | `internal/fetch` | A plugin's one way out: the host-checked HTTP request |
 | `internal/store` | SQLite ledger, box registry, vouches, awards, showcases and browser-tab counts |
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
-| `internal/preview` | The pictures of shared links to a Hero Profile and to a maker's game or app |
+| `internal/preview` | The pictures of shared links to a Hero Profile and to a maker's entry on the showcase |
 | `internal/hw` | Hardware detection for box cards |
 | `web/` | Retro Windows-98 site: landing page, dashboard, messenger, BrowserNode.exe, HeroProfile.exe, showcase, badges, leaderboard, donate |
 | `examples/` | Multi-node agent examples: portfolio builder, photo catalog, community chronicles, `FieldGuide.exe` (`examples/field-guide.py`, Pacific Northwest illustrated public art field guide from City of Vancouver Open Data), `ResilienceKit.exe` (`examples/resilience-kit.py`), CivicBrief (Vancouver council votes from the City's open data, every roll call kept), Modelfiles |

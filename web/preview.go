@@ -29,15 +29,15 @@ type Preview struct {
 var previews = []Preview{
 	{
 		Path: "/", Title: "AI that runs on computers people share",
-		Line:    "Ask a question, and a volunteer's computer answers. Share yours, or get a key for your own app.",
+		Line:    "Chat free, play, or watch home computers play. Share your computer, or get a key for your own app.",
 		Picture: "/img/preview/home.png",
 		Alt:     "Smiling computers joined by lime lines over Vancouver at night, around a neon sign: AI that runs on computers people share",
 	},
 	{
-		Path: "/showcase", Title: "Take a game or an app off the shelf",
-		Line:    "Pixel cities, medieval battles and robots that box. Many are played by computers people share.",
+		Path: "/showcase", Title: "Play, or watch home computers play",
+		Line:    "Lead a battle, visit a pixel city, read a story. Games, apps, books and creative media. Show yours too.",
 		Picture: "/img/preview/showcase.png",
-		Alt:     "Game boxes on a lit shelf with an orange cat on top, under a lime neon sign: Games & apps",
+		Alt:     "Games, a storybook and a framed picture on a shelf with an orange cat, under a lime neon sign: Play, watch, read, make",
 	},
 	{
 		Path: "/dashboard", Title: "Watch the community's computers at work",
@@ -52,26 +52,26 @@ var previews = []Preview{
 		Alt:     "A chat window in which a lizard in a wizard's hat waits for a question",
 	},
 	{
-		Path: "/badges", Title: "Badges for computers that help",
-		Line:    "Every badge a shared computer can hold, how it is awarded, and the code to show it on your own site.",
+		Path: "/badges", Title: "Earn badges for sharing your computer",
+		Line:    "See every badge, how a computer earns it, and the code to show yours on your own site.",
 		Picture: "/img/preview/badges.png",
 		Alt:     "Pixel badges in a lit glass case under the words: Earn a badge",
 	},
 	{
-		Path: "/leaderboard", Title: "Who tops the community leaderboard?",
-		Line:    "The founding players in the order they joined, and the computers that answered the most calls.",
+		Path: "/leaderboard", Title: "See who tops the community leaderboard",
+		Line:    "Meet the founding players, and see which computers answered the most calls. Yours can join them.",
 		Picture: "/img/preview/leaderboard.png",
 		Alt:     "Three smiling computers on a winners' podium under the word: Leaderboard",
 	},
 	{
 		Path: "/hero", Title: "Meet the heroes behind the answers",
-		Line:    "Every shared computer has a page of its own, with its badges and what it did for the community.",
+		Line:    "Look up any shared computer: its badges, and what it did for the community. Yours gets a page too.",
 		Picture: "/img/preview/heroes.png",
 		Alt:     "Three computers in capes on a roof at night, below a lime signal in the sky",
 	},
 	{
 		Path: "/security", Title: "What happens to what you ask?",
-		Line:    "Plain answers on security and privacy, for people who ask and for people who share a computer.",
+		Line:    "See who can read what you ask, what we keep, and what to know before you share a computer.",
 		Picture: "/img/preview/security.png",
 		Alt:     "Two knights guard a castle door that has a face, under the words: Security and privacy",
 	},
@@ -83,7 +83,7 @@ var previews = []Preview{
 	},
 	{
 		Path: "/sysop", Title: "Message the Sysop",
-		Line:    "Contact our human team for help, joining, the Showcase or a fault on the site. You need no key.",
+		Line:    "Ask our human team for help, joining, the Showcase or a fault on the site. You need no key.",
 		Picture: "/img/preview/sysop.png",
 		Alt:     "A desk at night with its green lamp lit, a cat, and a screen that says: Message the Sysop, our human team",
 	},
@@ -94,7 +94,7 @@ var previews = []Preview{
 		Alt:     "A laughing computer between shelves of books inside a browser window, under the words: AI in a browser tab",
 	},
 	{
-		Title: "Community Tokens", Line: "Public AI by the people, for the people, on computers that a community shares.",
+		Title: "Community Tokens", Line: "Chat, play, or share your computer. Public AI by the people, for the people.",
 		Picture: "/img/preview/any-page.png",
 		Alt:     "The community's computer with its lime token on a roof at night, beside a bear, a bunny and a lizard in a wizard's hat",
 	},
@@ -236,5 +236,5 @@ func withPreview(r *http.Request, page file, path string) file {
 		}
 		s.own = &p
 	}
-	return newFile(tagged(page.body, s.own.Tags(s.site)), page.ctype)
+	return newFile(WithVisits(r, tagged(page.body, s.own.Tags(s.site))), page.ctype)
 }

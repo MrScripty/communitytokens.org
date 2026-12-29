@@ -1,18 +1,18 @@
 [
   {
     "name": "vancouver-pixels", "kind": "game", "title": "Vancouver Pixels", "by": "Sev Geraskin and April Ai",
-    "line": "A living pixel city. Follow its AI characters as they walk, build and talk.",
+    "line": "Follow AI characters through a living pixel city. They walk, build and talk.",
     "brief": "Follow AI characters in a living city.",
-    "address": "https://vancouver-pixels.app.communitytokens.org/", "verb": "Play", "pool": true,
+    "address": "https://vancouver-pixels.app.communitytokens.org/", "verb": "Watch", "pool": true,
     "on": "Several computers at once", "signs": ["pc", "mac", "station"], "think": "Community computers, one for each question",
     "side": "#2a2278", "ink": "#ffd83a",
     "cover": "/img/showcase/vancouver-pixels-320.webp", "wide": "/img/showcase/vancouver-pixels-wide.png",
     "logo": {"src": "/img/showcase/vancouver-pixels-logo.webp", "w": 147, "h": 46},
-    "say": "A living pixel city. Community computers play its fifteen characters: where they go, what they say and what they build.",
+    "say": "Follow fifteen characters through a living pixel city. Community computers play them: where they go, what they say and what they build.",
     "facts": [
+      {"name": "Your part", "text": "Follow them, or fly around"},
       {"name": "Characters", "text": "15, all of them thinking"},
-      {"name": "Landmarks", "text": "55, all over the city"},
-      {"name": "Played by", "text": "Several computers at once"}
+      {"name": "Landmarks", "text": "55, all over the city"}
     ],
     "scenesName": "A day here takes 12 minutes", "opens": "Night",
     "scenes": [
@@ -29,7 +29,7 @@
     "computers": [
       {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090", "plays": "Wizard Lizard, King Ribbert, Old Barkley, Sir Trips-a-Lot, Professor Purr, Hinge Henry"},
       {"kind": "Workstation", "chip": "Two Tesla V100", "plays": "Horned knight"},
-      {"kind": "Mac", "chip": "Apple M5", "plays": "Lady Wisp, Clankabel, Wobbles, Typhoon Raccoon"},
+      {"kind": "Mac", "chip": "Apple M5", "plays": "Lady Wisp, Clarabel, Wobbles, Typhoon Raccoon"},
       {"kind": "Gaming PC", "chip": "GTX 1080 Ti", "plays": "Sunny Bunny, Grubble"},
       {"kind": "Mac", "chip": "Apple M4 Pro", "plays": "Repair Bear, Smoulder"}
     ],
@@ -47,7 +47,7 @@
       ]},
       {"title": "Mac", "chip": "Apple M5", "sign": "mac", "wide": 4, "figures": [
         {"src": "/img/showcase/cast-ghost.webp", "name": "Lady Wisp", "does": "ghost"},
-        {"src": "/img/showcase/cast-robot.webp", "name": "Clankabel", "does": "robot"},
+        {"src": "/img/showcase/cast-robot.webp", "name": "Clarabel", "does": "robot"},
         {"src": "/img/showcase/cast-slime.webp", "name": "Wobbles", "does": "slime"},
         {"src": "/img/showcase/cast-raccoon.webp", "name": "Typhoon Raccoon", "does": "janitor"}
       ]},
@@ -86,9 +86,9 @@
     "logo": {"src": "/img/showcase/box-fighters-logo.webp", "w": 108, "h": 60},
     "say": "Pick two community computers and watch them fight. The AI model on each one picks every move and every taunt.",
     "facts": [
+      {"name": "Your part", "text": "Pick who fights"},
       {"name": "A fight", "text": "Best of three rounds"},
-      {"name": "Places", "text": "Roof, hall, server room"},
-      {"name": "Played by", "text": "The two you pick"}
+      {"name": "Places", "text": "Roof, hall, server room"}
     ],
     "scenesName": "Places to fight", "opens": "Rooftop",
     "scenes": [
@@ -129,18 +129,18 @@
   },
   {
     "name": "bear-bunny-lizard", "kind": "game", "title": "Bear, Bunny & Lizard", "by": "Sev Geraskin and April Ai",
-    "line": "The endless adventure. Everybody watches the same story.",
-    "brief": "Three friends in an endless story.",
+    "line": "Watch three friends on an endless adventure. Everybody sees the same story.",
+    "brief": "Watch a story that does not end.",
     "address": "https://adventure.app.communitytokens.org/", "verb": "Watch", "pool": true,
     "on": "Up to four computers at once", "signs": ["mac", "pc", "mac", "station"], "think": "Up to four community computers at once",
     "side": "#1f5c33", "ink": "#ffe04a",
     "cover": "/img/showcase/bear-bunny-lizard-320.webp", "wide": "/img/showcase/bear-bunny-lizard-wide.png",
     "logo": {"src": "/img/showcase/bear-bunny-lizard-logo.webp", "w": 140, "h": 51},
-    "say": "Three friends walk through a story that does not end. Community computers play all of them, and everybody watches the same story.",
+    "say": "Watch three friends walk through a story that does not end. Community computers play all of them, and everybody sees the same story.",
     "facts": [
+      {"name": "Your part", "text": "Watch with everybody"},
       {"name": "One scene", "text": "Less than a minute"},
-      {"name": "Hearts", "text": "Three, then a rest by the fire"},
-      {"name": "Played by", "text": "Up to four computers at once"}
+      {"name": "Hearts", "text": "Three, then a rest by the fire"}
     ],
     "scenesName": "Places on the road", "opens": "Forest",
     "scenes": [
@@ -183,7 +183,7 @@
   },
   {
     "name": "battlehorn", "kind": "game", "title": "Battlehorn", "by": "Sev Geraskin",
-    "line": "Plan a medieval battle, then lead it by horn.",
+    "line": "Plan a medieval battle, then lead it by horn. Your AI lords have a will of their own.",
     "brief": "Lead a medieval battle by horn.",
     "address": "https://battlehorn.app.communitytokens.org/", "verb": "Play", "pool": true,
     "on": "Any computer that is free", "signs": ["pc", "mac"], "think": "Any community computer that is free",
@@ -192,9 +192,9 @@
     "logo": {"src": "/img/showcase/battlehorn-logo.webp", "w": 145, "h": 27},
     "say": "You plan the battle the evening before. In the morning you lead it by horn. AI models play your lords and the other king, and they have a will of their own.",
     "facts": [
+      {"name": "Your part", "text": "Plan, then blow the horn"},
       {"name": "Battles", "text": "Three, and places a model invents"},
-      {"name": "Men on each side", "text": "From about 100 to 5,000"},
-      {"name": "Played by", "text": "Any that is free"}
+      {"name": "Men on each side", "text": "From about 100 to 5,000"}
     ],
     "opens": "Dawn",
     "scenes": [{"name": "Dawn", "src": "/img/showcase/scene-battle.webp", "w": 520, "h": 3200, "frames": 16, "seconds": 3.2, "centre": 262, "narrow": 284, "ground": 147}],
@@ -241,14 +241,14 @@
   },
   {
     "name": "solnechnogorsk-pixels", "kind": "game", "title": "Solnechnogorsk Pixels", "by": "Sev Geraskin and April Ai",
-    "line": "A Russian town in pixels. They speak Russian, with English below.",
-    "brief": "They speak Russian, with English below.",
-    "address": "https://solnechnogorsk-pixels.app.communitytokens.org/", "verb": "Play", "pool": true,
+    "line": "Visit a Russian town in pixels. Its characters speak Russian, with English below.",
+    "brief": "Visit a Russian town, with English below.",
+    "address": "https://solnechnogorsk-pixels.app.communitytokens.org/", "verb": "Watch", "pool": true,
     "on": "Several computers at once", "signs": ["pc", "mac"], "think": "Community computers, one for each question",
     "side": "#8f1a34", "ink": "#fff2d8",
     "cover": "/img/showcase/solnechnogorsk-pixels-320.webp", "wide": "/img/showcase/solnechnogorsk-pixels-wide.png",
     "logo": {"src": "/img/showcase/solnechnogorsk-pixels-logo.webp", "w": 145, "h": 54},
-    "say": "The sister city of Vancouver Pixels, in a small Russian town by a lake. Community computers play its seventeen characters, who speak Russian with English below.",
+    "say": "Follow seventeen characters in a small Russian town by a lake, the sister city of Vancouver Pixels. Community computers play them, and they speak Russian with English below.",
     "facts": [
       {"name": "Characters", "text": "17, all of them thinking"},
       {"name": "Landmarks", "text": "40, all over the town"},
@@ -315,8 +315,8 @@
   },
   {
     "name": "project-picket", "kind": "game", "title": "Project Picket", "by": "Sev Geraskin",
-    "line": "Drone defence, flown by AI models.",
-    "brief": "AI models fly the drones.",
+    "line": "Place your drones and give the orders. AI models fly them.",
+    "brief": "You command. AI flies the drones.",
     "address": "https://dronecommander.app.communitytokens.org/", "verb": "Play", "pool": true,
     "on": "Any computer that is free", "signs": ["pc", "mac"], "think": "Any community computer that is free",
     "side": "#0d3f3a", "ink": "#c8ffe8",
@@ -324,9 +324,9 @@
     "logo": {"src": "/img/showcase/project-picket-logo.webp", "w": 98, "h": 48},
     "say": "You place drones along a border and give the orders. When the enemy comes, AI models fly your drones and lead the tanks and soldiers on the other side.",
     "facts": [
+      {"name": "Your part", "text": "Place drones, give orders"},
       {"name": "First", "text": "A map of squares, turn by turn"},
-      {"name": "Then", "text": "A battle in 3D"},
-      {"name": "Played by", "text": "Any computer that is free"}
+      {"name": "Then", "text": "A battle in 3D"}
     ],
     "opens": "Border",
     "scenes": [{"name": "Border", "src": "/img/showcase/scene-drones.webp", "w": 640, "h": 2160, "frames": 12, "seconds": 2.8, "centre": 480, "narrow": 480, "ground": 172}],
@@ -349,7 +349,7 @@
       ]},
       {"title": "The other side", "note": "Community computers", "sign": "mac", "wide": 3, "figures": [{"src": "/img/showcase/cast-armour.webp", "name": "Armour", "does": "tanks, with soldiers"}]}
     ],
-    "back": "You order. They fly.",
+    "back": "You command. They fly.",
     "pictures": [
       {"src": "/img/showcase/back-map.webp", "w": 1400, "h": 804, "title": "Map", "text": "Green squares wait for a drone. Put one in the way.", "alt": "A map of squares: a green row that waits for drones, orange squares that hold the enemy, and two blue ones between them"},
       {"src": "/img/showcase/back-workshop.webp", "w": 1080, "h": 756, "title": "Workshop", "text": "Balance speed, range, battery and cost.", "alt": "The workshop lists the Scout, the Striker and the Picket, each with its speed, range, battery and cost"},
@@ -366,15 +366,15 @@
   },
   {
     "name": "wisdom-orb", "kind": "app", "title": "Wisdom Orb", "by": "Sev Geraskin",
-    "line": "An AI presence that listens and responds as you talk.",
-    "brief": "It listens to you.",
+    "line": "Talk to an AI presence that listens and responds.",
+    "brief": "Talk, and it listens.",
     "note": "Volunteers can read what you say.",
     "address": "https://wisdomorb.app.communitytokens.org/", "verb": "Talk", "pool": true,
     "on": "Any computer that is free", "signs": ["pc", "mac"], "think": "Any community computer that is free",
     "side": "#2a1c86", "ink": "#e8fbff",
     "cover": "/img/showcase/wisdom-orb-320.webp", "wide": "/img/showcase/wisdom-orb-wide.png",
     "logo": {"src": "/img/showcase/wisdom-orb-logo.webp", "w": 103, "h": 50},
-    "say": "An AI presence that listens to you and responds as you talk.",
+    "say": "Talk to an AI presence that listens to you and responds.",
     "warn": "Your words go to volunteers’ computers, and their owners can read them. Leave out personal and confidential information.",
     "opens": "Orb",
     "scenes": [{"name": "Orb", "src": "/img/showcase/scene-orb.webp", "w": 320, "h": 3600, "frames": 20, "seconds": 4.8, "view": "fades", "centre": 160, "narrow": 166, "ground": 170}],

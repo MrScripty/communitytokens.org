@@ -25,9 +25,9 @@
   {{template "start"}}
   <div class="parts">
     <a class="btn" href="/showcase#collection"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Shelves</i><i class="brief">Shop</i></span></a>
-    <a class="btn" href="#top"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><span><bdi class="long">{{.Title}}</bdi><i class="brief">Play</i></span></a>
+    <a class="btn" href="#top"><img src="/img/showcase/icon-{{.Category.Word}}.svg" width="20" height="20" alt=""><span><bdi class="long">{{.Title}}</bdi><i class="brief">{{.Verb}}</i></span></a>
     {{if not .Guest}}<a class="btn" href="#inside"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Who thinks</i><i class="brief">Cast</i></span></a>{{end}}
-    <a class="btn" href="#box"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">The box</i><i class="brief">Box</i></span></a>
+    <a class="btn" href="#box"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span>{{if eq .Category.Object "box"}}<i class="long">The box</i><i class="brief">Box</i>{{else}}<i class="long">The back</i><i class="brief">About</i>{{end}}</span></a>
   </div>
   {{template "tray"}}
 </nav>
@@ -48,16 +48,17 @@
     {{with .ScenesName}}<div class="clockset"><fieldset><legend>{{.}}</legend><div class="set">{{range $i, $s := $.Scenes}}<label><input type="radio" name="scene" value="{{number $i}}" autocomplete="off"{{if eq .Name $.Opens}} checked{{end}}><span>{{.Name}}</span></label>{{end}}</div></fieldset></div>{{end}}
     <section class="win plate" aria-labelledby="entry-title">
       {{if not .Steps}}{{with .Walkers}}<div class="passers" aria-hidden="true">{{range $i, $src := .}}<img class="pet{{if eq $i 1}} late{{else if eq $i 2}} later{{end}}" src="{{$src}}" width="96" height="84" alt="">{{end}}</div>{{end}}{{end}}
-      <div class="bar"><img src="/img/showcase/icon-{{if eq .Kind "app"}}app{{else}}game{{end}}.svg" width="20" height="20" alt=""><p>{{if eq .Kind "app"}}App{{else}}Game{{end}} by <bdi>{{.By}}</bdi></p></div>
+      <div class="bar"><img src="/img/showcase/icon-{{.Category.Word}}.svg" width="20" height="20" alt=""><p>{{.Category.Called}} by <bdi>{{.By}}</bdi></p></div>
       <div class="in">
         <h1 id="entry-title"{{if and .Guest .LongTitle}} class="long"{{end}}>{{if .Logo.Src}}<img src="{{.Logo.Src}}" width="{{.LogoSize.W}}" height="{{.LogoSize.H}}" alt="{{.Title}}">{{else}}<bdi>{{.Title}}</bdi>{{end}}</h1>
         <div class="acts">
-          <a class="btn go big" href="{{.Address}}" target="_blank" rel="noopener noreferrer{{if .Guest}} nofollow{{end}}"><img src="/img/showcase/icon-play.svg" width="21" height="21" alt="">{{.Verb}}<span class="visually-hidden"> <bdi>{{.Title}}</bdi>, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a>
+          <a class="btn go big" href="{{.Address}}" target="_blank" rel="noopener noreferrer{{if .Guest}} nofollow{{end}}"><img src="/img/showcase/icon-{{if .Guest}}{{.Category.Sign}}{{else}}play{{end}}.svg" width="21" height="21" alt="">{{.Verb}}<span class="visually-hidden"> <bdi>{{.Title}}</bdi>, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a>
           {{if .InPage}}<button type="button" class="btn needs-js" data-play-here>Play here</button>{{else if .Guest}}<p class="site">Opens <b>{{template "host" .Host}}</b>, another site, in a new tab</p>{{else}}<p aria-hidden="true">Opens in a new tab</p>{{end}}
         </div>
         <p class="say"><bdi>{{or .Say .Line}}</bdi></p>
+        {{with .Extras}}<ul class="extras">{{range .}}<li><a class="btn" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow">{{.Verb}}<span class="visually-hidden"> of <bdi>{{$.Title}}</bdi>, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a><span class="site"><span class="visually-hidden">Opens </span>{{template "host" .Host}}</span></li>{{end}}</ul>{{end}}
         {{with .Warn}}<p class="warn">{{.}}</p>{{end}}
-        {{if and .Guest (or .Pool .Paid)}}<dl class="facts">{{if .Pool}}<div><dt>Played by</dt><dd>Community computers</dd></div>{{end}}{{if .Paid}}<div><dt>Price</dt><dd>Costs money</dd></div>{{end}}</dl>{{end}}
+        {{if and .Guest (or .Pool .Paid)}}<dl class="facts">{{if .Pool}}<div><dt>{{.Category.Strip}}</dt><dd>Community computers</dd></div>{{end}}{{if .Paid}}<div><dt>Price</dt><dd>Costs money</dd></div>{{end}}</dl>{{end}}
         {{with .Facts}}<dl class="facts">{{range .}}<div><dt>{{.Name}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}
       </div>
     </section>
@@ -100,11 +101,11 @@
   </section>
 {{end}}
   <section class="backroom" id="box" aria-labelledby="back-title">
-    <div class="desk"><div class="big-box">
+    <div class="desk"><div class="big-box{{with .Object}} as-{{.}}{{end}}">
       <div class="big-lid" aria-hidden="true"></div>
       <div class="big-spine" aria-hidden="true"><b{{if .Guest}} dir="auto"{{end}}>{{.Title}}</b>{{if .Pool}}<i class="lime"></i>{{end}}</div>
       <div class="back">
-        <h2 id="back-title">{{or .Back "The back of the box"}}</h2>
+        <h2 id="back-title">{{or .Back .Category.Back}}</h2>
         {{with .Pictures}}<div class="shots{{if $.TallShot}} tall{{end}}">
           {{range .}}<figure>
             {{with $.Reel .}}<div class="shot" role="img" aria-label="{{.Alt}}"><div class="reel {{.View}}" data-scene="{{$.Name}}-{{.Number}}"></div></div>{{else}}<div class="shot"><img src="{{.Src}}" width="{{.W}}" height="{{.H}}" alt="{{.Alt}}" loading="lazy"></div>{{end}}
@@ -114,22 +115,22 @@
         </div>{{end}}
         <div class="words">
           {{with .About}}<div><h3>What it is</h3>{{range .}}<p>{{.}}</p>{{end}}</div>{{end}}
-          {{with .Made}}<div><h3>How it was made</h3>{{range .}}<p>{{.}}</p>{{end}}</div>{{end}}
+          {{with .Made}}<div><h3>{{$.Category.Made}}</h3>{{range .}}<p>{{.}}</p>{{end}}</div>{{end}}
           <div class="needs">
             {{if .Guest}}<div><h3>Where it opens</h3><p>It opens at {{template "host" .Host}}.{{if .Paid}} It costs money, on its maker's own site.{{end}}</p></div>
             {{else}}<div><h3>What you need</h3><p>A browser.{{with .Host}} It opens at {{template "host" .}}.{{end}}{{if .Paid}} It costs money, on its maker's own site.{{end}}</p></div>{{end}}
             {{if .Computers}}<div><h3>Thinks on</h3>{{with .Signs}}<p class="signs" aria-hidden="true">{{range .}}<i class="pc sign-{{.}} lit"></i>{{end}}</p>{{end}}{{with .Think}}<p>{{.}}</p>{{end}}</div>{{end}}
-            {{if .Guest}}<div><h3>Whose it is</h3><p>The site, the words and the picture belong to their maker. We looked at the site before this box went on the shelf, and it may have changed since.</p></div>{{end}}
+            {{if .Guest}}<div><h3>Whose it is</h3><p>The site, the words and the picture belong to their maker. We looked at the site before this went on the shelf, and it may have changed since.</p></div>{{end}}
           </div>
         </div>
-        {{if .Pool}}{{template "strip"}}{{else}}<div class="no-strip"></div>{{end}}
+        {{if .Pool}}{{template "strip" .StripWords}}{{else}}<div class="no-strip"></div>{{end}}
       </div>
     </div></div>
     <div class="deck{{if .Pool}} lit-green{{end}}" aria-hidden="true"></div>
   </section>
 
   <section class="more-boxes" aria-labelledby="more-title">
-    <h2 class="sign" id="more-title">More boxes</h2>
+    <h2 class="sign" id="more-title">{{if .Object}}More from the shelves{{else}}More boxes{{end}}</h2>
     <div class="desk"><ul class="shelf">
       {{range .Others}}{{template "slot" (more .)}}{{end}}
     </ul></div>

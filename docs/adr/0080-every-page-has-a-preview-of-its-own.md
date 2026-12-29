@@ -3,7 +3,7 @@
 ## Status
 
 Proposed. It extends ADR 0077, which gave the pages of our games a title, a line and a picture
-for shared links.
+for shared links. Amended by ADR 0088: a title and a line begin with what the visitor can do.
 
 ## Context
 

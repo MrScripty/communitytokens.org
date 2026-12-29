@@ -71,8 +71,10 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 	case "/_/site": // the site's settings: the page cannot ask the apex, which allows no other origin
 		hd.Set("Cache-Control", "no-store")
 		g.siteInfo(w, r)
+	case "/_/visit":
+		g.visitFrame(w, r)
 	default:
-		g.Chat.ServeHTTP(w, web.As(r, g.baseURL(), g.boxPreview(b.Name)))
+		g.Chat.ServeHTTP(w, web.As(g.counting(r), g.baseURL(), g.boxPreview(b.Name)))
 	}
 }
 
@@ -83,7 +85,7 @@ func (g *Gateway) boxPreview(name string) web.Preview {
 	p, _ := web.PreviewOf("/messenger")
 	p.Address = g.boxURL(name) + "/"
 	p.Title = "Ask " + name + " a question"
-	p.Line = name + " is a computer that somebody in the community shares. Chat with its AI model in your browser."
+	p.Line = "Chat with its AI model in your browser. Somebody in the community shares " + name + "."
 	return p
 }
 

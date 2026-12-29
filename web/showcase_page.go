@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"html/template"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,6 +43,7 @@ func parsePages() *template.Template {
 		"more":   func(e Entry) standing { return standing{e, "(max-width: 700px) 160px, 240px", true} },
 		"home":   homeStanding,
 		"inbox":  func() string { return Inbox },
+		"kinds":  Kinds,
 		"last":   func(i int, list []string) bool { return i == len(list)-1 },
 	})
 	template.Must(t.Parse(showcaseParts))
@@ -112,6 +114,10 @@ type Shelf struct {
 	Page   int
 	Add    Add
 
+	// Uncounted says that the entries of other makers could not be read, so nobody has counted them. The tabs
+	// then stand without their numbers.
+	Uncounted bool
+
 	// Founding is the last day on which a computer that joins becomes a founding member, such as 31 December
 	// 2026. The landing page says so in its share door, and has no such line when this is empty.
 	Founding string
@@ -137,7 +143,14 @@ func ShowcasePage(s Shelf) []byte {
 	all := poolFirst(slices.Clone(s.Makers))
 	last := max(1, (len(all)+shelfPage-1)/shelfPage)
 	page := min(max(1, s.Page), last)
-	d := shelves{Page: page, Makers: all[(page-1)*shelfPage : min(page*shelfPage, len(all))], Left: max(0, len(all)-page*shelfPage), Add: s.Add}
+	d := shelves{Page: page, Left: max(0, len(all)-page*shelfPage), Add: s.Add, Uncounted: s.Uncounted}
+	for _, e := range all[(page-1)*shelfPage : min(page*shelfPage, len(all))] {
+		if e.Category().Shelf == shelfBooks {
+			d.Books = append(d.Books, e)
+		} else {
+			d.Makers = append(d.Makers, e)
+		}
+	}
 	ours := poolFirst(Entries())
 	if page == 1 {
 		d.Entries = ours
@@ -153,25 +166,32 @@ func showcasePage(list []Entry, add Add) []byte {
 	return fill("showcase", d)
 }
 
-// shelves is what the page of the shelves is written from. Games and Apps count the boxes of all its
-// pages, and Left those on the pages after this one.
+// shelves is what the page of the shelves is written from. Books are the makers' books of this page, which
+// stand with the stories, and Makers what else of theirs does. Count has how many stand on each shelf of all
+// pages, and Left is how many stand on the pages after this one.
 type shelves struct {
-	Entries, Makers []Entry
-	Games, Apps     int
-	Page, Left      int
-	Add             Add
+	Entries, Makers, Books []Entry
+	Count                  map[string]int
+	Uncounted              bool
+	Page, Left             int
+	Add                    Add
 }
 
 func (d *shelves) count(lists ...[]Entry) {
+	d.Count = map[string]int{}
 	for _, list := range lists {
 		for _, e := range list {
-			if e.Kind == "app" {
-				d.Apps++
-			} else {
-				d.Games++
-			}
+			d.Count[e.Category().Shelf]++
 		}
 	}
+}
+
+// Tally is the number on a tab, as text. It is empty while nobody has counted.
+func (d shelves) Tally(shelf string) string {
+	if d.Uncounted {
+		return ""
+	}
+	return strconv.Itoa(d.Count[shelf])
 }
 
 // House is the evening in the opening.

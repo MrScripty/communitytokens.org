@@ -3564,3 +3564,62 @@ td.none {
   display: inline-block;
   min-width: 2.6rem;
 }
+
+/* Invite a friend, in YourBox.exe */
+
+.own-invite-ready,
+.own-invite-part {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.own-invite h4 {
+  margin: 0;
+}
+
+.own-invite p {
+  max-width: 80ch;
+}
+
+.own-invite .copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.own-invite-list {
+  margin: 0;
+  padding: 0 0.8rem;
+  list-style: none;
+  background: var(--white);
+  color: var(--black);
+  border: 3px solid;
+  border-color: var(--dark) var(--white) var(--white) var(--dark);
+}
+
+.own-invite-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  padding: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+#own-invite-friends li {
+  justify-content: flex-start;
+}
+
+.own-invite-list li + li {
+  border-top: 1px solid var(--shade);
+}
+
+.own-invite-list li > span {
+  min-width: 0;
+}
+
+.own-friend {
+  font-weight: 700;
+}

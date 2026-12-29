@@ -46,7 +46,7 @@ func TestAddForm(t *testing.T) {
 	for _, l := range add.find(byTag("legend")) {
 		steps = append(steps, words(l))
 	}
-	if want := []string{"Step 1 of 3: Start here", "Step 2 of 3: What goes on the box?", "Step 3 of 3: Your key"}; !slices.Equal(steps, want) {
+	if want := []string{"Step 1 of 3: Start here", "Step 2 of 3: What will people see?", "Step 3 of 3: Your key"}; !slices.Equal(steps, want) {
 		t.Errorf("the steps are %q, want %q", steps, want)
 	}
 	var fields []string
@@ -74,13 +74,14 @@ func TestAddForm(t *testing.T) {
 			t.Errorf("%s cuts off what somebody pastes, without a word", id)
 		}
 	}
-	if want := []string{"add-game", "add-app", "add-link", "add-name", "add-slug", "add-line", "add-picture", "add-by", "add-made", "add-pool", "add-paid", "add-key", "add-accept", "yours-key"}; !slices.Equal(fields, want) {
+	if want := []string{"add-game", "add-app", "add-book", "add-blog", "add-music", "add-film", "add-art", "add-interactive", "add-other", "add-link", "add-name", "add-slug", "add-line", "add-picture",
+		"add-by", "add-made", "add-trailer", "add-shop", "add-pool", "add-paid", "add-key", "add-notice", "add-accept", "yours-key"}; !slices.Equal(fields, want) {
 		t.Errorf("the fields are %q, want %q", fields, want)
 	}
 	for _, group := range add.find(func(n *node) bool { return n.attr["role"] == "radiogroup" }) {
 		called := add.find(func(n *node) bool { return n.attr["id"] == group.attr["aria-labelledby"] })
-		if len(called) != 1 || words(called[0]) != "What is it?" || called[0].is("visually-hidden") {
-			t.Errorf("the choice between a game and an app has no question over it: %v", group.attr)
+		if len(called) != 1 || words(called[0]) != "What did you make?" || called[0].is("visually-hidden") {
+			t.Errorf("the choice of a category has no question over it: %v", group.attr)
 		}
 	}
 	if side := add.find(byClass("add-side")); len(side) != 1 || side[0].attr["aria-hidden"] != "true" {
@@ -155,7 +156,7 @@ func TestAddKeepsToTheRules(t *testing.T) {
 		}
 		tags := string(PreviewTags("/showcase", "")) // the page's own address and picture, which the browser never loads
 		for _, m := range regexp.MustCompile(`https?://[^"\s<]*`).FindAllString(page, -1) {
-			if !links[m] && !strings.Contains(tags, `"`+m+`"`) && m != "https://" && m != "https://example.org/play" && m != hubShowcase+"#add" { // how an address starts, and one as an example
+			if !links[m] && !strings.Contains(tags, `"`+m+`"`) && m != "https://" && m != "https://example.org/name" && m != hubShowcase+"#add" { // how an address starts, and one as an example
 				t.Errorf("%s: the page names %q", name, m)
 			}
 		}

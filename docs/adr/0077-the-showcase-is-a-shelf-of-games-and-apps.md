@@ -4,7 +4,8 @@
 
 Proposed. It amends ADR 0066: each entry has a page of its own, Box Fighters
 plays there, and the policy of those pages lets it. Amended by ADR 0079: the landing
-page has this look and the shelf, and no longer has the Box Fighters card.
+page has this look and the shelf, and no longer has the Box Fighters card. Amended by ADR 0088:
+books and creative media stand on the shelves too, under tabs of their own.
 
 ## Context
 
