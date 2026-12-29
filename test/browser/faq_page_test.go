@@ -10,6 +10,8 @@ import (
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
+
+	"github.com/past5/communitytokens.org/web"
 )
 
 // The page of questions (ADR 0095) in headless Chrome, served by the gateway itself.
@@ -376,8 +378,9 @@ func TestFAQMotion(t *testing.T) {
 func TestWaysToTheFAQ(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startSite(t)
+	s.gw.Chat = web.Chat()
 	p := newTab(t, viewport{name: "faq-ways", width: 1440, height: 900, scale: 1})
-	for _, width := range []int64{1250, 1299, 1300, 1366, 1439, 1440, 1919, 1920} {
+	for _, width := range []int64{1250, 1279, 1280, 1339, 1340, 1366, 1439, 1440, 1479, 1480, 1919, 1920} {
 		p.do("resize", chromedp.EmulateViewport(width, 900))
 		openShowcase(p, s.origin+"/")
 		if got := eval[string](p, "the head", `(() => {
@@ -392,6 +395,13 @@ func TestWaysToTheFAQ(t *testing.T) {
 		p.snap(fmt.Sprintf("head-%d", width), "header")
 	}
 	p.do("resize", chromedp.EmulateViewport(1440, 900))
+	openShowcase(p, s.origin+"/messenger")
+	p.click(".task .start")
+	p.click(`#menu a[href="/faq"]`)
+	p.wait("the questions from the messenger", `location.pathname === "/faq" && !!window.CTFrame && `+openBooks+` === "new"`, 10*time.Second)
+	openShowcase(p, s.origin+"/faq#start")
+	p.click(`#start a[href="/messenger"]`)
+	p.wait("the button that the answer names", `location.pathname === "/messenger" && [...document.querySelectorAll("button")].some((b) => b.checkVisibility() && b.textContent.trim() === "Accept & Start Chatting")`, 10*time.Second)
 	for _, c := range []struct{ page, way string }{
 		{"/", `#menubar a[href="/faq"]`},
 		{"/security", `.opening a[href="/faq"]`},

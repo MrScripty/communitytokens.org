@@ -25,7 +25,7 @@ func TestFilesPacked(t *testing.T) {
 		return rec
 	}
 	for _, path := range []string{"/home.css", "/frame.css", "/showcase.css", "/entries.css", "/network-map.js", "/app.js", "/fonts/VT323-Regular.ttf",
-		"/dashboard", "/security", "/hero", "/hero/moss-rig", "/donate"} {
+		"/dashboard", "/faq", "/security", "/hero", "/hero/moss-rig", "/donate"} {
 		plain, packed := get(path), get(path, "Accept-Encoding", "br, gzip;q=0.8")
 		if plain.Code != 200 || packed.Code != 200 || plain.Header().Get("Content-Encoding") != "" || packed.Header().Get("Content-Encoding") != "gzip" ||
 			plain.Header().Get("Vary") != "Accept-Encoding" || packed.Header().Get("Vary") != "Accept-Encoding" || packed.Header().Get("Content-Type") != plain.Header().Get("Content-Type") {

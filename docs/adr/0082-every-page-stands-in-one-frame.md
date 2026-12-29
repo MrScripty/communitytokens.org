@@ -35,7 +35,7 @@ its first one for a window that somebody closed.
 - **The places are one list.** The head has seven of them, without the page one is on, and
   behind a groove the two for giving and for help (ADR 0089) on every page. Those two stay in sight
   where the others fold. Beside all the links the name of the page stands under that of the site. The
-  Start menu has all fourteen, each with its picture, and marks the page.
+  Start menu has all fifteen (the questions joined with ADR 0095), each with its picture, and marks the page.
 - **A window's own size waits.** A page may give a window a margin, a width or a height; the frame
   sets them aside while the window fills the screen.
 - **`frame.css` draws what pages share,** and each page adds one sheet of its own. A class in it
@@ -99,7 +99,7 @@ its first one for a window that somebody closed.
   fault in it does too.
 - Every page has moved, so no page loads `style.css`. The file stays for one more change, since the badge composer,
   the art tools and the test of the icons read its palette.
-- The Start menu has the same fourteen places on every page. On the landing page the button that stands for the row of
+- The Start menu has the same fifteen places on every page. On the landing page the button that stands for the row of
   links on a narrow screen opens that menu too, so the site has one menu. `showcase.css` still sets back a few values
   of the frame for the shelves.
 - The messenger is served on box addresses as well, where `/` and `/_/` are the messenger's and every other path is
