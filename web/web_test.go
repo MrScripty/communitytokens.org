@@ -935,15 +935,18 @@ func TestPageCopy(t *testing.T) {
 			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
-	// The badges page: the site's window style, the two windows its script fills, and the nav with
-	// this page marked.
+	// The badges page: its sign, the windows its script fills and what each of them says.
 	for _, want := range []string{
 		"<title>Badges · Community Tokens</title>",
-		`<h1 class="wordmark">Badges</h1>`,
-		`<h2 id="badges-title">Badges</h2>`, `<h2 id="icons-title">Icon library</h2>`,
-		`<div id="badge-list" class="badge-list"></div>`, `<div id="icon-groups" class="icon-groups"></div>`,
-		`<li><a href="/badges" aria-current="page">Badges</a></li>`, `<li><a href="/dashboard">Dashboard</a></li>`,
+		`<h1 class="neon" id="badges-sign">Badges</h1>`,
+		`<h2 id="first-day-title">Your first day</h2>`, `<h2 id="badges-title">Rule badges</h2>`, `<h2 id="foundation-title">Foundation badges</h2>`,
+		`<h2 id="stickers-title">Modality stickers</h2>`, `<h2 id="icons-title">Icon library</h2>`,
+		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer needs-js">`,
+		`<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
+		"Badges mark what a producer's box has done, as the gateway records it.", "A box's own key is the owner key its producer got at enrollment.",
+		"Live capability stickers show at a glance what a box can handle right now: text chat, image generation, audio speech and transcription, or video. Each sticker follows the endpoints the box's agent advertises.",
+		"The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.",
 	} {
 		if !strings.Contains(squash(read(t, "badges.html")), want) {
 			t.Errorf("badges.html lacks %q", want)

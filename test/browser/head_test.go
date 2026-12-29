@@ -30,7 +30,7 @@ type headLook struct {
 	Over         float64
 }
 
-// TestHeadDonateRow: on the landing page, the dashboard and the badges page, the Donate image
+// TestHeadDonateRow: on the landing page and the dashboard (a page in the frame has TestFramePages), the Donate image
 // shares a row with the computer logo at every width: their vertical centres are within 3 pixels,
 // the logo is never pushed below the button, and the logo sits left of it. A screenshot of each
 // is saved under dist/screenshots.
@@ -40,7 +40,7 @@ func TestHeadDonateRow(t *testing.T) {
 	}
 	s := startSite(t)
 	for _, w := range headWidths {
-		for _, pg := range []struct{ name, path string }{{"landing", "/"}, {"dashboard", "/dashboard"}, {"badges", "/badges"}} {
+		for _, pg := range []struct{ name, path string }{{"landing", "/"}, {"dashboard", "/dashboard"}} {
 			vp := viewport{name: "head-" + strconv.FormatInt(w, 10) + "-" + pg.name, width: w, height: 900, scale: 1, mobile: w == 390}
 			t.Run(vp.name, func(t *testing.T) {
 				p := newTab(t, vp)

@@ -1838,6 +1838,10 @@ type libraryBadgeView struct {
 	Image     string `json:"image"`
 	Image2x   string `json:"image_2x"`
 	Image4x   string `json:"image_4x"`
+	// LastDay is the last day, in Vancouver, on which a computer that joins receives the badge, as 2026-12-31,
+	// and Over says that the day has passed. Genesis Member alone has one.
+	LastDay string `json:"last_day,omitempty"`
+	Over    bool   `json:"over,omitempty"`
 	// Picture is the badge's large picture, set only for a badge with supplied art.
 	Picture *pictureView `json:"picture,omitempty"`
 }
@@ -1869,9 +1873,14 @@ func (g *Gateway) badgeLibrary(w http.ResponseWriter, r *http.Request) {
 	all := badges.All()
 	out := make([]libraryBadgeView, 0, len(all))
 	for _, b := range all {
-		out = append(out, libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
+		v := libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
 			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x"),
-			Picture: pictureOf(b.Picture, b.Label)})
+			Picture: pictureOf(b.Picture, b.Label)}
+		if b.ID == genesisBadge {
+			last, open := foundingUntil(g.now())
+			v.LastDay, v.Over = last.Format(time.DateOnly), !open
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

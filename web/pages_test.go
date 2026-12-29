@@ -46,8 +46,8 @@ var sitePages = []sitePage{
 	{
 		file:    "badges.html",
 		path:    "/badges",
-		scripts: "common.js presence.js badges.js window-buttons.js",
-		windows: 4,
+		scripts: "common.js presence.js frame.js cases.js badges.js window-buttons.js",
+		windows: 6,
 	},
 	{
 		file:    "leaderboard.html",

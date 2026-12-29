@@ -42,8 +42,8 @@ import (
 // The dashboard.
 //go:embed dashboard.html dashboard.js
 
-// The badges.
-//go:embed badges.html badges.js
+// The badges, and the glass cases that they lie in, which other pages may put up too.
+//go:embed badges.js badges.css cases.js cases.css img/cases/*.webp
 
 // The leaderboard.
 //go:embed leaderboard.html leaderboard.js
