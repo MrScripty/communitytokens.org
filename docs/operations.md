@@ -1,9 +1,9 @@
 # Operations
 
 How merges, gate changes, flaky tests, the change freeze, CI outages, a way
-back to SSH, switching a box off, a key that floods the boxes, the showcase
-queue, counting visits, the nightly backups, adding a region, moving a gateway,
-the receipt key and the catalog refresh work.
+back to SSH, switching a box off, a key that floods the boxes, DDoS protection
+and AWS WAF, the showcase queue, counting visits, the nightly backups, adding a
+region, moving a gateway, the receipt key and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -1631,3 +1631,136 @@ lines too.
 - `publish` red: `scripts/refresh-catalog-pr.sh` refused, or a git or `gh`
   call failed, and its log names the reason. The artifact stays for 7 days,
   so the commands above still open the pull request by hand.
+
+## DDoS protection and AWS WAF
+
+Every gateway carries portable host and server hardening on both AWS and
+non-AWS servers at \$0 extra cost, plus an opt-in AWS WAF layer in front of an
+AWS gateway (ADR 0098).
+
+### Built-in host and gateway hardening
+
+These guards apply automatically on every deploy:
+
+- **Caddy (`deploy/Caddyfile`)**: `read_header 10s`, `idle 120s` and
+  `max_header_size 64KiB`.
+- **`ct-gateway`**: `MaxHeaderBytes` 64 KiB, a 4,096 concurrent public TCP
+  connection cap (`--max-conns`), and bounded-memory (16,384-entry LRU) per-IP
+  flood limits: 600 public requests a minute, 60 downloads a minute
+  on `/dl/*`, and 60 WebSocket handshakes a minute
+  on `/agent/connect`, `/agent/browser` and `/exec/connect` (burst 20).
+- **Linux kernel (`deploy/ct-hardening.sysctl`)**: installed as
+  `/etc/sysctl.d/99-ct-hardening.conf` by `deploy/remote.sh` (SYN cookies,
+  4096 listen and SYN backlogs, shorter SYN-ACK retries and FIN timeout, orphan
+  cap, RFC 1337 TIME_WAIT guard, loose reverse-path filtering, redirects off).
+- **AWS Shield Standard**: active automatically at \$0 on EC2 Elastic IPs and
+  Route 53.
+
+### Adjusting per-address flood limits live
+
+During a volumetric flood from a few addresses, tighten the per-address request
+ceiling live without restarting `ct-gateway`:
+
+```
+deploy/admin.sh ip-rate 120
+```
+
+Before a large meetup behind shared venue Wi-Fi, raise it alongside `key-rate`,
+then clear it back to the 600/minute default afterward:
+
+```
+deploy/admin.sh ip-rate 2400
+deploy/admin.sh ip-rate --clear
+```
+
+Pass `--target frankfurt` or `--target singapore` before `ip-rate` for a
+regional gateway.
+
+### Enabling opt-in AWS WAF (regional ALB + AWS WAFv2)
+
+AWS WAF cannot attach directly to an EC2 instance. `deploy/aws/create-waf.sh`
+puts a regional Application Load Balancer and AWS WAFv2 WebACL in front of
+Caddy in the gateway's own region. Every WAF rule sets
+`SampledRequestsEnabled=false` so AWS never records sampled `Authorization`
+headers or cookies, and `SizeRestrictions_BODY` is set to `Count` so 10 MiB
+audio transcription and showcase uploads pass through.
+
+1. Preview every AWS change first (add `--target NAME` for Frankfurt or
+   Singapore, and `--rate-limit N` to adjust the 5-minute per-IP threshold from
+   its 2,000 default):
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --dry-run
+   ```
+
+2. Create the ACM wildcard certificate, WAFv2 WebACL, ALB, target groups,
+   listeners and ALB-to-EC2 security group rules:
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-waf.sh
+   ```
+
+   Note the `VPC CIDR` printed at the end (for example `172.31.0.0/16`). Traffic
+   still goes directly to the Elastic IP until step 5.
+3. On the gateway host over SSH, configure Caddy and `ct-gateway` to trust the
+   ALB's VPC CIDR and accept ALB traffic on TCP 8088 (these drop-ins survive
+   deploys):
+
+   - Write `trusted_proxies static <VPC_CIDR>` to
+     `/etc/caddy/trusted-proxies.conf`.
+   - Write the internal edge listener to `/etc/caddy/edge-proxy.conf` (using
+     the gateway's own domain for regional targets):
+
+     ```
+     http://:8088 {
+     	@www host www.communitytokens.org
+     	redir @www https://communitytokens.org{uri} permanent
+     	reverse_proxy 127.0.0.1:8080 {
+     		flush_interval -1
+     	}
+     }
+     ```
+
+   - Reload Caddy: `sudo systemctl reload caddy.service`.
+   - Write `CT_TRUSTED_PROXIES=<VPC_CIDR>` to `/etc/ct/gateway.env` (mode 0644)
+     and restart `ct-gateway`: `sudo systemctl restart ct-gateway.service`.
+4. Confirm the ACM certificate is `ISSUED` and target health is `healthy`:
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --status
+   ```
+
+5. Switch Route 53 `<domain>` and `*.<domain>` ALIAS records to the ALB:
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --cutover
+   ```
+
+6. Verify the site, dashboard, messenger and agent WebSocket reconnects over
+   HTTPS, then lock the EC2 security group so callers cannot bypass AWS WAF by
+   connecting directly to the Elastic IP (SSH port 22 is left untouched):
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --lock-origin
+   ```
+
+### Rolling back to the direct Elastic IP
+
+To bypass the ALB and AWS WAF immediately and serve directly from Caddy again:
+
+```
+AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --direct
+```
+
+This restores public TCP 80 and 443 on the EC2 security group and switches
+Route 53 A records back to the gateway's Elastic IP (read from
+`ALLOCATION_ID`). Afterward, remove
+`/etc/caddy/trusted-proxies.conf`, `/etc/caddy/edge-proxy.conf` and
+`/etc/ct/gateway.env` on the host and reload Caddy and `ct-gateway`.
+
+### Non-AWS reverse proxies
+
+An operator running a gateway behind a non-AWS reverse proxy (such as HAProxy,
+nginx or Cloudflare Tunnel) uses the same host drop-ins from step 3 with that
+proxy's CIDR block in `/etc/caddy/trusted-proxies.conf` and
+`CT_TRUSTED_PROXIES` in `/etc/ct/gateway.env`.

@@ -37,8 +37,8 @@ const (
 
 // inviteAddress is the client address as the invite limits count it. A network hands a customer a whole
 // IPv6 /64, so its addresses count as one.
-func inviteAddress(r *http.Request) string {
-	ip := clientIP(r)
+func (g *Gateway) inviteAddress(r *http.Request) string {
+	ip := g.clientIP(r)
 	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
 		if p, err := a.WithZone("").Prefix(64); err == nil {
 			return p.String()
@@ -122,7 +122,7 @@ func (g *Gateway) makeInvite(w http.ResponseWriter, r *http.Request) {
 	now := g.now()
 	// The key first: what an owner asks past their own limit counts against nobody else at the address.
 	if tooMany(w, g.inviteRate.wait("key "+b.OwnerKeyID, now, invitesPerMinute, invitesPerDay), errMsgInvitesTooMany) ||
-		tooMany(w, g.inviteRate.wait("address "+inviteAddress(r), now, inviteAddressMinute, inviteAddressPerDay), errMsgInvitesTooMany) {
+		tooMany(w, g.inviteRate.wait("address "+g.inviteAddress(r), now, inviteAddressMinute, inviteAddressPerDay), errMsgInvitesTooMany) {
 		return
 	}
 	code := newSecret(prefixInvite)

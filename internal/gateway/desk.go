@@ -72,6 +72,7 @@ type desk struct {
 	cross *http.CrossOriginProtection
 	tries *rateWindow
 	tests *rateWindow
+	addr  func(*http.Request) string
 	// refused counts the tries that a passkey or a code did not pass, for the journal's line each hour.
 	refused atomic.Int64
 }
@@ -113,7 +114,7 @@ func (g *Gateway) theDesk() *desk {
 			panic(err) // the domain is one that serve took
 		}
 		d := &desk{st: g.st, now: g.now, press: press, drawn: &g.drawn, files: g.Site, site: g.baseURL(), mails: mailbox{g.AlertDir}, door: door,
-			mux: http.NewServeMux(), cross: http.NewCrossOriginProtection(), tries: newRateWindow(time.Minute), tests: newRateWindow(time.Hour)}
+			mux: http.NewServeMux(), cross: http.NewCrossOriginProtection(), tries: newRateWindow(time.Minute), tests: newRateWindow(time.Hour), addr: g.clientIP}
 		d.routes()
 		g.steward.desk.Store(d)
 	})
@@ -292,9 +293,16 @@ func (d *desk) frame(ctx context.Context, title string) web.DeskFrame {
 
 // ---- The passkey ----
 
+func (d *desk) clientIP(r *http.Request) string {
+	if d.addr != nil {
+		return d.addr(r)
+	}
+	return clientIP(r)
+}
+
 // tryAllowed counts a try from the request's address, and answers when it had too many.
 func (d *desk) tryAllowed(w http.ResponseWriter, r *http.Request) bool {
-	if d.tries.allow(clientIP(r), d.now(), deskTriesPerMinute, 0) {
+	if d.tries.allow(d.clientIP(r), d.now(), deskTriesPerMinute, 0) {
 		return true
 	}
 	w.Header().Set("Retry-After", "60")
@@ -316,7 +324,7 @@ func (d *desk) signInStart(w http.ResponseWriter, r *http.Request) {
 	if !d.tryAllowed(w, r) || !decodeJSON(w, r, maxDeskForm, &none) {
 		return
 	}
-	options, id, err := d.door.BeginOpen(clientIP(r))
+	options, id, err := d.door.BeginOpen(d.clientIP(r))
 	if err != nil {
 		internalError(w, "desk sign-in", err)
 		return
@@ -409,7 +417,7 @@ func (d *desk) registerStart(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "desk registration", err)
 		return
 	}
-	options, id, err := d.door.BeginRegister(clientIP(r), code, records)
+	options, id, err := d.door.BeginRegister(d.clientIP(r), code, records)
 	if err != nil {
 		internalError(w, "desk registration", err)
 		return

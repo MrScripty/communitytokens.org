@@ -16,6 +16,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -144,6 +145,13 @@ type Gateway struct {
 	steward           deskHolder         // the steward's desk on a host of its own (desk.go)
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
+	trustedProxies    []netip.Prefix     // edge proxies whose hops clientIP peels off X-Forwarded-For
+	publicFlood       *ipFloodLimiter    // bounded-memory per-IP public request flood limiter
+	downloadFlood     *ipFloodLimiter    // bounded-memory per-IP limiter on /dl/* and /install.sh
+	connectFlood      *ipFloodLimiter    // bounded-memory per-IP limiter on WebSocket handshakes
+	ipRateMu          sync.Mutex         // held while ip_rate_per_minute is read from SQLite
+	ipRateAt          time.Time          // when ipRateSet was last read
+	ipRateSet         int                // cached per-IP public request limit per minute
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -170,6 +178,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		entryBodyTime:     entryBodyTime,
 		cover:             normalCover,
 		presenceRate:      newRateWindow(time.Minute),
+		publicFlood:       newIPFloodLimiter(floodMaxEntries),
+		downloadFlood:     newIPFloodLimiter(floodMaxEntries),
+		connectFlood:      newIPFloodLimiter(floodMaxEntries),
 	}
 	h.checkBadges = g.checkBadges
 	h.pickHero = g.pickHero
@@ -258,6 +269,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(g.baseURL(), "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=300")
+	}
+	if !g.checkFlood(w, r) {
+		return
 	}
 	if g.isDesk(r) {
 		g.theDesk().ServeHTTP(w, r)
@@ -484,19 +498,7 @@ func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 // last X-Forwarded-For entry, the one Caddy appended; a client can forge the entries before it.
 // From anywhere else X-Forwarded-For is ignored.
 func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			entries := strings.Split(xff, ",")
-			if fwd := net.ParseIP(strings.TrimSpace(entries[len(entries)-1])); fwd != nil {
-				return fwd.String()
-			}
-		}
-	}
-	return host
+	return clientIPWithTrusted(r, nil)
 }
 
 // Secrets are random bytes in lowercase base32 behind a prefix secret scanners can recognise.
@@ -640,7 +642,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		exp = &t
 	}
 	key := newKey()
-	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, ExpiresAt: exp, IP: clientIP(r), Note: clip(req.Label)}
+	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, ExpiresAt: exp, IP: g.clientIP(r), Note: clip(req.Label)}
 	ok, retryAt, err := g.st.InsertKeyLimitedRetry(sctx, k, now.Add(-store.KeyRateWindow), rate)
 	if err != nil {
 		internalError(w, "keys", err)

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,13 +27,16 @@ import (
 const (
 	defaultDB       = "/var/lib/ct/ct.db"
 	shutdownTimeout = 15 * time.Second
+	defaultMaxConns = 4096
+	maxHeaderBytes  = 64 << 10
 )
 
 const usage = `usage:
   ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
                    [--alias vancouver.communitytokens.org] [--gateway-name "TEXT"]
-                   [--donate-url https://buy.stripe.com/...] [--receipt-key PATH] [--showcase-entries [--alert-dir PATH]]
+                   [--donate-url https://buy.stripe.com/...] [--receipt-key PATH]
+                   [--trusted-proxies CIDR,...] [--max-conns N] [--showcase-entries [--alert-dir PATH]]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
   ct-gateway beacon COMMAND (opt-in Constellation enrollment and heartbeats)
   ct-gateway version`
@@ -82,6 +86,8 @@ type serveConfig struct {
 	minAgentVersion, latestAgentVersion, updateReason                  string
 	showcaseEntries                                                    bool
 	alertDir                                                           string
+	trustedProxies                                                     string
+	maxConns                                                           int
 }
 
 // receiptKeyFile is the receipt key's file name beside the database when --receipt-key is unset.
@@ -115,8 +121,17 @@ func parseServe(args []string) (serveConfig, error) {
 	fs.StringVar(&c.latestAgentVersion, "latest-agent-version", "", "latest published ct-agent MAJOR.MINOR.PATCH for advisory update notices\n"+
 		"(default: this gateway's stamped release version)")
 	fs.StringVar(&c.updateReason, "update-reason", "", "optional explanation included in required or advisory agent update notices")
+	fs.StringVar(&c.trustedProxies, "trusted-proxies", "", "comma-separated proxy CIDRs or IPs behind Caddy whose X-Forwarded-For hops are peeled\n"+
+		"(default: CT_TRUSTED_PROXIES env var, or none)")
+	fs.IntVar(&c.maxConns, "max-conns", defaultMaxConns, "maximum concurrent TCP connections on the public listener (0 disables the cap)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
+	}
+	if c.maxConns < 0 {
+		return c, fmt.Errorf("--max-conns must be 0 or greater, got %d", c.maxConns)
+	}
+	if c.trustedProxies == "" {
+		c.trustedProxies = os.Getenv("CT_TRUSTED_PROXIES")
 	}
 	if c.receiptKey == "" {
 		c.receiptKey = filepath.Join(filepath.Dir(c.db), receiptKeyFile)
@@ -162,6 +177,12 @@ func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.Pr
 	if err := gw.SetDonateURL(c.donate); err != nil {
 		hub.Close()
 		return nil, nil, nil, err
+	}
+	if c.trustedProxies != "" {
+		if err := gw.SetTrustedProxies([]string{c.trustedProxies}); err != nil {
+			hub.Close()
+			return nil, nil, nil, err
+		}
 	}
 	if err := gw.RecordSite(ctx); err != nil {
 		hub.Close()
@@ -212,6 +233,9 @@ func serve(ctx context.Context, args []string) error {
 		_ = st.Close()
 		return err
 	}
+	if c.maxConns > 0 {
+		pubLn = limitListener(pubLn, c.maxConns)
+	}
 	pub, internal := newServer(gw), newServer(gw.Internal())
 	// Badges the records show were earned are awarded now, at the times they show, then every 10
 	// minutes the sweep looks again. hub.Close stops it.
@@ -257,8 +281,71 @@ func serve(ctx context.Context, args []string) error {
 }
 
 // newServer leaves WriteTimeout at zero: a relayed answer streams for up to 10 minutes.
+// MaxHeaderBytes is tightened to 64 KiB to limit header memory amplification.
 func newServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    maxHeaderBytes,
+	}
+}
+
+// limitListener wraps ln so at most max connections are open at once.
+func limitListener(ln net.Listener, max int) net.Listener {
+	return &boundedListener{
+		Listener: ln,
+		sem:      make(chan struct{}, max),
+		done:     make(chan struct{}),
+	}
+}
+
+type boundedListener struct {
+	net.Listener
+	sem       chan struct{}
+	closeOnce sync.Once
+	done      chan struct{}
+}
+
+func (l *boundedListener) acquire() bool {
+	select {
+	case <-l.done:
+		return false
+	case l.sem <- struct{}{}:
+		return true
+	}
+}
+
+func (l *boundedListener) release() { <-l.sem }
+
+func (l *boundedListener) Accept() (net.Conn, error) {
+	if !l.acquire() {
+		return nil, net.ErrClosed
+	}
+	c, err := l.Listener.Accept()
+	if err != nil {
+		l.release()
+		return nil, err
+	}
+	return &boundedConn{Conn: c, release: l.release}, nil
+}
+
+func (l *boundedListener) Close() error {
+	err := l.Listener.Close()
+	l.closeOnce.Do(func() { close(l.done) })
+	return err
+}
+
+type boundedConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *boundedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
 }
 
 // admin runs one admin command. out takes its result, and note says where a new invite

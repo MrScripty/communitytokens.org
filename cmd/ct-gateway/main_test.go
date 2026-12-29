@@ -6,6 +6,8 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -521,4 +523,109 @@ func TestAdminGatewayInviteSaysWhatItIsTiedTo(t *testing.T) {
 			t.Errorf("%q: the note shows the invite or takes %d lines", c.args, strings.Count(note, "\n"))
 		}
 	}
+}
+
+// TestServerHardening (#512): newServer caps header bytes to 64 KiB while leaving WriteTimeout
+// open for streamed answers; limitListener bounds concurrent accepted connections; parseServe
+// handles --max-conns, --trusted-proxies and CT_TRUSTED_PROXIES.
+func TestServerHardening(t *testing.T) {
+	srv := newServer(http.NotFoundHandler())
+	if srv.ReadHeaderTimeout != 10*time.Second || srv.IdleTimeout != 120*time.Second ||
+		srv.WriteTimeout != 0 || srv.MaxHeaderBytes != 64<<10 {
+		t.Fatalf("newServer limits = {ReadHeader:%v Idle:%v Write:%v MaxHeader:%d}",
+			srv.ReadHeaderTimeout, srv.IdleTimeout, srv.WriteTimeout, srv.MaxHeaderBytes)
+	}
+
+	cfg, err := parseServe(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.maxConns != defaultMaxConns {
+		t.Errorf("default maxConns = %d, want %d", cfg.maxConns, defaultMaxConns)
+	}
+	if _, err := parseServe([]string{"--max-conns", "-1"}); err == nil {
+		t.Error("negative --max-conns was accepted")
+	}
+	cfg, err = parseServe([]string{"--max-conns", "0", "--trusted-proxies", "172.31.0.0/16, 2001:db8::/32"})
+	if err != nil || cfg.maxConns != 0 || cfg.trustedProxies != "172.31.0.0/16, 2001:db8::/32" {
+		t.Fatalf("flags: %+v %v", cfg, err)
+	}
+	t.Setenv("CT_TRUSTED_PROXIES", "10.0.0.0/8")
+	cfgEnv, err := parseServe(nil)
+	if err != nil || cfgEnv.trustedProxies != "10.0.0.0/8" {
+		t.Fatalf("CT_TRUSTED_PROXIES fallback: %+v %v", cfgEnv, err)
+	}
+	hub, nodes, gw, err := newSite(t.Context(), openStore(t), cfg, testKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hub.Close)
+	t.Cleanup(nodes.Close)
+	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/site", nil)
+	r.Host = "communitytokens.org"
+	r.RemoteAddr = "127.0.0.1:5555"
+	r.Header.Set("X-Forwarded-For", "203.0.113.5, 172.31.1.9")
+	rec := httptest.NewRecorder()
+	gw.ServeHTTP(rec, r)
+	if rec.Code != 200 {
+		t.Fatalf("trusted proxy request: %d %s", rec.Code, rec.Body)
+	}
+	badCfg := cfg
+	badCfg.trustedProxies = "not-a-cidr"
+	if h, _, _, err := newSite(t.Context(), openStore(t), badCfg, testKey(t)); err == nil {
+		h.Close()
+		t.Error("invalid --trusted-proxies was accepted")
+	}
+
+	// limitListener caps concurrent accepted connections to 2; the third waits until one closes.
+	var lc net.ListenConfig
+	rawLn, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := limitListener(rawLn, 2)
+	defer func() { _ = ln.Close() }()
+
+	accepted := make(chan net.Conn, 4)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+
+	var dialer net.Dialer
+	dial := func() net.Conn {
+		t.Helper()
+		c, err := dialer.DialContext(t.Context(), "tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	_ = dial()
+	_ = dial()
+	s1 := <-accepted
+	s2 := <-accepted
+	_ = dial()
+	select {
+	case c := <-accepted:
+		_ = c.Close()
+		t.Fatal("third connection was accepted while 2 slots were full")
+	case <-time.After(80 * time.Millisecond):
+	}
+	// Closing twice must not release two slots.
+	_ = s1.Close()
+	_ = s1.Close()
+	select {
+	case s3 := <-accepted:
+		defer func() { _ = s3.Close() }()
+	case <-time.After(2 * time.Second):
+		t.Fatal("third connection was not accepted after one closed")
+	}
+	_ = s2.Close()
 }
