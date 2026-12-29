@@ -91,7 +91,8 @@ const pageFaults = `(() => {
 		const range = document.createRange();
 		range.selectNodeContents(n);
 		const signs = el.closest(".titlebar, .bar")?.querySelector(".title-buttons");
-		if (signs && signs.checkVisibility() && !signs.contains(el) && range.getBoundingClientRect().right > signs.getBoundingClientRect().left + 0.5) out.push(name(el) + " runs under the buttons of its window");
+		const typed = el.matches("bdi") && getComputedStyle(el).textOverflow === "ellipsis"; // a long name ends in one there
+		if (signs && signs.checkVisibility() && !signs.contains(el) && !typed && range.getBoundingClientRect().right > signs.getBoundingClientRect().left + 0.5) out.push(name(el) + " runs under the buttons of its window");
 		const dots = el.closest(".task .parts span"); // half a pixel too little ends a word in an ellipsis there
 		if (dots && !el.closest("bdi, .reopen") && range.getBoundingClientRect().width > dots.getBoundingClientRect().width + 0.05) out.push(name(el) + " ends in an ellipsis");
 		for (const r of range.getClientRects()) {
