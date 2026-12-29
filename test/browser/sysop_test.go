@@ -501,11 +501,14 @@ func TestHelpInTheForm(t *testing.T) {
 				if link != "" {
 					link = "Its link: " + link + "\n"
 				}
-				return "Hello, I need help showcasing my creation.\n\nWhat it is: " + what + "\n" + link + "Where I am in the form: " + where + "\n\nMy question: "
+				if what != "" { // nothing is chosen for the maker
+					what = "What it is: " + what + "\n"
+				}
+				return "Hello, I need help showcasing my creation.\n\n" + what + link + "Where I am in the form: " + where + "\n\nMy question: "
 			}
 
 			inReach("step 1")
-			if got, want := ask(), letter("A game", "", "Step 1 of 3, Start here"); got != want {
+			if got, want := ask(), letter("", "", "Step 1 of 3, Start here"); got != want {
 				t.Errorf("the first message is %q, want %q", got, want)
 			}
 			p.snap("message", "")
@@ -527,7 +530,7 @@ func TestHelpInTheForm(t *testing.T) {
 			inReach("step 2")
 			p.snap("step-2", "")
 			const link = "https://moss.example.org/@ada?level=2"
-			if got, want := ask(), letter("An app", link, "Step 2 of 3, What goes on the box?"); got != want {
+			if got, want := ask(), letter("App", link, "Step 2 of 3, What will people see?"); got != want {
 				t.Errorf("the message at step 2 is %q, want %q", got, want)
 			}
 			p.fill("#help-text", "Which picture fits?")
@@ -554,7 +557,7 @@ func TestHelpInTheForm(t *testing.T) {
 			looksLikeAKey := "ctk_" + strings.Repeat("moss", 4)
 			eval[bool](p, "a key everywhere", `([...document.querySelectorAll("#add :is(input, textarea)")].filter((el) => !["radio", "checkbox", "file"].includes(el.type) && el.id !== "help-text").forEach((el) => { el.value = (el.id === "add-link" ? "https://moss.example.org/?key=" : "") + `+jsString(looksLikeAKey)+`; }), true)`)
 			got := ask()
-			if want := letter("An app", "", "Step 3 of 3, Your key"); got != want {
+			if want := letter("App", "", "Step 3 of 3, Your key"); got != want {
 				t.Errorf("with a key in every field the message is %q, want %q", got, want)
 			}
 			p.fill("#help-text", got+looksLikeAKey+" and https://communitytokens.org/#invite=cti_abc")

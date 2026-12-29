@@ -1956,8 +1956,14 @@ i {
   height: calc(var(--art-h) - var(--box-w) * 0.09);
 }
 
+/* A framed picture shows whole. Where the frame is taller, a mat stands round it. */
+.as-frame .cover.sent.plain {
+  background: #efe3c4;
+}
+
 .as-frame .cover.sent.plain img {
   height: 100%;
+  object-fit: contain;
 }
 
 /* Their card: a title of up to 60 letters over the whole width, then the site beside Play */
