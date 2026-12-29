@@ -145,7 +145,7 @@ func TestFrame(t *testing.T) {
 }
 
 // TestFramePlaces: the head has every place but the page's own, and the Start menu has them all, each with
-// its picture and with a line above each group. Two pages leave two of them out, for now.
+// its picture and with a line above each group.
 func TestFramePlaces(t *testing.T) {
 	names := func(list []place) string {
 		var out []string
@@ -165,7 +165,7 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	all := Frame{}.MenuPlaces()
-	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Security, Support Public AI, Message the Sysop"; got != want {
+	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Questions, Security, Support Public AI, Message the Sysop"; got != want {
 		t.Errorf("the menu has %s, want %s", got, want)
 	}
 	for _, p := range all {

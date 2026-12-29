@@ -11,20 +11,22 @@
   fold();
   wide.addEventListener("change", fold);
 
-  // A link to a part that lies folded opens what holds it. The rules open whole for whoever comes to read them.
-  const reveal = () => {
+  // A link to a part that lies folded opens what holds it. Whoever comes from another page, such as the FAQ, for a
+  // question finds its whole answer open. The list beside the paper leads to the short ones, and to the rules whole.
+  const reveal = (arrives) => {
     const to = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
     if (!to) {
       return;
     }
-    const folded = to.closest(".more") || (to.id === "community-rules" && to.querySelector(".more"));
+    const whole = to.id === "community-rules" || (arrives && to.matches(".chapter"));
+    const folded = to.closest(".more") || (whole && to.querySelector(".more"));
     if (folded && !folded.open) {
       folded.open = true;
       to.scrollIntoView({ block: "start", behavior: "instant" });
     }
   };
-  reveal();
-  window.addEventListener("hashchange", reveal);
+  reveal(true);
+  window.addEventListener("hashchange", () => reveal(false));
 
   const links = [...jump.querySelectorAll(".row")];
   const parts = links.map((a) => document.getElementById(a.hash.slice(1)));

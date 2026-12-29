@@ -34,6 +34,9 @@ func TestHandler(t *testing.T) {
 		"/presence.js":                         "text/javascript; charset=utf-8",
 		"/security":                            "text/html; charset=utf-8",
 		"/security.js":                         "text/javascript; charset=utf-8",
+		"/faq":                                 "text/html; charset=utf-8",
+		"/faq.js":                              "text/javascript; charset=utf-8",
+		"/img/faq/what.webp":                   "image/webp",
 		"/sysop":                               "text/html; charset=utf-8",
 		"/sysop.js":                            "text/javascript; charset=utf-8",
 		"/letter.js":                           "text/javascript; charset=utf-8",
@@ -91,7 +94,7 @@ func TestHandler(t *testing.T) {
 			t.Errorf("HEAD %s: %d", p, rec.Code)
 		}
 	}
-	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/sysop.html", "/sysop/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
+	for _, p := range []string{"/index.html", "/dashboard.html", "/dashboard/", "/badges.html", "/badges/", "/leaderboard.html", "/leaderboard/", "/donate.html", "/donate/", "/showcase.html", "/showcase/", "/hero.html", "/hero/", "/hero/a", "/hero/a/b", "/security.html", "/security/", "/faq.html", "/faq/", "/img/faq", "/sysop.html", "/sysop/", "/fonts/", "/fonts", "/img/", "/img", "/img/icons/", "/img/icons",
 		"/img/badges/", "/img/badges", "/img/badges/nope.png", "/icon.svg", "/fonts/InstrumentSans.woff2", "/web.go", "/web_test.go", "/nope", "/app.js/", "/../web.go"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -135,9 +138,16 @@ var links = map[string]bool{
 	"https://www.linkedin.com/showcase/communitytokens/": true,
 	"mailto:donations@communitytokens.org":               true, // the donation page's line for giving by email
 	"https://&lt;box&gt;.":                               true, // the API address that the key window shows as text, up to the site's host
+	"https://gateway.":                                   true, // the one for every computer, which the FAQ shows as text
+	"mailto:showcase@communitytokens.org":                true,
+	"https://schema.org/FAQPage":                         true, // names of schema.org's in the FAQ, which no browser opens
+	"https://schema.org/Question":                        true,
+	"https://schema.org/Answer":                          true,
 
-	"https://github.com/economyofwisdom/communitytokens.org/issues/new/choose":         true, // the Support page asks for bugs, code and words too
-	"https://github.com/economyofwisdom/communitytokens.org/blob/main/CONTRIBUTING.md": true,
+	"https://github.com/economyofwisdom/communitytokens.org/issues/new/choose":          true, // the Support page asks for bugs, code and words too
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/CONTRIBUTING.md":  true,
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/windows.md":  true, // the FAQ leads to both guides
+	"https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/web-apps.md": true,
 }
 
 // TestPageKeepsToCSP: the pages run under script-src 'self' and style-src 'self', so they have no
@@ -1078,6 +1088,9 @@ func TestPageCopy(t *testing.T) {
 	// The message that an owner sends to a friend opens with these words, as a sentence and as no name of a
 	// product: TestInviteButton.
 	all["own-box.js"] = strings.Replace(all["own-box.js"], "My computer answers people's questions", "", 1)
+	// The FAQ answers people in their own words, which Sev approved on 29 December 2026: whether this is a coin, what
+	// they earn, and which computers can join.
+	all["faq.html"] = regexp.MustCompile(`\bWindows\b|(?i)\b(coin|wallet|earn|my computer)\b`).ReplaceAllString(all["faq.html"], "")
 	// The joining steps name the system that a computer runs, for whoever has a PC. The look of the site has no such name.
 	asSystem := strings.NewReplacer("a PC with Windows 10 or 11", "", "in PowerShell on Windows", "", ">Windows</button>", "", "the command for Windows", "",
 		"The steps for Windows", "", "/Windows/.test(navigator.userAgent)", "")
@@ -1634,7 +1647,7 @@ func TestShowcaseStories(t *testing.T) {
 	html, js := squash(read(t, "showcase.html")), read(t, "showcase.js")
 	for _, want := range []string{
 		`<ul class="shelf books" id="books"></ul>`, `<dialog class="win reader" id="reader" aria-labelledby="reader-title">`,
-		`The preview runs in a script-free sandbox. Read the <a href="/security">Security &amp; Privacy FAQ</a> for details.`,
+		`The preview runs in a script-free sandbox. Read <a href="/security">Security &amp; Privacy</a> for details.`,
 		`<button type="button" class="btn">Try again</button>`,
 	} {
 		if !strings.Contains(html, want) {

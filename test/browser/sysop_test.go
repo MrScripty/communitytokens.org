@@ -605,7 +605,7 @@ func TestHelpWithoutItsScript(t *testing.T) {
 }
 
 // menuPages are the pages whose menus lead to the sysop and to the page for giving.
-var menuPages = []string{"/", "/dashboard", "/hero", "/badges", "/leaderboard", "/donate", "/showcase", "/browser-node", "/security", "/sysop"}
+var menuPages = []string{"/", "/dashboard", "/hero", "/badges", "/leaderboard", "/donate", "/showcase", "/browser-node", "/faq", "/security", "/sysop"}
 
 // TestHelpAndSupportInEveryMenu: from 320 to 1920 px each page's head shows "Support Public AI" and "Message the
 // Sysop", or has one button that does. Both are whole, and nothing in the head lies on anything else.

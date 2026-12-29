@@ -2612,9 +2612,10 @@ a.gateway-option .gateway-name {
   }
 }
 
-/* The ten words of the menu and the two behind the groove stand on one row at 16 px to the letter, closer together
-   where it is tight. Under 1250 px they lack the room, and the menu stands folded behind a button. */
-@media (min-width: 1250px) and (max-width: 1319px) {
+/* The eleven words of the menu and the two behind the groove stand on one row, closer together where it is tight: from
+   1250 px on, and again from 1440 px on, where the letters have 18 px. Under 1250 px they lack the room, and the menu
+   stands folded behind a button. */
+@media (min-width: 1250px) and (max-width: 1339px), (min-width: 1440px) and (max-width: 1479px) {
   .menubar {
     gap: 0.1rem;
     margin-inline: -0.2rem;
@@ -2622,6 +2623,16 @@ a.gateway-option .gateway-name {
 
   .menubar a {
     padding-inline: 0.2rem;
+  }
+}
+
+@media (min-width: 1250px) and (max-width: 1279px) {
+  .menubar {
+    margin-inline: -0.15rem;
+  }
+
+  .menubar a {
+    padding-inline: 0.15rem;
   }
 }
 

@@ -12,6 +12,8 @@ const (
 	ComputeInbox = "compute@communitytokens.org"
 	// ShowcaseInbox is for makers, from the form and its help, and for reports of an entry.
 	ShowcaseInbox = "showcase@communitytokens.org"
+	// SecurityInbox is for a weak spot in our security, told in private (SECURITY.md).
+	SecurityInbox = "security@communitytokens.org"
 )
 
 //go:embed sysop.html

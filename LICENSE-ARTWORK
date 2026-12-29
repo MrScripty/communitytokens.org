@@ -23,6 +23,8 @@ original visual assets in this repository:
   - The arcade of the leaderboard, under web/img/arcade/
   - The walls of the dashboard, under web/img/tower/
   - The empty shop under web/img/alley/
+  - The pictures of the questions and the backs of the stands under
+    web/img/faq/
   - The pictures that shared links show, under web/img/preview/,
     and the scenes under internal/preview/art/
 

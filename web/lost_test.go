@@ -102,7 +102,7 @@ func TestNowhere(t *testing.T) {
 // has a preview.
 func TestPlaces(t *testing.T) {
 	list := Places()
-	for _, want := range []string{"/", "/#share-your-computer", "/dashboard", "/donate", "/security", "/messenger"} {
+	for _, want := range []string{"/", "/#share-your-computer", "/dashboard", "/donate", "/faq", "/security", "/messenger"} {
 		if !slices.ContainsFunc(list, func(n Near) bool { return n.Address == want && n.Name != "" && n.Kind == NearPage }) {
 			t.Errorf("the places lack %s", want)
 		}

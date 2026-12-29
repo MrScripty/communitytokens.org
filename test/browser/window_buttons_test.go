@@ -48,7 +48,7 @@ const jsWB = `const WB = {
 	btn: (name, kind) => WB.win(name).querySelector(":scope > .titlebar button.tb-" + kind),
 	face: (name, kind) => WB.btn(name, kind).firstElementChild,
 	bar: () => document.querySelector(".taskbar"),
-	shown: (el) => !!el && el.getClientRects().length > 0,
+	shown: (el) => !!el && el.getClientRects().length > 0 && el.checkVisibility(), // a shut book of the FAQ has a size and is out of sight
 	// A page in the frame has a taskbar of its own, where the closed windows come back from: from a place that the
 	// page keeps for them, or from a button that is there as long as they are closed.
 	own: () => !!document.querySelector("nav.task"),

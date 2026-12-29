@@ -274,7 +274,7 @@ func TestPhoneTitles(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
 	p := newTab(t, viewport{name: "phone-titles", width: 390, height: 844, scale: 2, mobile: true})
-	for path, want := range map[string]string{"/": "AI that runs on computers people share", "/badges": "", "/leaderboard": "", "/security": "", "/showcase": "", "/hero": "", "/donate": "", "/browser-node": ""} {
+	for path, want := range map[string]string{"/": "AI that runs on computers people share", "/badges": "", "/leaderboard": "", "/faq": "", "/security": "", "/showcase": "", "/hero": "", "/donate": "", "/browser-node": ""} {
 		p.do("open "+path, chromedp.Navigate(f.origin()+path))
 		p.wait("the page", `document.readyState === "complete"`, 10*time.Second)
 		got := eval[[]string](p, "headings", `[...document.querySelectorAll("h1")].filter((h) => h.getBoundingClientRect().height > 0).map((h) => h.textContent)`)

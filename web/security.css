@@ -168,6 +168,11 @@
   line-height: 1.5;
 }
 
+.paper .opening + .opening {
+  margin-top: -1.1rem;
+  padding-top: 0;
+}
+
 .chapter {
   padding-block: 2rem 2.6rem;
   border-top: 3px double #a89f86;

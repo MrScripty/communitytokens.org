@@ -228,6 +228,7 @@ func TestVisits(t *testing.T) {
 		{open: s.origin + "/badges?box=" + typed, page: s.origin + "/badges", title: "Earn badges for sharing your computer"},
 		{open: s.origin + "/leaderboard", page: s.origin + "/leaderboard", title: "See who tops the community leaderboard"},
 		{open: s.origin + "/security", page: s.origin + "/security", title: "What happens to what you ask?"},
+		{open: s.origin + "/faq#stop", page: s.origin + "/faq", title: "Questions, with short answers"},
 		{open: s.origin + "/donate", page: s.origin + "/donate", title: "Support public AI"},
 		{open: s.origin + "/browser-node", page: s.origin + "/browser-node", title: "Run AI in a browser tab"},
 	} {

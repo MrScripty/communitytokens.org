@@ -123,6 +123,7 @@ func TestWholeSite(t *testing.T) {
 				{"leaderboard", "/leaderboard", `document.querySelectorAll("#machines > li[data-box]").length === 15`},
 				{"hero", "/hero", shelfReady},
 				{"hero-warden", "/hero/warden", heroReady},
+				{"faq", "/faq", `document.querySelectorAll(".book[hidden]").length === 4`},
 				{"security", "/security", `true`},
 				{"donate", "/donate", `true`},
 				{"browser-node", "/browser-node", `true`},

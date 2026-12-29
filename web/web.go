@@ -6,6 +6,7 @@
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
 // the shop that they stand in and the reception desk of /sysop (sysop.go, ADR 0089), the figures of the computers in img/figures (ADR 0083),
 // the page for a wrong address (lost.go, ADR 0092) with its shop in img/alley,
+// the questions that everybody asks (faq.go, ADR 0095) with a picture for each in img/faq,
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
 // title-bar buttons, presence.js, which says that a box's owner is here, and visits.js, which counts a
 // visit (visits.go), are served here and by the messenger (Chat).
@@ -60,6 +61,9 @@ import (
 
 // The reception desk. It writes its letter with letter.js, as the form for makers does.
 //go:embed sysop.js sysop.css
+
+// The questions that everybody asks.
+//go:embed faq.js faq.css img/faq/*.webp img/faq/*.svg
 
 // Security.
 //go:embed security.js security.css img/papers/stone.webp img/papers/bars.webp img/papers/lantern.webp

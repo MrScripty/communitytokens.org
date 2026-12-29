@@ -29,6 +29,24 @@ func TestSecurityPage(t *testing.T) {
 		p.click(`.jump a[href="#q-resources"]`)
 		p.wait("the section", `Math.abs(document.querySelector("#q-resources").getBoundingClientRect().top) < 40`, 3*time.Second)
 	})
+	// The FAQ promises the full answer, and its buttons lead to a question.
+	t.Run("from the FAQ", func(t *testing.T) {
+		p := newTab(t, viewport{name: "security-from-faq", width: 390, height: 844, scale: 1, mobile: true})
+		openShowcase(p, s.origin+"/faq#private")
+		p.click(`#private a[href="/security#q-prompts"]`)
+		p.wait("the whole answer", `location.pathname === "/security" && document.querySelector("#q-prompts .more").open`, 5*time.Second)
+		pause(t.Context(), 600*time.Millisecond)
+		if got := eval[float64](p, "the question", `document.querySelector("#q-prompts").getBoundingClientRect().top`); got < -1 || got > 40 {
+			t.Errorf("the question begins at %.0f px", got)
+		}
+		p.snap("answer", "")
+		p.click(".jump summary")
+		p.click(`.jump a[href="#q-resources"]`)
+		p.wait("the next question", `Math.abs(document.querySelector("#q-resources").getBoundingClientRect().top) < 40`, 3*time.Second)
+		if eval[bool](p, "its whole answer", `document.querySelector("#q-resources .more").open`) {
+			t.Error("the list of the page opens a whole answer, where the short one comes first")
+		}
+	})
 	t.Run("laptop", func(t *testing.T) {
 		p := newTab(t, viewport{name: "security-1440", width: 1440, height: 900, scale: 1})
 		openShowcase(p, s.origin+"/security")

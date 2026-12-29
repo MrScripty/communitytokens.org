@@ -82,6 +82,7 @@ func TestDonatePage(t *testing.T) {
 		`alt="Support Public AI. By the People. For the People."`,
 		`alt="Give the gift of compute: contribute compute power to Public AI"`,
 		`<a class="donate-gift" href="/#share-your-computer"`,
+		`<p>Share a Mac, a Linux computer or a PC over one outbound connection. It opens no port on it.</p>`,
 		`<a class="donate-go" data-donate target="_blank" rel="noopener noreferrer" hidden aria-label="Donate">`,
 		`<p class="donate-mail well" data-donate-fallback hidden>To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p>`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
