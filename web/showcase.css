@@ -1673,6 +1673,12 @@ code {
   font-size: 1.25rem;
 }
 
+.books .tag .btn {
+  align-self: end;
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
 .books .tag p {
   display: -webkit-box;
   overflow: hidden;
@@ -2835,7 +2841,7 @@ dialog.win:not([open]) {
     font-size: 1.125rem;
   }
 
-  .books .band .more {
+  .books .band .by {
     display: none;
   }
 

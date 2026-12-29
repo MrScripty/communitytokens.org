@@ -435,6 +435,13 @@ html {
   margin-left: auto;
 }
 
+/* the lime wire runs behind these words */
+.net-foot > :is(#net-empty, #net-status, .net-list) {
+  position: relative;
+  z-index: 2;
+  background: var(--grey);
+}
+
 .net-base a,
 .home-activity a,
 .steps a:not(.btn),

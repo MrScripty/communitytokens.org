@@ -63,6 +63,19 @@
   image-rendering: pixelated;
 }
 
+/* the steps show who joined first, and the board beside them who answered most */
+.podium-plate {
+  position: absolute;
+  top: 0.4rem;
+  left: 0;
+  z-index: 1;
+  padding: 0.15rem 0.6rem 0.25rem;
+  background: #120a14;
+  border: 2px solid #ffb84a;
+  color: #fff3d6;
+  font: 500 1.125rem/1.2 var(--pixel);
+}
+
 .step {
   position: relative;
   display: flex;

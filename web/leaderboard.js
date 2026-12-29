@@ -67,7 +67,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // ---- The computers ----
 
   // The word for a box's status, "" for one that an older gateway leaves out.
-  const wordOf = (status) => ({ online: "Awake", offline: "Asleep" })[status] || "";
+  const wordOf = (status) => ({ online: "Online", offline: "Offline" })[status] || "";
 
   // pets are the figure of a box's computer (ADR 0083), lit while it is online, and whoever stands beside it.
   function pets(box, status, more) {

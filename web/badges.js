@@ -329,7 +329,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const li = el("li");
     const bin = el("span", "bin");
     bin.append(pic);
-    li.append(bin, el("p", "icon-alt", ic.alt), el("p", "icon-id", ic.id));
+    li.dataset.icon = ic.id;
+    const name = ic.id.replaceAll("-", " ");
+    li.append(bin, el("p", "icon-name", name[0].toUpperCase() + name.slice(1)), el("p", "icon-alt visually-hidden", ic.alt));
     return li;
   }
 
@@ -355,6 +357,11 @@ document.addEventListener("DOMContentLoaded", () => {
         return section;
       }));
     window.CTFrame.mark();
+  }
+
+  // On a phone the drawer stands shut, since it is as long as the rest of the page.
+  if (window.matchMedia("(max-width: 700px)").matches) {
+    $("drawer-fold").open = false;
   }
 
   const loads = { badges: loadBadges, stickers: loadStickers, icons: loadIcons };

@@ -36,9 +36,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // dateOf is a moment as a day in the reader's own time zone, "" for none.
-  function dateOf(ts, month) {
+  function dateOf(ts) {
     const d = new Date(ts);
-    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString(month === "short" ? "en-CA" : "en-GB", { year: "numeric", month: month, day: "numeric" }) : "";
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "";
   }
 
   // both writes names as people say them: A, B and C.
@@ -186,6 +186,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     free.hidden = which !== "all" || (stand === null && $("directory-error").textContent !== "");
     if (stand === null) {
+      settle();
       return;
     }
     const seen = stand.filter((li) => {
@@ -194,7 +195,17 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     setText($("shelf-note"), stand.length === 0 ? "Enrolled community heroes will appear here once their boxes join." :
       seen.length > 0 ? "" : which === "on" ? "Every computer is offline now." : "Every computer is online now.");
+    settle();
   }
+
+  // settle gives the free place whatever is left of the last row, and it stands in the middle of that, so the shelf has
+  // no hole at its end however many computers there are.
+  function settle() {
+    const across = getComputedStyle(shelfList).gridTemplateColumns.split(" ").length;
+    const before = stand ? stand.filter((li) => !li.hidden).length : 0;
+    free.dataset.span = String(across - before % across);
+  }
+  window.addEventListener("resize", settle);
 
   for (const b of tabs) {
     b.addEventListener("click", () => {
@@ -485,7 +496,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function days(card, held) {
     const byDay = new Map(); // the day in words -> {at, lines, badges}
     const on = (ts) => {
-      const day = dateOf(ts, "long");
+      const day = dateOf(ts);
       if (day && !byDay.has(day)) {
         byDay.set(day, { at: Date.parse(ts), lines: [], badges: [] });
       }
@@ -572,7 +583,7 @@ document.addEventListener("DOMContentLoaded", () => {
     a.setAttribute("aria-label", b.label + " details");
     const kind = el("p", "badge-kind");
     kind.append(el("span", "src", KINDS[known.kind] || "Verified badge"));
-    const day = dateOf(b.awarded_at, "short");
+    const day = dateOf(b.awarded_at);
     if (day) {
       kind.append(" ", el("span", "nowrap", "Awarded " + day));
     }

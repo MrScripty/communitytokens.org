@@ -38,7 +38,7 @@ func startWholeSite(t *testing.T) *fakeAPI {
 		card["enrolled_at"] = "2026-12-11T20:00:00Z"
 	}
 	f.answers = map[string]any{"/api/badges": library(), "/api/vouches": heroes.answers["/api/vouches"],
-		"/api/site": map[string]any{"donate_url": "https://example.org/donate", "gateway_name": f.gatewayName}}
+		"/api/site": map[string]any{"donate_url": "https://donate.stripe.com/test_pictures", "gateway_name": f.gatewayName}}
 	to := func(address string) *httputil.ReverseProxy {
 		u, err := url.Parse(address)
 		if err != nil {

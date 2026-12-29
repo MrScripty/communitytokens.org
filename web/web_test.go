@@ -958,7 +958,7 @@ func TestPageCopy(t *testing.T) {
 		`<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
 		"Badges mark what a producer's box has done, as the gateway records it.", "A box's own key is the owner key its producer got at enrollment.",
-		"Live capability stickers show at a glance what a box can handle right now: text chat, image generation, audio speech and transcription, or video. Each sticker follows the endpoints the box's agent advertises.",
+		"A sticker shows at a glance what a computer can do right now: chat, make pictures, speak and write down speech, or make videos. It comes and goes with what the computer offers.",
 		"The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.",
 	} {
 		if !strings.Contains(squash(read(t, "badges.html")), want) {

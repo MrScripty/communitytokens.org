@@ -291,10 +291,19 @@
   line-height: 1.35;
 }
 
-.icon-id {
-  margin-top: 0.3rem;
-  color: #4a3a20;
-  font: 1.1875rem/1 var(--term);
+.icon-name {
+  font: 500 1.125rem/1.2 var(--pixel);
+}
+
+#drawer-fold > summary {
+  padding: 0 0.9rem;
+}
+
+/* on a wide page it stands open, and there is nothing to fold */
+@media (min-width: 701px) {
+  #drawer-fold > summary {
+    display: none;
+  }
 }
 
 .bin {
@@ -412,18 +421,12 @@
   }
 
   .bin {
-    grid-row: span 2;
     margin: 0;
     padding: 0.5rem 0;
   }
 
-  .icon-alt {
-    align-self: end;
-    padding-top: 0.5rem;
-  }
-
-  .icon-id {
-    padding-bottom: 0.5rem;
+  .icon-name {
+    align-self: center;
   }
 }
 

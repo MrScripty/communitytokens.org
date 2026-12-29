@@ -88,6 +88,7 @@ function main(handed, takeKey) {
     }
     showHealth();
   }
+  const WAITING = new Map(["net-empty", "console-empty", "activity-empty", "load-empty", "top-empty", "people-empty"].map((id) => [$(id), $(id).textContent]));
   function showHealth() {
     const now = performance.now();
     const answered = LIVE_POLLS.every((name) => name in lastOK);
@@ -101,6 +102,10 @@ function main(handed, takeKey) {
     el.classList.toggle("on", answered && !stale);
     el.classList.toggle("off", !answered && !stale);
     $("main").classList.toggle("stale", stale); // the figures below the sign say so too
+    // Nothing came yet and the gateway does not answer: a window that waits says that, and no other reason.
+    for (const [line, words] of WAITING) {
+      setText(line, stale && !answered ? "The gateway does not answer. This page keeps trying." : words);
+    }
   }
   showHealth();
   window.setInterval(() => {
@@ -2153,6 +2158,7 @@ function main(handed, takeKey) {
     const total = finite(view.total_gateways) ? view.total_gateways : view.gateways.length;
     setText($("constellation-summary"), online + " of " + plural(total, "gateway", "gateways") + " online · " +
       (finite(view.total_online_boxes) ? plural(view.total_online_boxes, "box", "boxes") : DASH + " boxes") + " serving across the constellation");
+    show("constellation-empty", view.gateways.length === 0);
     writeGateways(view.gateways.filter((gw) => gw && typeof gw === "object"));
   }
 
@@ -2163,6 +2169,7 @@ function main(handed, takeKey) {
       map.setGateways(r.data.gateways);
     } else if (!gatewaysCame) {
       setText($("constellation-summary"), "The gateways did not load. The page keeps trying.");
+      setText($("constellation-empty").querySelector("span"), "The gateway does not answer. This page keeps trying.");
     }
   }
 

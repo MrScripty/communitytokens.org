@@ -409,7 +409,7 @@ func TestBadgesPage(t *testing.T) {
 				icons: [...g.querySelectorAll("li")].map((li) => {
 					const img = li.querySelector("img");
 					return { src: img.getAttribute("src"), caption: li.querySelector(".icon-alt").textContent,
-						id: li.querySelector(".icon-id").textContent, natural: img.naturalWidth, width: img.getBoundingClientRect().width };
+						id: li.dataset.icon, natural: img.naturalWidth, width: img.getBoundingClientRect().width };
 				}),
 			})))`)
 			if err := json.Unmarshal([]byte(got), &groups); err != nil {

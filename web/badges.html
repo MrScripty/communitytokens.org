@@ -30,16 +30,17 @@
             <div class="case needs-js" id="badge-list"><p class="case-note">Waiting for the badges.</p></div>
           </div>
         </section>
-        <section class="window" id="group-admin" aria-labelledby="foundation-title">
+        <section class="window needs-js" id="group-admin" aria-labelledby="foundation-title">
           <div class="titlebar"><img src="/img/icons/eow-logo-24.png" width="24" height="24" alt=""><h2 id="foundation-title">Foundation badges</h2>{{template "buttons" "Foundation badges"}}</div>
           <div class="window-body">
+            <p class="lede says">The Economy of Wisdom Foundation (EoW) grants these by hand, for what somebody did for the community.</p>
             <div class="case wine needs-js" id="foundation-list"><p class="case-note">Waiting for the badges.</p></div>
           </div>
         </section>
         <section class="window" id="stickers-window" aria-labelledby="stickers-title">
           <div class="titlebar"><img src="/img/icons/picture-24.png" width="24" height="24" alt=""><h2 id="stickers-title">Modality stickers</h2>{{template "buttons" "Modality stickers"}}</div>
           <div class="window-body">
-            <p class="lede says">Live capability stickers show at a glance what a box can handle right now: text chat, image generation, audio speech and transcription, or video. Each sticker follows the endpoints the box's agent advertises.</p>
+            <p class="lede says">A sticker shows at a glance what a computer can do right now: chat, make pictures, speak and write down speech, or make videos. It comes and goes with what the computer offers.</p>
             <div class="trouble"><p id="stickers-error" class="message" role="status"></p><button type="button" class="btn sm" data-again="stickers" hidden>Try again</button></div>
             <ul class="backing well needs-js" id="sticker-list" role="list"><li class="case-note">Waiting for the stickers.</li></ul>
           </div>
@@ -67,7 +68,9 @@
       <div class="window-body">
         <p class="lede says">The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.</p>
         <div class="trouble"><p id="icons-error" class="message" role="status"></p><button type="button" class="btn sm" data-again="icons" hidden>Try again</button></div>
-        <div id="icon-groups" class="drawer needs-js"><p class="case-note">Waiting for the icons.</p></div>
+        <details class="fold needs-js" id="drawer-fold" open><summary>Open the drawer</summary>
+        <div id="icon-groups" class="drawer"><p class="case-note">Waiting for the icons.</p></div>
+        </details>
       </div>
     </section>
   </div>

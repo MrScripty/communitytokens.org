@@ -131,8 +131,8 @@ func TestLeaderboardPage(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantRows := []struct{ rank, name, status, class, mark string }{
-				{"01", "Harbour Node", "Awake", "Infra Architect", "lb-mark gold"}, {"02", "Granville Rig", "Awake", "Compute Provider", "lb-mark silver"},
-				{"03", "kits", "Asleep", "Genesis Member", "lb-mark bronze"}, {"04", "---", "", "Awaiting player", ""}, {"05", "---", "", "Awaiting player", ""},
+				{"01", "Harbour Node", "Online", "Infra Architect", "lb-mark gold"}, {"02", "Granville Rig", "Online", "Compute Provider", "lb-mark silver"},
+				{"03", "kits", "Offline", "Genesis Member", "lb-mark bronze"}, {"04", "---", "", "Awaiting player", ""}, {"05", "---", "", "Awaiting player", ""},
 				{"06", "---", "", "Awaiting player", ""}, {"07", "---", "", "Awaiting player", ""},
 			}
 			for i, w := range wantRows {

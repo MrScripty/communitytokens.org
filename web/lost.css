@@ -21,6 +21,11 @@
   gap: 3.5rem;
 }
 
+/* the sign keeps its place on the wall when somebody closes the window */
+.corner > div:first-child {
+  align-self: start;
+}
+
 /* ---- The window ---- */
 
 /* The lamp of the street stands below it. */
@@ -40,6 +45,7 @@ main + .ground {
 
 .out {
   display: grid;
+  align-content: start;
   gap: 1rem;
   padding: 1.1rem 1.1rem 1.2rem;
 }

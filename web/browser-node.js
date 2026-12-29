@@ -135,7 +135,19 @@ document.addEventListener("DOMContentLoaded", () => {
     $("bn-test-run").classList.toggle("go", ready && !tested && !ownTab);
     $("bn-share-start").classList.toggle("go", ready && tested);
     $("bn-pc").classList.toggle("lit", ready);
+    if (ready) {
+      $("bn-share-how").open = true; // now there is something to share
+    }
   }
+
+  // A link to the third step opens what lies folded in it.
+  const openShare = () => {
+    if (location.hash === "#bn-share-step") {
+      $("bn-share-how").open = true;
+    }
+  };
+  openShare();
+  window.addEventListener("hashchange", openShare);
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -177,6 +189,9 @@ document.addEventListener("DOMContentLoaded", () => {
   function showChoice() {
     const choice = chosen().value;
     $("bn-local-files").hidden = choice !== "local-bin-wasm";
+    const row = chosen().closest(".row");
+    setText($("bn-picked").querySelector("b"), row.querySelector("b").textContent);
+    setText($("bn-picked").querySelector("span"), row.closest("ul").previousElementSibling.textContent + ".");
     setText($("bn-load-note"), NOTES[choice] || firstLoad(FROM_THE_HUB));
   }
 
@@ -234,7 +249,8 @@ document.addEventListener("DOMContentLoaded", () => {
     time();
     wait.ticks = window.setInterval(time, 1000);
     wait.shows = window.setTimeout(() => { // a load that is over at once leaves the list where it is
-      $("bn-model").hidden = true;
+      $("bn-others").hidden = true;
+      $("bn-picked").hidden = true;
       $("bn-wait").hidden = false;
     }, 250);
   }
@@ -242,7 +258,8 @@ document.addEventListener("DOMContentLoaded", () => {
   function endWait(loaded) {
     window.clearTimeout(wait.shows);
     window.clearInterval(wait.ticks);
-    $("bn-model").hidden = false;
+    $("bn-others").hidden = false;
+    $("bn-picked").hidden = false;
     $("bn-wait").hidden = true;
     if (!loaded) return "";
     const took = "Loaded in " + lasted(performance.now() - wait.began, true);

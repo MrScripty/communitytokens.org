@@ -172,6 +172,36 @@
 
 /* ---- The first step: the models, and the press that loads one ---- */
 
+.picked {
+  display: grid;
+  gap: 0.1rem;
+  padding: 0.6rem 0.8rem 0.7rem;
+  background: var(--navy);
+  color: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.picked b {
+  font: 500 1.25rem/1.2 var(--pixel);
+}
+
+.node .fold > summary h3 {
+  min-height: 0;
+}
+
+.node details[open] {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.node details[open]::details-content {
+  display: grid;
+  gap: 0.6rem;
+}
+
 #bn-model .label {
   padding-bottom: 0.3rem;
 }
@@ -269,13 +299,11 @@
 
 /* ---- The wait: a robot pushes the model into the computer ---- */
 
-/* as high as the list that it stands in for, so the button keeps its place */
 .wait {
   display: grid;
-  grid-template-rows: auto auto 1fr;
   gap: 0.3rem;
-  min-height: 15.85rem;
 }
+
 
 .haul {
   display: flex;
@@ -359,6 +387,15 @@ progress:indeterminate::-moz-progress-bar {
   padding-block: 0.5rem;
 }
 
+/* the display grows with the first answer, and the log comes with its first line */
+#bn-test-run:disabled ~ .out {
+  flex: none;
+}
+
+.step:has(> .log:empty) {
+  display: none;
+}
+
 .out {
   flex: 1 0 8.25rem;
   white-space: pre-wrap;
@@ -370,9 +407,6 @@ progress:indeterminate::-moz-progress-bar {
   overflow-wrap: anywhere;
 }
 
-.log:empty::before {
-  content: "> ";
-}
 
 /* ---- The third step: the share ---- */
 
