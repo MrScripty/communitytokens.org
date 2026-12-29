@@ -266,7 +266,9 @@ function main(handed, takeKey) {
     const err = $("cards-error");
     health("boxes", r.ok && Array.isArray(r.data));
     if (!r.ok || !Array.isArray(r.data)) {
-      say(err, r.status === 0 ? "Cannot reach the server. This list may be out of date." : r.message || "The list did not load.", true);
+      say(err, r.status !== 0 ? r.message || "The list did not load."
+        : "Cannot reach the server. " + (firstCards ? "The page keeps trying." : "This list may be out of date."), true);
+      show("cards-wait", false); // the error stands in its place
       renderPeople(null);
       for (const entry of cardEls.values()) { // the cards stay, without the people: they may have left
         delete entry.card.owner_status;
@@ -703,14 +705,17 @@ function main(handed, takeKey) {
     return h.toFixed(1) + " hours";
   }
 
+  // gpuOf is a GPU that stands beside the chip; "" for a Mac, whose chip has it, and for a card that reports none.
+  const gpuOf = (h) => (typeof h.gpu === "string" && h.gpu !== h.chip && !CT.noGPU(h.gpu) ? h.gpu : "");
+
   // hardwareText begins with the GPU, which is what most calls run on. A Mac names its chip once.
   function hardwareText(h) {
     if (!h) {
       return "";
     }
     const parts = [];
-    if (typeof h.gpu === "string" && h.gpu && h.gpu !== h.chip && !CT.noGPU(h.gpu)) {
-      parts.push(h.gpu);
+    if (gpuOf(h)) {
+      parts.push(gpuOf(h));
     }
     if (h.chip) {
       parts.push(h.chip);
@@ -982,15 +987,31 @@ function main(handed, takeKey) {
 
   // shortHardware is the part that most calls run on, by the name people know it by.
   function shortHardware(h) {
-    const gpu = h && typeof h.gpu === "string" && !CT.noGPU(h.gpu) ? h.gpu : "";
-    return String(gpu || (h && h.chip) || "").replace(/NVIDIA (GeForce )?/g, "").replace(/ \(\d+ GB\)/g, "");
+    return String(gpuOf(h) || h.chip || "").replace(/NVIDIA (GeForce )?/g, "").replace(/ \(\d+ GB\)/g, "")
+      .replace(/\((R|TM)\)/g, "").replace(/^\d+th Gen /, "").replace(/ CPU @ .*$/, "");
+  }
+
+  // memoryText is the memory that the models have there: a graphics card's own, added up as the gateway does for
+  // the figure in Community Stats, or a Mac's. "" when the graphics card does not say how much it has: the memory
+  // of the computer beside it would read as the card's.
+  function memoryText(h) {
+    const gpu = gpuOf(h);
+    if (!gpu) {
+      return h.memory_gb ? num(h.memory_gb) + " GB memory" : "";
+    }
+    let gb = 0;
+    for (const entry of gpu.split(",")) {
+      const [, many, each] = /^\s*(?:(\d+)\s*[\u00d7x]\s+)?.*\((\d+)\s*GB\)\s*$/i.exec(entry) || [];
+      gb += each ? Number(many || 1) * Number(each) : 0;
+    }
+    return gb ? num(gb) + " GB VRAM" : "";
   }
 
   function updateRow(entry, c) {
     const stickers = CT.stickersOf(c);
     const h = c.hardware || {};
     const loc = typeof c.location === "string" ? c.location : ""; // bidi: shown below through place()
-    const says = JSON.stringify([c.display_name, loc, c.status, stickers.map((s) => s.id), shortHardware(h), h.memory_gb, c.in_flight, c.queue, entry.strips]);
+    const says = JSON.stringify([c.display_name, loc, c.status, stickers.map((s) => s.id), shortHardware(h), memoryText(h), c.in_flight, c.queue, entry.strips]);
     if (says === entry.said) {
       return;
     }
@@ -1009,7 +1030,7 @@ function main(handed, takeKey) {
       kind.title = s.alt;
       return [kind];
     }));
-    p.hardware.replaceChildren(hidden(", "), place(shortHardware(h) || "Not reported"), ...(h.memory_gb ? [hidden(", "), el("small", "", num(h.memory_gb) + " GB memory")] : []));
+    p.hardware.replaceChildren(hidden(", "), place(shortHardware(h) || "Not reported"), ...(memoryText(h) ? [hidden(", "), el("small", "", memoryText(h))] : []));
     p.busy.replaceChildren(...(c.status === "online"
       ? [hidden(", online, "), span("mark on", n(c.in_flight) + " running"), hidden(", "), el("small", "", n(c.queue) + " waiting")]
       : [hidden(", "), span("mark off", "Offline")]));
@@ -1020,7 +1041,10 @@ function main(handed, takeKey) {
   const SORTS = {
     name: (a, b) => shownName(a).localeCompare(shownName(b), "en-CA", { numeric: true }),
     can: (a, b) => CT.stickersOf(b).length - CT.stickersOf(a).length,
-    hardware: (a, b) => shortHardware(a.hardware).localeCompare(shortHardware(b.hardware), "en-CA", { numeric: true }),
+    hardware: (a, b) => {
+      const [x, y] = [a, b].map((c) => shortHardware(c.hardware || {}));
+      return Number(!x) - Number(!y) || x.localeCompare(y, "en-CA", { numeric: true }); // unknown ones last
+    },
     busy: (a, b) => busyness(b) - busyness(a),
   };
 
@@ -1035,10 +1059,11 @@ function main(handed, takeKey) {
   }
 
   // layRows puts the rows in their order, and hides those that do not fit. While a hand or the focus is in the
-  // list a refresh leaves the rows where they stand, so that none moves away under a press; a box that joins then
-  // goes last. asked: somebody sorted or searched, and the rows follow at once.
+  // list, or a card is open under its row, a refresh leaves the rows where they stand, so that none moves away
+  // under a press or a reader; a box that joins then goes last. asked: somebody sorted or searched, and the rows
+  // follow at once.
   function layRows(asked) {
-    const held = !asked && (rowList.contains(document.activeElement) || rowList.matches(":hover"));
+    const held = !asked && (rowList.contains(document.activeElement) || rowList.matches(":hover") || (narrow.matches && inView !== ""));
     let list = finder.sort ? cards.slice().sort(SORTS[finder.sort]) : cards;
     if (held) {
       const now = new Map(cards.map((c) => [c.name, c]));
@@ -1095,6 +1120,20 @@ function main(handed, takeKey) {
     }
   }
 
+  // tellLeft says that the box in view has left, where its card stood: beside the list, and over it on a narrow
+  // screen. announce() says it to whoever hears the page.
+  function tellLeft(text) {
+    const note = $("cards-left");
+    setText(note, text);
+    if (text) {
+      if (narrow.matches) {
+        rowList.before(note);
+      } else {
+        $("cards-view").prepend(note);
+      }
+    }
+  }
+
   // showOne brings the card of a box in view and takes the one before out of it; "" shows none.
   function showOne(name) {
     inView = name;
@@ -1120,6 +1159,7 @@ function main(handed, takeKey) {
   function press(name) {
     const { row, el: card } = cardEls.get(name);
     byHand = true;
+    tellLeft("");
     if (!narrow.matches) {
       showOne(name);
       if (card.getBoundingClientRect().top < 0) {
@@ -1144,6 +1184,7 @@ function main(handed, takeKey) {
       seek("all", "");
     }
     byHand = true;
+    tellLeft("");
     showOne(name);
     bringBack($("cards"));
     if (narrow.matches) {
@@ -1228,7 +1269,7 @@ function main(handed, takeKey) {
     }
     const names = new Set(list.map((c) => c.name));
     let lost = false; // whether the focus was in what goes now
-    let left = "";
+    let gone = ""; // the words for it when the one in view goes
     for (const [name, entry] of cardEls) {
       if (!names.has(name)) {
         if (entry.ctl) {
@@ -1236,7 +1277,7 @@ function main(handed, takeKey) {
         }
         lost = lost || entry.li.contains(document.activeElement) || entry.el.contains(document.activeElement);
         if (name === inView) {
-          left = isolated(shownName(entry.card)) + " has left the list.";
+          gone = isolated(shownName(entry.card)) + " has left the list.";
           inView = "";
           byHand = false;
         }
@@ -1249,13 +1290,13 @@ function main(handed, takeKey) {
     if (!inView && !narrow.matches && list.length) {
       inView = list[0].name;
       changed = true;
-      left = left && left + " " + isolated(shownName(list[0])) + " is in view.";
     }
     if (changed) {
       showOne(inView);
     }
-    if (left) {
-      announce(left);
+    if (gone) {
+      tellLeft(gone);
+      announce(gone + (inView ? " " + isolated(shownName(list[0])) + " is in view." : ""));
     }
     show("cards-wait", false);
     show("cards-empty", list.length === 0);

@@ -849,7 +849,7 @@ main {
 
 .heads,
 .rows .row {
-  --cols: minmax(0, 1fr) 7.4rem 9.4rem 7.3rem;
+  --cols: minmax(0, 1fr) 7.4rem 9.4rem 8.2rem;
   display: grid;
   grid-template-columns: var(--cols);
 }
@@ -1015,6 +1015,12 @@ main {
 
 .card[hidden] {
   display: none;
+}
+
+#cards-left {
+  padding: 0.6rem 1rem;
+  background: #fff;
+  border-bottom: 2px groove #fff;
 }
 
 .card-head,
@@ -1534,10 +1540,10 @@ body:has(.presence-bar:not([hidden])) .control {
   }
 }
 
-@media (min-width: 961px) and (max-width: 1399px) {
+@media (max-width: 700px), (min-width: 961px) and (max-width: 1399px) {
   .heads,
   .rows .row {
-    --cols: minmax(0, 1fr) 7.6rem;
+    --cols: minmax(0, 1fr) 8.2rem;
   }
 
   .heads :is([data-sort="can"], [data-sort="hardware"]),
@@ -1851,7 +1857,7 @@ body:has(.presence-bar:not([hidden])) .control {
 
   .net {
     flex: none;
-    height: 30rem;
+    height: 36rem; /* two columns of eight computers, each with its name */
   }
 
   .window.is-max .net {
@@ -1950,31 +1956,9 @@ body:has(.presence-bar:not([hidden])) .control {
     order: 1;
   }
 
-  .heads,
-  .rows .row {
-    --cols: minmax(0, 1fr) 7.8rem;
-  }
-
-  .heads :is([data-sort="can"], [data-sort="hardware"]),
-  .rows .row > .row-hw {
-    display: none;
-  }
-
   #cards-rows .row {
-    min-height: 3.9rem;
+    min-height: 4.4rem; /* the same when its box goes offline, so the card under it stays in place */
     padding-left: 3.9rem;
-  }
-
-  #cards-rows .row > .row-who {
-    grid-row: 1 / span 2;
-  }
-
-  #cards-rows .row > .row-busy {
-    grid-area: 1 / 2;
-  }
-
-  #cards-rows .row > .row-can {
-    grid-area: 2 / 2;
   }
 
   .row-fig {
@@ -2053,6 +2037,11 @@ body:has(.presence-bar:not([hidden])) .control {
 
   .racks .lintel .sign {
     padding-inline: 0.7rem;
+  }
+
+  .card .facts dt {
+    flex-wrap: wrap;
+    row-gap: 0;
   }
 
   .books .tabs button {

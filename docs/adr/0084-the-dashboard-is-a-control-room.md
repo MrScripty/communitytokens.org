@@ -59,9 +59,14 @@ has to work after, and none of them slower or further away.
   counts, a search looks through names, places, hardware, models and what a box can do, and the heads sort.
   A second press on a head brings back the gateway's order, online boxes first.
 - **The rows stay put under a hand.** While the pointer or the focus is in the list a refresh writes the rows
-  where they stand, and the order follows once they have left.
+  where they stand, and the order follows once they have left. On a narrow screen a card that is open holds them
+  as well: when its box goes offline, the card stays where somebody reads it.
+- **A row names what the models run on, with its own memory.** A graphics card shows its VRAM, and a Mac its
+  memory. The memory of the computer beside a graphics card would read as the card's, so it stands in the card
+  alone, where the whole line names each part.
 - **The list is one stop of Tab.** Arrows, Home and End move in it, Enter shows a box, and the next Tab goes
-  into its card. A screen reader hears what came in view, and that a box in view has left.
+  into its card. A screen reader hears what came in view. When the box in view leaves the network, a line
+  says so where its card stood, until somebody picks another box.
 - **`/dashboard#BOX` brings the card of that box in view,** past a search or a tab that hides its row, and
   opens the window when it was closed.
 - **Without a key Try it is one button that leads to one.** The form comes with the key.
@@ -69,7 +74,8 @@ has to work after, and none of them slower or further away.
   while it answers, closed eyes while it is offline, on a peer's map too. The knight stands beside `warden`
   on this gateway's map alone, since a box of that name on another gateway is somebody else's. A name is
   written whole wherever the drawing has room for it, on two lines when it breaks at a hyphen. With more than ten
-  boxes on a phone they stand in two columns, a long name opposite a short one.
+  boxes on a phone they stand in two columns, a long name opposite a short one, and the drawing is 36rem high
+  there, which gives each of fifteen boxes its name.
 - **Lime marks what answers now.** Chat is lime while its box is online and grey otherwise, where the link
   stays. Send and Open Messenger are grey.
 - **What waits is drawn.** Where a box or a browser tab will stand, a computer sleeps on a shelf beside the

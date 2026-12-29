@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -410,3 +411,154 @@ func TestBoxListHundred(t *testing.T) {
 		})
 	}
 }
+
+// asTheGatewayLists puts the boxes in the order of /api/boxes, online ones first and then by name, with eight of
+// the fifteen online as on the evening of 28 December 2026.
+func (f *fakeAPI) asTheGatewayLists() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	awake := []string{"apr", "dread-pirate-roberts", "kk-macbook", "krugpalace", "sev", "sev-mac-mini", "treeislandai", "warden"}
+	for _, b := range f.boxes {
+		card := maps.Clone(f.cardOf[b.name])
+		card["status"] = map[bool]string{true: "online", false: "offline"}[slices.Contains(awake, b.name)]
+		f.cardOf[b.name] = card
+	}
+	slices.SortFunc(f.boxes, func(a, b standIn) int {
+		if x, y := slices.Contains(awake, a.name), slices.Contains(awake, b.name); x != y {
+			return map[bool]int{true: -1, false: 1}[x]
+		}
+		return strings.Compare(a.name, b.name)
+	})
+}
+
+// TestBoxListHoldsOpenCard: on a phone the card that somebody reads stays where it is on the screen when its box
+// goes offline and the gateway lists it further down, or under the tab Online. The order follows once it is shut.
+func TestBoxListHoldsOpenCard(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	f.asTheGatewayLists()
+	p := newTab(t, viewport{name: "list-holds", width: 390, height: 844, scale: 1, mobile: true})
+	p.openList(f, "#dread-pirate-roberts", 15)
+	p.wait("its card", cardInSight("dread-pirate-roberts"), 5*time.Second)
+	eval[bool](p, "the tab Online, with no pointer left over the list", `(document.querySelector('#cards-tabs [data-show="online"]').click(), true)`)
+	eval[bool](p, "read on", `(document.querySelector("#box-dread-pirate-roberts").scrollIntoView({ behavior: "instant" }), scrollBy({ top: 300, behavior: "instant" }), true)`)
+	const top = `Math.round(document.querySelector("#box-dread-pirate-roberts").getBoundingClientRect().top)`
+	before := eval[int](p, "where the card stands", top)
+	f.setCard("dread-pirate-roberts", map[string]any{"status": "offline"})
+	f.mu.Lock()
+	f.boxes = append(slices.Delete(slices.Clone(f.boxes), 1, 2), f.boxes[1])
+	f.mu.Unlock()
+	p.wait("the row offline", `document.querySelector('`+rowOf("dread-pirate-roberts")+` .row-busy').textContent.includes("Offline")`, 10*time.Second)
+	p.same("the card in view", cardsShown, "dread-pirate-roberts")
+	if got := eval[int](p, "where the card stands", top); got != before {
+		t.Errorf("the card that somebody reads moved from %d to %d px", before, got)
+	}
+	eval[bool](p, "shut it", `(document.querySelector('`+rowOf("dread-pirate-roberts")+`').click(), true)`)
+	p.wait("the order of the gateway", `!`+rowsShown+`.includes("dread-pirate-roberts")`, 10*time.Second)
+	p.finish(&site{port: f.port})
+}
+
+// TestBoxListLeft: when the box in view leaves the network, the page says so where people see it, until they pick
+// another one.
+func TestBoxListLeft(t *testing.T) {
+	skipWithoutBrowser(t)
+	for _, vp := range []viewport{
+		{name: "list-left-390", width: 390, height: 844, scale: 1, mobile: true},
+		{name: "list-left-1440", width: 1440, height: 900, scale: 1},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			f := startControlRoom(t)
+			p := newTab(t, vp)
+			p.openList(f, "", 15)
+			p.pick("krugpalace")
+			f.mu.Lock()
+			f.boxes = slices.DeleteFunc(slices.Clone(f.boxes), func(b standIn) bool { return b.name == "krugpalace" })
+			f.mu.Unlock()
+			p.wait("it is gone", `document.querySelectorAll("#cards-rows > li").length === 14`, 10*time.Second)
+			const note = `[...document.querySelectorAll("#cards-left")].filter((e) => e.checkVisibility()).map((e) => e.textContent)`
+			p.same("the words for it", note, "\u2068RTX 3090\u2069 has left the list.")
+			p.snap("left", "#compute-you-can-use")
+			p.pick("sev-mac-mini")
+			p.same("after another one is picked", note)
+			p.finish(&site{port: f.port})
+		})
+	}
+}
+
+// TestBoxListHardware: a row says what the models of a box run on, and how much memory that has: a graphics card's
+// own, or a Mac's. The memory of the computer beside a graphics card stays on its card, where it has its name.
+func TestBoxListHardware(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	for box, hw := range map[string]map[string]any{
+		"krugpalace":   {"chip": "13th Gen Intel(R) Core(TM) i7-13700", "gpu": "NVIDIA GeForce RTX 3090 (24 GB)", "memory_gb": 31, "os": "Linux"},
+		"warden":       {"chip": "AMD Ryzen Threadripper PRO 3945WX 12-Cores", "gpu": "2\u00d7 Tesla V100-SXM2-16GB (16 GB), Quadro M2000 (4 GB)", "memory_gb": 63, "os": "Linux"},
+		"astrophage":   {"chip": "12th Gen Intel(R) Core(TM) i5-12600KF", "gpu": "", "memory_gb": 31, "os": "Linux"},
+		"treeislandai": {"chip": "AMD Ryzen 9", "gpu": "NVIDIA GeForce RTX 5090", "memory_gb": 128, "os": "Linux"},
+		"rocky":        {},
+	} {
+		f.setCard(box, map[string]any{"hardware": hw})
+	}
+	p := newTab(t, viewport{name: "list-hardware", width: 1440, height: 900, scale: 1})
+	p.openList(f, "", 15)
+	for box, want := range map[string]string{
+		"krugpalace":   "RTX 3090|24 GB VRAM",
+		"warden":       "2\u00d7 Tesla V100-SXM2-16GB, Quadro M2000|36 GB VRAM",
+		"astrophage":   "Intel Core i5-12600KF|31 GB memory",
+		"treeislandai": "RTX 5090|",
+		"sev":          "Apple M4 Pro|48 GB memory",
+		"rocky":        "Not reported|",
+	} {
+		if got := eval[string](p, box, `((r) => r.querySelector("bdi").textContent + "|" + (r.querySelector("small")?.textContent || ""))(document.querySelector('`+rowOf(box)+` .row-hw'))`); got != want {
+			t.Errorf("the row of %s says %q, want %q", box, got, want)
+		}
+	}
+	p.click(`#cards-heads [data-sort="hardware"]`)
+	if got := eval[[]string](p, "by hardware", rowsShown); got[14] != "rocky" {
+		t.Errorf("a box that reports no hardware stands before others: %q", got)
+	}
+	p.finish(&site{port: f.port})
+}
+
+// TestBoxListFits: a busy box and the marks of a card keep inside their edges on every width.
+func TestBoxListFits(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	f.setCard("sev", map[string]any{"slots": 16, "in_flight": 16, "queue": 128})
+	for _, w := range []int64{320, 390, 768, 1024, 1366, 1440, 1920} {
+		vp := viewport{name: fmt.Sprintf("list-fits-%d", w), width: w, height: 900, scale: 1, mobile: w < 700}
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.openList(f, "#sev", 15)
+			p.same("words that reach past an edge", `(() => {
+				const past = (list, edge, room) => [...document.querySelectorAll(list)].filter((e) => e.checkVisibility()).filter((e) => { const r = document.createRange(); r.selectNodeContents(e);
+					return r.getBoundingClientRect().right > e.closest(edge).getBoundingClientRect().right - room; }).map((e) => e.textContent);
+				return past('#cards-rows .row :is(.mark, small, b)', ".row", 6).concat(past("#box-sev .src", ".facts, .card-head", 6));
+			})()`)
+			p.finish(&site{port: f.port})
+		})
+	}
+}
+
+// TestBoxListAway: while the gateway has given no list yet, the page says that it keeps trying.
+func TestBoxListAway(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	f.mu.Lock()
+	f.away = []string{"/api/boxes"}
+	f.mu.Unlock()
+	p := newTab(t, viewport{name: "list-away", width: 1440, height: 900, scale: 1})
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	const says = `[...document.querySelectorAll("#cards-error, #cards-wait")].filter((e) => e.checkVisibility()).map((e) => e.textContent)`
+	p.wait("the error", says+`[0]?.startsWith("Cannot reach the server.")`, 10*time.Second)
+	p.same("before the first list", says, "Cannot reach the server. The page keeps trying.")
+	f.mu.Lock()
+	f.away = nil
+	f.mu.Unlock()
+	p.wait("the list", `document.querySelectorAll("#cards-rows > li").length === 15`, 10*time.Second)
+	f.mu.Lock()
+	f.away = []string{"/api/boxes"}
+	f.mu.Unlock()
+	p.wait("the error again", says+`.length === 1`, 10*time.Second)
+	p.same("with a list on the page", says, "Cannot reach the server. This list may be out of date.")
+} // finish would report the reads that failed, which this test asks for

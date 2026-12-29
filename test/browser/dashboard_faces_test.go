@@ -89,6 +89,32 @@ func TestMapFacesNamed(t *testing.T) {
 	}
 }
 
+// TestMapFacesNamedOnPhones: each computer has its whole name on phones of every width, too, with the boxes in the
+// order and the places of the public list.
+func TestMapFacesNamedOnPhones(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	f.asTheGatewayLists()
+	f.mu.Lock()
+	f.tabs = nil
+	f.mu.Unlock()
+	for _, vp := range []viewport{
+		{name: "map-phone-320", width: 320, height: 568, scale: 2, mobile: true},
+		{name: "map-phone-360", width: 360, height: 740, scale: 1, mobile: true},
+		{name: "map-phone-375", width: 375, height: 667, scale: 2, mobile: true},
+		{name: "map-phone-390", width: 390, height: 844, scale: 1, mobile: true},
+		{name: "map-phone-412", width: 412, height: 915, scale: 2, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.openList(f, "", 15)
+			p.same("names that are cut or missing", `[...document.querySelectorAll("#net-svg .node")].filter((g) => !g.querySelector("text").textContent.startsWith(g.dataset.box)).map((g) => g.dataset.box + " as " + JSON.stringify(g.querySelector("text").textContent))`)
+			p.snap("map", "#network-window")
+			p.finish(&site{port: f.port})
+		})
+	}
+}
+
 // TestMapFacesRest: the eyes blink and the knight breathes only for whoever takes motion, while the map is on the
 // screen and the page is not paused.
 func TestMapFacesRest(t *testing.T) {
