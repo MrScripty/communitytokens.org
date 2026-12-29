@@ -244,7 +244,7 @@ func TestFAQQuotes(t *testing.T) {
 		{"web/showcase-add.html", []string{"Sent one already?"}},
 		{"web/entry.html", []string{"Report it by email"}},
 		{"web/app.js", []string{"This code has expired"}},
-		{"internal/gateway/enroll.go", []string{"invalid invite"}},
+		{"web/common.js", []string{"This gateway does not know this invite code"}},
 		{"internal/gateway/proxy.go", []string{"rate limit"}},
 	} {
 		for _, words := range f.words {

@@ -383,6 +383,7 @@
     $("own-hw").replaceChildren(...nodes);
   }
 
+  const WENT_WRONG = "That did not go through. Try again in a minute.";
   const REFUSALS = {
     "invalid key": "That key was not accepted. Check it and try again.",
     "box is disabled": "This box is turned off on the network, so its windows stay shut.",
@@ -411,7 +412,7 @@
 
   // refusal is what a failed answer means to the owner of box.
   function refusal(r, box) {
-    return REFUSALS[r.message] || (r.status === 403 ? "That key does not open this box. Enter the owner key of " + box + "." : r.message) || "The server refused it.";
+    return REFUSALS[r.message] || (r.status === 403 ? "That key does not open this box. Enter the owner key of " + box + "." : r.words) || WENT_WRONG;
   }
 
   async function open(box) {
@@ -447,7 +448,7 @@
     if (hw.ok && hw.data) {
       renderHardware(hw.data);
     } else {
-      $("own-hw").replaceChildren(el("p", "message error", hw.message || "The server sent no hardware profile."));
+      $("own-hw").replaceChildren(el("p", "message error", hw.words || "The hardware profile did not arrive. Press Open to try again."));
     }
     say(result, "Open below. The gateway reads new calls every 15 seconds: press Open to see the latest.");
     put($("own-hw-window"), "open");
@@ -475,8 +476,6 @@
   let inviteRows = ""; // what the two lists show
   let toInvite = false; // the owner came by Invite a friend, so Open leaves them there
 
-  // sentence writes the gateway's words as the page's own.
-  const sentence = (s) => (text(s) ? s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".") : "");
 
   function minute(ts) {
     const d = new Date(ts);
@@ -511,7 +510,7 @@
     }
     $("own-invite-share").hidden = typeof navigator.share !== "function";
     $("own-invite-none").hidden = !none;
-    setText($("own-invite-none"), none ? sentence(invites.message) || "This box can make no more invites for now." : "");
+    setText($("own-invite-none"), none ? window.CT.inWords(text(invites.message)) || "This box can make no more invites for now." : "");
     make.hidden = none;
     make.parentElement.hidden = none;
     make.disabled = inviteBusy;
@@ -598,7 +597,7 @@
         invites = null;
         made = null;
       }
-      return { words: sentence(refusal(r, current)), bad: true, refused: refused };
+      return { words: refusal(r, current), bad: true, refused: refused };
     }
     const before = invites;
     invites = r.data;
@@ -633,7 +632,7 @@
     if (done) {
       return { words: made ? "Your link is ready." : LINK_GONE };
     }
-    return !list.bad && !(invites.can_make > 0) ? list : { words: sentence(r.message) || "The server refused it.", bad: true };
+    return !list.bad && !(invites.can_make > 0) ? list : { words: r.words || WENT_WRONG, bad: true };
   }
 
   async function takeBack(ask, id) {
@@ -653,7 +652,7 @@
       return list;
     }
     if (!over) {
-      return { words: sentence(r.message) || "The server refused it.", bad: true };
+      return { words: r.words || WENT_WRONG, bad: true };
     }
     const words = r.ok ? "Taken back. That link lets nobody in now." : "That invite was no longer open.";
     return { words: list.words && !list.bad ? words + " " + list.words : words }; // the link shown went meanwhile
@@ -800,7 +799,7 @@
       say(result, r.status === 0 ? "Cannot reach the server. Check the connection and try again." :
         r.status === 403 && !REFUSALS[r.message] ? "That key does not own this box. Enter the owner key of " + box + "." :
           r.status === 429 ? "Too many tries for now. Wait a minute and try again." :
-            REFUSALS[r.message] || r.message || "The server refused it.", true);
+            REFUSALS[r.message] || window.CT.inWords(r.message) || WENT_WRONG, true);
     }
     if (document.activeElement === document.body) { // a disabled button drops the focus
       $("own-share").focus({ preventScroll: true });

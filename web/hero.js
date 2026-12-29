@@ -193,7 +193,7 @@ document.addEventListener("DOMContentLoaded", () => {
       li.hidden = which !== "all" && !li.classList.contains(which);
       return !li.hidden;
     });
-    setText($("shelf-note"), stand.length === 0 ? "Enrolled community heroes will appear here once their boxes join." :
+    setText($("shelf-note"), stand.length === 0 ? "The first computer that joins gets its place here." :
       seen.length > 0 ? "" : which === "on" ? "Every computer is offline now." : "Every computer is online now.");
     settle();
   }
@@ -222,7 +222,7 @@ document.addEventListener("DOMContentLoaded", () => {
   async function loadDirectory() {
     const [r, h] = await Promise.all([call("GET", "/api/boxes"), call("GET", "/api/heroes")]);
     const good = r.ok && Array.isArray(r.data);
-    say($("directory-error"), good ? "" : r.message || "Could not load community heroes.", !good);
+    say($("directory-error"), good ? "" : r.words || "The heroes did not load. Press Try again.", !good);
     $("directory-again").hidden = good;
     if (!good) {
       setText($("shelf-note"), "");
@@ -375,7 +375,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (card.vouches > 0) {
       setText($("hero-vouch-line"), "Peer vouched by " + plural(card.vouches, "box", "boxes"));
     } else {
-      setText($("hero-vouch-line"), "Community compute node enrolled on CommunityTokens.org.");
+      setText($("hero-vouch-line"), "Somebody shares this computer with the community.");
     }
 
     // What this box can handle at the moment.
@@ -408,7 +408,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // drawParts fills ComputerParts.exe. It stands apart from the name and the place (ADR 0083).
   function drawParts(card) {
     const hw = card.hardware || {};
-    const main = hw.memory_gb ? num(hw.memory_gb) + " GB memory" : words(hw.chip) || "Community node";
+    const main = hw.memory_gb ? num(hw.memory_gb) + " GB memory" : words(hw.chip) || "Community computer";
     const more = [];
     if (words(hw.chip) && hw.memory_gb) more.push(words(hw.chip));
     if (words(hw.gpu) && words(hw.gpu) !== words(hw.chip)) more.push(words(hw.gpu));
@@ -418,7 +418,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const models = list(card.models).filter((m) => m && words(m.name));
     if (models.length === 0) {
-      $("hero-models").replaceChildren(el("p", "", "Configured on agent"));
+      $("hero-models").replaceChildren(el("p", "", "This computer lists no model yet."));
     } else {
       const heads = ["Model", "Parameters", "Quantization", "Context"];
       const table = el("table", "grid stack");
@@ -596,10 +596,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const label = nameOf(card);
     $("hero-badges-intro").replaceChildren(place(label), held.length
       ? " holds " + num(held.length) + (held.length === 1 ? " verified Community Tokens badge." : " verified Community Tokens badges.")
-      : " is enrolled and ready for its first Community Tokens badge.");
+      : " has joined and is ready for its first Community Tokens badge.");
     const byId = new Map(library.filter((b) => b && ID_RE.test(b.id)).map((b) => [b.id, b]));
     $("hero-badges-list").replaceChildren(...(held.length ? shelf(held.map((b) => heldBadge(b, card.name, byId.get(b.id))))
-      : [el("p", "case-note", "Badges appear automatically once the gateway records qualifying compute or Foundation awards.")]));
+      : [el("p", "case-note", "The first badge comes by itself, once this computer has done enough for one.")]));
   }
 
   const unpicked = new Set(); // the badges that the owner left out of the code, which a new drawing keeps
@@ -693,7 +693,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     $("edit-save").disabled = false;
     if (!r.ok) {
-      say(status, r.status === 0 ? "Could not reach the gateway." : r.data && r.message ? r.message : "Could not update profile.", true);
+      say(status, r.status === 0 ? "Cannot reach the server. Check the connection and try again." : r.data && r.words ? r.words : "Your changes are not saved yet. Try again in a minute.", true);
       return;
     }
     edit(false);
@@ -735,7 +735,7 @@ document.addEventListener("DOMContentLoaded", () => {
       open(false);
       $("shopfront").hidden = false; // the answer before this one may have hidden it
       nameSign("Heroes");
-      notice("Who lives here?", "Hero profile not found for " + box + ".",
+      notice("Who lives here?", "We found no hero called " + box + ".",
         "The name may have a typo, or that computer has left the network. Every hero of today stands on the shelf below, and there is a place for yours.", false);
       loadDirectory();
       return;
@@ -745,7 +745,7 @@ document.addEventListener("DOMContentLoaded", () => {
         open(false);
         $("shopfront").hidden = true;
         directoryPart.hidden = true;
-        notice("The line is busy", cardRes.message || "The hero profile did not load.", "This page is about " + box + ". The computer itself may be well.", true);
+        notice("The line is busy", cardRes.words || "The hero profile did not load. Try again in a minute.", "This page is about " + box + ". The computer itself may be well.", true);
         nameSign(box);
       }
       return;

@@ -86,7 +86,7 @@
           <section class="step well" id="bn-test-step" aria-labelledby="bn-test-title">
             <h3 id="bn-test-title"><b>2.</b> <span>Ask it something</span></h3>
             <p class="visually-hidden">This step is done.</p>
-            <p class="hint">Your question and its answer stay in this tab. Anyone can test locally without a key.</p>
+            <p class="hint">Your question and its answer stay in this tab. You need no key to try it.</p>
             <div class="field"><label for="bn-test-prompt">Your question</label><textarea id="bn-test-prompt" rows="2" maxlength="400">In two sentences, explain why community-owned public AI matters.</textarea></div>
             <button type="button" class="btn" id="bn-test-run" disabled>Run locally</button>
             <pre class="console out" id="bn-test-out" aria-live="polite">The answer appears here once a model is loaded.</pre>
@@ -97,10 +97,10 @@
             <p class="visually-hidden">This step is done.</p>
             <p class="hint">Let others use the model in this tab for as long as it stays open.</p>
             <details class="fold" id="bn-share-how"><summary>How to share it</summary>
-            <p class="hint">Sharing your tab to the community pool requires a peer-vouched key or a box owner key so every browser worker stays accountable. <a href="/#get-an-api-key">Get an API key</a>, then ask someone who runs a box to vouch for it.</p>
-            <div class="field"><label for="bn-share-key">Peer-vouched key or box owner key</label><input id="bn-share-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..."></div>
+            <p class="hint">To share this tab you need a key that a box owner has vouched for, or a box's owner key. That way somebody stands behind every shared tab. <a href="/#get-an-api-key">Get an API key</a>, then ask someone who runs a box to vouch for it.</p>
+            <div class="field"><label for="bn-share-key">Your vouched key, or a box's owner key</label><input id="bn-share-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..."></div>
             <div class="field"><label for="bn-display-name">Tab display name</label><input id="bn-display-name" type="text" maxlength="64" placeholder="For example Spare Laptop Tab"></div>
-            <p class="hint trust">Trust boundary: browser tabs carry the explicit label <strong>Vouched browser tab (wasm-tab)</strong>, stay separate from dedicated boxes and the Founding Heroes leaderboard, serve 1 call at a time, and disconnect at once if the key or peer vouch is revoked.</p>
+            <p class="hint trust">A shared tab is listed as <strong>Vouched browser tab (wasm-tab)</strong>, apart from the boxes and the leaderboard. It answers one call at a time, and it disconnects at once when its key or its vouch is revoked.</p>
             <div class="acts">
               <button type="button" class="btn" id="bn-share-start" disabled>Share this tab</button>
               <button type="button" class="btn" id="bn-share-stop" hidden>Stop sharing</button>
@@ -112,7 +112,7 @@
           </section>
 
           <section class="step well" id="bn-log-step" aria-labelledby="bn-log-title">
-            <h3 class="label" id="bn-log-title">Session activity (metadata only)</h3>
+            <h3 class="label" id="bn-log-title">Activity in this session (counts and times alone)</h3>
             <ol class="console log" id="bn-log" role="list" tabindex="0" aria-labelledby="bn-log-title"></ol>
           </section>
 
@@ -148,7 +148,7 @@
         <div class="room" aria-hidden="true"><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
         <div class="win plate">
           <h3>Each shared tab lights up a window of this house.</h3>
-          <p id="bn-pool-empty">Online vouched browser tabs appear here while their contributors keep BrowserNode.exe open.</p>
+          <p id="bn-pool-empty">A shared tab appears here while somebody keeps BrowserNode.exe open.</p>
           <p>A computer with a model of its own can be shared too.</p>
           <div class="acts"><a class="btn" href="#bn-share-step">How to share a tab</a> <a class="btn" href="/#share-your-computer">Share your computer</a></div>
         </div>

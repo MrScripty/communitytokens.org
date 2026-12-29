@@ -17,12 +17,12 @@ func TestBrowserNodePageCopy(t *testing.T) {
 		"Each shared tab lights up a window of this house.",
 		"Run a local AI model right inside this browser tab using WebGPU and WebAssembly.",
 		"Best in desktop Chrome, Edge or Brave (full WebGPU support for 3B to 9B models); phones and Safari work best with the 360M to 1.7B models or the CPU WebAssembly fallback.",
-		"Anyone can test locally without a key.",
-		"Sharing your tab to the community pool requires a peer-vouched key or a box owner key so every browser worker stays accountable.",
-		"Trust boundary: browser tabs carry the explicit label Vouched browser tab (wasm-tab)",
-		"stay separate from dedicated boxes and the Founding Heroes leaderboard, serve 1 call at a time, and disconnect at once if the key or peer vouch is revoked.",
-		"Session activity (metadata only)",
-		"Online vouched browser tabs appear here while their contributors keep BrowserNode.exe open.",
+		"You need no key to try it.",
+		"To share this tab you need a key that a box owner has vouched for, or a box's owner key. That way somebody stands behind every shared tab.",
+		"A shared tab is listed as Vouched browser tab (wasm-tab)",
+		"It answers one call at a time, and it disconnects at once when its key or its vouch is revoked.",
+		"Activity in this session (counts and times alone)",
+		"A shared tab appears here while somebody keeps BrowserNode.exe open.",
 		"BrowserNode.exe needs JavaScript.",
 	} {
 		if !strings.Contains(text, want) {

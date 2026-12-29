@@ -363,7 +363,7 @@ func TestMessengerReachFiles(t *testing.T) {
 	p.click(`.task a[href="#options-panel"]`)
 	p.wait("the Options", `document.querySelector("#options-panel").matches(":modal")`, 5*time.Second)
 	p.do("load a broken file", chromedp.SetUploadFiles(chromedp.CSS("#load-chat-file"), []string{broken}))
-	p.wait("the word on it", `document.querySelector("#options-status").textContent === "Could not read broken.json: invalid JSON."`, 5*time.Second)
+	p.wait("the word on it", `document.querySelector("#options-status").textContent === "Could not read broken.json. Pick a file that this page saved."`, 5*time.Second)
 	p.snap("broken-file", "")
 	p.reach("with a broken file", "#options-status", "#options-ok")
 	p.click("#options-ok")

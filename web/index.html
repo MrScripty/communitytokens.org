@@ -304,7 +304,7 @@
                     <button type="button" class="btn" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>
                   </div>
                   <p id="invite-message" class="message" role="status"></p>
-                  <p class="hint" id="invite-hint">Required for a new box. Leave blank when re-enrolling an existing box with your owner key. <a href="{{template "invite-mail"}}">Request an invite code</a> or write to <span class="mail">{{computeInbox}}</span>.</p>
+                  <p class="hint" id="invite-hint">A new computer needs one. To bring back a box of yours, leave this empty and enter its owner key below. <a href="{{template "invite-mail"}}">Request an invite code</a> or write to <span class="mail">{{computeInbox}}</span>.</p>
                 </div>
                 <details class="again"><summary>I had this box before</summary>
                   <div class="field half">
@@ -314,7 +314,7 @@
                       <button type="button" class="btn" id="start-owner-key-show" aria-pressed="false" aria-controls="start-owner-key">Show</button>
                     </div>
                     <p id="start-owner-key-message" class="message" role="status"></p>
-                    <p class="hint" id="start-owner-key-hint">Lost config.json or rebuilt a container? Your box name and its saved owner key bring it back without a new invite code.</p>
+                    <p class="hint" id="start-owner-key-hint">Did you reinstall, lose config.json or rebuild a container? Your box name and its saved owner key bring it back without a new invite code.</p>
                   </div>
                 </details>
               </fieldset>
@@ -372,7 +372,7 @@
                 </div>
 
                 <div id="taken" class="taken" hidden>
-                  <p class="note">This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key.</p>
+                  <p class="note">This name is taken. Is the box yours? Run the command on the computer that serves it, or enter its owner key. Otherwise press Start again and choose another name.</p>
                   <form id="owner-form" class="inline-form" novalidate>
                     <div class="field">
                       <label for="owner-key">Owner key</label>
@@ -451,20 +451,20 @@
         </div>
         <div class="under">
           <details id="update-agent"><summary>Already running a box? Update in one command</summary>
-            <p class="hint">Downloads the latest <code>ct-agent</code>, checks <code>SHA256SUMS</code>, runs a version check, swaps the binary atomically, and restarts any active user service.</p>
+            <p class="hint">It downloads the newest <code>ct-agent</code>, checks it against <code>SHA256SUMS</code>, tries it, and puts it in place of the old one. If <code>ct-agent</code> runs as a service, the service starts again.</p>
             <p class="label">macOS and Linux (works on any existing box)</p>
             <div class="copyable">
               <code id="update-command" class="code"></code>
               <button type="button" class="btn copy" data-copy="update-command" aria-label="Copy the one-command update">Copy</button>
             </div>
-            <p class="label">Built-in self-update (ct-agent 0.1.14+)</p>
+            <p class="label">ct-agent 0.1.14 and later can update itself</p>
             <div class="copyable">
               <code id="update-cli" class="code">~/.communitytokens/bin/ct-agent update</code>
               <button type="button" class="btn copy" data-copy="update-cli" aria-label="Copy the ct-agent update command">Copy</button>
             </div>
           </details>
           <p>New to this? Read <a href="/faq#share">the questions that everybody asks</a>. Questions about safety? Read <a href="/security">Security &amp; Privacy</a>.</p>
-          <p>Want to share from a browser tab instead? Open <a href="/browser-node">BrowserNode.exe</a> (requires a vouched key or box owner key).</p>
+          <p>Want to share from a browser tab instead? Open <a href="/browser-node">BrowserNode.exe</a>. It takes a key that a box owner has vouched for, or a box's owner key.</p>
         </div>
       </div>
     </div></section>
@@ -564,7 +564,7 @@
           </div>
         </div>
         <div class="under">
-          <p>Chatting in your browser? <a href="/messenger">Try Public AI in the messenger</a> with a 24-hour session key and zero copying or pasting.</p>
+          <p>Chatting in your browser? <a href="/messenger">Try Public AI in the messenger</a>. One press starts a chat for 24 hours, with no key to copy.</p>
         </div>
       </div>
     </div></section>

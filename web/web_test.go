@@ -949,7 +949,7 @@ func TestPageCopy(t *testing.T) {
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
 			"logged as counts, never as text.",
 		"Waiting for your computer", "Your computer has joined",
-		"This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key.",
+		"This name is taken. Is the box yours? Run the command on the computer that serves it, or enter its owner key. Otherwise press Start again and choose another name.",
 		"Type the confirmation code your terminal shows",
 		"Save it now: it lets your own calls go first and proves you own this box",
 		`<label for="location">Location (optional)</label>`,
@@ -1015,7 +1015,7 @@ func TestPageCopy(t *testing.T) {
 		`<p id="load-empty" class="empty needs-js">Waiting for a box to come online.</p>`,
 		`<p id="activity-empty" class="empty">Events appear here as boxes come online and serve calls.</p>`,
 		`<p id="top-empty" class="empty">A box appears here once it answers a call.</p>`,
-		`<p id="net-places">Places are as each producer declared them.</p>`,
+		`<p id="net-places">Places are as each owner declared them.</p>`,
 		"Boxes online", "Memory shared", "GPUs shared",
 		// The others stand under Today and All time, and say so themselves to whoever hears one alone.
 		`Keys issued<span class="visually-hidden"> today</span>`, `Calls<span class="visually-hidden"> today</span>`,
@@ -1041,7 +1041,7 @@ func TestPageCopy(t *testing.T) {
 		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer">`,
 		`<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
-		"Badges mark what a producer's box has done, as the gateway records it.", "A box's own key is the owner key its producer got at enrollment.",
+		"Badges show what a shared computer has done, as the gateway records it.", "A box's own key is the owner key that its owner got when it joined.",
 		"A sticker shows at a glance what a computer can do right now: chat, make pictures, speak and write down speech, or make videos. It comes and goes with what the computer offers.",
 		"The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.",
 	} {
@@ -1057,7 +1057,7 @@ func TestPageCopy(t *testing.T) {
 		`<h2 id="hall-title">Hall of Fame</h2>`, `<h2 id="contrib-title">Top Contributors</h2>`,
 		`<h2 id="new-player-title">New Player Detected</h2>`, `<h2 id="join-title">Insert compute to join</h2>`,
 		">Founding Players<", "Your community needs you.",
-		"The ten boxes that answered the most calls for consumers, then served the most tokens. A producer's own calls are not counted. Refreshed every 5 seconds.",
+		"The ten boxes that answered the most calls for other people, then served the most tokens. An owner's own calls are not counted. Refreshed every 5 seconds.",
 		`<a class="btn go" href="/#share-your-computer">Share your computer</a>`,
 		`<a class="btn" href="/#get-an-api-key">Get an API key</a>`,
 		"Ready to power the future? Your GPU could help build Public AI.",
@@ -1328,14 +1328,14 @@ func TestDashboardMediaAccountingDisclosure(t *testing.T) {
 	}
 }
 
-// TestSupportersPage verifies /donate carries the three participation pathways (Producers,
-// Consumers, Supporters), explains what community support funds, and keeps the non-tax-receipt
+// TestSupportersPage verifies /donate carries the three participation pathways (sharing a
+// computer, using Public AI, funding), explains what community support funds, and keeps the non-tax-receipt
 // and voluntary-contribution disclosures beside the live Stripe/email controls.
 func TestSupportersPage(t *testing.T) {
 	page := read(t, "donate.html")
 	for _, want := range []string{
 		`SupportPublicAI.exe`,
-		`<h3>Producers</h3>`, `<h3>Consumers</h3>`, `<h3>Supporters</h3>`,
+		`<h3>Share a computer</h3>`, `<h3>Use Public AI</h3>`, `<h3>Support with funding</h3>`,
 		`<h3>Compute &amp; Hosting</h3>`, `<h3>People &amp; Craft</h3>`, `<h3>Community &amp; Stewardship</h3>`,
 		`does not issue tax receipts`,
 		`confers no ownership, governance rights or compute credits`,
@@ -1546,9 +1546,9 @@ func TestKeyRefusalGuidance(t *testing.T) {
 		`r.status === 429`,
 		`r.status === 503`,
 		`r.data.retry_at`,
-		`This network has used its keys for this hour. Try again at `,
+		`Your network has used its new keys for this hour. Try again at `,
 		`, or paste a key you saved.`,
-		`New keys are paused. Keys already issued still work.`,
+		`New keys are paused for now. A key that you have already still works.`,
 		`"/messenger"`,
 	} {
 		if !strings.Contains(app, want) {
@@ -1633,7 +1633,7 @@ func TestLivePanelSaysHowToStop(t *testing.T) {
 	}
 	faq := squash(read(t, "security.html"))
 	for _, want := range []string{"<code>ct-agent leave</code>", "Your ledger rows stay public under the box's name",
-		"your showcase pages stay published", "If you have lost the owner key, ask the gateway's operator to release the name.", "releases the name, or when its producer runs <code>ct-agent leave</code>"} {
+		"your showcase pages stay published", "If you have lost the owner key, ask the gateway's operator to release the name.", "releases the name, or when its owner runs <code>ct-agent leave</code>"} {
 		if !strings.Contains(faq, want) {
 			t.Errorf("security.html lacks %q", want)
 		}

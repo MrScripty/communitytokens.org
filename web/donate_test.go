@@ -82,9 +82,9 @@ func TestDonatePage(t *testing.T) {
 		`alt="Support Public AI. By the People. For the People."`,
 		`alt="Give the gift of compute: contribute compute power to Public AI"`,
 		`<a class="donate-gift" href="/#share-your-computer"`,
-		`<p>Share a Mac, a Linux computer or a PC over one outbound connection. It opens no port on it.</p>`,
+		`<p>Let your Mac, Linux computer or PC answer for others. It calls out to us, and leaves no door open for others to call in.</p>`,
 		`<a class="donate-go" data-donate target="_blank" rel="noopener noreferrer" hidden aria-label="Donate">`,
-		`<p class="donate-mail well" data-donate-fallback hidden>To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p>`,
+		`<p class="donate-mail well" data-donate-fallback hidden>To contribute now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p>`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
 			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
 		`An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
@@ -127,14 +127,14 @@ func TestThreeGifts(t *testing.T) {
 	page := parsePage(t, "donate.html", html)
 	const repo = "https://github.com/economyofwisdom/communitytokens.org"
 	for id, want := range map[string][]string{
-		"support-give": {`<h1>Support the Future of Public AI</h1>`, `Looking for help? <a href="/sysop">Message the Sysop</a> to reach our human team.`, `<noscript><p class="donate-mail well">To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p></noscript>`},
+		"support-give": {`<h1>Support the Future of Public AI</h1>`, `Looking for help? <a href="/sysop">Message the Sysop</a> to reach our human team.`, `<noscript><p class="donate-mail well">To contribute now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p></noscript>`},
 		"give-compute": {
 			`<h2>Give the Gift of Compute</h2>`, `<a class="btn big go" href="/#share-your-computer">Share your computer</a>`,
 			"Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.", // the landing page's own words
 			"a model in Ollama, LM Studio, vLLM or llama.cpp", `href="mailto:compute@communitytokens.org?subject=Community%20Tokens%20invite%20request&amp;body=`, `href="/browser-node"`,
 			`or write to <span class="mail">compute@communitytokens.org</span>.`, // a mail link opens nothing on a computer without a mail program (ADR 0079)
 		},
-		"give-time": {`<h2 id="time-title">Give Your Time</h2>`, `href="` + repo + `/issues/new/choose"`, `href="` + repo + `/blob/main/CONTRIBUTING.md"`, `href="/showcase#add"`},
+		"give-time": {`<h2 id="time-title">Contribute Your Time</h2>`, `href="` + repo + `/issues/new/choose"`, `href="` + repo + `/blob/main/CONTRIBUTING.md"`, `href="/showcase#add"`},
 	} {
 		if got := page.find(byID(id)); len(got) != 1 || !got[0].is("window") {
 			t.Errorf("the page has no window #%s", id)

@@ -46,7 +46,7 @@ func TestHeroFloors(t *testing.T) {
 		`<p id="own-share-result" class="message" role="status"></p>`,
 		`<p id="own-share-until" class="hint"></p>`,
 		"Wrap the badge strip in one link",
-		"it stays on this page for this request only",
+		"it stays on this page, for this request alone",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("hero.html lacks %q", want)
