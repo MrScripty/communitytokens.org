@@ -26,6 +26,11 @@ and 700 KB on a phone. `TestNoHTMLSinks` refuses `import()` in our scripts.
   the CPU's model, and a figure that nobody gives is a dash. One line afterwards says how long the load took.
 - **Without WebGPU the page chooses the model for the CPU,** so the first press works there too. It
   leaves a choice that somebody has made alone.
+- **A check of the browser has eight seconds.** A browser may take long to answer for its GPU or for
+  its own model, or never do it. The page then says "The browser has not answered yet" and chooses the
+  model for the CPU, so a press never waits longer. An answer that comes later still counts.
+- **What it does for a visitor comes first.** The page opens with one plain sentence and the button.
+  What the browser can do, in its own exact words, stands below the three steps.
 
 ## Consequences
 

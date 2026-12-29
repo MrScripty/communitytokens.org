@@ -12,10 +12,9 @@
     <section class="window node" id="bn-setup-window" aria-labelledby="bn-setup-title">
       <div class="titlebar"><h2 id="bn-setup-title">BrowserNode.exe<span class="tail"> - Local WebGPU &amp; WebAssembly Worker</span></h2>{{template "buttons" "BrowserNode.exe - Local WebGPU & WebAssembly Worker"}}</div>
       <div class="window-body">
-        <p class="lede">Run a local AI model right inside this browser tab using WebGPU and WebAssembly.</p>
+        <p class="lede">Load a small AI model into this browser tab and ask it something. It runs on your own device: what you ask stays here, and you need no account.</p>
         <div class="steps">
 
-          <!-- On a phone what the browser can do stands under the first step, so that the first press is on the first screen. -->
           <section class="step" id="bn-load-step" aria-labelledby="bn-load-title">
             <h3 id="bn-load-title"><b>1.</b> <span>Choose and load a local model</span></h3>
             <p class="visually-hidden">This step is done.</p>
@@ -80,13 +79,6 @@
             <p class="hint best">Best in desktop Chrome, Edge or Brave (full WebGPU support for 3B to 9B models); phones and Safari work best with the 360M to 1.7B models or the CPU WebAssembly fallback.</p>
           </section>
 
-          <dl class="caps" id="bn-caps">
-            <div><dt>WebAssembly kernel</dt><dd><span id="cap-wasm">Checking...</span></dd></div>
-            <div><dt>WebGPU adapter</dt><dd><span id="cap-webgpu">Checking...</span></dd></div>
-            <div><dt>Browser built-in AI</dt><dd><span id="cap-builtin">Checking...</span></dd></div>
-            <div><dt>CPU threads</dt><dd><span id="cap-cores">Checking...</span></dd></div>
-          </dl>
-
           <section class="step" id="bn-test-step" aria-labelledby="bn-test-title">
             <h3 id="bn-test-title"><b>2.</b> <span>Test locally in this tab (private, key optional)</span></h3>
             <p class="visually-hidden">This step is done.</p>
@@ -99,6 +91,7 @@
           <section class="step" id="bn-share-step" aria-labelledby="bn-share-title">
             <h3 id="bn-share-title"><b>3.</b> <span>Share this tab as a Vouched Browser Node</span></h3>
             <p class="visually-hidden">This step is done.</p>
+            <p class="hint">Let others use the model in this tab for as long as it stays open.</p>
             <p class="hint">Sharing your tab to the community pool requires a peer-vouched key or a box owner key so every browser worker stays accountable. <a href="/#get-an-api-key">Get an API key</a>, then ask someone who runs a box to vouch for it.</p>
             <div class="field"><label for="bn-share-key">Peer-vouched key or box owner key</label><input id="bn-share-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..."></div>
             <div class="field"><label for="bn-display-name">Tab display name</label><input id="bn-display-name" type="text" maxlength="64" placeholder="For example Spare Laptop Tab"></div>
@@ -117,6 +110,18 @@
             <ol class="console log" id="bn-log" role="list" tabindex="0" aria-labelledby="bn-log-title"></ol>
           </section>
 
+          <!-- For whoever wants to know what is under the hood. -->
+          <section class="step" id="bn-able" aria-labelledby="bn-able-title">
+            <h3 class="label" id="bn-able-title">What this browser can do</h3>
+            <p class="hint">Run a local AI model right inside this browser tab using WebGPU and WebAssembly.</p>
+            <dl class="caps" id="bn-caps">
+              <div><dt>WebAssembly kernel</dt><dd><span id="cap-wasm">Checking...</span></dd></div>
+              <div><dt>WebGPU adapter</dt><dd><span id="cap-webgpu">Checking...</span></dd></div>
+              <div><dt>Browser built-in AI</dt><dd><span id="cap-builtin">Checking...</span></dd></div>
+              <div><dt>CPU threads</dt><dd><span id="cap-cores">Checking...</span></dd></div>
+            </dl>
+          </section>
+
         </div>
       </div>
     </section>
@@ -130,10 +135,14 @@
     <p class="win stale" id="bn-pool-stale" role="status" hidden></p>
     <ul class="lit" id="bn-pool-list" role="list">
       <li class="dark">
-        <div class="room" aria-hidden="true"></div><div class="room" aria-hidden="true"></div><div class="room" aria-hidden="true"></div><div class="room" aria-hidden="true"></div>
+        <div class="room" aria-hidden="true"><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
+        <div class="room" aria-hidden="true"><img class="pet late" src="/img/figures/computer-mac-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
+        <div class="room" aria-hidden="true"><img class="pet later" src="/img/figures/computer-station-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
+        <div class="room" aria-hidden="true"><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
         <div class="win plate">
+          <h3>Each shared tab lights up a window of this house.</h3>
           <p id="bn-pool-empty">Online vouched browser tabs appear here while their contributors keep BrowserNode.exe open.</p>
-          <p>A tab lends its model for as long as it stays open. A computer with a model of its own can be shared too.</p>
+          <p>A computer with a model of its own can be shared too.</p>
           <div class="acts"><a class="btn" href="#bn-share-step">How to share a tab</a> <a class="btn" href="/#share-your-computer">Share your computer</a></div>
         </div>
       </li>

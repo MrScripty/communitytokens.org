@@ -62,25 +62,29 @@ main {
   height: 80px;
 }
 
-/* ---- The window: what the browser can do, and three steps ---- */
+/* ---- The window: three steps, and what the browser can do ---- */
 
 .node .window-body {
   padding: 0.6rem 0.75rem 0.75rem;
 }
 
 .node .lede {
-  margin-bottom: 0.5rem;
+  margin: 0.1rem 0 0.6rem;
   font-weight: 700;
+  text-wrap: pretty;
 }
 
 .steps {
   display: grid;
-  grid-template: "caps caps caps" auto "load test share" 1fr "load log share" auto / 1.04fr 1fr 1fr;
+  grid-template: "load test share" 1fr "load log share" auto "able able able" auto / 1.04fr 1fr 1fr;
   gap: 6px;
 }
 
+#bn-able {
+  grid-area: able;
+}
+
 .caps {
-  grid-area: caps;
   display: grid;
   grid-template-columns: 1.25fr 1fr 1.25fr 0.72fr;
   gap: 6px;
@@ -587,12 +591,31 @@ progress:indeterminate::-moz-progress-bar {
   padding: 0.9rem 1.1rem 1.1rem;
 }
 
+.dark .plate h3 {
+  font-size: 1.375rem;
+}
+
 .dark .plate .acts {
   margin-top: 0.3rem;
 }
 
+/* A computer sleeps in each. Every second room is seen in a mirror, so that no two neighbours are alike. */
 .dark .room {
   display: none;
+}
+
+.dark .room:nth-child(even)::before,
+.dark .room:nth-child(even)::after {
+  scale: -1 1;
+}
+
+.dark .pet {
+  --k: 1;
+  position: absolute;
+  z-index: 1;
+  left: calc(50% - 48px);
+  bottom: 0;
+  image-rendering: pixelated;
 }
 
 @media (min-width: 1920px) {
@@ -640,7 +663,7 @@ progress:indeterminate::-moz-progress-bar {
 
 @media (max-width: 1200px) {
   .steps {
-    grid-template: "load test" auto "caps caps" auto "share log" auto / minmax(0, 1fr) minmax(0, 1fr);
+    grid-template: "load test" auto "share log" 1fr "share able" auto / minmax(0, 1fr) minmax(0, 1fr);
   }
 
   .caps {
@@ -694,8 +717,7 @@ progress:indeterminate::-moz-progress-bar {
   }
 }
 
-/* A phone, or half a screen: one step under the other, the first press on the first screen, and what the
-   browser can do under it. */
+/* A phone, or half a screen: one step under the other, with the first press on the first screen. */
 @media (max-width: 700px) {
   main {
     --edge: 0.5rem;
@@ -773,7 +795,7 @@ progress:indeterminate::-moz-progress-bar {
   }
 
   .homes {
-    padding-bottom: 5rem;
+    padding-bottom: 7rem;
   }
 
   .homes .lintel {

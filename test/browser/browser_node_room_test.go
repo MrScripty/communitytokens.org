@@ -94,6 +94,27 @@ func TestBrowserNodePicksForTheCPU(t *testing.T) {
 	p.want("the error colour", `document.getElementById("bn-load-status").classList.contains("error")`, "true")
 }
 
+// TestBrowserNodeSlowAnswers: a browser may take long to answer for its GPU or for its own model, or never do it.
+// The page then says so and chooses the model that needs neither, and an answer that comes later still counts.
+func TestBrowserNodeSlowAnswers(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	p := &nodePage{tab: newTab(t, viewport{name: "tab-slow", width: 1440, height: 900, scale: 1}), s: s}
+	defer p.finish(s)
+	p.before(`
+		Object.defineProperty(navigator, "gpu", { configurable: true, value: { requestAdapter: () => new Promise((ok) => { window.gpuAnswers = ok; }) } });
+		window.LanguageModel = class { static availability() { return new Promise((ok) => { window.modelAnswers = ok; }); } };`)
+	openShowcase(p.tab, s.origin+"/browser-node")
+	const asked = "The browser has not answered yet"
+	p.want("the GPU", `document.getElementById("cap-webgpu").textContent`, "Checking...")
+	p.wait("the end of the page's patience", `["cap-webgpu", "cap-builtin"].every((id) => document.getElementById(id).textContent === "`+asked+`")`, 15*time.Second)
+	p.want("the choice", chosenModel, "stories15M-wasm")
+	p.js("both answer", `(gpuAnswers({ info: { vendor: "late" } }), modelAnswers("available"))`)
+	p.contains("#cap-webgpu", "late (WebGPU)")
+	p.contains("#cap-builtin", "LanguageModel (available)")
+	p.want("the choice, left as it is", chosenModel, "stories15M-wasm")
+}
+
 // TestBrowserNodeModelList: the models are one choice, which the arrow keys walk through, over the ends of
 // its three groups too.
 func TestBrowserNodeModelList(t *testing.T) {
@@ -269,6 +290,7 @@ func TestBrowserNodeWindows(t *testing.T) {
 	const ids = cards + `.map((c) => c.dataset.tab).join()`
 	const dark = `[...document.querySelectorAll("#bn-pool-list > .dark .room")].filter((r) => r.checkVisibility()).length`
 	p.want("dark windows with nobody there", dark, "3")
+	p.want("a computer asleep in each of them", `[...document.querySelectorAll("#bn-pool-list > .dark .room")].filter((r) => r.checkVisibility()).every((r) => r.querySelector("img[src*=asleep]"))`, "true")
 
 	const odd = "\u202eodd <b>name</b>"
 	otherTab, leave := connectStubBrowserTab(t, p.s.origin, other, odd, "stub-model")
@@ -301,6 +323,31 @@ func TestBrowserNodeWindows(t *testing.T) {
 	})()`)
 	p.wait("the age of the list", `/^The list has not refreshed since \d\d:\d\d\.$/.test(document.getElementById("bn-pool-stale").textContent)`, 20*time.Second)
 	p.want("the last list", ids, own)
+}
+
+// TestBrowserNodeOddTabs: what strangers type stays in its place. A name that shows nothing gives way to the id,
+// a long one breaks inside its card, and letters that turn the writing around leave the figure after them alone.
+func TestBrowserNodeOddTabs(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	p := &nodePage{tab: newTab(t, viewport{name: "tab-odd", width: 390, height: 844, scale: 1, mobile: true}), s: s}
+	defer p.finish(s)
+	p.before(`(() => {
+		const ask = window.fetch;
+		const list = [{ id: "tab-blank", display_name: "\u200b \u2800\u3164" }, { id: "tab-long", display_name: "W".repeat(64), model: "m".repeat(64) }, { id: "tab-turned", display_name: "Turned", gpu: "\u202eGPU", calls_served: 1234 }];
+		window.fetch = (u, o) => String(u).endsWith("/api/browser-nodes") ? Promise.resolve(new Response(JSON.stringify(list), { headers: { "Content-Type": "application/json" } })) : ask(u, o);
+	})()`)
+	openShowcase(p.tab, s.origin+"/browser-node")
+	p.want("the names", `[...document.querySelectorAll("#bn-pool-list h3 bdi")].map((b) => b.textContent).join()`, "tab-blank,"+strings.Repeat("W", 64)+",Turned")
+	p.want("the figure after a name that turns the writing", `(() => {
+		const line = document.querySelector('[data-tab="tab-turned"] .pad p:last-child').firstChild, r = document.createRange();
+		const x = (i) => { r.setStart(line, i); r.setEnd(line, i + 1); return r.getBoundingClientRect().left; };
+		const at = line.data.indexOf("1,234");
+		return at > 0 && x(at) < x(at + 2);
+	})()`, "true")
+	for _, f := range eval[[]string](p.tab, "faults", pageFaults) {
+		t.Error(f)
+	}
 }
 
 // TestBrowserNodeWithoutScripts: the page says that it needs a script, and shows no button that does nothing.

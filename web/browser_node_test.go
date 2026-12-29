@@ -11,6 +11,9 @@ func TestBrowserNodePageCopy(t *testing.T) {
 	page := read(t, "browser-node.html")
 	text := visible(page)
 	for _, want := range []string{
+		"Load a small AI model into this browser tab and ask it something. It runs on your own device: what you ask stays here, and you need no account.",
+		"Let others use the model in this tab for as long as it stays open.",
+		"Each shared tab lights up a window of this house.",
 		"Run a local AI model right inside this browser tab using WebGPU and WebAssembly.",
 		"Best in desktop Chrome, Edge or Brave (full WebGPU support for 3B to 9B models); phones and Safari work best with the 360M to 1.7B models or the CPU WebAssembly fallback.",
 		"Anyone can test locally without a key.",
@@ -34,6 +37,16 @@ func TestBrowserNodePageCopy(t *testing.T) {
 		if n := strings.Count(page, `id="`+id+`"`); n != 1 {
 			t.Errorf("browser-node.html has %d elements with the id %s", n, id)
 		}
+	}
+	// A newcomer reads what the page does for them and meets the button first. What the browser can do, in its
+	// own exact words, comes after the steps.
+	at := -1
+	for _, mark := range []string{`class="lede"`, `id="bn-load"`, `id="bn-test-run"`, `id="bn-share-start"`, "using WebGPU and WebAssembly.", `id="bn-caps"`} {
+		i := strings.Index(page, mark)
+		if i <= at {
+			t.Errorf("%s stands at %d, ahead of what should come before it", mark, i)
+		}
+		at = i
 	}
 	// WebLLM weighs several megabytes. The page fetches it when somebody presses Load model.
 	if strings.Contains(page, "web-llm.js") || strings.Contains(read(t, "browser-node.js"), "/vendor/web-llm.js") {

@@ -282,6 +282,16 @@ document.addEventListener("DOMContentLoaded", () => {
     return library;
   }
 
+  // orLate waits for a check of the browser, which may take long or never end. After eight seconds the page says
+  // so in the check's place and goes on. An answer that comes later still counts.
+  async function orLate(check, id) {
+    const PATIENCE = 8000;
+    const late = {};
+    const first = await Promise.race([check, new Promise((ok) => { window.setTimeout(ok, PATIENCE, late); })]);
+    if (first === late) cap(id, "The browser has not answered yet", "off");
+    return first !== late;
+  }
+
   async function initWasmKernel() {
     if (typeof WebAssembly !== "object") {
       cap("cap-wasm", "Unavailable", "off");
@@ -1114,6 +1124,12 @@ document.addEventListener("DOMContentLoaded", () => {
     return sum % ROOMS;
   }
 
+  // What a name may hold without showing anything: spaces, controls, marks alone and the letters that are blank.
+  const UNSEEN = /[\s\p{C}\p{M}\u115f\u1160\u2800\u3164\uffa0]/gu;
+
+  // apart keeps letters that turn the writing around from reaching past the words of a stranger.
+  const apart = (words) => "\u2068" + words + "\u2069";
+
   // newCard is the lit window of one tab. show writes only what has changed since the last read, so a
   // selection in the card lasts.
   function newCard(id) {
@@ -1148,13 +1164,13 @@ document.addEventListener("DOMContentLoaded", () => {
       show(n) {
         const trust = n.trust_label || "Vouched browser tab";
         const vouched = Array.isArray(n.vouched_by) && n.vouched_by.length ? " · Voucher: " + n.vouched_by.join(", ") : "";
-        setText(name, n.display_name || n.id);
+        setText(name, String(n.display_name || "").replace(UNSEEN, "") ? n.display_name : n.id);
         setText(state, n.busy ? "BUSY (1/1)" : "WASM TAB");
         state.className = n.busy ? "mark away" : "mark tab";
         view.toggleAttribute("data-on", !!n.busy);
         setText(lines[0], trust + vouched);
-        setText(lines[1], "Model: " + (n.model || "wasm") + " · Engine: " + (n.engine || "WebGPU + WASM"));
-        setText(lines[2], "Device: " + (n.gpu || "Browser") + " · Calls served: " + (Number.isInteger(n.calls_served) ? window.CT.num(n.calls_served) : "–"));
+        setText(lines[1], "Model: " + apart(n.model || "wasm") + " · Engine: " + apart(n.engine || "WebGPU + WASM"));
+        setText(lines[2], "Device: " + apart(n.gpu || "Browser") + " · Calls served: " + (Number.isInteger(n.calls_served) ? window.CT.num(n.calls_served) : "–"));
       },
     };
   }
@@ -1204,8 +1220,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   showChoice(); // a reload may bring back a choice
   initWasmKernel();
-  const probed = probeHardware();
-  probeBuiltIn();
+  const probed = orLate(probeHardware(), "cap-webgpu").then((came) => came || pickForCPU());
+  orLate(probeBuiltIn(), "cap-builtin");
   poller(pollPool, 4000).start();
   syncButtons();
   $("bn-load").disabled = false; // from here on a press does something
