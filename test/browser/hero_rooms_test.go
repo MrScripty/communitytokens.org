@@ -84,6 +84,9 @@ func TestHeroDirectory(t *testing.T) {
 	if got := p.text("h1"); got != "Heroes" {
 		t.Errorf("the sign says %q", got)
 	}
+	if eval[bool](p, "a part that waits", `document.querySelector(".waits") !== null`) {
+		t.Error("the shelf is there, and a part of the page still waits, so TestLook takes no picture of it")
+	}
 	card := func(box string) string { return `document.querySelector('.hero-dir-card[href="/hero/` + box + `"]')` }
 	for _, b := range theFifteen {
 		got := eval[string](p, b.name, `(() => { const c = `+card(b.name)+`, src = (s) => { const i = c.querySelector(s); return i && !i.hidden ? i.getAttribute("src") : ""; };
@@ -227,6 +230,7 @@ func TestHeroProfile(t *testing.T) {
 	is("the models", `[...document.querySelectorAll("#hero-models tbody tr > *")].map((c) => c.textContent).join(" ")`, "qwen2.5:0.5b 494.03M Q4_K_M 32,768 tokens")
 	is("the badges", `document.querySelector("#hero-badges-intro").textContent + " " + [...document.querySelectorAll("#hero-badges-list .badge-entry")].map((b) => b.id).join(" ")`,
 		"warden holds 4 verified Community Tokens badges. held-genesis-member held-compute-provider held-network-node held-public-ai-supporter")
+	is("the name in the sentence, apart from it", `document.querySelector("#hero-badges-intro bdi")?.textContent || ""`, "warden")
 	if got := eval[[]string](p, "the taskbar", taskParts); !slices.Equal(got, []string{"Profile", "Story", "Badges", "Your box", "Share yours too"}) {
 		t.Errorf("the taskbar has %q", got)
 	}
@@ -264,6 +268,21 @@ func TestHeroProfileStates(t *testing.T) {
 		f.mu.Unlock()
 		p.click("#hero-again")
 		p.wait("the room", heroReady, 10*time.Second)
+		p.wait("the focus in the window that came", `document.activeElement.id === "hero-title"`, 5*time.Second)
+	})
+	t.Run("away, then nobody", func(t *testing.T) {
+		p, f := heroTab(t, heroDesk, func(f *fakeAPI) { f.away = []string{"/api/boxes/nobody"} })
+		p.do("open a page of nobody", chromedp.Navigate(f.origin()+"/hero/nobody"))
+		p.wait("the message", `document.querySelector("#hero-error").textContent === "Cannot reach the server. Check the connection and try again."`, 10*time.Second)
+		if eval[bool](p, "the shelf", `document.querySelector("#shopfront").checkVisibility()`) {
+			t.Error("the shelf stands under a page that may still come")
+		}
+		f.mu.Lock()
+		f.away = nil
+		f.mu.Unlock()
+		p.click("#hero-again")
+		p.wait("the shelf", shelfReady+` && document.querySelector("#shopfront").checkVisibility()`, 10*time.Second)
+		p.wait("the focus on what the page says now", `document.activeElement.id === "notice-title"`, 5*time.Second)
 	})
 	t.Run("little is known", func(t *testing.T) {
 		p, f := heroTab(t, heroDesk, func(f *fakeAPI) {
@@ -346,6 +365,10 @@ func TestHeroEdit(t *testing.T) {
 	if got := eval[string](p, "what was typed", `document.querySelector("#edit-display-name").value`); !strings.HasSuffix(got, "x") {
 		t.Errorf("a refusal cleared what was typed: %q", got)
 	}
+	// Whoever leaves the page takes the key along, so Back brings a page without it.
+	if got := eval[string](p, "the key once the page is left", `(dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })), document.querySelector("#edit-owner-key").value)`); got != "" {
+		t.Errorf("a page that was left keeps the owner key %q", got)
+	}
 	const after = `document.querySelector("#edit-owner-key").value + document.querySelector("#hero-edit-panel").hidden + " " + document.activeElement.id`
 	p.click("#edit-cancel")
 	if got := eval[string](p, "after Cancel", after); got != "true hero-edit-toggle" {
@@ -367,6 +390,52 @@ var longNames = []map[string]any{
 	{"display_name": "מחשב השכונה של הקהילה", "location": "ירושלים", "description": "עונה לשאלות"},
 }
 
+// shelfOfStories is six pages of the Showcase that krugpalace helped make.
+func shelfOfStories() []any {
+	var out []any
+	for i, title := range []string{"FieldGuide.exe: Pacific Northwest Illustrated Public Art Guide", "ResilienceKit.exe: Peer-Verified Emergency Preparedness",
+		"CivicBrief: Vancouver council votes 2026-01-13 to 2026-12-02", "CommunityChronicles.exe: From Squatchies to Squatchies (APR Archive)",
+		"200-Photo Distributed Vision Catalog (5.8x Speedup)", "CommunityTokens Icon Library"} {
+		id := []string{"pnw-field-guide", "resilience-kit", "civic-brief", "community-portfolio", "photo-archive-200", "a-new-one"}[i]
+		out = append(out, map[string]any{"id": id, "title": title, "updated_at": "2026-12-24T20:00:00Z",
+			"nodes": []any{map[string]any{"box": "krugpalace"}}, "preview_url": "/api/showcase/" + id + "/preview"})
+	}
+	return out
+}
+
+// shelfFaults are the words of a line of praise or of a story's title that break in the middle, the counts of further
+// badges that their frame cuts, a shelf whose board ends before the wall does, and a hole beside the stories or the days.
+const shelfFaults = `(() => {
+	const out = [];
+	for (const e of document.querySelectorAll(".hero-dir-card .deed, .hero-works b")) {
+		if (!e.checkVisibility()) continue;
+		const r = document.createRange();
+		for (const n of [...e.childNodes].filter((c) => c.nodeType === Node.TEXT_NODE)) for (const m of n.data.matchAll(/[A-Za-z]+/g)) {
+			r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length);
+			if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) out.push("the word " + m[0] + " breaks");
+		}
+	}
+	for (const e of document.querySelectorAll(".badge-more")) {
+		const r = document.createRange();
+		r.selectNodeContents(e);
+		const t = r.getBoundingClientRect(), f = e.getBoundingClientRect();
+		if (e.checkVisibility() && (t.top < f.top - 1 || t.bottom > f.bottom + 1 || t.right > f.right)) out.push(e.textContent + " is cut by its frame");
+	}
+	const go = document.querySelector(".free .btn"), slip = go.closest(innerWidth > 700 ? ".ticket" : "a");
+	if (go.checkVisibility() && go.getBoundingClientRect().right > slip.getBoundingClientRect().right - 4) out.push("the button of the free place runs over its ticket");
+	const wall = document.querySelector("#hero-dir-list"), last = [...document.querySelectorAll(".hero-dir-item")].filter((li) => li.checkVisibility()).pop();
+	if (last && innerWidth > 700) {
+		const toy = last.querySelector(".toy"), board = toy.getBoundingClientRect().left + parseFloat(getComputedStyle(toy, "::before").width);
+		if (board < wall.getBoundingClientRect().right - 4) out.push("the last shelf ends " + Math.round(wall.getBoundingClientRect().right - board) + " px before the wall");
+	}
+	const works = document.querySelector("#hero-works"), days = document.querySelector("#hero-days-part");
+	if (works.checkVisibility() && days.checkVisibility() && Math.abs(works.getBoundingClientRect().top - days.getBoundingClientRect().top) < 40) {
+		const hole = works.querySelector("li:last-child").getBoundingClientRect().bottom - days.getBoundingClientRect().bottom;
+		if (hole > 300) out.push("a hole of " + Math.round(hole) + " px stands under the days");
+	}
+	return out;
+})()`
+
 // TestHeroFits: with the longest words, at every width, nothing on a computer's page or on the shelf is cut, runs out
 // of its frame or is too small to press, and nothing moves for a visitor who takes no motion.
 func TestHeroFits(t *testing.T) {
@@ -374,6 +443,12 @@ func TestHeroFits(t *testing.T) {
 	f := startHeroSite(t)
 	maps.Copy(f.cardOf["apr"], longNames[0])
 	maps.Copy(f.cardOf["warden"], longNames[1])
+	var many []any
+	for _, b := range badges.All()[:18] {
+		many = append(many, badgeOn(b.ID, 12))
+	}
+	f.cardOf["krugpalace"]["badges"] = many
+	f.answers["/api/showcase"] = shelfOfStories()
 	for _, vp := range []viewport{
 		{name: "hero-fits-320", width: 320, height: 568, scale: 1, mobile: true},
 		{name: "hero-fits-390", width: 390, height: 844, scale: 1, mobile: true},
@@ -396,6 +471,9 @@ func TestHeroFits(t *testing.T) {
 				}
 				eval[bool](p, "load the pictures", near)
 				for _, fault := range eval[[]string](p, "faults", pageFaults) {
+					t.Errorf("%s: %s", path, fault)
+				}
+				for _, fault := range eval[[]string](p, "the shelves", shelfFaults) {
 					t.Errorf("%s: %s", path, fault)
 				}
 				if got := eval[[]string](p, "cut figures", cutFigures); len(got) > 0 {
@@ -430,13 +508,14 @@ func TestHeroReadable(t *testing.T) {
 	}
 }
 
-// TestHeroWeight: a computer's page keeps to the limits of TestShowcaseWeight, which weighs the shop.
+// TestHeroWeight: the first screen of both pages weighs at most 900 KB on a laptop and 700 KB on a phone, less than
+// TestShowcaseWeight allows a page of the frame.
 func TestHeroWeight(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHeroSite(t)
 	for limit, vp := range map[float64]viewport{
-		1_500_000: {name: "hero-weight-1440", width: 1440, height: 900, scale: 2},
-		700_000:   {name: "hero-weight-390", width: 390, height: 844, scale: 3, mobile: true},
+		900_000: {name: "hero-weight-1440", width: 1440, height: 900, scale: 2},
+		700_000: {name: "hero-weight-390", width: 390, height: 844, scale: 3, mobile: true},
 	} {
 		t.Run(vp.name, func(t *testing.T) {
 			for path, ready := range map[string]string{"/hero": shelfReady, "/hero/warden": heroReady} {

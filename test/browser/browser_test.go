@@ -443,7 +443,7 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 		// The screen as it stood, to see why.
 		if b, serr := chromedp.Run(p.ctx, chromedp.CaptureScreenshot()); serr == nil {
 			name := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(what), "-"), "-")
-			path := filepath.Join(p.dir, fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name))
+			path := filepath.Join(p.dir, filepath.Base(fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name)))
 			if os.WriteFile(path, b, 0o600) == nil {
 				p.t.Logf("screenshot %s", path)
 			}

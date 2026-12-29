@@ -174,6 +174,7 @@
   background: #0b1a70 url("/img/showcase/wall.webp") 50% 0 / 480px 192px;
   border: 2px solid;
   border-color: #404040 #fff #fff #404040;
+  overflow-x: clip;
   image-rendering: pixelated;
 }
 
@@ -199,11 +200,11 @@
   padding: 72px 0 14px;
 }
 
-/* the board of the shelf, from wall to wall */
+/* the board of the shelf, from wall to wall: the wall cuts it, also behind the last computer of a row */
 .toy::before {
   content: "";
   position: absolute;
-  inset: auto 0 0;
+  inset: auto -100vw 0 0;
   height: 38px;
   background: url("/img/showcase/board.webp") 50% 100% / auto 76px repeat-x;
   box-shadow: 0 6px 0 rgb(3 4 24 / 0.45);
@@ -413,18 +414,21 @@
 .badge-more {
   display: grid;
   place-content: center;
-  width: 88px;
+  min-width: 88px;
   height: 31px;
+  padding-inline: 0.35rem;
   background: #fff;
   color: var(--navy);
   border: 1px solid #000;
   font: 700 1rem/1 var(--title);
+  white-space: nowrap;
 }
 
 .ticket .btn {
   align-self: flex-start;
+  max-width: 100%;
   min-height: 2.75rem;
-  padding-inline: 0.9rem;
+  padding-inline: 0.6rem;
 }
 
 .hero-dir-item > a:focus-visible {
@@ -910,6 +914,19 @@
   border: 4px solid;
   border-color: #c98a48 #4a2a10 #4a2a10 #c98a48;
   image-rendering: pixelated;
+}
+
+/* From four stories on they lie across the window, with the days under them. */
+.story-body:has(> .hero-works li:nth-child(4)) > * {
+  grid-column: 1 / -1;
+}
+
+.hero-works ul:has(> li:nth-child(4)) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+
+.hero-works li {
+  display: grid;
 }
 
 .hero-works a {
@@ -1579,6 +1596,20 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .hero-works ul {
+    gap: 0.6rem;
+    padding: 0.5rem;
+  }
+
+  .hero-works a {
+    gap: 0.7rem;
+    padding: 0.6rem;
+  }
+
+  .hero-works b {
+    font-size: 1.125rem;
+  }
+
   #directory-window .tabs {
     width: 100%;
   }
@@ -1766,8 +1797,39 @@
     padding-left: 0.45rem;
   }
 
+  /* The carton takes half of so small a screen: the name and the place stay beside it, and its line lies below. */
+  .hero-dir-item > a {
+    grid-template-rows: auto 1fr;
+  }
+
+  .toy {
+    grid-row: 1 / span 2;
+  }
+
+  .hero-dir-sub {
+    grid-area: 2 / 2;
+    margin-right: 0;
+    font-size: 1.125rem;
+  }
+
+  .hero-dir-item .deed {
+    grid-column: 1 / -1;
+    margin: 0.7rem 0.4rem 0.2rem;
+  }
+
+  .free .btn {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin: 0.4rem 0.4rem 0.6rem;
+  }
+
   .hero-dir-badges {
     padding: 0.4rem;
+  }
+
+  .hero-works a {
+    display: grid;
+    justify-items: start;
   }
 
   .hero-stats,

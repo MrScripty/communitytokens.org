@@ -107,6 +107,7 @@ document.addEventListener("DOMContentLoaded", () => {
       f.hidden = !profile || (i > 0 && !loaded);
       profileParts[i].hidden = f.hidden;
     });
+    $("profile").classList.toggle("waits", profile && !loaded);
     directoryPart.hidden = profile;
     const at = profile ? $("home-lintel") : $("shop-lintel");
     if (sign.parentElement !== at) {
@@ -550,7 +551,9 @@ document.addEventListener("DOMContentLoaded", () => {
         a.append(el("span", "cover cloth"));
       }
       const says = el("span", "says");
-      says.append(el("b", "", title), " ", el("span", "", did(mine.role)));
+      const name = el("b");
+      name.append(...title.split(/(?=\.[a-z]{2})/i).flatMap((part, i) => (i === 0 ? [part] : [el("wbr"), part]))); // a narrow line breaks ahead of .exe
+      says.append(name, " ", el("span", "", did(mine.role)));
       a.append(says);
       const li = el("li");
       li.append(a);
@@ -591,9 +594,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function drawBadges(card, held, library) {
     const label = nameOf(card);
-    setText($("hero-badges-intro"), held.length
-      ? label + " holds " + num(held.length) + (held.length === 1 ? " verified Community Tokens badge." : " verified Community Tokens badges.")
-      : label + " is enrolled and ready for its first Community Tokens badge.");
+    $("hero-badges-intro").replaceChildren(place(label), held.length
+      ? " holds " + num(held.length) + (held.length === 1 ? " verified Community Tokens badge." : " verified Community Tokens badges.")
+      : " is enrolled and ready for its first Community Tokens badge.");
     const byId = new Map(library.filter((b) => b && ID_RE.test(b.id)).map((b) => [b.id, b]));
     $("hero-badges-list").replaceChildren(...(held.length ? shelf(held.map((b) => heldBadge(b, card.name, byId.get(b.id))))
       : [el("p", "case-note", "Badges appear automatically once the gateway records qualifying compute or Foundation awards.")]));
@@ -669,6 +672,10 @@ document.addEventListener("DOMContentLoaded", () => {
   $("hero-edit-toggle").addEventListener("click", () => edit(panel.hidden));
   $("edit-cancel").addEventListener("click", () => edit(false));
 
+  window.addEventListener("pagehide", () => { // Back would show the page with the key in it
+    $("edit-owner-key").value = "";
+  });
+
   panel.addEventListener("submit", async (e) => {
     e.preventDefault();
     const status = $("edit-status");
@@ -726,6 +733,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ]);
     if (cardRes.status === 404) {
       open(false);
+      $("shopfront").hidden = false; // the answer before this one may have hidden it
       nameSign("Heroes");
       notice("Who lives here?", "Hero profile not found for " + box + ".",
         "The name may have a typo, or that computer has left the network. Every hero of today stands on the shelf below, and there is a place for yours.", false);
@@ -763,7 +771,6 @@ document.addEventListener("DOMContentLoaded", () => {
     drawNeighbours(card, others, view);
     CT.ownBox(card.name);
     open(true, true);
-    $("profile").classList.remove("waits");
     if (first) {
       window.setTimeout(() => statuses.start(), 5000);
       document.fonts.ready.then(arrive);
@@ -791,7 +798,11 @@ document.addEventListener("DOMContentLoaded", () => {
     b.disabled = true;
     await loadHero();
     b.disabled = false;
-    (shown ? $("hero-dash-link") : b).focus({ preventScroll: true });
+    const to = shown ? $("hero-title") : b.hidden ? $("notice-title") : b;
+    if (to !== b) {
+      to.tabIndex = -1;
+    }
+    to.focus({ preventScroll: true });
   });
 
   if (box) {
