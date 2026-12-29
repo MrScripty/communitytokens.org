@@ -36,7 +36,7 @@ type Frame struct {
 	OwnHead  bool     // the page's file holds its head, with the skip link and #announce
 	Partners bool     // the footer names the partners (ADR 0027), as the landing page does
 
-	// ShortMenu keeps the Start menu to the twelve places it had before the frame. The Showcase and the
+	// ShortMenu keeps the Start menu to the places it had before the frame, and the questions. The Showcase and the
 	// landing page have it until every page stands in the frame.
 	ShortMenu bool
 
@@ -86,7 +86,8 @@ var places = []place{
 	{Name: "Badges", Address: "/badges", Picture: "/img/icons/shield-check-24.png", Line: true},
 	{Name: "Leaderboard", Address: "/leaderboard", Picture: "/img/icons/laurel-24.png"},
 	{Name: "Heroes", Address: "/hero", Picture: "/img/icons/people-star-24.png"},
-	{Name: "Security", Address: "/security", Picture: "/img/icons/tools-24.png", Line: true},
+	{Name: "Questions", Address: "/faq", Picture: "/img/faq/page.svg", Line: true},
+	{Name: "Security", Address: "/security", Picture: "/img/icons/tools-24.png"},
 	{Name: "Support Public AI", Address: "/donate", Picture: "/img/icons/seedling-24.png"},
 	{Name: "Message the Sysop", Second: "Contact our human team", Address: "/sysop", Picture: "/img/showcase/icon-letter.svg"},
 }
@@ -139,6 +140,7 @@ func frames() *template.Template {
 		"inbox":         func() string { return Inbox },
 		"computeInbox":  func() string { return ComputeInbox },
 		"showcaseInbox": func() string { return ShowcaseInbox },
+		"securityInbox": func() string { return SecurityInbox },
 	}).Parse(frameSource))
 }
 

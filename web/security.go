@@ -8,7 +8,7 @@ var securitySource string
 // The questions and answers on security and privacy, in the gatehouse of the city.
 var _ = stand(securitySource, Frame{
 	Path:    "/security",
-	Title:   "Security & Privacy FAQ · Community Tokens",
+	Title:   "Security & Privacy · Community Tokens",
 	Line:    "Plain-language answers on how CommunityTokens.org handles compute sharing, safety controls, prompt privacy, resource limits and stewardship.",
 	Name:    "Security",
 	Sheets:  []string{"/security.css"},

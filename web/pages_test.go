@@ -80,6 +80,12 @@ var sitePages = []sitePage{
 		windows: 2,
 	},
 	{
+		file:    "faq.html",
+		path:    "/faq",
+		scripts: "common.js presence.js frame.js faq.js window-buttons.js",
+		windows: 5,
+	},
+	{
 		file:    "sysop.html",
 		path:    "/sysop",
 		scripts: "common.js presence.js frame.js letter.js sysop.js window-buttons.js",

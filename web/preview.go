@@ -70,6 +70,12 @@ var previews = []Preview{
 		Alt:     "Three computers in capes on a roof at night, below a lime signal in the sky",
 	},
 	{
+		Path: "/faq", Title: "Questions, with short answers",
+		Line:    "Ask what it is, what it costs, who can read what you write, and how to share a computer.",
+		Picture: "/img/preview/faq.png",
+		Alt:     "A booth at night with five characters at its counter, a cat on the awning, and a neon sign: Questions? Short answers",
+	},
+	{
 		Path: "/security", Title: "What happens to what you ask?",
 		Line:    "See who can read what you ask, what we keep, and what to know before you share a computer.",
 		Picture: "/img/preview/security.png",

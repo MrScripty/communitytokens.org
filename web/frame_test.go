@@ -162,7 +162,7 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	all := Frame{}.MenuPlaces()
-	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Security, Support Public AI, Message the Sysop"; got != want {
+	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Questions, Security, Support Public AI, Message the Sysop"; got != want {
 		t.Errorf("the menu has %s, want %s", got, want)
 	}
 	for _, p := range all {
@@ -174,7 +174,7 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	short := Frame{ShortMenu: true}.MenuPlaces()
-	if got, want := names(short), "Home, How it works, Share your computer, Dashboard, Messenger, Showcase, Badges, Leaderboard, Heroes, Security, Support Public AI, Message the Sysop"; got != want {
+	if got, want := names(short), "Home, How it works, Share your computer, Dashboard, Messenger, Showcase, Badges, Leaderboard, Heroes, Questions, Security, Support Public AI, Message the Sysop"; got != want {
 		t.Errorf("the short menu has %s, want %s", got, want)
 	}
 	for _, p := range short {

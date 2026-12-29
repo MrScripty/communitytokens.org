@@ -10,7 +10,26 @@ import (
 	"testing"
 )
 
-// TestSecurityRoute: /security serves the plain-language Security and Privacy FAQ page, and only
+// TestSecurityName: the site has one FAQ, at /faq. The page at /security is called Security & Privacy, leads there from its
+// first words, and no page calls it an FAQ. Its window keeps its name.
+func TestSecurityName(t *testing.T) {
+	page := squash(read(t, "security.html"))
+	for _, want := range []string{
+		"<title>Security &amp; Privacy · Community Tokens</title>", ">SecurityFAQ.exe</h2>",
+		`<p class="opening">Looking for everything else? <a href="/faq">Read the questions and answers.</a></p>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
+	for _, name := range pages {
+		if m := regexp.MustCompile(`(?i)(privacy|security) FAQ`).FindString(visible(read(t, name))); m != "" {
+			t.Errorf("%s names the %q", name, m)
+		}
+	}
+}
+
+// TestSecurityRoute: /security serves the plain-language Security and Privacy page, and only
 // at that address.
 func TestSecurityRoute(t *testing.T) {
 	h := Handler()
@@ -20,7 +39,7 @@ func TestSecurityRoute(t *testing.T) {
 		t.Fatalf("/security: %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	if !strings.Contains(rec.Body.String(), "Security &amp; Privacy") && !strings.Contains(rec.Body.String(), "Security and Privacy") {
-		t.Error("/security does not serve the Security and Privacy FAQ page")
+		t.Error("/security does not serve the Security and Privacy page")
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodHead, "/security", nil))
@@ -101,6 +120,9 @@ func TestSecurityPageCopy(t *testing.T) {
 		"Those that have answered a call take turns as hero of the day.",
 		"Search engines get a list of the Hero Profiles.", // ADR 0092
 		"To have yours left off, write to sysop@communitytokens.org",
+		// Q3: the address that a key was made from (docs/architecture/6-security-privacy-and-limits.md)
+		"notes the network address that asked for it, so that one place cannot make too many",
+		"Once the key is an hour old, the address is wiped when the next key is made.",
 		// Q4: scheduling #229
 		"#229",
 		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, federated gateways #55, #167
@@ -124,6 +146,12 @@ func TestSecurityPageCopy(t *testing.T) {
 		t.Error("index.html nav lacks a link to /security")
 	}
 	shareSec := regexp.MustCompile(`(?s)<section class="door" id="share-your-computer".*?</section>`).FindString(index)
+	if !strings.Contains(index, `<li><a href="/faq">FAQ</a></li> <li><a href="/security">Security</a></li>`) {
+		t.Error("index.html nav lacks a link to /faq before the one to /security")
+	}
+	if want := `<p>New to this? Read <a href="/faq#share">the questions that everybody asks</a>. Questions about safety? Read <a href="/security">Security &amp; Privacy</a>.</p>`; !strings.Contains(shareSec, want) {
+		t.Errorf("index.html #share-your-computer lacks %q", want)
+	}
 	if !strings.Contains(shareSec, `href="/security"`) {
 		t.Error("index.html #share-your-computer lacks a link to /security")
 	}

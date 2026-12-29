@@ -66,7 +66,7 @@ func TestInbox(t *testing.T) {
 	if !regexp.MustCompile(`^[a-z0-9.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$`).MatchString(Inbox) {
 		t.Fatalf("Inbox is %q, which is no address that a mail link can carry as it stands", Inbox)
 	}
-	for _, name := range []string{"index.html", "entry.html", "sysop.html", "sysop.js", "letter.js", "showcase-help.js", "showcase-add.html"} {
+	for _, name := range []string{"index.html", "entry.html", "faq.html", "faq.js", "sysop.html", "sysop.js", "letter.js", "showcase-help.js", "showcase-add.html"} {
 		b, err := os.ReadFile(name) //nolint:gosec // G304: the names stand in the line above
 		if err != nil {
 			t.Fatal(err)
@@ -92,6 +92,7 @@ func TestRoleAddresses(t *testing.T) {
 	ours := regexp.MustCompile(`[\w.+-]+@(?:communitytokens|economyofwisdom)\.\w+`)
 	want := map[string][]string{
 		"index.html":    {"compute@communitytokens.org"},
+		"faq.html":      {"security@communitytokens.org", "showcase@communitytokens.org"},
 		"donate.html":   {"compute@communitytokens.org", "donations@communitytokens.org"},
 		"entry.html":    {"showcase@communitytokens.org"},
 		"security.html": {"security@communitytokens.org", "sysop@communitytokens.org"},

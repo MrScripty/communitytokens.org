@@ -1005,6 +1005,37 @@ def sysop():
 
 
 @scene
+def faq():
+    """The booth of questions: its sign on two poles, and the five keepers under the awning."""
+    s = city(560, 150, 0.2)
+    s.light(200, 40, 230, 90, LIME, 0.3, 7)
+    s.box(12, 100, 376, 110, INK)
+    s.box(14, 100, 372, 110, "#2c150c")
+    keepers = (("new", "bunny"), ("careful", "bear"), ("share", "step-share"), ("makers", "critter"), ("code", "wizard"))
+    for i, (stand, who) in enumerate(keepers):
+        x = 17 + i * 74
+        s.put(art(f"faq/stand-{stand}.webp").crop((29, 4, 99, 88)), x, 104)
+        s.stand(fit(who + ".webp", 66), x + 35, 187)
+        s.box(x, 187, 70, 4, LIME if i == 0 else "#c98a3f")
+        s.box(x, 191, 70, 1, INK)
+    s.tile(art("showcase/desk-front.webp"), 14, 193, 386, H)
+    s.box(12, 192, 376, 1, INK)
+    for x in (110, 282):
+        s.box(x, 80, 8, 22, INK)
+        s.box(x + 2, 80, 4, 22, "#6d6088")
+    s.tile(art("showcase/awning.webp", 2), 4, 92, 396, 122)
+    s.box(80, 4, 240, 82, INK)
+    s.box(82, 6, 236, 78, "#3b3150")
+    s.box(84, 8, 232, 74, "#05071f")
+    s.d.rectangle((85, 9, 314, 80), outline="#1f9c12", width=4)
+    s.d.rectangle((86, 10, 313, 79), outline=LIME, width=2)
+    s.words("Questions?", 200, 11, 3, WHITE, LIME_DARK, None, drop=2, space=2)
+    s.words("Short answers", 200, 50, 2, "#8dff7a", LIME_DARK, None, drop=1)
+    s.stand(cast("cat", 1), 356, 95)
+    return s
+
+
+@scene
 def any_page():
     s = city(560, 200, 0.15)
     s.light(200, 60, 200, 90, "#ffd98a", 0.25)

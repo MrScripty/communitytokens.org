@@ -540,7 +540,7 @@ func TestHomeWithoutScript(t *testing.T) {
 			}
 			hrefs := eval[[]string](p, "the links on show", `[...document.querySelectorAll("a[href]")].filter((a) => a.checkVisibility()).map((a) => a.getAttribute("href"))`)
 			want := []string{"/messenger", "/dashboard", "#share-your-computer", "#get-an-api-key", "#join-the-community", "/dashboard#activity-window", "/dashboard#usage-ledger", "/showcase", "/showcase#add", "/leaderboard",
-				"/security", "/browser-node", "https://github.com/economyofwisdom/communitytokens.org", "https://economyofwisdom.org/compute-community-centre/", "https://bc-ai.ca/", "/hero", "/badges", "#how-it-works"}
+				"/security", "/faq", "/browser-node", "https://github.com/economyofwisdom/communitytokens.org", "https://economyofwisdom.org/compute-community-centre/", "https://bc-ai.ca/", "/hero", "/badges", "#how-it-works"}
 			for _, e := range web.Entries() {
 				want = append(want, "/showcase/"+e.Name, e.Address)
 			}
