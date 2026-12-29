@@ -36,7 +36,7 @@ its own.
 | Title bar (`.bar`, `.titlebar`) | from `#000080` at the left to `#1084d0` 48 px past the right end, and white words read at 4.5:1 up to nine tenths of the way; the picture of the window first, the one that its button in the taskbar has |
 | Button (`.btn`) | the raised edge. Pressed, the edge is turned round and the label goes down and right by one pixel, while the button keeps its place |
 | Main choice (`.btn.default`) | a black line of one pixel around the button |
-| Biggest step (`.btn.go`) | lime, with the same edge in greens and the same black line; one in sight for each window |
+| Biggest step (`.btn.go`) | lime, with the same edge in greens and the same black line; one in sight for each window, and on the dashboard one on the card of each computer that answers now (ADR 0084) |
 | Keyboard's place | dots inside the button, and the ring of black and lime around it |
 | Disabled button | the label etched: grey with a white edge |
 | Field, tick, notice | white in a sunken edge of four tones; a tick is black, in a square of 26 px, and a choice of one is a dot in a circle of the same size |

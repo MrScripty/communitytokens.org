@@ -58,8 +58,8 @@ var sitePages = []sitePage{
 	{
 		file:    "hero.html",
 		path:    "/hero",
-		scripts: "common.js presence.js hero.js own-box.js window-buttons.js",
-		windows: 7,
+		scripts: "common.js presence.js frame.js cases.js rooms.js hero.js own-box.js window-buttons.js",
+		windows: 9,
 	},
 	{
 		file:    "browser-node.html",

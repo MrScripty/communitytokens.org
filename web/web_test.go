@@ -559,7 +559,7 @@ func TestBidiIsolation(t *testing.T) {
 		}
 	}
 	// Every use of a location goes through place() or isolated().
-	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash+common+read(t, "network-map.js"), -1) {
+	for _, m := range regexp.MustCompile(`[^\n]*\.location\b[^\n]*`).FindAllString(dash+common+read(t, "network-map.js")+read(t, "hero.js"), -1) {
 		if !strings.Contains(m, "place(") && !strings.Contains(m, "isolated(") && !strings.Contains(m, "// bidi:") &&
 			!strings.Contains(m, "location.hash") && !strings.Contains(m, "location.pathname") && !strings.Contains(m, "location.replace") {
 			t.Errorf("a location is used outside place() or isolated(): %s", strings.TrimSpace(m))

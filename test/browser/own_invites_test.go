@@ -170,7 +170,7 @@ func TestInviteFriend(t *testing.T) {
 			p.snap("before", "#own-window")
 
 			p.click("#own-invite-make")
-			p.says("Enter the owner key of sev in the field above first.")
+			p.says("Enter the owner key of sev in the field Owner key first.")
 			p.typeInto("#own-key", other)
 			p.click("#own-invite-make")
 			p.says("That key does not open this box. Enter the owner key of sev.")

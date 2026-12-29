@@ -487,6 +487,7 @@ func TestControlRoomReadable(t *testing.T) {
 			p := newTab(t, vp)
 			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
 			p.wait("the network", controlRoomReady, 20*time.Second)
+			sameParts(p, "/dashboard with its cards")
 			eval[bool](p, "stop the reads", `(window.fetch = () => new Promise(() => {}), true)`)
 			look := func(what string) int {
 				t.Helper()

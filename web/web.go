@@ -49,7 +49,7 @@ import (
 //go:embed leaderboard.js leaderboard.css img/arcade/*.webp img/arcade/confetti.svg
 
 // The heroes.
-//go:embed hero.html hero.js own-box.js
+//go:embed hero.js hero.css rooms.js own-box.js img/tower/wires.webp
 
 // BrowserNode.exe.
 //go:embed browser-node.js browser-node-engine.js browser-node-worker.js browser-node.css img/papers/attic.webp img/papers/panes-narrow.webp vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt
