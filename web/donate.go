@@ -11,7 +11,7 @@ var _ = stand(donateSource, Frame{
 	Path:    "/donate",
 	Title:   "Support the Future of Public AI",
 	Line:    "Help build community-powered infrastructure, expand access to artificial intelligence and support a shared technological future.",
-	Name:    "Support",
+	Name:    "Support Public AI",
 	Sheets:  []string{"/donate.css"},
 	Scripts: []string{"/donate.js"},
 	Parts: []Part{

@@ -1,11 +1,6 @@
 /* BrowserNode.exe: a room under the roof, with one computer in it, and the house from outside, where each tab that
    somebody shares is a window with its light on. It is loaded after frame.css. */
 
-main {
-  --edge: 2.5rem;
-  --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
-}
-
 /* ---- The room under the roof ---- */
 
 .attic {
@@ -688,21 +683,15 @@ progress:indeterminate::-moz-progress-bar {
   }
 }
 
-/* a narrower screen sees the right-hand half of the window under the roof */
-@media (min-width: 821px) and (max-width: 1240px) {
+/* a narrower screen sees the window under the roof from its right-hand end, as far as the sign leaves room */
+@media (min-width: 821px) and (max-width: 1439px) {
   .panes {
     left: auto;
     right: 130px;
-    width: 400px;
+    width: min(634px, calc(100% - 28rem - 130px));
     margin-left: 0;
     object-fit: cover;
     object-position: 100% 0;
-  }
-}
-
-@media (max-width: 960px) {
-  main {
-    --edge: 1.25rem;
   }
 }
 
@@ -714,10 +703,6 @@ progress:indeterminate::-moz-progress-bar {
 
 /* A phone, or half a screen: one step under the other, with the first press on the first screen. */
 @media (max-width: 700px) {
-  main {
-    --edge: 0.5rem;
-  }
-
   /* the name before the dash is enough to see here */
   .node .tail {
     position: absolute;
