@@ -607,7 +607,7 @@ The code decides in each case.
 
 ## Rescan on an interval
 
-`ct-agent run` reads the engine's models when it starts. Most engines (vLLM, llama-server, Ollama run on its own) tell no one when their served models change, so `run` reads them again every `--rescan-every DURATION`, 30 s when the flag is left out, on every platform ([ADR 0030](../adr/0030-run-polls-the-engine-models-and-sends-them-in-a-later-hello.md)). Each tick reads the engine's `/v1/models` once and shares the configured models it lists now (`rescan` and `serve` in `internal/agent/agent.go`; `defaultRescanEvery` in `cmd/ct-agent/main.go`).
+`ct-agent run` reads the engine's models when it starts. Most engines (vLLM, llama-server, Ollama run on its own) tell no one when their served models change, so `run` reads them again every `--rescan-every DURATION`, 30 s when the flag is left out, on every platform ([ADR 0030](../adr/0030-run-polls-the-engine-models-and-sends-them-in-a-later-hello.md)). Each tick reads the engine's `/v1/models` once and shares the configured models it lists now. An engine that has not sent the whole list within 5 s (`Env.ShowWait`) counts as one that does not answer, and the next tick reads it again (`rescan` and `serve` in `internal/agent/agent.go`; `defaultRescanEvery` in `cmd/ct-agent/main.go`).
 
 - A configured model the engine no longer lists is withdrawn. The agent refuses its calls with 400 `model not shared: <name>`, and calls already running finish.
 - A configured model the engine lists again returns, with the details engine detection reads and its thinking switch.
