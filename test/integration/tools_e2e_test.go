@@ -46,7 +46,7 @@ const directoryTools = 8
 
 // The manifests' timeouts. A call that must answer gets the highest limit a manifest takes, the
 // one the execnode tests give such calls: one fresh instance of the test plugin, a Go program,
-// takes 200 ms to 750 ms on a loaded machine. The spin call alone runs under the short limit it
+// can take longer than 500 ms on a loaded machine. The spin call alone runs under the short limit it
 // tests, on a plugin of its own.
 const (
 	answerMS = 30000

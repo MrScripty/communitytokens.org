@@ -866,8 +866,8 @@ ct-exec version
 - Consumes: everything above, in process: the gateway as `test/integration` builds it today, `gateway.NewNodeHub`, `execnode.Run`, the test plugin built with `go build`, and the SDK's client.
 
 - [ ] **Step 1: Write `TestToolsEndToEnd`.** It starts a gateway with a receipt key, adds and vouches a node through `gateway.Admin`, approves three manifests for the test plugin (`test_echo` with no hosts; `test_fetch` with host `api.test.example`, bound to the node; `test_spin` with no hosts and a 500 ms timeout, the only short one), enrols a node directory with every plugin enabled and runs `execnode.Run`. Then, through `mcp.NewClient`:
-  - A keyless client lists seven tools, and its call to `test_echo` is an unknown-tool error.
-  - An unvouched key lists ten tools, and its call returns `toolRefused`.
+  - A keyless client lists the directory tools alone, and its call to `test_echo` is an unknown-tool error.
+  - An unvouched key lists the three plugin tools beside the directory tools, and its call returns `toolRefused`.
   - After `vouch key`, the call returns the echoed text; `tool_calls` holds one `ok` row with the node, the tool and the key id; the node's `receipts.jsonl` line verifies under `GET /api/gateway-key`.
   - `test_fetch` asked for `https://other.test.example/` returns the plugin's text holding `not_allowed`.
   - `spin` on `test_spin`, under its manifest's 500 ms timeout, returns `toolUnavailable` and a `timeout` row. The other two manifests carry the 30000 ms limit, so a call that must answer never races the short one.
