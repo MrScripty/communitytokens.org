@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.30"
+	Version  = "0.1.31"
 	Revision = "dev"
 )
 
@@ -277,6 +277,7 @@ type Env struct {
 	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, LM Studio, vLLM or llama-server, in that order, on their usual ports
 	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
 	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
+	MachineID  func(context.Context) (string, error)         // nil is hw.MachineID; the agent sends a hash of it, never the id (computerID)
 	Sleep      func(context.Context, time.Duration) error    // the waits between reconnects and token polls
 	PollEvery  time.Duration                                 // token polls during enroll; 0 is 2 s
 	PingEvery  time.Duration                                 // heartbeat; 0 is 15 s
@@ -368,6 +369,9 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.Hostname == nil {
 		e.Hostname = hw.Hostname
+	}
+	if e.MachineID == nil {
+		e.MachineID = hw.MachineID
 	}
 	if e.Sleep == nil {
 		e.Sleep = sleep
@@ -1486,6 +1490,11 @@ func (r *runner) prepare(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
+	machine, err := env.MachineID(ctx)
+	if err != nil {
+		r.say("this box counts as a computer of its own in the network's totals: %v", err)
+	}
+	r.computerID = computerID(machine, r.server)
 	c := r.controls()
 	old := r.relay
 	keep := "" // the model to preload: the first shared one, if any, on Ollama with a keep-alive (warm.go)
@@ -1632,8 +1641,11 @@ type runner struct {
 	cfg    Config
 	server string
 	card   proto.Card
-	probed []string // the endpoints the engine serves, before the producer's allowlist
-	relay  *relay
+	// computerID goes to the gateway beside the card, in each connection's first hello. Neither the
+	// output nor an event holds it.
+	computerID string
+	probed     []string // the endpoints the engine serves, before the producer's allowlist
+	relay      *relay
 	// contexts records that the engine lists its models' contexts (engine.ListedContexts), so each
 	// rescan reads them again.
 	contexts bool
@@ -1999,7 +2011,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	codec := proto.NewCodec(ws)
 	hctx, hcancel := context.WithTimeout(ctx, welcomeTimeout)
 	card := r.currentCard()
-	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &card})
+	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &card, ComputerID: r.computerID})
 	var w proto.Frame
 	if err == nil {
 		w, err = codec.Recv(hctx)

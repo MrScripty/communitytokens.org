@@ -1542,8 +1542,9 @@ func dayStart(t time.Time) time.Time {
 
 // statsView is /api/stats: counted from the database and the hub, never estimated. Live hardware
 // totals (memory_gb_shared, gpu_cores_shared) come from the cards of boxes online now; enrolled
-// hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Keys are
-// consumer keys issued (today and all time). Calls and tokens count served calls (2xx) and the
+// hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Both count a
+// computer that runs several boxes once (computers). Keys are consumer keys issued (today and all
+// time). Calls and tokens count served calls (2xx) and the
 // tokens their engines reported (prompt plus completion), both today and all time; "today" is
 // since midnight in Vancouver, by when the call arrived. Equivalent tokens (all time), images
 // created and seconds transcribed (all time) sum the media accounting recorded on the same served
@@ -1621,6 +1622,37 @@ func (g *Gateway) statsBody(ctx context.Context) ([]byte, error) {
 	return c.body, nil
 }
 
+// hardwareFigures are the hardware figures the stats add up.
+type hardwareFigures struct{ memoryGB, gpus, vramGB, gpuCores int }
+
+// computers holds the figures of each computer that boxes stand on, so the stats count one that runs
+// several boxes once (ADR 0076). A box whose agent named no computer is one of its own.
+type computers map[string]hardwareFigures
+
+// add counts what b's card reports. Each figure is the largest that any box on the computer reports,
+// so the order of the boxes changes nothing and no box lowers what another one adds.
+func (c computers) add(b store.Box, has hardwareFigures) {
+	id := b.ComputerID
+	if id == "" {
+		id = "box " + b.Name // no id has a space (computerIDRE)
+	}
+	most := c[id]
+	c[id] = hardwareFigures{memoryGB: max(most.memoryGB, has.memoryGB), gpus: max(most.gpus, has.gpus),
+		vramGB: max(most.vramGB, has.vramGB), gpuCores: max(most.gpuCores, has.gpuCores)}
+}
+
+// sum adds the computers up.
+func (c computers) sum() hardwareFigures {
+	var all hardwareFigures
+	for _, has := range c {
+		all.memoryGB += has.memoryGB
+		all.gpus += has.gpus
+		all.vramGB += has.vramGB
+		all.gpuCores += has.gpuCores
+	}
+	return all
+}
+
 func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, error) {
 	v := statsView{Throughput: make([]minuteView, 60)}
 	boxes, err := g.st.ListBoxes(ctx)
@@ -1629,6 +1661,7 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 	}
 	disabled := map[string]bool{}
 	models := map[string]bool{}
+	enrolled, online := computers{}, computers{}
 	for _, b := range boxes {
 		if b.Disabled {
 			disabled[b.Name] = true
@@ -1645,22 +1678,20 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 		}
 		hw := plausibleHardware(c.Hardware)
 		gpus, vramGB := countHardwareGPUs(hw)
-		v.MemoryGBTotal += hw.MemoryGB
-		v.GPUsTotal += gpus
-		v.GPUVRAMGBTotal += vramGB
-		v.GPUCoresTotal += hw.GPUCores
+		has := hardwareFigures{memoryGB: hw.MemoryGB, gpus: gpus, vramGB: vramGB, gpuCores: hw.GPUCores}
+		enrolled.add(b, has)
 		if !g.hub.Online(b.Name) {
 			continue
 		}
 		v.BoxesOnline++
-		v.MemoryGBShared += hw.MemoryGB
-		v.GPUsShared += gpus
-		v.GPUVRAMGBShared += vramGB
-		v.GPUCoresShared += hw.GPUCores
+		online.add(b, has)
 		for _, m := range c.Models {
 			models[m.Name] = true
 		}
 	}
+	total, shared := enrolled.sum(), online.sum()
+	v.MemoryGBTotal, v.GPUsTotal, v.GPUVRAMGBTotal, v.GPUCoresTotal = total.memoryGB, total.gpus, total.vramGB, total.gpuCores
+	v.MemoryGBShared, v.GPUsShared, v.GPUVRAMGBShared, v.GPUCoresShared = shared.memoryGB, shared.gpus, shared.vramGB, shared.gpuCores
 	hidden := func(box string) bool { return isTest(box) || disabled[box] }
 	v.ModelsShared = len(models)
 	v.BrowserTabsOnline = g.countOnlineBrowserTabs()
