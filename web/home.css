@@ -1618,6 +1618,7 @@ html {
 /* the command for each system lies behind a tab */
 .system .leaf {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.9rem;
   padding-top: 0.9rem;
 }
@@ -1660,6 +1661,21 @@ html {
   position: absolute;
   left: calc(50% - 48px);
   bottom: 8px;
+}
+
+@media (max-width: 700px) {
+  .arrived {
+    gap: 0.9rem;
+  }
+
+  .lit {
+    width: 146px;
+    height: 116px;
+  }
+
+  .lit .pet {
+    bottom: 2px;
+  }
 }
 
 #invite-placed {

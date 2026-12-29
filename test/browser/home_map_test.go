@@ -251,7 +251,7 @@ func TestHomeMenuFolds(t *testing.T) {
 		t.Errorf("after the button: %s", got)
 	}
 	p.snap("open", "")
-	p.click(`#menu a[href="/#how-it-works"]`)
+	p.click(`#menu a[href="#how-it-works"]`)
 	if got := eval[string](p, "the head", look); got != "button, no links, closed" {
 		t.Errorf("after a link: %s", got)
 	}
