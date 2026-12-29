@@ -317,9 +317,10 @@ run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNA
 expect "a missing agent download fails, nothing run or installed" failed_kept_out
 stage
 
-# CT_SERVER: https, or http to 127.0.0.1 with a port (local runs); nothing else.
+# CT_SERVER: https with a DNS name, or http to 127.0.0.1 with a port (local runs); nothing else.
 for server in http://example.com "http://127.0.0.1:${port}@example.com" ftp://127.0.0.1 \
-	https://communitytokens.org/path "http://127.0.0.1" "http://localhost:${port}" "https://a b"; do
+	https://communitytokens.org/path "http://127.0.0.1" "http://localhost:${port}" "https://a b" \
+	https://192.0.2.10 https://192.0.2.10:8443 https://599214757 https://0x23b74aa5; do
 	newhome
 	run_install "${home}" /bin/sh "CT_SERVER=${server}" -- "${code}"
 	expect "CT_SERVER ${server} is refused" failed_with "CT_SERVER"

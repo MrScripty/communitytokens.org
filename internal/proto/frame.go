@@ -28,8 +28,13 @@ type Frame struct {
 	Header map[string]string `json:"h,omitempty"`
 	Body   []byte            `json:"b,omitempty"`
 	Err    string            `json:"e,omitempty"`
-	Card   *Card             `json:"card,omitempty"`   // hello only
-	Timing *Timing           `json:"timing,omitempty"` // end only, from agents that measure it
+	Card   *Card             `json:"card,omitempty"` // hello only
+	// ComputerID is the agent's keyed hash of its computer's machine id for this gateway, 64 lowercase
+	// hex digits, by which the gateway counts one computer's hardware once (ADR 0076). It is on a
+	// connection's first hello only, and "" when the agent has none. It stands beside the card,
+	// which is saved and read as a whole, so no view of a card can show it.
+	ComputerID string  `json:"computer_id,omitempty"`
+	Timing     *Timing `json:"timing,omitempty"` // end only, from agents that measure it
 	// Loaded names the shared models the engine has loaded, in card order; loaded only, and empty
 	// when none is. The gateway keeps it in memory to route "auto" and shows it on no page.
 	Loaded []string `json:"loaded,omitempty"`

@@ -56,8 +56,11 @@ func TestOperationsRunbooks(t *testing.T) {
 			"authorize-security-group-ingress", "revoke-security-group-ingress", "deploy/deploy.sh --status",
 		},
 		"A key that floods the boxes": {
-			"/api/ledger", "deploy/admin.sh disable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
+			"/api/ledger", "deploy/admin.sh top-keys", "deploy/admin.sh key-info", "deploy/admin.sh disable-key", "deploy/admin.sh enable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
 			"deploy/admin.sh pause-keys off", "--vouched-only",
+		},
+		"Reading and enabling keys": {
+			"deploy/admin.sh key-info ID", "deploy/admin.sh top-keys [DAYS]", "deploy/admin.sh disable-key ID", "deploy/admin.sh enable-key ID", "rotate-owner-key",
 		},
 		"Counting visits": {
 			"deploy/admin.sh analytics-id G-", "deploy/admin.sh analytics-id off", "--target frankfurt", "Measurement ID",
@@ -80,6 +83,12 @@ func TestOperationsRunbooks(t *testing.T) {
 		},
 		"Take a box off the front page": {
 			"deploy/admin.sh feature-off BOX", "deploy/admin.sh feature-on BOX", "/api/heroes", "hero of the day", "midnight in Vancouver", "ADR 0083",
+		},
+		"Moving the gateway": {
+			"time to live", "deploy/firewall.sh", "deploy/targets/", "deploy/deploy.sh", "/var/lib/ct/ct.db",
+			"/var/lib/ct/receipt-ed25519.key", "nightly", "wildcard", "30 seconds", "web/security.html",
+			"one week", "Going back", "80 and 443", "dynamic DNS", "Power or network cut", "another building",
+			"BACKUP_ENDPOINT", "ALERT_SMTP_URL", "ADR 0097",
 		},
 	} {
 		section := runbookSection(string(raw), heading)

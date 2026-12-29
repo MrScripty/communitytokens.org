@@ -2,8 +2,8 @@
 
 How merges, gate changes, flaky tests, the change freeze, CI outages, a way
 back to SSH, switching a box off, a key that floods the boxes, the showcase
-queue, counting visits, the nightly backups, adding a region, the receipt key
-and the catalog refresh work.
+queue, counting visits, the nightly backups, adding a region, moving a gateway,
+the receipt key and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -276,6 +276,32 @@ the other gateways, when no mail ever went out, and while one has waited for 15 
 ("No mail comes", below). The limits stand at the head of
 `internal/gateway/invite_requests.go`, and a restart of the gateway begins them anew.
 
+## Reading and enabling keys
+
+`key-info`, `disable-key` and `enable-key` take a key by its id or by the
+6-character label the ledger shows. A label that several keys share is refused,
+and the refusal names their ids.
+
+```
+deploy/admin.sh key-info ID
+deploy/admin.sh top-keys [DAYS]
+deploy/admin.sh disable-key ID
+deploy/admin.sh enable-key ID
+```
+
+- `key-info` prints the key's id, label, owner box, creation and expiry times,
+  disabled flag, the vouches that count for it, and its ledger rows by box and
+  status. It prints no hash, address, note or secret, and changes no row.
+- `top-keys` ranks the 20 keys with the most ledger rows over DAYS UTC days,
+  today included (7 by default), and counts the rest on one line. It changes
+  no row. The count is of ledger rows: a unified call that fails over writes a
+  row for each box it tried, and counts once against the key's limit.
+- `enable-key` clears the disabled flag, and the key works again from its next
+  call. A messenger key whose 24 hours are over still gets 401. It refuses the
+  owner key of a box that `rotate-owner-key` gave a new one, since that key
+  would hold the box's owner rights again (ADR 0047). A released box's former
+  owner key holds no box, and enables as a consumer key.
+
 ## Owners' invites
 
 The owner of a box makes invites with their owner key, at YourBox.exe on the
@@ -381,7 +407,7 @@ A line can hold the title of a showcase page, in the words of whoever published 
 When a title does not belong on the front page, disable the publisher's key
 (`disable-key ID`) or take back its vouch (`revoke-vouch key ID`). Its titles leave
 the lines within a minute, and the boxes they named stay. The page itself stays on
-the showcase.
+the showcase. `enable-key ID` or a new vouch lets the titles show again.
 
 To see what the front page is told, read `https://communitytokens.org/api/heroes`:
 the day, its hero, and each computer's kind and line. The hero changes at
@@ -452,7 +478,11 @@ curl -fsS 'https://communitytokens.org/api/ledger?limit=500' |
 Calls refused with 401, 403 or 429 "rate limit" leave no row. A call that a full
 box turns away, 429 "box busy", has one.
 
-**Stop that key.** Check the label first: this command has no undo.
+`deploy/admin.sh top-keys 1` counts every row of the UTC day by key, past those
+500, and `deploy/admin.sh key-info LABEL` shows which box a key owns and which
+boxes it called.
+
+**Stop that key.** Check the label first.
 
 ```
 deploy/admin.sh disable-key LABEL
@@ -462,13 +492,16 @@ deploy/admin.sh disable-key LABEL
   queue finish.
 - When two keys share a label, it disables neither and lists their ids. Give it
   the id.
-- Someone disabled by mistake gets a new key on the site, once `pause-keys` is
-  off. Vouches stay with the old key.
+- `deploy/admin.sh enable-key LABEL` undoes it. The key works again from its next
+  call and still has its vouches, and the calls it made before still count toward
+  its limits.
 - A box whose owner key is disabled stays online, and the vouches it gave stop
-  counting. The invites its owner has out bring nobody.
-  `deploy/admin.sh rotate-owner-key NAME` prints a new owner key once, and those
-  vouches count again. It ends the open invites for good, since whoever had the
-  old key may have made some.
+  counting. The invites its owner has out bring nobody. `enable-key` brings both
+  back. When someone else has the owner key,
+  `deploy/admin.sh rotate-owner-key NAME` prints a new one once, and those
+  vouches count again. The old key stays off, and `enable-key` refuses it. The
+  rotation ends the open invites for good, since whoever had the old key may
+  have made some.
 
 **Lower the limit for everyone**, when the flood comes from many keys. Write
 down the figures in force first:
@@ -637,9 +670,10 @@ deploy/admin.sh disable-key LABEL
 deploy/admin.sh showcase-decline-key LABEL "REASON"
 ```
 
-`disable-key` has no undo, and it stops the key's calls to the boxes too. A
-disabled key can no longer read the reason, and the answer says so. It also names
-the key's live entries, which stay until `showcase-remove`.
+`disable-key` stops the key's calls to the boxes too. A disabled key can no
+longer read the reason, and the answer to `showcase-decline-key` says so. It also
+names the key's live entries, which stay until `showcase-remove`. `enable-key LABEL`
+turns the key back on, and what was declined stays declined.
 
 **Once a month, look over the live addresses.** A site can change after it was
 approved. This lists each name, its address, its trailer and its shop, and the
@@ -902,7 +936,7 @@ switch applies on the next call, with no restart.
 | `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. A plugin with hosts runs on bound nodes alone. |
 | `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. A key with no vouch that counts, and no enabled box of its own, is refused. |
 | `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. A node with no vouch that counts gets no call. |
-| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. |
+| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. `enable-key ID` clears the mark. |
 
 Setting up a node:
 
@@ -1127,8 +1161,8 @@ be newer than last night's.
 6. Go over what the copy does not know:
    - Calls, keys and enrollments made since are gone. Those keys get 401, and
      those boxes enroll again.
-   - A key, box, node or plugin disabled since is enabled again, and a revoked
-     vouch counts again. Repeat each with `deploy/admin.sh`.
+   - A key, box, node or plugin disabled since is enabled again, one enabled since
+     is disabled again, and a revoked vouch counts again. Repeat each with `deploy/admin.sh`.
    - An invite used since can be used once more, and an owner's invite that was
      taken back or void since is open again. Repeat `invites-off` and
      `void-invites` for a box you had stopped.
@@ -1224,8 +1258,8 @@ merge the pull request, since a deploy takes a clean tree at a commit on
 ### 5. Deploy
 
 Wait at least five minutes after step 2. Until then a resolver may still hold
-the hub's address for the new names. Each `dig` must print the `ELASTIC_IP` of
-the target's file:
+the hub's address for the new names. Confirm each `dig` answers with the new
+server's address before deploying:
 
 ```sh
 dig +short frankfurt.communitytokens.org
@@ -1298,11 +1332,12 @@ the map.
 
 ### 7. Check it
 
-1. Make the first nightly copy now, then prove that it restores. `IP` is the
-   `ELASTIC_IP` in the target's file:
+1. Make the first nightly copy now, then prove that it restores (connect by DNS
+   name with the pinned host keys):
 
    ```sh
-   ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@IP sudo systemctl start ct-backup.service
+   ssh -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@frankfurt.communitytokens.org sudo systemctl start ct-backup.service
+   ssh -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@singapore.communitytokens.org sudo systemctl start ct-backup.service
    AWS_PROFILE=communitytokens deploy/restore-check.sh --target frankfurt
    AWS_PROFILE=communitytokens deploy/restore-check.sh --target singapore
    ```
@@ -1330,6 +1365,140 @@ until the name is reserved. Then follow the steps above. A city may share a
 region with another gateway: its bucket and role carry its own name. S3 takes
 63 characters, so a name of more than 25 can need `--bucket` with a shorter
 one.
+
+## Moving the gateway
+
+Every gateway is reached by its DNS name, never by an IP address (ADR 0097).
+The hub or any regional gateway can move from Amazon Web Services to a Canadian
+hosting provider, a colocation server, or an on-premises Linux host (Ubuntu
+24.04 on either `arm64` or `x86-64`) in an afternoon, with every box coming
+back on its own.
+
+The nightly S3 copy leaves out `/var/lib/ct/receipt-ed25519.key` (see "The
+receipt key") and, on regional gateways,
+`/var/lib/ct-beacon/constellation-beacon.json`. Moving the gateway copies the
+database and the receipt key together so receipts signed before the move still
+verify and Execution Nodes stay enrolled.
+
+### Steps in order
+
+1. **Lower the DNS time to live a day before.** Drop the TTL on the gateway's
+   `A`/`AAAA` records (`communitytokens.org` and the wildcard
+   `*.communitytokens.org`, or `NAME.communitytokens.org` and
+   `*.NAME.communitytokens.org`) from 300 s to 60 s at least 24 hours ahead.
+2. **Prepare the new server.** Provision an Ubuntu 24.04 host (`arm64` or
+   `x86-64`), copy your SSH public key for the deploy user, and give the host a
+   DNS name (for example a staging name before DNS switches, or the final
+   domain once tested).
+   - Set up the host firewall with `deploy/firewall.sh`, matching the security
+     group rules (TCP 80 and 443 open, SSH restricted to the operator's CIDR):
+
+     ```sh
+     sudo deploy/firewall.sh --dry-run --ssh-from OPERATOR_CIDR
+     sudo deploy/firewall.sh --ssh-from OPERATOR_CIDR
+     ```
+
+   - Pin the new server's SSH host keys under its DNS name in
+     `deploy/targets/known_hosts` (read them from the host's console or
+     out-of-band provider panel).
+   - Create a non-AWS target file in `deploy/targets/` (`hub.env` for the hub,
+     or `NAME.env` for another gateway) with `SSH_HOST`, `SSH_USER` and
+     optional `SSH_PORT` (and `DOMAIN` and `GATEWAY_NAME` for a regional
+     gateway). Amazon IDs stay out.
+   - Configure off-server backups in `deploy/targets/hub.backup.env` (or
+     `NAME.backup.env`) with `BACKUP_ENDPOINT` (an `https://` DNS hostname for
+     any S3-compatible store) and
+     `BACKUP_CREDENTIALS_FILE=/etc/ct/backup.credentials`. On the new server,
+     create `/etc/ct/backup.credentials` owned by `ct:ct` with mode `0600`
+     containing `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+   - On the hub, configure steward mail alerts in
+     `deploy/targets/hub.alert.env` with `ALERT_SMTP_URL` (`smtps://HOST:465`
+     or `smtp://HOST:587`) and
+     `ALERT_CREDENTIALS_FILE=/etc/ct/alert.credentials`. On the new server,
+     create `/etc/ct/alert.credentials` owned by `ct-alert:ct-alert` with mode
+     `0600` containing `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` and `SMTP_TO`.
+3. **Deploy on the new server.** Build both server architectures with
+   `scripts/build.sh` and deploy with `deploy/deploy.sh` (or
+   `deploy/deploy.sh --target NAME`). `deploy/remote.sh` detects `arm64` or
+   `x86-64` on the host, installs the matching pinned Caddy binary and
+   `ct-gateway` binary, and creates `/var/lib/ct` and the systemd units.
+4. **Copy the database and the receipt key.** Stop the gateway on both servers
+   so only one copy writes to the database at any moment, take a clean SQLite
+   online backup on the old server, and copy both `/var/lib/ct/ct.db` and
+   `/var/lib/ct/receipt-ed25519.key` to the new server:
+
+   ```sh
+   # On the old server:
+   sudo systemctl stop ct-gateway.service
+   sudo -u ct sqlite3 /var/lib/ct/ct.db ".backup '/tmp/ct-move.db'"
+   ```
+
+   Transfer `/tmp/ct-move.db` and `/var/lib/ct/receipt-ed25519.key` (plus
+   `/var/lib/ct-beacon/constellation-beacon.json` on a regional gateway) over
+   SSH, then delete the temporary copies from `/tmp` on both hosts:
+
+   ```sh
+   # On the new server:
+   sudo systemctl stop ct-gateway.service
+   sudo rm -f /var/lib/ct/ct.db-wal /var/lib/ct/ct.db-shm
+   sudo install -m 0600 -o ct -g ct /tmp/ct-move.db /var/lib/ct/ct.db
+   sudo install -m 0600 -o ct -g ct /tmp/receipt-ed25519.key /var/lib/ct/receipt-ed25519.key
+   sudo rm -f /tmp/ct-move.db /tmp/receipt-ed25519.key
+   sudo systemctl start ct-gateway.service
+   ```
+
+5. **Switch the DNS names.** Update the `A`/`AAAA` records for `DOMAIN` and the
+   wildcard `*.DOMAIN` (every box subdomain, `www`, `gateway` and `vancouver`)
+   to point to the new server. To move DNS away from Route 53, copy all zone
+   records including the wildcard `*.communitytokens.org` to the new DNS
+   provider first, verify answers against the new nameservers, and then update
+   the registrar's NS records.
+6. **Watch the boxes return.** `ct-agent` dials out to port 443 by DNS name
+   with backoff of 1, 2, 4 and up to 30 seconds, resolving the name anew on
+   each try. Box tokens moved inside `/var/lib/ct/ct.db`, so producers stay
+   enrolled. Check `deploy/deploy.sh --status`, confirm `/api/boxes` shows the
+   boxes back online, run `sudo systemctl start ct-backup.service`, and verify
+   with `deploy/restore-check.sh`. Raise the DNS TTL back to 300 s once steady.
+7. **Update the Security & Privacy page.** Edit "Where the gateways run" in
+   `web/security.html` (and its test in `web/security_test.go`) to state the
+   new host location, merge through a pull request, and deploy.
+8. **Keep the old server for one week.** Leave `ct-gateway.service` stopped on
+   the old server for one week so the old copy stays intact while never
+   handling live traffic alongside the new server. Decommission it after a
+   clean week.
+
+### Going back
+
+If the new server fails after the DNS switch:
+
+1. Stop `ct-gateway.service` on the new server so both copies never serve at
+   once.
+2. Point `DOMAIN` and `*.DOMAIN` back to the old server.
+3. If the new server already served calls you want to keep, copy
+   `/var/lib/ct/ct.db` back to the old server using step 4 before starting it.
+4. Start `ct-gateway.service` on the old server and check `/api/boxes` and
+   `deploy/deploy.sh --status` as boxes reconnect within 30 seconds.
+
+### Running on your own premises
+
+Running a gateway on hardware in an office or home adds four operational
+considerations:
+
+- **Ports from the internet:** forward TCP 80 and 443 from the router to the
+  gateway host (80 for ACME HTTP-01 and redirects, 443 for HTTPS and agent
+  WebSockets). Producers' `ct-agent` boxes need zero inbound ports because they
+  dial out to port 443.
+- **When the site's IP address changes:** run a small dynamic DNS updater on
+  the host or router that updates both `DOMAIN` and the wildcard `*.DOMAIN`
+  through your DNS provider's API whenever the WAN address changes.
+- **Power or network cut:** a power or ISP outage takes the gateway offline
+  until connectivity returns. SQLite WAL recovers cleanly on boot, and
+  connected `ct-agent` boxes reconnect automatically within about 30 seconds
+  once the gateway is reachable again.
+- **Nightly copies in another building:** point `BACKUP_ENDPOINT` and
+  `BACKUP_CREDENTIALS_FILE` at an S3-compatible bucket hosted in another
+  building or region so a local fire, flood, or hardware loss leaves an
+  off-site copy intact.
 
 ## The receipt key
 

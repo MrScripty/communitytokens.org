@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2310 # functions used in conditions return their status explicitly
-# The server side of deploy/deploy.sh, run as root on the gateway host (Ubuntu 24.04, arm64).
+# The server side of deploy/deploy.sh, run as root on the gateway host (Ubuntu 24.04, arm64 or amd64).
 # deploy.sh uploads it with each release; a deploy installs it as /usr/local/lib/ct/deploy-remote.sh
 # for status, rollback and following a job by hand.
 #
@@ -48,11 +48,13 @@ set -euo pipefail
 export LC_ALL=C
 
 readonly CADDY_VERSION=2.11.9
-# caddy_2.11.9_linux_arm64.tar.gz from github.com/caddyserver/caddy/releases/tag/v2.11.9: the
-# SHA-256 is the release asset's digest on GitHub, the SHA-512 its line in the release's
-# caddy_2.11.9_checksums.txt. Both must match before the binary is installed.
-readonly CADDY_SHA256=5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165
-readonly CADDY_SHA512=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0
+# caddy_2.11.9_linux_{arm64,amd64}.tar.gz from github.com/caddyserver/caddy/releases/tag/v2.11.9:
+# each SHA-256 is the release asset's digest on GitHub, and each SHA-512 is its line in the
+# release's caddy_2.11.9_checksums.txt. Both must match before the binary is installed.
+readonly CADDY_ARM64_SHA256=5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165
+readonly CADDY_ARM64_SHA512=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0
+readonly CADDY_AMD64_SHA256=5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb
+readonly CADDY_AMD64_SHA512=0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75
 readonly DOMAIN=communitytokens.org
 readonly LOCK=/run/ct-deploy.lock
 readonly OWNER=/run/ct-deploy.owner
@@ -75,6 +77,7 @@ ALERT_STATE=/var/lib/ct-alert
 readonly KEEP_RELEASES=5
 readonly KEEP_BACKUPS=20
 readonly COPY_LATE_SECONDS=$((36 * 3600))
+readonly GATEWAYS="ct-gateway-linux-arm64 ct-gateway-linux-amd64"
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64
 	ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 readonly EXECS="ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64"
@@ -429,23 +432,45 @@ ensure_user() { # ensure_user NAME HOME: a system user and group with no login
 	say "created the system user $1"
 }
 
+host_arch() { # arm64 or amd64 for this host, or stop
+	local machine
+	machine=$(uname -m)
+	case ${machine} in
+	aarch64 | arm64) printf 'arm64\n' ;;
+	x86_64 | amd64) printf 'amd64\n' ;;
+	*) die "this host is ${machine}; the gateway builds are linux/arm64 and linux/amd64" ;;
+	esac
+}
+
 caddy_changed=0
 install_caddy() {
-	local have='' tmp url
+	local have='' tmp url arch sha256 sha512
 	caddy_changed=0
 	if [[ -x /usr/local/bin/caddy ]]; then have=$(/usr/local/bin/caddy version 2>/dev/null || true); fi
 	if [[ "${have}" = "v${CADDY_VERSION} "* ]]; then
 		say "caddy v${CADDY_VERSION} is installed"
 		return 0
 	fi
+	arch=$(host_arch)
+	case ${arch} in
+	arm64)
+		sha256=${CADDY_ARM64_SHA256}
+		sha512=${CADDY_ARM64_SHA512}
+		;;
+	amd64)
+		sha256=${CADDY_AMD64_SHA256}
+		sha512=${CADDY_AMD64_SHA512}
+		;;
+	*) die "no pinned Caddy checksums for ${arch}" ;;
+	esac
 	tmp=$(mktemp -d)
-	url=https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_arm64.tar.gz
+	url=https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_${arch}.tar.gz
 	curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "${tmp}/caddy.tar.gz" "${url}"
-	if ! printf '%s  %s\n' "${CADDY_SHA256}" "${tmp}/caddy.tar.gz" | sha256sum --check --quiet --strict -; then
+	if ! printf '%s  %s\n' "${sha256}" "${tmp}/caddy.tar.gz" | sha256sum --check --quiet --strict -; then
 		rm -rf "${tmp}"
 		die "the Caddy download does not match the pinned SHA-256; nothing installed"
 	fi
-	if ! printf '%s  %s\n' "${CADDY_SHA512}" "${tmp}/caddy.tar.gz" | sha512sum --check --quiet --strict -; then
+	if ! printf '%s  %s\n' "${sha512}" "${tmp}/caddy.tar.gz" | sha512sum --check --quiet --strict -; then
 		rm -rf "${tmp}"
 		die "the Caddy download does not match the release's SHA-512; nothing installed"
 	fi
@@ -453,14 +478,13 @@ install_caddy() {
 	install -m 0755 -o root -g root "${tmp}/caddy" /usr/local/bin/caddy
 	rm -rf "${tmp}"
 	have=$(/usr/local/bin/caddy version)
-	say "installed caddy ${have%% *} in /usr/local/bin, checked against the pinned SHA-256 and SHA-512"
+	say "installed caddy ${have%% *} (${arch}) in /usr/local/bin, checked against the pinned SHA-256 and SHA-512"
 	caddy_changed=1
 }
 
 setup() {
-	local dir=$1 machine units_changed=0 caddyfile_changed=0 caddy_unit_changed=0 errors
-	machine=$(uname -m)
-	[[ "${machine}" = aarch64 ]] || die "this host is ${machine}; the gateway build is linux/arm64"
+	local dir=$1 units_changed=0 caddyfile_changed=0 caddy_unit_changed=0 errors
+	host_arch >/dev/null
 
 	if ! command -v sqlite3 >/dev/null; then
 		DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get -qq -o DPkg::Lock::Timeout=120 update
@@ -631,16 +655,18 @@ prune() { # keep the newest releases (and the current and previous ones) and bac
 
 last_backup=
 release() {
-	local dir=$1 rev=$2 said name rel prev old_previous f now built goversion
+	local dir=$1 rev=$2 arch gw said name rel prev old_previous f now built goversion
 	[[ "${rev}" =~ ^[0-9a-f]{7}$ ]] || die "revision ${rev} is not a 7-character commit"
+	arch=$(host_arch)
+	gw=ct-gateway-linux-${arch}
 	cd "${dir}"
 	sha256sum --check --quiet --strict SHA256SUMS || die "the uploaded files do not match SHA256SUMS; nothing switched"
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh ${LICENCES}; do
+	for f in ${GATEWAYS} ${AGENTS} ${EXECS} install.sh ${LICENCES}; do
 		grep -q "  ${f}\$" SHA256SUMS || die "SHA256SUMS does not list ${f}; nothing switched"
 	done
-	said=$(./ct-gateway-linux-arm64 version)
+	said=$(./"${gw}" version)
 	[[ "${said}" = "ct-gateway "*" (${rev})" ]] || die "the uploaded gateway says '${said}' where revision ${rev} was expected; nothing switched"
-	say "the upload matches SHA256SUMS; the gateway says: ${said}"
+	say "the upload matches SHA256SUMS; the gateway (${arch}) says: ${said}"
 	[[ -f BUILDINFO ]] || die "the upload has no BUILDINFO; nothing switched"
 	built=$(sed -n 's/^revision //p' BUILDINFO)
 	[[ "${built}" = "${rev}" ]] || die "BUILDINFO names revision ${built:-none} where ${rev} was expected; nothing switched"
@@ -651,7 +677,7 @@ release() {
 	name=$(utc)-${rev}
 	rel=${RELEASES}/${name}
 	install -d -m 0755 -o root -g root "${rel}" "${rel}/dl" "${rel}/config"
-	install -m 0755 -o root -g root ct-gateway-linux-arm64 "${rel}/ct-gateway"
+	install -m 0755 -o root -g root "${gw}" "${rel}/ct-gateway"
 	for f in ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS; do install -m 0644 -o root -g root "${f}" "${rel}/dl/${f}"; done
 	# The units and Caddyfile this release runs under, which a rollback to it puts back.
 	for f in ${CONFIG_FILES}; do install -m 0644 -o root -g root "${f}" "${rel}/config/${f}"; done
@@ -764,24 +790,32 @@ copy_status() { # the last nightly copy to S3, with a warning for each thing tha
 }
 
 alert_status() { # when the last mail to the steward went, and how many wait
-	local env=${CT_ETC}/alert.env key value topic='' last='none sent yet' waiting refused timer result
+	local env=${CT_ETC}/alert.env key value topic='' smtp='' last='none sent yet' waiting refused timer result
 	if [[ ! -f "${env}" ]]; then
 		printf "steward's mails:  none on this server\n"
 		return 0
 	fi
 	while IFS='=' read -r key value || [[ -n "${key}" ]]; do
-		if [[ "${key}" = ALERT_TOPIC ]]; then topic=${value}; fi
+		case ${key} in
+		ALERT_TOPIC) topic=${value} ;;
+		ALERT_SMTP_URL) smtp=${value} ;;
+		*) ;;
+		esac
 	done <"${env}"
 	waiting=$(find "${ALERT_STATE}/out" -maxdepth 1 -type f -name '*.mail' 2>/dev/null | wc -l)
 	refused=$(find "${ALERT_STATE}/refused" -maxdepth 1 -type f -name '*.mail' 2>/dev/null | wc -l)
-	if [[ -z "${topic}" ]]; then
+	if [[ -z "${topic}" && -z "${smtp}" ]]; then
 		printf "steward's mails:  no topic is configured, %d waiting\n" "${waiting}"
 		return 0
 	fi
 	if [[ -f "${ALERT_STATE}/last-sent" ]]; then last="last sent $(date -u -r "${ALERT_STATE}/last-sent" +%FT%TZ)"; fi
 	printf "steward's mails:  %s, %d waiting\n" "${last}" "${waiting}"
 	if [[ "${refused}" -gt 0 ]]; then
-		printf '  WARNING: AWS refused %d of them; they are in %s, and the reason is in: sudo journalctl -u ct-alert.service -n 20\n' "${refused}" "${ALERT_STATE}/refused"
+		if [[ -n "${topic}" ]]; then
+			printf '  WARNING: AWS refused %d of them; they are in %s, and the reason is in: sudo journalctl -u ct-alert.service -n 20\n' "${refused}" "${ALERT_STATE}/refused"
+		else
+			printf '  WARNING: mail delivery refused %d of them; they are in %s, and the reason is in: sudo journalctl -u ct-alert.service -n 20\n' "${refused}" "${ALERT_STATE}/refused"
+		fi
 	fi
 	timer=$(systemctl is-active ct-alert.timer || true)
 	if [[ "${timer}" != active ]]; then printf '  WARNING: ct-alert.timer is %s\n' "${timer:-unknown}"; fi
