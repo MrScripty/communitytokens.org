@@ -438,3 +438,15 @@ func TestMessengerReachSkipLink(t *testing.T) {
 	}
 	p.finish()
 }
+
+// TestMessengerReachAdvanced: on a phone the advanced buttons have a row of their own, so the first of them stand whole.
+func TestMessengerReachAdvanced(t *testing.T) {
+	skipWithoutBrowser(t)
+	s, p := startAnsweringSite(t, chatViewport{name: "reach-advanced", width: 360, height: 640, scale: 2, mobile: true})
+	p.startKeyed(s)
+	p.click("#advanced-toggle")
+	p.wait("the advanced buttons", "!document.querySelector('#compose-advanced').hidden", 5*time.Second)
+	p.snap("advanced", "")
+	p.reach("with the advanced buttons", "#image-pick", "#mode-image", "#send", "#advanced-toggle", "#message", ".task .start")
+	p.finish()
+}

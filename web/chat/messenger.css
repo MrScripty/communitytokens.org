@@ -2024,6 +2024,21 @@ body {
   }
 }
 
+/* With the advanced buttons open they have a row of their own, where a phone has the height. */
+@media (max-width: 700px) and (min-height: 600px) {
+  .compose-bar:has(#compose-advanced:not([hidden])) {
+    flex-wrap: wrap;
+  }
+
+  .compose-media:has(#compose-advanced:not([hidden])) {
+    flex: 1 1 100%;
+  }
+
+  .compose-bar:has(#compose-advanced:not([hidden])) .compose-actions {
+    margin-left: auto;
+  }
+}
+
 @media (max-width: 700px) and (max-height: 720px) {
   .contact {
     grid-template-rows: 40px;
