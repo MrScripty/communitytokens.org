@@ -23,6 +23,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // The shelves of the other rule badges, by what brings them. A rule badge that is new in the library stands on a last
   // shelf of its own until it has a place here.
   const SHELVES = [
+    { name: "From the first days", line: "For the computers that were here at the start.",
+      badges: ["genesis-member", "first-light"] },
     { name: "Kinds of work", line: "One finished piece of work for somebody else brings each of these.",
       badges: ["image-generator", "video-generator", "voice-generator", "transcribe-bot"] },
     { name: "Steady work", line: "For hours online, calls answered and answers that come fast.",
@@ -31,8 +33,6 @@ document.addEventListener("DOMContentLoaded", () => {
       badges: ["memory-contributor", "cuda-runner", "multi-gpu-operator"] },
     { name: "Good company", line: "For friends who join too. The invite link of a box is on its Hero Profile.",
       badges: ["friend-bringer", "seed-recruiter", "network-weaver", "growth-ambassador"] },
-    { name: "From the first days", line: "For the computers that were here at the start.",
-      badges: ["genesis-member", "first-light"] },
   ];
 
   // The emblem heads the Foundation's case: its own picture, 120 by 130 pixels, and the words it shows.

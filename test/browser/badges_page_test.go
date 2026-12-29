@@ -268,7 +268,7 @@ func TestBadgesGenesis(t *testing.T) {
 			if got := p.text("#badges-window #genesis-member .dated"); got != "Its last day was 31 December 2026" {
 				t.Errorf("on its shelf the badge says %q", got)
 			}
-			if got := eval[string](p, "the shelves", `[...document.querySelectorAll("#badges-window .shelf-name h3")].map((h) => h.textContent).join()`); got != "Kinds of work,Steady work,Strong machines,Good company,From the first days,New in the library" {
+			if got := eval[string](p, "the shelves", `[...document.querySelectorAll("#badges-window .shelf-name h3")].map((h) => h.textContent).join()`); got != "From the first days,Kinds of work,Steady work,Strong machines,Good company,New in the library" {
 				t.Errorf("the shelves are %s", got)
 			}
 			for _, f := range eval[[]string](p, "faults", pageFaults) {

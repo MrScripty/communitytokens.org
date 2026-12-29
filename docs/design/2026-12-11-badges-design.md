@@ -207,7 +207,8 @@ Added 29 December 2026 (ADR 0097).
 | genesis-member | Genesis Member | rule | The box was enrolled by the end of 31 December 2026, Vancouver time. |
 | first-light | First Light | rule | The box joined between 1 January and 31 March 2027, Vancouver time. |
 
-- **The look.** First Light is the sun between the Lions, the two peaks north of Vancouver, on a face of deep night blue.
+- **The look.** First Light is an arched window that looks out on the sun between the Lions, the two
+  peaks north of Vancouver, on a face of deep night blue.
   Genesis Member keeps its laurel on black.
 - **The place.** `/badges` has the one that can be had today in the case for the first day. In `show_order` both stand
   after the Foundation's badges, Genesis Member ahead.

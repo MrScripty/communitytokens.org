@@ -15,7 +15,7 @@ new badge for the computers that join from January to March 2027. Genesis Member
 ## Decision
 
 - **First Light goes to a computer that joined from 1 January to 31 March 2027,** both days in Vancouver time. Its
-  sign is the sun between the two peaks north of the city.
+  sign is a window that looks out on the sun between the two peaks north of the city. Sev chose the window from three pictures.
 - **Both badges have one rule.** In `internal/badges/badges.json` such a badge has a last day (`year`, `month`, `day`)
   and may have a first one (`from_year`, `from_month`, `from_day`). `joinRule` in `internal/gateway/joining.go` compares them
   with the moment the box was created. The days of one badge begin at the second in which those of the other end, so a
