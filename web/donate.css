@@ -552,6 +552,27 @@
   .give .lede {
     min-height: 6em;
   }
+
+  .donate-mail {
+    padding-inline: 0;
+    font: 1rem/1.5 var(--title);
+  }
+}
+
+/* The two windows stand beside each other on a laptop at 200 % too, each with its name whole. */
+@media (min-width: 701px) and (max-width: 767px) {
+  main {
+    --edge: 1.25rem;
+  }
+
+  .give .titlebar {
+    gap: 0.35rem;
+    padding-inline: 0.4rem 0.3rem;
+  }
+
+  .give .titlebar .title {
+    font-size: 1rem;
+  }
 }
 
 /* On a large screen the lamps move up, so both windows end above the taskbar. */

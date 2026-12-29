@@ -2017,11 +2017,22 @@ body:has(.presence-bar:not([hidden])) .control {
   }
 }
 
-@media (max-width: 374px) {
+/* the sign in two lines and the state of the figures in one on a phone of 375 px too */
+@media (max-width: 389px) {
   .control .lintel .neon {
     font-size: 1.375rem;
   }
 
+  .state {
+    font-size: 1.125rem;
+  }
+
+  .racks .lintel .pet {
+    display: none;
+  }
+}
+
+@media (max-width: 374px) {
   .stat-tiles,
   .today .stat-tiles {
     grid-template-columns: 1fr 1fr;
@@ -2029,10 +2040,6 @@ body:has(.presence-bar:not([hidden])) .control {
 
   .stat-tiles li:last-child {
     grid-column: 1 / -1;
-  }
-
-  .racks .lintel .pet {
-    display: none;
   }
 
   .racks .lintel .sign {

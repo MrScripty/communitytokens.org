@@ -466,6 +466,13 @@
   }
 }
 
+/* the knight and the door stand whole beside the sign */
+@media (max-width: 389px) {
+  .gate .lintel .neon {
+    font-size: 1.1875rem;
+  }
+}
+
 @media (max-width: 359px) {
   .answer {
     overflow-wrap: anywhere;
@@ -475,8 +482,7 @@
     white-space: normal;
   }
 
-  .chapter h3,
-  .gate .lintel .neon {
+  .chapter h3 {
     font-size: 1.1875rem;
   }
 

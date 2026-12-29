@@ -3001,6 +3001,17 @@ dialog.win:not([open]) {
   }
 }
 
+/* the narrowest screen that has the long names on its tabs */
+@media (min-width: 701px) and (max-width: 740px) {
+  .tabs button {
+    padding-inline: 0.6rem;
+  }
+
+  .tabs button[aria-pressed="true"] {
+    padding-inline: 0.8rem;
+  }
+}
+
 /* A phone held sideways: the title and Play first */
 @media (max-height: 460px) and (min-width: 701px) {
   .front {

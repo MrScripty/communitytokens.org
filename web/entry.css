@@ -1444,6 +1444,18 @@ figure:only-child .reel {
   }
 }
 
+/* three and four figures in one row on the narrowest screen that has the cards beside each other */
+@media (min-width: 701px) and (max-width: 767px) {
+  [data-entry="vancouver-pixels"] .planks {
+    --name: 90px;
+    --in: -51px;
+  }
+
+  [data-entry="project-picket"] .planks {
+    --name: 200px;
+  }
+}
+
 @media (max-width: 900px) {
   .stage .tiles,
   [data-entry="box-fighters"] .stage .tiles {

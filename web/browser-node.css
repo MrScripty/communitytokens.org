@@ -697,6 +697,13 @@ progress:indeterminate::-moz-progress-bar {
   }
 }
 
+/* the two figures close up beside the sign, before a phone has them smaller */
+@media (min-width: 701px) and (max-width: 767px) {
+  .attic .lintel {
+    gap: 0;
+  }
+}
+
 /* A phone, or half a screen: one step under the other, with the first press on the first screen. */
 @media (max-width: 700px) {
   /* the name before the dash is enough to see here */

@@ -77,7 +77,9 @@ func TestFramePages(t *testing.T) {
 	s := startShelves(t)
 	for _, vp := range []viewport{
 		{name: "frame-320", width: 320, height: 568, scale: 1, mobile: true},
+		{name: "frame-375", width: 375, height: 667, scale: 1, mobile: true},
 		{name: "frame-390", width: 390, height: 844, scale: 1, mobile: true},
+		{name: "frame-701", width: 701, height: 900, scale: 1}, // the narrowest with the windows of a laptop
 		{name: "frame-720", width: 720, height: 450, scale: 2}, // a laptop at 200 %
 		{name: "frame-768", width: 768, height: 1024, scale: 1},
 		{name: "frame-961", width: 961, height: 700, scale: 1}, // the narrowest with the clock and the spaces of a laptop

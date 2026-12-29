@@ -2175,6 +2175,17 @@ table.grid {
   }
 }
 
+/* Five short words stand whole beside Start on a phone of 375 px too. */
+@media (max-width: 389px) {
+  .task .parts {
+    gap: 0.05rem;
+  }
+
+  .task .parts .btn {
+    padding: 0;
+  }
+}
+
 @media (max-width: 374px) {
   .top {
     gap: 0.3rem;
@@ -2195,14 +2206,6 @@ table.grid {
 
   .top .menu-door {
     padding-inline: 0.6rem;
-  }
-
-  .task .parts {
-    gap: 0.05rem;
-  }
-
-  .task .parts .btn {
-    padding: 0;
   }
 
   .task .parts span {
