@@ -64,7 +64,7 @@ home page and `/showcase` alone show a frame with our game.
 - **The page keeps one thing in the browser:** that the visitor paused the motion
   (`ct.showcase.paused.v1`). The Security and Privacy page tells of it.
 - **A font of its own.** Pixelify CT is Pixelify Sans with some letters drawn again so
-  that B and G read well. The SIL Open Font License asks that a changed font take
+  that B and G read well, and a 2 at first sight. The SIL Open Font License asks that a changed font take
   another name, and its licence stands beside it.
 - **The open data gets its credits.** The pictures of the two cities are drawn from
   OpenStreetMap, the City of Vancouver's open data and Terrain Tiles on AWS, and the

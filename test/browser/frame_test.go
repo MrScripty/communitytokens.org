@@ -443,6 +443,32 @@ func TestFrameOneAnswer(t *testing.T) {
 	}
 }
 
+// TestFrameTwo: the 2 of the pixel font is open where an 8 is closed, at every weight. With a hook there it read as
+// an 8: "MBP M5 32GB" as 38GB, and the second place on the podium as the eighth.
+func TestFrameTwo(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	p := newTab(t, viewport{name: "frame-two", width: 1440, height: 900, scale: 1})
+	openShowcase(p, s.origin+"/security")
+	// Whether there is ink in the right-hand stroke of a figure: in its lower half, and in its upper one.
+	const ink = `(async (figure, weight) => {
+		await document.fonts.load(weight + " 100px 'Pixelify CT'", figure);
+		const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+		c.canvas.width = c.canvas.height = 100;
+		c.font = weight + " 100px 'Pixelify CT'";
+		c.fillText(figure, 0, 80);
+		return [65, 35].map((y) => c.getImageData(47, y, 1, 1).data[3] > 128 ? "ink" : "open").join(" ");
+	})`
+	for _, weight := range []string{"400", "500", "700"} {
+		for figure, want := range map[string]string{"2": "open ink", "8": "ink ink"} {
+			if got := run(p, "the figure "+figure, chromedp.Evaluate[string](ink+`("`+figure+`", `+weight+`)`, chromedp.EvalAwaitPromise)); got != want {
+				t.Errorf("the right-hand stroke of a %s at weight %s is %s, want %s", figure, weight, got, want)
+			}
+		}
+	}
+	p.finish(s)
+}
+
 // TestFrameLigatures: the pixel font joins f and i into something that reads as an A, so "first" became "Arst". On
 // every page in the frame its letters stand apart, in what a sheet writes before and after an element too, and
 // after a font shorthand, which turns the joining on again.
