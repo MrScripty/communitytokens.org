@@ -506,7 +506,7 @@ func TestLeaderboardPodium(t *testing.T) {
 	}
 	const rest = "2 computer-station.webp+character-warden.webp warden | "
 	stands("three computers", rest+"1 computer-mac.webp Harbour | 3 computer-pc-asleep.webp Kits")
-	if got := eval[string](p, "the words of a status", `[...document.querySelectorAll("#hall-rows tr")].slice(0, 3).map((r) => (r.querySelector(".mark") || { textContent: "-" }).textContent).join()`); got != "Awake,Awake,-" {
+	if got := eval[string](p, "the words of a status", `[...document.querySelectorAll("#hall-rows tr")].slice(0, 3).map((r) => (r.querySelector(".mark") || { textContent: "-" }).textContent).join()`); got != "Online,Online,-" {
 		t.Errorf("the rows say %q; a status that did not come has no word", got)
 	}
 	if got := eval[int](p, "what a screen reader meets", `document.querySelector("#podium").getAttribute("aria-hidden") === "true" ? [...document.querySelectorAll("#podium a")].filter((a) => a.tabIndex >= 0).length : -1`); got != 0 {
@@ -657,7 +657,7 @@ func TestLeaderboardMachines(t *testing.T) {
 			if got := eval[string](p, "the free machine", `[...document.querySelectorAll("#machines > li")].pop().querySelector("a").getAttribute("href") + " " + document.querySelector("#machines .cab-free .cab-name").textContent`); got != "/#share-your-computer Machine 16" {
 				t.Errorf("the last machine is %q", got)
 			}
-			if got := eval[string](p, "what is said of a sleeper", `document.querySelector('#machines [data-box="rocky"] a').textContent.replace(/\s+/g, " ").trim()`); got != "Mac Mini M6, asleep. Wrote for “Echo and the Thousand Lights”." {
+			if got := eval[string](p, "what is said of a sleeper", `document.querySelector('#machines [data-box="rocky"] a').textContent.replace(/\s+/g, " ").trim()`); got != "Mac Mini M6, asleep. Wrote for “Echo and the Thousand Lights”. Box name: rocky" {
 				t.Errorf("a screen reader hears %q", got)
 			}
 			for _, fault := range eval[[]string](p, "faults", pageFaults) {

@@ -144,3 +144,24 @@ func TestReachSmallForm(t *testing.T) {
 	}
 	p.snap("strip", "")
 }
+
+// TestReachBothNames: a computer whose display name differs from its box name, which the maps use, shows both on its
+// machine at the leaderboard, and neither runs out of the machine.
+func TestReachBothNames(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startWholeSite(t)
+	for _, vp := range []viewport{{name: "reach-names-390", width: 390, height: 844, scale: 2, mobile: true}, {name: "reach-names-1440", width: 1440, height: 900, scale: 1}} {
+		p := newTab(t, vp)
+		p.do("open the leaderboard", chromedp.Navigate(f.origin()+"/leaderboard"))
+		p.wait("the machines", `document.fonts.status === "loaded" && document.querySelectorAll("#machines > li[data-box]").length > 3`, 15*time.Second)
+		for _, bad := range eval[[]string](p, "the names", `[...document.querySelectorAll("#machines > li[data-box]")].flatMap((li) => {
+			const box = li.dataset.box, small = li.querySelector(".cab-box"), want = li.querySelector(".cab-name").textContent.toLowerCase() === box ? "" : box;
+			if ((small ? small.textContent : "") !== want) return [box + " shows " + (small ? small.textContent : "one name")];
+			return small && small.scrollWidth > small.clientWidth + 1 ? [box + " runs out of its machine"] : [];
+		})`) {
+			t.Errorf("%s: %s", vp.name, bad)
+		}
+		p.do("the machines in sight", chromedp.Evaluate[chromedp.Void](`document.querySelector("#machines").scrollIntoView({ block: "center", behavior: "instant" })`))
+		p.snap("machines", "")
+	}
+}

@@ -337,6 +337,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const a = el("a", "", head, el("span", "visually-hidden", status === "online" ? ", awake. " : ", asleep. "),
       el("span", "cab-screen", ...pets(h.name, status, { kind: h.kind, hardware: card.hardware })), el("span", "cab-panel"),
       el("span", "cab-line", lineOf(text(h.line) ? h.line : "")));
+    if (name.textContent.toLowerCase() !== h.name) {
+      a.append(el("span", "visually-hidden", " Box name: "), el("span", "cab-box", h.name)); // the maps know it by this one
+    }
     a.href = "/hero/" + encodeURIComponent(h.name);
     const li = el("li", "cab " + (status === "online" ? "on" : "off"), a);
     li.dataset.box = h.name;

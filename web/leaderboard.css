@@ -630,6 +630,15 @@ a.lb-name:hover {
   overflow-wrap: anywhere;
 }
 
+/* the name that the maps have for it, where its plate says another */
+.cab-box {
+  display: block;
+  margin: 0.3rem -0.25rem 0;
+  color: #bdb5ea;
+  font: 1.0625rem/1 var(--term);
+  overflow-wrap: anywhere;
+}
+
 /* somebody sleeps here: the lamp is out, and the screen dark */
 .off .cab-name {
   background: #2c2450;
