@@ -133,6 +133,6 @@ func ownedFile(name string, body []byte) file {
 	case ".ttf":
 		f = f.pack()
 	}
-	f.cache = "public, max-age=86400"
+	f.cache = dayCache
 	return f
 }
