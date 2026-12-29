@@ -23,6 +23,7 @@ func TestLostPage(t *testing.T) {
 		{name: "lost-1920", width: 1920, height: 1080, scale: 1},
 		{name: "lost-1440", width: 1440, height: 900, scale: 1},
 		{name: "lost-1366", width: 1366, height: 768, scale: 1},
+		{name: "lost-1024", width: 1024, height: 768, scale: 1},
 		{name: "lost-390", width: 390, height: 844, scale: 2, mobile: true},
 	} {
 		t.Run(vp.name, func(t *testing.T) {
@@ -51,6 +52,28 @@ func TestLostPage(t *testing.T) {
 				t.Errorf("with a hint the first screen cuts %q", got)
 			}
 			p.snap("hint", "")
+			// With the way to the human team, which the site has or gets, all of it still fits, and beside the
+			// window the shop shows its sleeper, or on a small screen its sign.
+			if got := eval[int](p, "ways with the Sysop's", `(() => {
+				const ways = document.querySelector(".ways");
+				if (!ways.querySelector('[href="/sysop"]')) {
+					const li = ways.lastElementChild.cloneNode(true);
+					li.querySelector("b").textContent = "Message the Sysop";
+					li.querySelector("span").textContent = "Contact our human team";
+					ways.append(li);
+				}
+				return ways.children.length;
+			})()`); got != 4 {
+				t.Errorf("%d ways with the Sysop's", got)
+			}
+			if got := eval[[]string](p, "what the first screen lacks", whole); len(got) > 0 {
+				t.Errorf("with a hint and four ways the first screen cuts %q", got)
+			}
+			beside := map[int]string{1024: ".tubes", 1366: ".asleep", 1440: ".asleep", 1920: ".asleep"}[int(vp.width)]
+			if beside != "" && !eval[bool](p, beside+" in sight", `document.querySelector("`+beside+`").getBoundingClientRect().bottom <= document.querySelector(".task").getBoundingClientRect().top`) {
+				t.Errorf("with a hint and four ways the shop sinks: %s is out of sight", beside)
+			}
+			p.snap("hint-four", "")
 			p.click(".meant")
 			p.wait("the dashboard", `location.pathname === "/dashboard"`, 10*time.Second)
 			openShowcase(p, s.origin+"/nowhere/at-all")

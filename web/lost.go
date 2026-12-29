@@ -7,7 +7,6 @@ import (
 	"html/template"
 	"net/http"
 	"slices"
-	"strings"
 )
 
 // The page for an address that leads nowhere: an alley of the city with an empty shop, a cat, and ways on
@@ -66,21 +65,21 @@ func LostPage(site string, near *Near) []byte {
 }
 
 // lostWays lead to the pages that help most from here, in the words of their previews. The human team's page
-// joins as soon as the site has one.
+// joins as soon as the site has one, with the words that every menu has under its name.
 func lostWays() []way {
 	var out []way
 	for _, w := range []way{
 		{Name: "Main page", Address: "/", Picture: "/img/logo.webp"},
 		{Name: "Showcase", Address: "/showcase", Picture: "/img/showcase/icon-game.svg"},
 		{Name: "Messenger", Address: "/messenger", Picture: "/img/icons/transcript-24.png"},
-		{Name: "Message the Sysop", Address: "/sysop", Picture: "/img/icons/people-star-24.png"},
+		{Name: "Message the Sysop", Address: "/sysop", Picture: "/img/icons/people-star-24.png", Line: "Contact our human team"},
 	} {
 		p, ok := PreviewOf(w.Address)
 		if !ok {
 			continue
 		}
-		if w.Line = p.Title; w.Line == w.Name {
-			w.Line = p.Line
+		if w.Line == "" {
+			w.Line = p.Title
 		}
 		out = append(out, w)
 	}
@@ -96,7 +95,7 @@ func Places() []Near {
 	}
 	for _, p := range previews {
 		if p.Path != "" && !slices.ContainsFunc(out, func(n Near) bool { return n.Address == p.Path }) {
-			out = append(out, Near{NearPage, strings.TrimPrefix(p.Path, "/"), p.Path})
+			out = append(out, Near{NearPage, p.Title, p.Path})
 		}
 	}
 	return out

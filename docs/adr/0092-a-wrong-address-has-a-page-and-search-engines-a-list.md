@@ -25,6 +25,8 @@ and to the human team as soon as the site has that page.
 - Everything else keeps the line of plain text: other methods, paths with an ending such as `.php`, hidden
   folders, and what programs call (`/v1`, `/dl`, `/_/`, `/mcp`, `/agent`, `/exec`, `/internal`). `/api/` keeps its
   JSON, and so do the box hosts and the gateway host.
+- A link that somebody pasted with the end of its sentence, such as `/dashboard).`, gets the page too: a full stop alone
+  is no ending of a file.
 - **It repeats nothing of the address.** It counts a visit (ADR 0087) and is shared as `/404`, whatever was asked.
 - **It names the nearest place that exists:** a page of the Start menu, a game of the showcase, or a computer. One slip
   of the keys is forgiven in a name of four letters, two from eight on and three from twelve on. A whole word of a name,

@@ -63,6 +63,9 @@ func TestLostNear(t *testing.T) {
 			t.Fatalf("%s: %d hints", c.near.Name, len(hint))
 		}
 		a := hint[0].find(byTag("a"))
+		if len(a) == 1 && !a[0].is("btn") {
+			t.Errorf("%s: the hint is no button of the frame", c.near.Name)
+		}
 		if len(a) != 1 || a[0].attr["href"] != c.near.Address || !strings.Contains(a[0].textContent(), c.says) {
 			t.Errorf("%s: the hint is %q", c.near.Name, hint[0].textContent())
 		}
@@ -111,5 +114,24 @@ func TestPlaces(t *testing.T) {
 		if p.Path != "" && !slices.ContainsFunc(list, func(n Near) bool { return n.Address == p.Path }) {
 			t.Errorf("the places lack %s", p.Path)
 		}
+	}
+}
+
+// TestLostWithTheSysop: once the site has the human team's page, the window leads there in the words of the
+// menus, and a hint names it as people know it.
+func TestLostWithTheSysop(t *testing.T) {
+	if _, ok := PreviewOf("/sysop"); !ok {
+		before := previews
+		t.Cleanup(func() { previews = before })
+		previews = append([]Preview{{Path: "/sysop", Title: "Message the Sysop", Line: "Ask our human team for help.", Picture: before[0].Picture}}, before...)
+	}
+	ways := parsePage(t, "lost.html", string(LostPage(firstSite, nil))).find(byClass("way"))
+	last := ways[len(ways)-1]
+	if got := squash(last.textContent()); last.attr["href"] != "/sysop" || got != "Message the Sysop Contact our human team" {
+		t.Errorf("the last way leads to %s and says %q", last.attr["href"], got)
+	}
+	i := slices.IndexFunc(Places(), func(n Near) bool { return n.Address == "/sysop" })
+	if i < 0 || Places()[i].Name != "Message the Sysop" {
+		t.Errorf("the places name the Sysop's page otherwise: %v", Places())
 	}
 }

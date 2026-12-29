@@ -121,7 +121,7 @@ func TestLostPlain(t *testing.T) {
 		plain("GET", "/showcase/nowhere", accept)
 		plain("GET", "/hero/NOBODY", accept)
 	}
-	for _, path := range []string{"/wp-login.php", "/.env", "/.git/config", "/.well-known/thing", "/img/nope.png", "/app.js.map", "/dl/nope", "/dl", "/_/nope", "/internal/tls-ask",
+	for _, path := range []string{"/wp-login.php", "/wp-config.php~", "/INDEX.PHP", "/.env", "/.git/config", "/.well-known/thing", "/img/nope.png", "/app.js.map", "/dl/nope", "/dl", "/_/nope", "/internal/tls-ask",
 		"/v1", "/agent", "/exec/other", "/mcp/other", "/fonts/none.woff2", "/hero/nobody/preview.png", "/showcase/nothing/preview.png"} {
 		plain("GET", path, asBrowser)
 	}
@@ -205,6 +205,8 @@ func TestLostNearest(t *testing.T) {
 		"/moss-rig": "/hero/moss-rig", "/mossrig": "/hero/moss-rig", "/MOSS RIGG": "/hero/moss-rig", "/sevs-laptop": "/hero/sevslaptop", "/hero/Moss-Rig": "/hero/moss-rig",
 		"/hero/battlehorm!": "/hero/battlehorm", "/showcase/battlehorm": "/showcase/battlehorn",
 		"/hiddenbox": "", "/shy-cabin": "", "/hero/SHY-CABIN": "", "/test-rig": "", "/still-waiting": "", "/showcase/still-waiting": "",
+		// a link that took the end of its sentence along
+		"/showcase/box-fighters.": "/showcase/box-fighters", "/dashboard).": "/dashboard", "/moss-rig,": "/hero/moss-rig", "/hero/moss-rig.": "/hero/moss-rig", "/Security.HTML": "/security",
 		"/dev": "", "/xy": "", "/wp-admin": "", "/login": "", "/a": "", "/%F0%9F%90%B1": "",
 	} {
 		page := wantLost(t, e.open(strings.ReplaceAll(path, " ", "%20")))

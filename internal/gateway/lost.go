@@ -84,6 +84,14 @@ func (g *Gateway) lostReady(r *http.Request) readyPage {
 	return *s.ready[i]
 }
 
+// ending is that of a page or a file. The full stop of a sentence, which a pasted link can bring along, is none.
+func ending(p string) string {
+	if ext := strings.ToLower(path.Ext(p)); len(ext) > 1 && (ext[1] >= 'a' && ext[1] <= 'z' || ext[1] >= '0' && ext[1] <= '9') {
+		return ext
+	}
+	return ""
+}
+
 // forPrograms tells whether a path is a file's or a program's: what has an ending other than a page's, a hidden
 // folder, and the addresses that programs call.
 func forPrograms(p string) bool {
@@ -92,7 +100,7 @@ func forPrograms(p string) bool {
 			return true
 		}
 	}
-	if ext := path.Ext(p); ext != "" && ext != ".html" && ext != ".htm" {
+	if ext := ending(p); ext != "" && ext != ".html" && ext != ".htm" {
 		return true
 	}
 	return aliasDirect(p+"/") || strings.Contains(p, "/.")
@@ -140,8 +148,8 @@ func wordOf(p string) string {
 	if len(word) > 2*maxWord {
 		return ""
 	}
-	if ext := path.Ext(word); ext == ".html" || ext == ".htm" {
-		word = strings.TrimSuffix(word, ext)
+	if ext := ending(word); ext == ".html" || ext == ".htm" {
+		word = word[:len(word)-len(ext)]
 	}
 	if word = cleaned(word); len(word) > maxWord {
 		return ""
