@@ -20,6 +20,8 @@ book is open at a time.
 
 - **The short answer stands here, and the long one on `/security`.** A question on safety has two or three sentences and a
   button to the full answer. `/security` keeps its five rules and five answers, with their details, and leads back.
+  There each answer is short too, with the whole one folded under it. Whoever comes from another page for one question
+  finds that one open, since the button promises the full answer (`TestSecurityPage`).
 - **The site has one FAQ.** The page at `/security` is called Security & Privacy. Its window keeps the name
   SecurityFAQ.exe.
 - **Every answer is in the page the server sends.** Without a script all books lie open under each other, and the
@@ -46,7 +48,8 @@ on sharing, `/security`, the reception desk, and the hint for a wrong address, w
 
 ## Consequences
 
-- The head of the landing page has eleven words, and folds behind its button below 1250 px, where it folded below 1201.
+- The head of the landing page has eleven words on one row from 1250 px on, closer together up to 1339 px, and from
+  1440 px, where the letters grow, up to 1479 px (`TestHomeMenuRow`).
 - The head of the other pages is full at 1440 px, so the FAQ stands in their menu and foot.
 - When the weekly refresh of the catalogue changes the memory of one of the three models named, its pull request fails
   until the answer changes too.
