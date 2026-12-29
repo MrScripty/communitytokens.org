@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/past5/communitytokens.org/internal/store"
 	"github.com/past5/communitytokens.org/web"
@@ -164,6 +165,36 @@ func TestInviteRequestWords(t *testing.T) {
 	}
 }
 
+// TestInviteRequestLongLines: a mail server may refuse a mail for one line of more than 998 bytes, and the visitor
+// has read that it went. A long paragraph goes in several lines, whole letters each, with all of its words.
+func TestInviteRequestLongLines(t *testing.T) {
+	t.Parallel()
+	e := newRequestEnv(t)
+	spaced, whole := strings.TrimSpace(strings.Repeat("слово ", 160)), strings.Repeat("雪", 1000)
+	for i, typed := range []string{spaced, whole} {
+		e.ask(fmt.Sprint("198.51.100.", i), map[string]any{"message": typed, "name": strings.Repeat("雪", 60), "box": strings.Repeat("雪", 32)}).want(t, http.StatusAccepted)
+		mails := e.collect()
+		if len(mails) != 1 {
+			t.Fatalf("%d mails", len(mails))
+		}
+		for line := range strings.SplitSeq(mails[0], "\n") {
+			if len(line) > 998 || !utf8.ValidString(line) {
+				t.Errorf("a line of %d bytes, whole letters: %v", len(line), utf8.ValidString(line))
+			}
+		}
+		_, got, _ := strings.Cut(mails[0], "> Message:\n> ")
+		got, _, _ = strings.Cut(got, "\n\n")
+		if got = strings.ReplaceAll(got, "\n> ", map[bool]string{true: " "}[typed == spaced]); got != typed {
+			t.Errorf("the message arrives as %q", got)
+		}
+	}
+	// What the link holds cannot be cut, so a request whose link is too long goes by email.
+	e.ask("198.51.100.9", map[string]any{"name": strings.Repeat("😀", 60), "box": strings.Repeat("😀", 32)}).wantError(t, http.StatusBadRequest, "too long together")
+	if got := e.collect(); len(got) != 0 {
+		t.Errorf("a refused request made %q", got)
+	}
+}
+
 // TestInviteRequestRefusals: a request has a name and an address that one can write to, keeps to its lengths,
 // took a person's time, and comes from our own page.
 func TestInviteRequestRefusals(t *testing.T) {
@@ -177,6 +208,9 @@ func TestInviteRequestRefusals(t *testing.T) {
 		"no name":              {map[string]any{"name": " \u200b\n"}, "name is required"},
 		"a name of signs":      {map[string]any{"name": "\u202e\u2800"}, "name is required"},
 		"a long name":          {map[string]any{"name": long}, "name must be 60 characters or fewer"},
+		"a link for a name":    {map[string]any{"name": "Ada, see https://evil.example"}, "name must have no web address"},
+		"a page for a name":    {map[string]any{"name": "Prizes at Evil.Example/x"}, "name must have no web address"},
+		"a site for a name":    {map[string]any{"name": "WWW.evil.example"}, "name must have no web address"},
 		"a long computer":      {map[string]any{"computer": long}, "computer must be 120"},
 		"a long model":         {map[string]any{"model": long}, "model must be 120"},
 		"a long box name":      {map[string]any{"box": long}, "box must be 32"},
@@ -195,6 +229,9 @@ func TestInviteRequestRefusals(t *testing.T) {
 	}
 	for _, address := range []string{"ada@example.org", " ada.b+c_d-e@mail.example.co.uk ", "o'neil@example.org", "7@xn--mnchen-3ya.de"} {
 		e.ask("203.0.113."+fmt.Sprint(len(address)), map[string]any{"email": address}).want(t, http.StatusAccepted)
+	}
+	for i, name := range []string{"ada.bsky.social", "J.R. O'Neil / Bo", "@ada", "Zoë Müller", "עדה", "Ada 1/2"} { // people's names and handles
+		e.ask(fmt.Sprint("192.0.2.", i), map[string]any{"name": name}).want(t, http.StatusAccepted)
 	}
 	e.collect()
 	for name, h := range map[string][]string{
@@ -217,6 +254,12 @@ func TestInviteRequestRefusals(t *testing.T) {
 func TestInviteRequestLimits(t *testing.T) {
 	t.Parallel()
 	e := newRequestEnv(t)
+	for i := range inviteRequestsAddress + 1 { // what a visitor writes ahead of the address that Caddy adds counts for nothing
+		want := map[bool]int{true: http.StatusAccepted, false: http.StatusTooManyRequests}[i < inviteRequestsAddress]
+		e.ask(fmt.Sprintf("10.0.0.%d, 198.51.100.4", i), map[string]any{"name": fmt.Sprint("Eve ", i)}).want(t, want)
+	}
+	e.clock.Advance(24 * time.Hour)
+	e.collect()
 	n := 0
 	ask := func(addr string) apiResp {
 		n++
@@ -350,6 +393,7 @@ func TestDeskMakesInvite(t *testing.T) {
 	}
 	wantStatus(t, "no name", e.at("POST", "/invite", url.Values{"name": {" \u200b"}}), http.StatusBadRequest, "name")
 	wantStatus(t, "a long name", e.at("POST", "/invite", url.Values{"name": {strings.Repeat("a", 61)}}), http.StatusBadRequest, "name")
+	wantStatus(t, "a link for a name", e.at("POST", "/invite", url.Values{"name": {"see https://evil.example/x"}}), http.StatusBadRequest, "no web address")
 	if n := e.rows("invites"); n != 0 {
 		t.Fatalf("without a press there are %d invites", n)
 	}
@@ -404,6 +448,9 @@ func TestInviteFormFitsTheGateway(t *testing.T) {
 		b, err := os.ReadFile("../../web/" + file) //nolint:gosec // G304: two names of our own
 		if err != nil {
 			t.Fatal(err)
+		}
+		if link := "const LINK = /" + strings.TrimPrefix(webAddressRE.String(), "(?i)") + "/i;"; file == "invite-request.js" && !strings.Contains(string(b), link) {
+			t.Errorf("%s has no %s", file, link)
 		}
 		if !strings.Contains(string(b), "const EMAIL = /"+emailRE.String()+"/;") {
 			t.Errorf("%s knows an address by another rule than the gateway", file)

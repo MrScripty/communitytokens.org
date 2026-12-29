@@ -261,7 +261,7 @@ The mail is the only copy, so keep it until you have answered.
 
 1. Press the link in the mail. The desk asks for your passkey when it has to, and shows
    the name, the address and the box name. Compare them with the mail: anybody can write
-   such a link.
+   such a link. Read the name too: your answer begins with it.
 2. Press **Make the invite**. The answer is ready, with a new code in it.
 3. Press **Open it in my mail program**, choose `compute@communitytokens.org` in the From
    line, and send it. **Copy the answer** is for any other way to write.

@@ -21,7 +21,8 @@ yes, and: "Don't overengineer the invites."
   days (ADR 0061). The file goes once the mail is out. A mail that AWS does not take stays for as long as any other there, seven
   days at most.
 - **The mail carries no power.** Our words and one link come first. Theirs stand quoted under them, on lines of their own, without
-  control characters and with every link broken.
+  control characters and with every link broken. A paragraph of more than 990 bytes goes in several lines, since a mail server
+  (ADR 0097) may refuse a longer one.
 - **The link holds the name, the address and the box name behind its `#`,** so they stay in the steward's browser. The desk
   shows them as unproven. One press makes the invite that `ct-gateway admin invite NOTE` makes, with the name as its note. The
   server hears the name with that press, and neither the address nor the box name.
@@ -29,6 +30,10 @@ yes, and: "Don't overengineer the invites."
   program and one that copies it. The gateway writes to no visitor.
 - **An address is one plain address.** Letters, digits and `. _ + - '` stand before the @. Whatever means something in a mail link is refused, by
   the gateway and by the desk, since anybody can write a link to the desk.
+- **A name holds no web address.** The answer begins with the name and goes to an address that anybody may have typed, so
+  "Hi, see https://..." would have the steward send a stranger's link to a third person. The form, the gateway and the desk
+  refuse a name with `://`, `www.` or a site with a path. A bare name such as `ada.bsky.social` is somebody's handle and stays,
+  so the steward still reads the name before the press.
 - **The limits stand in one place,** at the head of `internal/gateway/invite_requests.go`: three requests in 24 hours from a network
   address, twenty from everybody together, three seconds between opening the form and sending it, and a length for each
   field. They live in memory and count apart from the Showcase's twelve mails. The same request sent twice makes one mail.

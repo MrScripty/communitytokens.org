@@ -13,6 +13,8 @@
   const HERE = "#request-an-invite";
   const LEAST = 3200; // ms from opening the form to sending it: the gateway takes a faster one for a program's
   const EMAIL = /^[A-Za-z0-9_+'-]+(\.[A-Za-z0-9_+'-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/;
+  // The answer to a request begins with the name, so a name with a web address in it is refused there too.
+  const LINK = /:\/\/|\bwww\.|\.[a-z]{2,}\//i;
   const form = $("ask-form");
   const fields = form.elements;
   const parts = [form, $("ask-sent"), $("ask-letter")];
@@ -93,7 +95,8 @@
     if (button.disabled) {
       return;
     }
-    const named = check("name", text("name") ? "" : "Tell us a name or a handle, so that we can greet you.");
+    const named = check("name", !text("name") ? "Tell us a name or a handle, so that we can greet you."
+      : LINK.test(text("name")) ? "A web address does not fit here. Tell us a name or a handle, and put the address under Message." : "");
     const reached = check("email", !text("email") ? "Tell us your email address, so that the code can reach you."
       : EMAIL.test(text("email")) ? "" : "This does not look like one email address. Check it, or write to us from it.");
     if (!named || !reached) {

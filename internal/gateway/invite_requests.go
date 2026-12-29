@@ -38,6 +38,8 @@ const (
 	maxRequestBox     = 32
 	maxRequestHeard   = 200
 	maxRequestMessage = 1000
+
+	maxMailLine = 990 // bytes: a mail server may refuse a mail for a line of more than 998
 )
 
 // inviteRequests is what the limits know. It holds network addresses and hashes for a day, in memory alone.
@@ -87,6 +89,10 @@ type inviteRequest struct {
 // a mail link, such as ?, & and %, is out, and so is a second address.
 var emailRE = regexp.MustCompile(`^[A-Za-z0-9_+'-]+(\.[A-Za-z0-9_+'-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$`)
 
+// webAddressRE finds a web address in a name. The steward's answer begins with the name and goes to an address that
+// anybody may have typed, so a name with a link in it would have the steward send that link to a third person.
+var webAddressRE = regexp.MustCompile(`(?i):\/\/|\bwww\.|\.[a-z]{2,}\/`)
+
 // clean returns the request as the mail has it, or what does not fit.
 func (q inviteRequest) clean() (inviteRequest, error) {
 	if q.Website != "" || q.Waited < inviteRequestLeast.Milliseconds() {
@@ -125,6 +131,9 @@ func inviteName(typed string) (string, error) {
 	if n := utf8.RuneCountInString(name); n > maxRequestName {
 		return "", fmt.Errorf("name must be %d characters or fewer: this one has %d", maxRequestName, n)
 	}
+	if webAddressRE.MatchString(name) {
+		return "", errors.New("name must have no web address in it")
+	}
 	return name, nil
 }
 
@@ -148,7 +157,12 @@ func (g *Gateway) requestInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	m := g.inviteMail(req)
+	link := g.requestLink(req)
+	if len(link) > maxMailLine {
+		writeError(w, http.StatusBadRequest, "name, email and box are too long together")
+		return
+	}
+	m := inviteMail(req, link)
 	q, now, hash := g.inviteRequests, g.now(), hashSecret(m.Text)
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -176,13 +190,17 @@ func (g *Gateway) requestInvite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]bool{"sent": true})
 }
 
+// requestLink leads to the desk with what the answer needs. The address comes last: it ends in a letter or a
+// digit, so a mail program takes the whole link.
+func (g *Gateway) requestLink(q inviteRequest) string {
+	return fmt.Sprintf("%s/invite#box=%s&name=%s&email=%s", g.hostURL(g.deskHost()), url.QueryEscape(q.Box), url.QueryEscape(q.Name), url.QueryEscape(q.Email))
+}
+
 // inviteMail writes the mail about a request. Our words and the one link come first, and theirs stand behind a
 // mark with every link in them broken, as in the mails about the Showcase.
-func (g *Gateway) inviteMail(q inviteRequest) mail {
+func inviteMail(q inviteRequest, link string) mail {
 	var b strings.Builder
-	// The address comes last: it ends in a letter or a digit, so a mail program takes the whole link.
-	fmt.Fprintf(&b, "Somebody asks for an invite code. Make the invite and answer here:\n%s/invite#box=%s&name=%s&email=%s\n\n",
-		g.hostURL(g.deskHost()), url.QueryEscape(q.Box), url.QueryEscape(q.Name), url.QueryEscape(q.Email))
+	b.WriteString("Somebody asks for an invite code. Make the invite and answer here:\n" + link + "\n\n")
 	b.WriteString("What they typed. Nobody has checked it, and links in it are broken on purpose:\n")
 	for _, f := range [][2]string{{"Name", q.Name}, {"Email", q.Email}, {"Computer and memory", q.Computer}, {"Model and program", q.Model}, {"Box name", q.Box}, {"Heard of us", q.Heard}} {
 		if f[1] != "" {
@@ -192,6 +210,17 @@ func (g *Gateway) inviteMail(q inviteRequest) mail {
 	if q.Message != "" {
 		b.WriteString("> Message:\n")
 		for line := range strings.SplitSeq(defang(q.Message), "\n") {
+			for len(line) > maxMailLine-2 { // cut it at a space, or between two letters
+				cut := maxMailLine - 2
+				if i := strings.LastIndexByte(line[:cut], ' '); i > 0 {
+					cut = i
+				}
+				for !utf8.RuneStart(line[cut]) {
+					cut--
+				}
+				b.WriteString("> " + line[:cut] + "\n")
+				line = strings.TrimPrefix(line[cut:], " ")
+			}
 			b.WriteString(strings.TrimSpace("> "+line) + "\n")
 		}
 	}
