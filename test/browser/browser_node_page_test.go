@@ -294,7 +294,7 @@ func TestBrowserNodeBuiltInAI(t *testing.T) {
 	defer p.finish(p.s)
 	p.js("a model that is not there yet", `LanguageModel.model = "downloadable"`)
 	p.startLoad("browser-ai")
-	p.contains("#bn-load-status", "25%")
+	p.contains("#bn-wait-size", "25%")
 	p.js("the download ends", `stubDownloaded()`)
 	p.contains("#bn-load-status", "Ready: browser-ondevice-ai")
 

@@ -23,9 +23,9 @@ html:not(.js) .add noscript {
   display: contents;
 }
 
-/* Maximized it fills the screen, over the street and the taskbar of the page. */
+/* Maximized it fills the screen above the taskbar. */
 .facade:has(.add.is-max) {
-  z-index: 50;
+  z-index: 39;
 }
 
 .awning + .add.is-max {
@@ -199,7 +199,6 @@ html:not(.js) .add noscript {
 }
 
 .add-side .tag .btn.off {
-  border-color: #fff #808080 #808080 #fff;
   color: #4a4a4a;
 }
 
@@ -260,7 +259,8 @@ html:not(.js) .add noscript {
   padding: 3px;
   background: #fff;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
 }
 
 .meter i {
@@ -305,6 +305,7 @@ html:not(.js) .add noscript {
   background: var(--grey);
   border: 3px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
   font: 500 1.1875rem/1.05 var(--pixel);
   cursor: pointer;
 }
@@ -325,6 +326,7 @@ html:not(.js) .add noscript {
 .kinds label:has(:checked) {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-raised-down.svg");
   box-shadow: inset 0 -5px 0 var(--navy);
 }
 
@@ -382,9 +384,10 @@ html:not(.js) .add noscript {
   padding: 0 0.9rem;
   background: #fff;
   color: #000;
-  border: 3px solid;
-  border-color: #808080 #fff #fff #808080;
+  border: 2px solid;
+  border-color: var(--sunk);
   border-radius: 0;
+  box-shadow: var(--well);
   font: 1.0625rem/1.4 var(--body);
 }
 
@@ -412,6 +415,7 @@ html:not(.js) .add noscript {
   color: #000;
   border: 2px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
   border-radius: 0;
   font: 700 1rem/1 var(--title);
   cursor: pointer;
@@ -428,6 +432,7 @@ html:not(.js) .add noscript {
 
 .add-text [aria-invalid="true"] {
   border-color: #a00000;
+  box-shadow: none;
 }
 
 /* A tick and its words, as tall as a thumb */
@@ -442,11 +447,6 @@ html:not(.js) .add noscript {
 }
 
 .tick input {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  margin: 0;
-  accent-color: var(--navy);
   cursor: pointer;
 }
 
@@ -492,8 +492,8 @@ html:not(.js) .add noscript {
   margin: 0 0 1rem;
   padding: 0.7rem 1rem;
   background: #fff;
-  border: 3px solid;
-  border-color: #808080 #fff #fff #808080;
+  border: 2px solid;
+  border-color: var(--sunk);
   box-shadow: inset 6px 0 0 #a00000;
   padding-left: 1.3rem;
 }
@@ -549,8 +549,9 @@ html:not(.js) .add noscript {
   margin-top: 1rem;
   padding: 0.9rem 1rem 1rem;
   background: var(--paper);
-  border: 3px solid;
-  border-color: #808080 #fff #fff #808080;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font-size: 1rem;
   line-height: 1.45;
 }
@@ -608,17 +609,9 @@ html:not(.js) .add noscript {
   font-size: 1.125rem;
 }
 
-.add-text .btn:disabled {
-  color: #4a4a4a;
-  border-color: #fff #808080 #808080 #fff;
-  background: var(--grey);
-  cursor: default;
-  translate: none;
-}
-
 .add-text .btn[aria-disabled] {
+  --up: var(--down);
   background: var(--light);
-  border-color: #404040 #fff #fff #404040;
   cursor: progress;
 }
 
@@ -659,8 +652,9 @@ html:not(.js) .add noscript {
   align-items: center;
   padding: 0.75rem 1rem;
   background: #fff;
-  border: 3px solid;
-  border-color: #808080 #fff #fff #808080;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
 }
 
 .states b {
@@ -1008,6 +1002,15 @@ html:not(.js) .add noscript {
 
   .yours .acts .btn {
     flex: 1 1 8rem;
+  }
+}
+
+/* The longest word there is "Interactive". */
+@media (max-width: 359px) {
+  .kinds label {
+    gap: 0.25rem;
+    padding-inline: 0.2rem;
+    font-size: 1rem;
   }
 }
 

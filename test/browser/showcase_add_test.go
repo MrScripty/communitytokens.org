@@ -727,7 +727,7 @@ func TestAddYoursWindow(t *testing.T) {
 	p := newTab(t, viewport{name: "add-window", width: 1440, height: 900, scale: 1})
 	openAdd(p, s)
 	p.click("#add .tb-close")
-	if !eval[bool](p, "closed", `!document.querySelector(".awning.amber").checkVisibility() && !document.getElementById("add").checkVisibility() && document.querySelectorAll(".taskbar button").length === 1`) {
+	if !eval[bool](p, "closed", `!document.querySelector(".awning.amber").checkVisibility() && !document.getElementById("add").checkVisibility() && document.querySelectorAll(".task .reopen").length === 1`) {
 		t.Error("the closed window left its awning, or no button")
 	}
 	eval[bool](p, "follow a link to it", `(() => { const a = document.createElement("a"); a.href = "#add"; document.getElementById("main").append(a); a.click(); a.remove(); return true; })()`)
@@ -740,8 +740,9 @@ func TestAddYoursWindow(t *testing.T) {
 	p.onStep(2)
 	p.click("#add .tb-max")
 	p.click("label[for=add-paid]")
+	// It fills the screen down to the taskbar, which is 52 px high.
 	if got := eval[string](p, "maximized", `(() => { const r = document.getElementById("add").getBoundingClientRect(), t = document.getElementById("add-paid").getBoundingClientRect();
-		const over = document.elementFromPoint(t.x + 5, t.y + 5); return [r.x, r.y, r.width, r.height].map(Math.round) + "|" + over.id + "|" + document.getElementById("add-paid").checked; })()`); got != "0,0,1440,900|add-paid|true" {
+		const over = document.elementFromPoint(t.x + 5, t.y + 5); return [r.x, r.y, r.width, r.height].map(Math.round) + "|" + over.id + "|" + document.getElementById("add-paid").checked; })()`); got != "0,0,1440,848|add-paid|true" {
 		t.Errorf("the maximized window is %q", got)
 	}
 	p.snap("max", "")

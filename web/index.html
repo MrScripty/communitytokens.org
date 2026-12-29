@@ -1,30 +1,6 @@
 {{define "invite-mail"}}mailto:{{computeInbox}}?subject=Community%20Tokens%20invite%20request&amp;body=Name%3A%0D%0A%0D%0AComputer%20and%20memory%3A%0D%0A%0D%0AModel%20I%20plan%20to%20share%3A%0D%0A%0D%0ABox%20name%20I%20would%20like%3A%0D%0A%0D%0AWhere%20did%20you%20hear%20of%20us%3F%3A%0D%0A{{end -}}
 {{define "founding"}}{{with .Founding}}<p class="founding">Computers that join by {{.}} are founding members.</p>{{end}}{{end -}}
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Community Tokens</title>
-<meta name="description" content="Chat with public AI, play, or watch home computers play. People share the computers that answer, and a public ledger counts the calls.">
-<script src="/invite-link.js"></script>
-{{template "icons"}}
-<link rel="stylesheet" href="/network-map.css">
-<link rel="stylesheet" href="/showcase.css">
-<link rel="stylesheet" href="/entries.css">
-<link rel="stylesheet" href="/home.css">
-<link rel="stylesheet" href="/home-heroes.css">
-<script src="/common.js" defer></script>
-<script src="/network-map.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/showcase-shared.js" defer></script>
-<script src="/home-heroes.js" defer></script>
-<script src="/app.js" defer></script>
-<script src="/home.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the page</a>
+<a class="skip" href="#main">Skip to the content</a>
 <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 
 <header class="window headbar">
@@ -38,12 +14,12 @@
         <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
       </picture>
     </a>
-    <button type="button" id="menu-toggle" class="btn menu-toggle" aria-label="Menu" aria-expanded="false" aria-controls="menubar" hidden><i></i></button>
+    <button type="button" id="menu-toggle" class="btn menu-toggle menu-door" aria-label="Menu" popovertarget="menu"><i></i></button>
     <nav aria-label="Sections">
       <ul id="menubar" class="menubar">
         <li><a href="#how-it-works">How it works</a></li>
-        <li><a href="#share-your-computer">Compute provider</a></li>
-        <li><a href="#get-an-api-key">AI user</a></li>
+        <li><a href="#share-your-computer">Share your computer</a></li>
+        <li><a href="#get-an-api-key">API key</a></li>
         <li><a href="/dashboard">Dashboard</a></li>
         <li><a href="/messenger">Messenger</a></li>
         <li><a href="/showcase">Showcase</a></li>
@@ -57,10 +33,7 @@
   </div>
 </header>
 
-<div class="zipper">
-  <div class="ticker"><p class="run"><span class="line"><b>1999:</b> The People Shared Music.</span> <span class="line"><b>2026:</b> The People Share Compute.</span> <span class="line"><b>The Next Frontier:</b> Community-Powered Intelligence.</span></p><p class="run copy" aria-hidden="true"><span class="line"><b>1999:</b> The People Shared Music.</span> <span class="line"><b>2026:</b> The People Share Compute.</span> <span class="line"><b>The Next Frontier:</b> Community-Powered Intelligence.</span></p></div>
-  <button type="button" class="calm hush needs-js" aria-pressed="false" title="Pause motion"><img src="/img/showcase/icon-pause.svg" width="16" height="16" alt=""><span class="visually-hidden">Pause motion</span></button>
-</div>
+{{template "ticker"}}
 
 <main id="main">
 
@@ -76,6 +49,7 @@
 
     <section id="network-window" class="window netwin" aria-labelledby="network-title">
       <div class="titlebar">
+        <img src="/img/showcase/mac-on.svg" width="22" height="20" alt="">
         <h2 id="network-title">Global Compute Network</h2>
         <span class="title-buttons">
           <button type="button" class="tb-min" aria-label="Minimize Global Compute Network"><span></span></button>
@@ -97,7 +71,7 @@
             <li class="all"><strong data-net-figure="tokens_all">–</strong> <span>Community<br> Tokens served</span></li>
           </ul>
           <div class="net-foot">
-            <p id="net-status" role="status">Waiting for the first figures.</p>
+            <p id="net-status" class="needs-js" role="status">Waiting for the first figures.</p>
             <p id="net-empty" hidden>Waiting for a box to come online.</p>
             <p id="net-key" class="legend-keys" hidden><span><span class="key-dot" aria-hidden="true"></span>Online</span><span><span class="key-dot off" aria-hidden="true"></span>Offline</span></p>
             <details id="net-list" class="net-list" hidden>
@@ -120,6 +94,7 @@
       </div>
       <section id="home-activity" class="window home-activity" aria-labelledby="home-activity-title">
         <div class="titlebar">
+          <img src="/img/showcase/icon-activity.svg" width="20" height="20" alt="">
           <h2 id="home-activity-title">Recent Activity</h2>
           <span class="title-buttons">
           <button type="button" class="tb-min" aria-label="Minimize Recent Activity"><span></span></button>
@@ -131,7 +106,7 @@
           <ul id="home-events" class="home-events" role="list" hidden></ul>
           <p id="home-quiet" hidden></p>
           <div class="last-line">
-            <p id="home-events-status" role="status">Waiting for the first events.</p>
+            <p id="home-events-status" class="needs-js" role="status">Waiting for the first events.</p>
             <p id="home-events-span" hidden></p>
             <a href="/dashboard#activity-window">All activity on the dashboard</a>
           </div>
@@ -160,7 +135,7 @@
     <div class="awning" aria-hidden="true"></div>
     <div class="win shopwin">
       <div class="bar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><p>Pick one to play or watch</p>
-        <span class="turn needs-js"><b id="shelf-at" aria-live="polite"></b><button type="button" class="btn" data-slide="-1" aria-label="The box before"><i></i></button><button type="button" class="btn" data-slide="1" aria-label="The next box"><i></i></button></span></div>
+        <span class="turn needs-js"><b id="shelf-at" aria-live="polite"></b><button type="button" class="btn sm" data-slide="-1" aria-label="The box before"><i></i></button><button type="button" class="btn sm" data-slide="1" aria-label="The next box"><i></i></button></span></div>
       <div class="sheet"><div class="shop" tabindex="0" role="region" aria-label="The shelf. On a phone it slides sideways.">
         <ul class="one">
           {{range .First}}{{template "guest" (home 0 .)}}{{end}}
@@ -174,7 +149,7 @@
           <p class="key"><i class="swatch" aria-hidden="true"></i><span>Lime strip: volunteers' computers think in this one, or helped to make it.</span></p>
           {{template "credits" .Credits}}
         </div>
-        <a class="btn lit" href="/showcase">See the whole Showcase <small>with books and creative media{{with .More}}, {{if eq . 1}}one more creation{{else}}{{.}} more creations{{end}}{{end}}</small></a>
+        <a class="btn default" href="/showcase">See the whole Showcase <small>with books and creative media{{with .More}}, {{if eq . 1}}one more creation{{else}}{{.}} more creations{{end}}{{end}}</small></a>
       </div>
     </div>
   </div></section>
@@ -222,6 +197,7 @@
   <section class="desk" aria-labelledby="how-title"><div class="glowing">
     <div class="window how" id="how-it-works">
       <div class="titlebar">
+        <img src="/img/showcase/icon-story.svg" width="20" height="20" alt="">
         <h2 id="how-title">How it works</h2>
         <span class="title-buttons">
           <button type="button" class="tb-min" aria-label="Minimize How it works"><span></span></button>
@@ -269,7 +245,7 @@
     <section class="door" id="share-your-computer" data-door="share" aria-labelledby="share-title"><i class="v between" aria-hidden="true"></i><div class="glowing">
       <div class="awning amber" aria-hidden="true"></div>
       <div class="win">
-        <div class="bar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><p>Compute provider</p><button type="button" class="btn shut" data-shut>Close</button></div>
+        <div class="bar"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><p>Join with your computer</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
         <div class="door-in">
           <div class="scene" aria-hidden="true">
             <i class="plank"></i><i class="light"></i>
@@ -281,6 +257,7 @@
             <h2 id="share-title">Share your computer</h2>
             <p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>
             <ul class="needs">
+              <li>A Mac, a Linux computer, or a PC with Windows 10 or 11</li>
               <li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>
               <li>An invite code, which we send you: write to <span class="mail">{{computeInbox}}</span></li>
             </ul>
@@ -294,22 +271,25 @@
             <p class="count" id="share-count">Step <b data-at>1</b> of 4</p>
             <p id="referral-note" class="note" hidden></p>
             <p id="invite-lost" class="message" role="status"></p>
-            <p id="invite-there"></p>
+            <div class="over-there">
+              <p id="invite-there">Take these steps on the computer you want to share: the last one is a command to paste there.</p>
+              <button type="button" class="btn needs-js" id="send-page">Send this page to that computer</button>
+            </div>
             {{template "founding" .}}
             <form id="enroll-form" novalidate>
 
-              <fieldset data-step="1">
+              <fieldset data-step="1" class="groupbox">
                 <legend>Do you have a model running?</legend>
                 <p>Start one on the computer you want to share. Our command looks for it in any of these four:</p>
                 <ul class="engines"><li>Ollama</li><li>LM Studio</li><li>vLLM</li><li>llama.cpp<small>its llama-server</small></li></ul>
                 <div class="pair">
-                  <div class="note"><b>Yes, it is running</b><p>Then you need <span class="for-code">an invite code and </span>a few minutes in Terminal. Press Next.</p></div>
+                  <div class="note"><b>Yes, it is running</b><p>Then you need <span class="for-code">an invite code and </span>a few minutes in Terminal, or in PowerShell on Windows. Press Next.</p></div>
                   <div class="note"><b>Not yet</b><p>Install one of the four and start a model in it. Come back to this page when it answers you.</p></div>
                 </div>
                 <p class="ask-code"><span><b>No invite code yet?</b> Write to <span class="mail">{{computeInbox}}</span>, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
               </fieldset>
 
-              <fieldset data-step="2" class="gateway-choice">
+              <fieldset data-step="2" class="groupbox gateway-choice">
                 <legend id="gateway-choice-title">Where will it join?</legend>
                 <ul id="gateway-list" class="gateway-list"></ul>
                 <p id="gateway-status" class="hint" role="status">Loading the list of gateways.</p>
@@ -338,7 +318,7 @@
                 </details>
               </fieldset>
 
-              <fieldset data-step="3">
+              <fieldset data-step="3" class="groupbox">
                 <legend>What is it called?</legend>
                 <div class="field">
                   <label for="box">Box name</label>
@@ -369,10 +349,25 @@
               <div id="enroll-command" class="panel" hidden>
                 <h3 id="command-title" tabindex="-1" aria-describedby="share-count">Run one command on it</h3>
                 <p class="hint" id="command-note">Start your model before you paste this.</p>
-                <p>Paste this into Terminal on the computer you want to share. The code in it works once, for 10 minutes.</p>
-                <div class="copyable">
-                  <code id="command" class="code"></code>
-                  <button type="button" class="btn copy" data-copy="command" aria-label="Copy the command">Copy</button>
+                <div class="system">
+                  <div class="tabs small" role="group" aria-label="The system of that computer" data-tabs="system">
+                    <button type="button" aria-pressed="true" data-show="unix">Mac or Linux</button>
+                    <button type="button" aria-pressed="false" data-show="windows" id="on-windows">Windows</button>
+                  </div>
+                  <div class="leaf" data-leaf="system:unix">
+                    <p>Paste this into Terminal on the computer you want to share. The code in it works once, for 10 minutes.</p>
+                    <div class="copyable">
+                      <code id="command" class="code"></code>
+                      <button type="button" class="btn copy" data-copy="command" aria-label="Copy the command">Copy</button>
+                    </div>
+                  </div>
+                  <div class="leaf" data-leaf="system:windows" hidden>
+                    <p>Paste all of this into PowerShell on the computer you want to share, and press Enter. The code in it works once, for 10 minutes.</p>
+                    <div class="copyable">
+                      <code id="command-windows" class="code" tabindex="0"></code>
+                      <button type="button" class="btn copy" data-copy="command-windows" aria-label="Copy the command for Windows">Copy</button>
+                    </div>
+                  </div>
                 </div>
 
                 <div id="taken" class="taken" hidden>
@@ -420,11 +415,13 @@
               </div>
 
               <div id="enroll-live" class="panel" hidden>
-                <h3 id="live-title" tabindex="-1">Your box is live</h3>
-                <dl class="facts">
-                  <div class="wide"><dt>Address</dt><dd class="copyable"><code id="live-address" class="code"></code><button type="button" class="btn copy" data-copy="live-address" aria-label="Copy the address">Copy</button></dd></div>
-                  <div class="wide"><dt>API address</dt><dd class="copyable"><code id="live-api" class="code"></code><button type="button" class="btn copy" data-copy="live-api" aria-label="Copy the API address">Copy</button></dd></div>
-                </dl>
+                <div class="arrived">
+                  <div class="lit" aria-hidden="true"><img class="walls" src="/img/figures/room-plain-1.webp" width="138" height="108" alt="" loading="lazy"><img class="pet" id="live-figure" src="/img/figures/computer-pc.webp" width="96" height="84" alt="" loading="lazy"></div>
+                  <div>
+                    <h3 id="live-title" tabindex="-1">Your computer has joined</h3>
+                    <p><b id="live-name"></b> has a window in our house now, and a page of its own for its badges and all it does.</p>
+                  </div>
+                </div>
                 <div id="owner-key-once" class="once" hidden>
                   <p class="label">Owner key</p>
                   <div class="copyable">
@@ -437,7 +434,12 @@
                   <p class="warn">Save it now: it lets your own calls go first and proves you own this box. The page shows it once.</p>
                 </div>
                 <p id="owner-key-kept" class="note" hidden></p>
-                <p>Your card is on <a id="live-card-link" href="/dashboard">the dashboard</a>. It turns online when the agent connects.</p>
+                <div class="acts"><a class="btn default" id="live-hero-link" href="/hero" target="_blank" rel="noopener">See your window</a><a class="btn" id="live-friend-link" href="/hero" target="_blank" rel="noopener">Invite a friend</a></div>
+                <p>To invite a friend you need the owner key. The window lights up, and your card on <a id="live-card-link" href="/dashboard" target="_blank" rel="noopener">the dashboard</a> says online, once <code>ct-agent</code> has connected.</p>
+                <dl class="facts">
+                  <div class="wide"><dt>Address</dt><dd class="copyable"><code id="live-address" class="code"></code><button type="button" class="btn copy" data-copy="live-address" aria-label="Copy the address">Copy</button></dd></div>
+                  <div class="wide"><dt>API address</dt><dd class="copyable"><code id="live-api" class="code"></code><button type="button" class="btn copy" data-copy="live-api" aria-label="Copy the API address">Copy</button></dd></div>
+                </dl>
                 <p class="hint" id="live-stop-hint">To stop sharing at any time, press Ctrl-C in your terminal or run <code>ct-agent stop</code>. Run <code>ct-agent leave</code> to take the box off the network for good: its ledger rows and showcase pages stay public. Run <code>ct-agent uninstall</code> to remove local files alone.</p>
                 <button type="button" class="btn" id="share-another">Share another computer</button>
               </div>
@@ -469,7 +471,7 @@
     <section class="door" id="get-an-api-key" data-door="key" aria-labelledby="key-title"><i class="v between" aria-hidden="true"></i><div class="glowing">
       <div class="awning" aria-hidden="true"></div>
       <div class="win">
-        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>AI user</p><button type="button" class="btn shut" data-shut>Close</button></div>
+        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>For your own code</p><button type="button" class="btn sm shut" data-shut>Close</button></div>
         <div class="door-in">
           <div class="scene" aria-hidden="true">
             <i class="plank"></i><i class="light"></i>
@@ -484,13 +486,13 @@
               <li data-rate-line hidden><span data-rate-minute></span> calls a minute and <span data-rate-day></span> a day</li>
             </ul>
             <noscript><p class="heeds">The two steps need JavaScript.</p></noscript>
-            <div class="acts"><button type="button" class="btn lit needs-js" data-open="key">Begin, 2 steps</button><a class="btn" href="/messenger">Chat in the browser</a></div>
+            <div class="acts"><button type="button" class="btn default needs-js" data-open="key">Begin, 2 steps</button><a class="btn" href="/messenger">Chat in the browser</a></div>
           </div>
           <div class="steps">
             <h2>Get an API key</h2>
             <p class="count" id="key-count">Step <b data-at>1</b> of 2</p>
             <form id="key-form" novalidate>
-              <fieldset data-step="1">
+              <fieldset data-step="1" class="groupbox">
                 <legend>Read the notice</legend>
                 <p id="notice" class="notice">{{template "key-notice"}}</p>
                 <div class="check">
@@ -580,7 +582,7 @@
       <div class="in">
         <h2 id="join-title">There is room at the table</h2>
         <p>Share a computer, put your creation on the shelf, or help build the site on GitHub.</p>
-        <div class="acts"><a class="btn lit" href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a><a class="btn" href="/leaderboard">Meet the players</a></div>
+        <div class="acts"><a class="btn default" href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a><a class="btn" href="/leaderboard">Meet the players</a></div>
         <div class="proposal" id="compute-community-centre">
           <h3>The Compute Community Centre for the People</h3>
           <p>The Economy of Wisdom Foundation proposes a community centre with a compute room inside it. <a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a></p>
@@ -596,47 +598,3 @@
   </div></section>
 </div>
 </main>
-
-<div class="ground" aria-hidden="true">
-  <i class="glow left"></i><i class="glow right"></i>
-  <img class="lamp left" src="/img/showcase/lamppost.webp" width="48" height="208" alt="" loading="lazy">
-  <img class="lamp right" src="/img/showcase/lamppost.webp" width="48" height="208" alt="" loading="lazy">
-  <img class="pet bear" src="/img/showcase/cast-raccoon.webp" width="96" height="84" alt="" loading="lazy">
-  <img class="pet late robot" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
-  <img class="pet later frog" src="/img/showcase/cast-frog.webp" width="96" height="84" alt="" loading="lazy">
-</div>
-<footer class="road">
-  <div class="in">
-    <div class="marks">
-      <picture><source type="image/webp" srcset="/img/economyofwisdom-logo.webp"><img src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo" loading="lazy"></picture>
-      <picture><source type="image/webp" srcset="/img/partners/bcai-logo.webp"><img class="partner-logo" src="/img/partners/bcai-logo.png" width="180" height="180" alt="BC + AI Ecosystem Association logo" loading="lazy"></picture>
-    </div>
-    <div>
-      <p class="for-people">By the People. For the People.</p>
-      <p>A token is a small piece of text, often part of a word, that a model reads or writes.</p>
-      <p><b>An initiative under the Economy of Wisdom Foundation</b> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a> · <a href="/sysop">Message the Sysop</a>, our human team</p>
-      <p>In partnership with the <a href="https://bc-ai.ca/" target="_blank" rel="noopener noreferrer"><span class="nowrap">BC + AI</span> Ecosystem Association</a></p>
-      <p>Our official accounts: <a href="https://x.com/communitytokens" target="_blank" rel="noopener noreferrer">X</a> · <a href="https://bsky.app/profile/communitytokens.org" target="_blank" rel="noopener noreferrer">Bluesky</a> · <a href="https://www.youtube.com/@communitytokens" target="_blank" rel="noopener noreferrer">YouTube</a> · <a href="https://www.twitch.tv/communitytokens" target="_blank" rel="noopener noreferrer">Twitch</a> · <a href="https://www.linkedin.com/showcase/communitytokens/" target="_blank" rel="noopener noreferrer">LinkedIn</a></p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p>Partner logos belong to their owners</p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-      <details><summary>Credits</summary>{{template "map-credits"}}</details>
-    </div>
-  </div>
-</footer>
-{{template "menu" "/"}}
-<nav class="task" aria-label="This page">
-  {{template "start"}}
-  <div class="parts">
-    <a class="btn" href="#network-window" data-window="network-window"><img src="/img/showcase/mac-on.svg" width="20" height="16" alt=""><span>Network</span></a>
-    <a class="btn" href="#games-title"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Showcase</i><i class="brief">Shelf</i></span></a>
-    <a class="btn heroes-part" href="#the-heroes"><img src="/img/icons/people-star-24.png" width="24" height="24" alt=""><span>Heroes</span></a>
-    <a class="btn how-part" href="#how-it-works" data-window="how-it-works"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">How it works</i><i class="brief">How</i></span></a>
-    <a class="btn" href="#share-your-computer"><img src="/img/showcase/pc-on.svg" width="26" height="20" alt=""><span><i class="long">Share your computer</i><i class="brief">Share</i></span></a>
-    <a class="btn" href="#get-an-api-key"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Get an API key</i><i class="brief">Key</i></span></a>
-    <button type="button" class="btn tile" data-window="home-activity" data-beside="network-window" title="Recent Activity"><img src="/img/showcase/icon-activity.svg" width="20" height="20" alt=""><span class="visually-hidden">Recent Activity</span></button>
-  </div>
-  {{template "tray"}}
-</nav>
-</body>
-</html>

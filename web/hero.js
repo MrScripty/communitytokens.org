@@ -1,38 +1,48 @@
-// Verified Hero Profile (/hero and /hero/<box>) and CommunityBadges.exe footer embed generator.
-// Every value goes into the page via textContent, and every image path is validated against the
-// site's own static assets before use.
+// The heroes. /hero is the directory: the figure of every shared computer on a shelf. /hero/<box> is the page of
+// one: its room, its record, what it did, its badges, and the code that shows them on its owner's site
+// (CommunityBadges.exe). YourBox.exe is in own-box.js. Every value goes into the page as text (textContent), and
+// every address of an image is checked against the site's own folders before use.
 "use strict";
 
 document.addEventListener("DOMContentLoaded", () => {
-  const { $, BOX_RE, num, setText, say, call } = CT;
-  const ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-  const BADGE_IMG = /^\/img\/badges\/[a-z0-9-]+(@[24]x)?\.png$/;
-  const KINDS = { rule: "Rule badge", admin: "Foundation badge" };
+  const { $, BOX_RE, num, plural, setText, say, call, announce, place, fewBadges, CARD_BADGES } = CT;
+  const { el, ID_RE, BADGE_IMG, KINDS, pinned, shelf } = window.CTCases;
+  const { furnish, Room } = window.CTRooms;
+  const { rest, mark } = window.CTFrame;
   const DASH = "–"; // a figure the card lacks
+  const words = (v) => (typeof v === "string" ? v.trim() : "");
+  const list = (v) => (Array.isArray(v) ? v : []);
   const finite = (v) => typeof v === "number" && Number.isFinite(v);
   const figure = (v) => (finite(v) ? num(v) : DASH);
+  const isBox = (c) => !!c && typeof c.name === "string" && BOX_RE.test(c.name);
+  const nameOf = (c) => words(c.display_name) || c.name;
+  const heroPath = (box) => "/hero/" + encodeURIComponent(box);
 
-  function el(tag, cls, text) {
-    const e = document.createElement(tag);
-    if (cls) {
-      e.className = cls;
-    }
-    if (text !== undefined && text !== null) {
-      e.textContent = String(text);
-    }
-    return e;
-  }
+  // The covers of the stories that have one, as on the shelves of the Showcase. Any other stands in cloth.
+  const COVERS = {
+    "echo-thousand-lights": "/img/showcase/book-echo-180.webp",
+    "pnw-field-guide": "/img/showcase/book-fieldguide-180.webp",
+    "resilience-kit": "/img/showcase/book-resilience-180.webp",
+    "civic-brief": "/img/showcase/book-civicbrief-180.webp",
+    "community-portfolio": "/img/showcase/book-chronicles-180.webp",
+    "photo-archive-200": "/img/showcase/book-photos-180.webp",
+    "warden": "/img/showcase/book-warden-180.webp",
+    "warden-qwen-image-demo": "/img/showcase/book-painted-180.webp",
+    "icon-library": "/img/showcase/book-icons-180.webp",
+  };
 
   function attr(s) {
     return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   }
 
-  function awardedDay(ts) {
+  // dateOf is a moment as a day in the reader's own time zone, "" for none.
+  function dateOf(ts) {
     const d = new Date(ts);
-    return typeof ts === "string" && !isNaN(d)
-      ? d.toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" })
-      : "";
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "";
   }
+
+  // both writes names as people say them: A, B and C.
+  const both = (names) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
 
   function requestedBox() {
     const m = /^\/hero\/([a-z0-9][a-z0-9-]{1,30}[a-z0-9])$/.exec(location.pathname);
@@ -40,50 +50,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return m[1];
     }
     const q = new URLSearchParams(location.search).get("box") || "";
-    if (q.length >= 3 && q.length <= 32 && BOX_RE.test(q)) {
-      return q;
-    }
-    return "";
-  }
-
-  function safeBoxAddress(name) {
-    const host = location.hostname.replace(/^www\./, "");
-    if (!host || host === "localhost" || /^[0-9.]+$/.test(host) || host.includes(":")) {
-      return "";
-    }
-    const port = location.port ? ":" + location.port : "";
-    return location.protocol + "//" + name + "." + host + port + "/";
-  }
-
-  function addStatTile(dl, label, value, detail) {
-    const wrap = el("div", "hero-stat");
-    wrap.append(el("dt", "", label), el("dd", "hero-stat-val", value));
-    if (detail) {
-      wrap.append(el("dd", "hero-stat-sub", detail));
-    }
-    dl.append(wrap);
-  }
-
-  function formatHours(h) {
-    if (!finite(h) || h < 0) {
-      return DASH;
-    }
-    if (h > 0 && h < 1) {
-      return Math.max(1, Math.round(h * 60)) + " min";
-    }
-    return h.toFixed(1) + " h";
-  }
-
-  function hardwareSummary(hw) {
-    if (!hw) {
-      return { main: "Community node", sub: "" };
-    }
-    const main = hw.memory_gb ? num(hw.memory_gb) + " GB memory" : (hw.chip || "Community node");
-    const parts = [];
-    if (hw.chip && hw.memory_gb) parts.push(hw.chip);
-    if (hw.gpu_cores) parts.push(num(hw.gpu_cores) + " GPU cores");
-    if (hw.os) parts.push(hw.os);
-    return { main: main, sub: parts.join(" · ") };
+    return q.length >= 3 && q.length <= 32 && BOX_RE.test(q) ? q : "";
   }
 
   function validBadge(b) {
@@ -91,186 +58,239 @@ document.addEventListener("DOMContentLoaded", () => {
       BADGE_IMG.test(b.image) && BADGE_IMG.test(b.image_2x);
   }
 
-  function renderAwardedBadge(b, libEntry) {
-    const entry = el("article", "badge-entry");
-    entry.id = "held-" + b.id;
-
-    const link = el("a", "hero-badge-link");
-    link.href = "/badges#" + b.id;
-    link.setAttribute("aria-label", b.label + " details");
-    const img = el("img", "badge-big");
-    img.src = b.image_2x;
-    const img4 = libEntry && BADGE_IMG.test(libEntry.image_4x) ? libEntry.image_4x : b.image_2x;
-    img.srcset = b.image_2x + " 1x, " + img4 + " 2x";
-    img.width = 176;
-    img.height = 62;
-    img.alt = b.label;
-    link.append(img);
-
-    const text = el("div", "badge-text");
-    const meta = el("p", "badge-kind");
-    const kindLabel = libEntry && KINDS[libEntry.kind] ? KINDS[libEntry.kind] : "Verified badge";
-    meta.append(el("span", "src", kindLabel));
-    const day = awardedDay(b.awarded_at);
-    if (day) {
-      meta.append(document.createTextNode(" · Awarded " + day));
+  // small is a badge or a sticker at 88 by 31.
+  function small(s, alt, title) {
+    const img = el("img");
+    img.loading = "lazy"; // ahead of the address
+    img.src = s.image;
+    img.srcset = s.image_2x + " 2x";
+    img.width = 88;
+    img.height = 31;
+    img.alt = alt;
+    if (title) {
+      img.title = title;
     }
-    text.append(el("h3", "", b.label), meta, el("p", "badge-how", b.how_earned));
-    entry.append(link, text);
-
-    const pic = libEntry && libEntry.picture && CT.validPicture(libEntry.picture) ? libEntry.picture : null;
-    if (pic) {
-      entry.classList.add("has-art");
-      const cell = el("div", "badge-art-cell");
-      cell.append(CT.picture(pic, "badge-art"));
-      entry.append(cell);
-    }
-    return entry;
+    return img;
   }
 
-  function wireEmbedGenerator(boxName, displayName, held) {
-    const checksEl = $("embed-checks");
-    const singleEl = $("embed-single-link");
-    const previewEl = $("embed-preview");
-    const codeEl = $("embed-bundle");
-    const win = $("hero-embed-window");
+  // ---- Which of the two pages ----
 
-    if (!held.length) {
-      win.hidden = true;
-      return;
-    }
-    win.hidden = false;
+  const box = requestedBox();
+  const sign = $("hero-wordmark");
+  const directoryPart = document.querySelector('.task a[href="#directory-window"]');
+  const sharePart = document.querySelector('.task a[href="/#share-your-computer"]');
+  const profileFloors = ["profile", "deeds", "treasures", "owner"].map($);
+  const profileParts = profileFloors.map((f) => document.querySelector('.task a[href="#' + (f.id === "owner" ? "own-window" : f.id) + '"]'));
 
-    const selected = new Set(held.map((b) => b.id));
+  // nameSign writes the neon sign. A long name takes a smaller letter.
+  function nameSign(name) {
+    setText(sign, name);
+    sign.dir = "auto";
+    sign.classList.toggle("long", name.length > 16);
+    sign.classList.toggle("longest", name.length > 32);
+  }
 
-    function updateEmbed() {
-      const picked = held.filter((b) => selected.has(b.id));
-      const site = location.origin;
-      const profileURL = site + "/hero/" + encodeURIComponent(boxName);
-      const labelName = displayName || boxName;
-
-      // Render live preview safely via DOM nodes.
-      if (!picked.length) {
-        previewEl.replaceChildren(el("p", "empty", "Select at least one badge above."));
-        codeEl.textContent = "";
-        return;
-      }
-      const strip = el("div", "embed-strip");
-      for (const b of picked) {
-        const img = el("img");
-        img.src = b.image;
-        img.srcset = b.image_2x + " 2x";
-        img.width = 88;
-        img.height = 31;
-        img.alt = b.label;
-        strip.append(img);
-      }
-      previewEl.replaceChildren(strip);
-
-      if (singleEl.checked) {
-        const imgs = picked.map((b) =>
-          '<img src="' + attr(site + b.image) + '" width="88" height="31" alt="' + attr(b.label) + '">'
-        ).join("");
-        const aria = labelName + " on Community Tokens (" + picked.length + (picked.length === 1 ? " badge" : " badges") + ")";
-        codeEl.textContent = '<a href="' + attr(profileURL) + '" aria-label="' + attr(aria) + '">' + imgs + "</a>";
-      } else {
-        codeEl.textContent = picked.map((b) =>
-          '<a href="' + attr(profileURL) + '"><img src="' + attr(site + b.image) + '" width="88" height="31" alt="' + attr(b.label) + '"></a>'
-        ).join("\n");
-      }
-    }
-
-    const boxes = held.map((b) => {
-      const lbl = el("label", "embed-check");
-      const cb = el("input");
-      cb.type = "checkbox";
-      cb.checked = true;
-      cb.value = b.id;
-      cb.addEventListener("change", () => {
-        if (cb.checked) {
-          selected.add(b.id);
-        } else {
-          selected.delete(b.id);
-        }
-        updateEmbed();
-      });
-      lbl.append(cb, el("span", "", b.label));
-      return lbl;
+  // open shows the directory, or the page of one computer. Its lower floors wait for the record.
+  function open(profile, loaded) {
+    $("heroes").hidden = profile;
+    profileFloors.forEach((f, i) => {
+      f.hidden = !profile || (i > 0 && !loaded);
+      profileParts[i].hidden = f.hidden;
     });
-    checksEl.replaceChildren(...boxes);
-    singleEl.addEventListener("change", updateEmbed);
-    updateEmbed();
+    $("profile").classList.toggle("waits", profile && !loaded);
+    directoryPart.hidden = profile;
+    const at = profile ? $("home-lintel") : $("shop-lintel");
+    if (sign.parentElement !== at) {
+      at.prepend(sign);
+    }
+    if (profile) {
+      $("profile").setAttribute("aria-labelledby", sign.id);
+    }
+    mark();
   }
 
-  // loadDirectory shows every box. problem is what the page has to say above it, if anything.
-  async function loadDirectory(problem) {
-    $("hero-directory").hidden = false;
-    $("hero-profile").hidden = true;
-    $("hero-badges-window").hidden = true;
-    $("hero-embed-window").hidden = true;
+  // notice says above the shelf that something is missing, and how to go on.
+  function notice(title, line, more, again) {
+    setText($("notice-title"), title);
+    say($("hero-error"), line, true);
+    setText($("notice-more"), more);
+    $("hero-again").hidden = !again;
+    $("notice-share").hidden = again;
+    $("notice-all").href = again ? "/hero" : "#directory-window";
+    $("hero-notice").hidden = false;
+  }
 
-    const r = await call("GET", "/api/boxes");
-    if (!r.ok || !Array.isArray(r.data)) {
-      say($("hero-error"), (problem ? problem + " " : "") + (r.message || "Could not load community heroes."), true);
+  // ---- The directory ----
+
+  const shelfList = $("hero-dir-list");
+  const free = shelfList.querySelector(".free");
+  const tabs = [...document.querySelectorAll("[data-which]")];
+  let which = "all";
+  let stand = null; // the cards on the shelf, null before the list came
+
+  function toy(card, room, view) {
+    const entry = view.entries.get(card.name);
+    const today = view.today === card.name;
+    const li = el("li", "hero-dir-item " + (card.status === "online" ? "on" : "off"));
+    li.dataset.side = side(card.name);
+    const a = el("a", "hero-dir-card");
+    a.href = heroPath(card.name);
+
+    const who = el("span", "who");
+    who.append(place(nameOf(card)));
+    const pane = el("span");
+    Room(pane, false)(card, room, entry && entry.kind, today);
+    const carton = el("span", "carton");
+    carton.append(who, pane);
+    if (today) {
+      carton.append(el("span", "today", "Hero of the day"));
+    }
+    const toyBox = el("span", "toy");
+    toyBox.append(el("i", "spot"), carton);
+
+    const state = el("span", "state");
+    state.append(el("span", card.status === "online" ? "mark on" : "mark off", card.status === "online" ? "Online" : "Offline"));
+    const deed = el("span", "deed", entry ? words(entry.line) : "");
+    deed.hidden = deed.textContent === "";
+    const sub = el("span", "hero-dir-sub", "@" + card.name);
+    if (whereOf(card, view)) {
+      sub.append(" · ", place(whereOf(card, view)));
+    }
+    const strip = el("span", "hero-dir-badges");
+    strip.append(...CT.stickersOf(card).map((s) => small(s, s.alt, s.alt + ": " + s.description)));
+    const few = fewBadges(list(card.badges).filter(validBadge), CARD_BADGES);
+    strip.append(...few.shown.map((b) => small(b, b.label)));
+    if (few.more > 0) { // the whole card links to the profile, which shows them all
+      strip.append(el("span", "badge-more", "+" + few.more + " more"));
+    }
+    const ticket = el("span", "ticket");
+    ticket.append(state, deed, sub, strip);
+    a.append(toyBox, ticket);
+    li.append(a);
+    return li;
+  }
+
+  // side is the colour of the carton. It comes from the box's name, so a box keeps its colour.
+  function side(name) {
+    let h = 19;
+    for (const c of name) {
+      h = (h * 145 + c.charCodeAt(0)) % 9973;
+    }
+    return String(h % 8 + 1);
+  }
+
+  // show filters the shelf by the chosen tab, and says it when the tab leaves the shelf empty.
+  function show() {
+    for (const b of tabs) {
+      b.setAttribute("aria-pressed", String(b.dataset.which === which));
+    }
+    free.hidden = which !== "all" || (stand === null && $("directory-error").textContent !== "");
+    if (stand === null) {
+      settle();
       return;
     }
-    const items = r.data.filter((c) => c && BOX_RE.test(c.name || "")).map((c) => {
-      const li = el("li", "hero-dir-item");
-      const a = el("a", "hero-dir-card");
-      a.href = "/hero/" + encodeURIComponent(c.name);
-      const top = el("div", "hero-dir-top");
-      top.append(el("strong", "", c.display_name || c.name));
-      top.append(el("span", c.status === "online" ? "hero-pill online" : "hero-pill", c.status === "online" ? "ONLINE" : "OFFLINE"));
-      const sub = el("p", "hero-dir-sub", "@" + c.name + (c.location ? " · " + c.location : ""));
-      const strip = el("div", "hero-dir-badges");
-      for (const s of CT.stickersOf(c)) {
-        const img = el("img");
-        img.src = s.image;
-        img.srcset = s.image_2x + " 2x";
-        img.width = 88;
-        img.height = 31;
-        img.alt = s.alt;
-        img.title = s.alt + ": " + s.description;
-        strip.append(img);
-      }
-      const few = CT.fewBadges((Array.isArray(c.badges) ? c.badges : []).filter(validBadge), CT.CARD_BADGES);
-      for (const b of few.shown) {
-        const img = el("img");
-        img.src = b.image;
-        img.srcset = b.image_2x + " 2x";
-        img.width = 88;
-        img.height = 31;
-        img.alt = b.label;
-        strip.append(img);
-      }
-      if (few.more > 0) { // the whole card links to the profile, which shows them all
-        strip.append(el("span", "badge-more", "+" + few.more + " more"));
-      }
-      a.append(top, sub, strip);
-      li.append(a);
-      return li;
+    const seen = stand.filter((li) => {
+      li.hidden = which !== "all" && !li.classList.contains(which);
+      return !li.hidden;
     });
-    if (!items.length) {
-      $("hero-dir-list").replaceChildren(el("li", "empty", "Enrolled community heroes will appear here once their boxes join."));
-      return;
-    }
-    $("hero-dir-list").replaceChildren(...items);
+    setText($("shelf-note"), stand.length === 0 ? "Enrolled community heroes will appear here once their boxes join." :
+      seen.length > 0 ? "" : which === "on" ? "Every computer is offline now." : "Every computer is online now.");
+    settle();
   }
 
-  // drawStatuses shows the box's status and, beside it, what its owner shares of their own. Chat with
-  // this box is there while the box is online.
+  // settle gives the free place whatever is left of the last row, and it stands in the middle of that, so the shelf has
+  // no hole at its end however many computers there are.
+  function settle() {
+    const across = getComputedStyle(shelfList).gridTemplateColumns.split(" ").length;
+    const before = stand ? stand.filter((li) => !li.hidden).length : 0;
+    free.dataset.span = String(across - before % across);
+  }
+  window.addEventListener("resize", settle);
+
+  for (const b of tabs) {
+    b.addEventListener("click", () => {
+      which = b.dataset.which;
+      show();
+      if (stand) {
+        announce(plural(stand.filter((li) => !li.hidden).length, "computer", "computers") + ".");
+      }
+      mark();
+    });
+  }
+
+  // loadDirectory puts every computer on the shelf. The list is read once, so what somebody reads stays.
+  async function loadDirectory() {
+    const [r, h] = await Promise.all([call("GET", "/api/boxes"), call("GET", "/api/heroes")]);
+    const good = r.ok && Array.isArray(r.data);
+    say($("directory-error"), good ? "" : r.message || "Could not load community heroes.", !good);
+    $("directory-again").hidden = good;
+    if (!good) {
+      setText($("shelf-note"), "");
+      show();
+      return false;
+    }
+    const cards = r.data.filter(isBox);
+    const view = heroesOf(h);
+    const rooms = roomsOf(cards, view);
+    stand = cards.map((c) => toy(c, rooms.get(c.name), view));
+    shelfList.replaceChildren(...stand, free);
+    rest([...stand, free]);
+    const on = cards.filter((c) => c.status === "online").length;
+    for (const [tab, n] of [["all", cards.length], ["on", on], ["off", cards.length - on]]) {
+      setText(document.querySelector('[data-which="' + tab + '"] span'), num(n));
+    }
+    show();
+    mark();
+    return true;
+  }
+
+  $("directory-again").addEventListener("click", async () => {
+    const b = $("directory-again");
+    b.disabled = true;
+    const good = await loadDirectory();
+    b.disabled = false;
+    const title = $("directory-title");
+    title.tabIndex = -1;
+    (good ? title : b).focus({ preventScroll: true });
+  });
+
+  // heroesOf is the answer of /api/heroes: the entries by name in the order the computers joined, the name of the
+  // day's hero, and the hero itself. An answer that failed gives none of it.
+  function heroesOf(r) {
+    const d = r.ok && r.data ? r.data : {};
+    const hero = isBox(d.hero) ? d.hero : null;
+    return { entries: new Map(list(d.boxes).filter(isBox).map((e) => [e.name, e])), today: hero ? hero.name : "", hero: hero };
+  }
+
+  // whereOf is a computer's place as its owner typed it. The gateway keeps the place of the day's hero back when its
+  // name or its line tells of a chip (ADR 0083).
+  const whereOf = (card, view) => words((view.today === card.name ? view.hero : card).location); // bidi: shown through place()
+
+  // roomsOf furnishes the rooms in the order the computers joined, as the landing page does. A computer that is not
+  // on that list has its room after them.
+  function roomsOf(cards, view) {
+    const byName = new Map(cards.map((c) => [c.name, c]));
+    return furnish([...[...view.entries.keys()].filter((n) => byName.has(n)).map((n) => byName.get(n)), ...cards.filter((c) => !view.entries.has(c.name))]);
+  }
+
+  // ---- The page of one computer ----
+
+  const drawRoom = Room($("room"), true);
+  let shown = null; // {card, room, kind, today} once the profile is there
+
+  // drawStatuses shows the box's status, in its room too, and beside it what its owner shares of their own. Chat
+  // with this box is there while the box is online.
   function drawStatuses(card) {
     const online = card.status === "online";
     setText($("hero-status"), online ? "Box: online" : "Box: offline");
-    $("hero-status").className = online ? "hero-status online" : "hero-status";
+    $("hero-status").className = "hero-status mark " + (online ? "on" : "off");
     const owner = CTPresence.statusOf(card.owner_status);
     setText($("hero-owner"), owner ? "Owner: " + owner : "");
-    $("hero-owner").className = owner === "online" ? "hero-status online" : "hero-status";
+    $("hero-owner").className = "hero-status mark " + (owner === "online" ? "on" : "away");
     $("hero-owner").hidden = owner === "";
     const chatLink = $("hero-chat-link");
-    const boxAddr = safeBoxAddress(card.name);
-    if (online && boxAddr) {
-      chatLink.href = boxAddr;
+    if (online) { // the site's messenger with this box chosen, where nobody needs a key
+      chatLink.href = "/messenger?box=" + encodeURIComponent(card.name);
       chatLink.hidden = false;
     } else {
       if (document.activeElement === chatLink) {
@@ -278,21 +298,21 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       chatLink.hidden = true;
     }
+    if (shown && shown.room) {
+      const f = drawRoom(Object.assign({}, shown.card, { status: card.status }), shown.room, shown.kind, shown.today);
+      $("room").setAttribute("aria-label", "The room of " + nameOf(shown.card) + ": a " + f.words + ", " + (online ? "awake and smiling" : "asleep") +
+        (f.character ? ", and " + f.character.words + " beside it." : "."));
+    }
   }
 
-  // The two statuses, and Chat with them, stay current while the profile is open. When the card does
-  // not load, the owner's goes blank: they may have left since. A box that left the network is offline.
-  let shown = "";
+  // The two statuses, and what goes with them, stay current while the page is open. When the card does not load,
+  // the owner's goes blank: they may have left since. A box that left the network is offline.
   const statuses = CT.poller(async () => {
-    const name = shown;
-    const r = await call("GET", "/api/boxes/" + encodeURIComponent(name));
-    if (name !== shown) {
-      return;
-    }
+    const r = await call("GET", "/api/boxes/" + encodeURIComponent(box));
     if (r.ok && r.data) {
       drawStatuses(r.data);
     } else if (r.status === 404) {
-      drawStatuses({ name: name });
+      drawStatuses({ name: box });
     } else {
       $("hero-owner").hidden = true;
     }
@@ -303,251 +323,495 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  async function loadHero(boxName) {
-    const [cardRes, lbRes, badgeRes, vouchRes] = await Promise.all([
-      call("GET", "/api/boxes/" + encodeURIComponent(boxName)),
-      call("GET", "/api/leaderboard"),
-      call("GET", "/api/badges"),
-      call("GET", "/api/vouches?subject_type=box&subject_id=" + encodeURIComponent(boxName)),
-    ]);
-
-    if (cardRes.status === 404) {
-      const problem = "Hero profile not found for " + boxName + ".";
-      say($("hero-error"), problem, true);
-      await loadDirectory(problem);
-      return;
+  function tile(label, value, detail) {
+    const wrap = el("div", "hero-stat");
+    wrap.append(el("dt", "", label), el("dd", "hero-stat-val", value));
+    if (detail) {
+      wrap.append(el("dd", "hero-stat-sub", detail));
     }
-    if (!cardRes.ok || !cardRes.data) {
-      say($("hero-error"), cardRes.message || "The hero profile did not load.", true);
-      return;
-    }
-    say($("hero-error"), "", false);
+    return wrap;
+  }
 
-    const card = cardRes.data;
-    const label = card.display_name || card.name;
+  function formatHours(h) {
+    if (!finite(h) || h < 0) {
+      return DASH;
+    }
+    return h > 0 && h < 1 ? Math.max(1, Math.round(h * 60)) + " min" : num(Math.round(h * 10) / 10).replace(/^([\d,]+)$/, "$1.0") + " h";
+  }
+
+  // drawCard fills HeroProfile.exe.
+  function drawCard(card, view, founding, vouchers) {
+    const label = nameOf(card);
     document.title = label + " · Hero Profile · Community Tokens";
-    setText($("hero-wordmark"), label);
-    setText($("hero-title"), "HeroProfile.exe - " + card.name);
-
-    $("hero-directory").hidden = true;
-    $("hero-profile").hidden = false;
-
+    nameSign(label);
+    setText($("hero-title-of"), "- " + card.name);
     setText($("hero-name"), label);
-    drawStatuses(card);
+    $("hero-name").classList.toggle("long", label.length > 32);
 
-    // Look up founding rank, class, and shields from /api/leaderboard.
-    const shields = [];
-    const metaParts = ["@" + card.name];
-    if (lbRes.ok && lbRes.data && Array.isArray(lbRes.data.founding)) {
-      const f = lbRes.data.founding.find((row) => row && row.box === card.name);
-      if (f) {
-        metaParts.push("Founding Hero #" + f.rank);
-        if (f.class) {
-          metaParts.push(f.class);
-        }
-        for (const b of Array.isArray(f.badges) ? f.badges : []) {
-          if (b && b.shield && CT.validPicture(b.shield)) {
-            shields.push(CT.picture(b.shield, "lb-shield"));
-          }
-        }
+    const entry = view.entries.get(card.name);
+    const line = entry ? words(entry.line) : "";
+    setText($("hero-line"), line);
+    $("hero-line").hidden = line === "";
+    $("hero-today").hidden = view.today !== card.name;
+
+    const f = founding.find((row) => row && row.box === card.name);
+    const facts = ["@" + card.name];
+    if (f) {
+      facts.push("Founding Hero #" + f.rank);
+      if (f.class) {
+        facts.push(place(f.class));
       }
     }
-    if (card.location) {
-      metaParts.push(card.location);
+    if (whereOf(card, view)) {
+      facts.push(place(whereOf(card, view)));
     }
-    $("hero-shields").replaceChildren(...shields);
-    setText($("hero-meta"), metaParts.join(" · "));
+    $("hero-meta").replaceChildren(...facts.flatMap((x, i) => (i === 0 ? [x] : [" · ", x])));
+    $("hero-shields").replaceChildren(...list(f && f.badges).filter((b) => b && b.shield && CT.validPicture(b.shield)).map((b) => CT.picture(b.shield, "lb-shield")));
+    setText($("hero-desc"), words(card.description));
+    $("hero-desc").hidden = !words(card.description);
 
-    const descEl = $("hero-desc");
-    if (card.description) {
-      descEl.textContent = card.description;
-      descEl.hidden = false;
-    } else {
-      descEl.hidden = true;
-    }
-
-    // Peer vouches line.
-    const vouchers = vouchRes.ok && vouchRes.data && Array.isArray(vouchRes.data.vouchers)
-      ? vouchRes.data.vouchers.filter((v) => typeof v === "string" && v)
-      : [];
     if (vouchers.length > 0) {
       setText($("hero-vouch-line"), "Peer vouched by: " + vouchers.join(", "));
     } else if (card.vouches > 0) {
-      setText($("hero-vouch-line"), "Peer vouched by " + card.vouches + (card.vouches === 1 ? " box" : " boxes"));
+      setText($("hero-vouch-line"), "Peer vouched by " + plural(card.vouches, "box", "boxes"));
     } else {
       setText($("hero-vouch-line"), "Community compute node enrolled on CommunityTokens.org.");
     }
 
-    // Live modality stickers (what this box can handle right now).
-    const stickersEl = $("hero-stickers");
-    if (stickersEl) {
-      const stickers = CT.stickersOf(card);
-      const stickerItems = stickers.map((s) => {
-        const li = el("li", "");
-        const a = el("a", "");
-        a.href = "/badges?box=" + encodeURIComponent(card.name) + "#" + s.id;
-        a.title = s.alt + ": " + s.description;
-        const img = el("img", "");
-        img.src = s.image;
-        img.srcset = s.image_2x + " 2x";
-        img.width = 88;
-        img.height = 31;
-        img.alt = s.alt;
-        a.append(img);
-        li.append(a);
-        return li;
-      });
-      stickersEl.replaceChildren(...stickerItems);
-      stickersEl.hidden = stickerItems.length === 0;
+    // What this box can handle at the moment.
+    const stickers = CT.stickersOf(card).map((s) => {
+      const li = el("li");
+      const a = el("a");
+      a.href = "/badges?box=" + encodeURIComponent(card.name) + "#" + s.id;
+      a.append(small(s, s.alt, s.alt + ": " + s.description));
+      li.append(a);
+      return li;
+    });
+    $("hero-stickers").replaceChildren(...stickers);
+    $("hero-stickers").hidden = stickers.length === 0;
+
+    const u = card.usage || {};
+    $("hero-stats").replaceChildren(
+      tile("Calls served", figure(u.requests_served)),
+      tile("Tokens served", figure(u.tokens_served), u.equivalent_tokens > 0 ? "+ " + num(u.equivalent_tokens) + " eq. media tokens" : ""),
+      tile("Hours online", formatHours(card.hours_online), card.vouched_only ? "Vouched keys only" : "Open community box"),
+      tile("Peer vouches", figure(vouchers.length || card.vouches), vouchers.length ? vouchers.join(", ") : "Community trust"));
+
+    $("hero-dash-link").href = "/dashboard#" + encodeURIComponent(card.name);
+    setText($("hero-address"), location.origin + heroPath(card.name));
+    const share = "/?ref=" + encodeURIComponent(card.name) + "#share-your-computer";
+    $("hero-share").href = share;
+    sharePart.href = share;
+    setText(sharePart.querySelector(".long"), "Share yours too");
+  }
+
+  // drawParts fills ComputerParts.exe. It stands apart from the name and the place (ADR 0083).
+  function drawParts(card) {
+    const hw = card.hardware || {};
+    const main = hw.memory_gb ? num(hw.memory_gb) + " GB memory" : words(hw.chip) || "Community node";
+    const more = [];
+    if (words(hw.chip) && hw.memory_gb) more.push(words(hw.chip));
+    if (words(hw.gpu) && words(hw.gpu) !== words(hw.chip)) more.push(words(hw.gpu));
+    if (hw.gpu_cores) more.push(num(hw.gpu_cores) + " GPU cores");
+    if (words(hw.os)) more.push(words(hw.os));
+    $("hero-hardware").replaceChildren(el("b", "", main), ...(more.length ? [" ", el("span", "", more.join(" · "))] : []));
+
+    const models = list(card.models).filter((m) => m && words(m.name));
+    if (models.length === 0) {
+      $("hero-models").replaceChildren(el("p", "", "Configured on agent"));
+    } else {
+      const heads = ["Model", "Parameters", "Quantization", "Context"];
+      const table = el("table", "grid stack");
+      const head = el("tr");
+      head.append(...heads.map((h) => {
+        const th = el("th", "", h);
+        th.scope = "col";
+        return th;
+      }));
+      const thead = el("thead");
+      thead.append(head);
+      const body = el("tbody");
+      body.append(...models.map((m) => {
+        const tr = el("tr");
+        const context = m.context_length > 0 ? num(m.context_length) + " tokens" : DASH;
+        [words(m.name), words(m.parameters) || DASH, words(m.quantization) || DASH, context].forEach((value, i) => {
+          const c = el(i === 0 ? "th" : "td", i === 0 ? "lead" : "", value);
+          if (i === 0) {
+            c.scope = "row";
+          } else {
+            c.dataset.label = heads[i];
+          }
+          tr.append(c);
+        });
+        return tr;
+      }));
+      table.append(thead, body);
+      const wrap = el("div", "table-wrap");
+      wrap.setAttribute("role", "region");
+      wrap.setAttribute("aria-label", "Shared models");
+      wrap.tabIndex = 0;
+      wrap.append(table);
+      $("hero-models").replaceChildren(wrap);
     }
+    const caps = list(card.capabilities).map(words).filter(Boolean);
+    if (card.allow_tools) {
+      caps.push("tools");
+    }
+    const engine = words(card.engine && card.engine.name);
+    setText($("hero-caps"), [engine ? "Engine: " + engine + "." : "", caps.length ? "Capabilities: " + caps.join(", ") + "." : ""].filter(Boolean).join(" "));
+    $("hero-caps").hidden = $("hero-caps").textContent === "";
+  }
 
-    // Action links.
-    const dashLink = $("hero-dash-link");
-    dashLink.href = "/dashboard#" + encodeURIComponent(card.name);
+  // ---- HeroStory.exe: what it made, the pages it helped make and its days ----
 
-    const copyBtn = $("hero-copy-link");
-    copyBtn.onclick = () => {
-      const shareURL = location.origin + "/hero/" + encodeURIComponent(card.name);
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(shareURL).then(() => {
-          copyBtn.textContent = "Copied!";
-          setTimeout(() => { copyBtn.textContent = "Copy hero link"; }, 1800);
-        }).catch(() => {});
+  function made(u) {
+    const some = [];
+    const add = (n, icon, one, many) => {
+      if (finite(n) && n > 0) {
+        some.push([n, icon, n === 1 ? one : many]);
       }
     };
-
-    $("hero-invite").onclick = () => CT.inviteFriend();
-
-    // Self-service owner profile editing (PATCH /api/boxes/{name}).
-    const editToggle = $("hero-edit-toggle");
-    const editPanel = $("hero-edit-panel");
-    const editKey = $("edit-owner-key");
-    const editDisp = $("edit-display-name");
-    const editLoc = $("edit-location");
-    const editDesc = $("edit-description");
-    const editSave = $("edit-save");
-    const editCancel = $("edit-cancel");
-    const editStatus = $("edit-status");
-    if (editToggle && editPanel) {
-      editDisp.value = card.display_name || "";
-      editLoc.value = card.location || "";
-      editDesc.value = card.description || "";
-      editToggle.onclick = () => {
-        editPanel.hidden = !editPanel.hidden;
-        say(editStatus, "", false);
-        if (!editPanel.hidden) {
-          editDisp.value = card.display_name || "";
-          editLoc.value = card.location || "";
-          editDesc.value = card.description || "";
-          editKey.focus();
-        }
-      };
-      editCancel.onclick = () => {
-        editKey.value = "";
-        editPanel.hidden = true;
-        say(editStatus, "", false);
-      };
-      editSave.onclick = async () => {
-        const key = editKey.value.trim();
-        if (!key) {
-          say(editStatus, "Paste this box's owner key first.", true);
-          editKey.focus();
-          return;
-        }
-        editSave.disabled = true;
-        say(editStatus, "Saving...", false);
-        try {
-          const res = await fetch("/api/boxes/" + encodeURIComponent(card.name), {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: "Bearer " + key,
-            },
-            body: JSON.stringify({
-              display_name: editDisp.value.trim(),
-              location: editLoc.value.trim(),
-              description: editDesc.value.trim(),
-            }),
-          });
-          const data = await res.json().catch(() => null);
-          if (!res.ok) {
-            const msg = data && data.error && data.error.message ? data.error.message : "Could not update profile.";
-            say(editStatus, msg, true);
-            return;
-          }
-          editKey.value = "";
-          editPanel.hidden = true;
-          say(editStatus, "", false);
-          await loadHero(card.name);
-        } catch (e) {
-          say(editStatus, "Could not reach the gateway.", true);
-        } finally {
-          editSave.disabled = false;
-        }
-      };
+    add(u.images_generated, "/img/icons/picture-24.png", "picture painted", "pictures painted");
+    add(u.videos_generated, "/img/icons/film-frame-24.png", "video made", "videos made");
+    const s = u.audio_seconds;
+    if (finite(s) && s >= 3600) {
+      add(Math.floor(s / 3600), "/img/icons/sound-wave-24.png", "hour of sound", "hours of sound");
+    } else if (finite(s) && s >= 60) {
+      add(Math.floor(s / 60), "/img/icons/sound-wave-24.png", "minute of sound", "minutes of sound");
     }
+    return some.map(([n, icon, what]) => {
+      const li = el("li");
+      const img = el("img");
+      img.loading = "lazy";
+      img.src = icon;
+      img.width = 48;
+      img.height = 48;
+      img.alt = "";
+      li.append(img, el("b", "", num(n)), " ", el("span", "", what));
+      return li;
+    });
+  }
 
-    // Verified contribution stats.
-    const statsEl = $("hero-stats");
-    statsEl.replaceChildren();
-    const u = card.usage || {};
-    const eqTokens = u.equivalent_tokens;
-    addStatTile(statsEl, "Calls served", figure(u.requests_served), "");
-    addStatTile(statsEl, "Tokens served", figure(u.tokens_served), eqTokens > 0 ? "+ " + num(eqTokens) + " eq. media tokens" : "");
-    addStatTile(statsEl, "Hours online", formatHours(card.hours_online), card.vouched_only ? "Vouched keys only" : "Open community box");
-    const hw = hardwareSummary(card.hardware);
-    addStatTile(statsEl, "Hardware", hw.main, hw.sub);
-    const models = Array.isArray(card.models) ? card.models.map((m) => m.name).filter(Boolean) : [];
-    const caps = Array.isArray(card.capabilities) ? card.capabilities.slice() : [];
-    if (card.allow_tools) caps.push("tools");
-    addStatTile(statsEl, "Shared models", models.length ? models.join(", ") : "Configured on agent", caps.length ? "Capabilities: " + caps.join(", ") : "");
-    addStatTile(statsEl, "Peer vouches", figure(vouchers.length || card.vouches), vouchers.length ? vouchers.join(", ") : "Community trust");
-
-    // Awarded badges showcase.
-    const libById = new Map();
-    if (badgeRes.ok && Array.isArray(badgeRes.data)) {
-      for (const item of badgeRes.data) {
-        if (item && ID_RE.test(item.id)) {
-          libById.set(item.id, item);
-        }
+  // days is what the record tells, one line for each day: the day it joined, and the badges it received.
+  function days(card, held) {
+    const byDay = new Map(); // the day in words -> {at, lines, badges}
+    const on = (ts) => {
+      const day = dateOf(ts);
+      if (day && !byDay.has(day)) {
+        byDay.set(day, { at: Date.parse(ts), lines: [], badges: [] });
+      }
+      return byDay.get(day);
+    };
+    const joined = on(card.enrolled_at);
+    if (joined) {
+      joined.lines.push("Joined the network.");
+    }
+    for (const b of held) {
+      const day = on(b.awarded_at);
+      if (day) {
+        day.badges.push(b.label);
       }
     }
-    const held = (Array.isArray(card.badges) ? card.badges : []).filter(validBadge);
-    $("hero-badges-window").hidden = false;
-    setText(
-      $("hero-badges-intro"),
-      held.length
-        ? label + " holds " + held.length + (held.length === 1 ? " verified Community Tokens badge." : " verified Community Tokens badges.")
-        : label + " is enrolled and ready for its first Community Tokens badge."
-    );
-    if (held.length) {
-      $("hero-badges-list").replaceChildren(...held.map((b) => renderAwardedBadge(b, libById.get(b.id))));
-    } else {
-      $("hero-badges-list").replaceChildren(el("p", "empty", "Badges appear automatically once the gateway records qualifying compute or Foundation awards."));
-    }
+    return [...byDay].sort((a, b) => a[1].at - b[1].at).map(([day, d]) => {
+      const li = el("li");
+      if (d.badges.length > 0) {
+        d.lines.push("Received the " + both(d.badges) + (d.badges.length === 1 ? " badge." : " badges."));
+      }
+      li.append(el("b", "", day), " ", el("span", "", d.lines.join(" ")));
+      return li;
+    });
+  }
 
-    const first = !shown;
-    if (first) {
-      shown = card.name;
-      window.setTimeout(() => statuses.start(), 5000);
+  // did is a node's part in a page. Its publisher wrote the role, so a plain verb alone is taken at its word.
+  const did = (role) => ({ reads: "Read it aloud", writes: "Wrote for it", paints: "Painted the pictures" })[words(role)] || "Helped make it";
+
+  function works(r, card) {
+    const since = Date.parse(card.enrolled_at);
+    return (r.ok ? list(r.data) : []).filter((it) => it && typeof it.preview_url === "string" && it.preview_url.startsWith("/api/showcase/") &&
+      !(Date.parse(it.updated_at) < since)).flatMap((it) => { // a page older than the box names an earlier holder of its name
+      const nodes = list(it.nodes).length > 0 ? it.nodes : [{ box: it.code_box }, { box: it.image_box }];
+      const mine = nodes.find((n) => n && words(n.box) === card.name);
+      if (!mine) {
+        return [];
+      }
+      const title = words(it.title) || String(it.id);
+      const a = el("a");
+      a.href = it.preview_url;
+      const cover = Object.hasOwn(COVERS, it.id) ? COVERS[it.id] : "";
+      if (cover) {
+        const img = el("img", "cover");
+        img.loading = "lazy";
+        img.srcset = cover.replace("180", "120") + " 1x, " + cover.replace("180", "240") + " 2x";
+        img.src = cover;
+        img.width = 120;
+        img.height = 160;
+        img.alt = "";
+        a.append(img);
+      } else {
+        a.append(el("span", "cover cloth"));
+      }
+      const says = el("span", "says");
+      const name = el("b");
+      name.append(...title.split(/(?=\.[a-z]{2})/i).flatMap((part, i) => (i === 0 ? [part] : [el("wbr"), part]))); // a narrow line breaks ahead of .exe
+      says.append(name, " ", el("span", "", did(mine.role)));
+      a.append(says);
+      const li = el("li");
+      li.append(a);
+      return [li];
+    });
+  }
+
+  function drawStory(card, held, stories) {
+    const parts = [[$("hero-made"), $("hero-made"), made(card.usage || {})],
+      [$("hero-works"), $("hero-works").querySelector("ul"), works(stories, card)],
+      [$("hero-days-part"), $("hero-days"), days(card, held)]];
+    let any = false;
+    for (const [part, ul, items] of parts) {
+      ul.replaceChildren(...items);
+      part.hidden = items.length === 0;
+      any = any || items.length > 0;
     }
-    wireEmbedGenerator(card.name, card.display_name, held);
-    CT.ownBox(card.name);
-    // The box's card in the dashboard leads here. The fonts set the heights above it.
-    if (first && location.hash === "#invite-a-friend") {
-      document.fonts.ready.then(() => CT.inviteFriend());
+    $("story-window").hidden = !any;
+  }
+
+  // ---- HeroBadges.exe and CommunityBadges.exe ----
+
+  function heldBadge(b, box, libEntry) {
+    const known = libEntry || {};
+    const a = el("a", "", b.label);
+    a.href = "/badges?box=" + encodeURIComponent(box) + "#" + b.id;
+    a.setAttribute("aria-label", b.label + " details");
+    const kind = el("p", "badge-kind");
+    kind.append(el("span", "src", KINDS[known.kind] || "Verified badge"));
+    const day = dateOf(b.awarded_at);
+    if (day) {
+      kind.append(" ", el("span", "nowrap", "Awarded " + day));
     }
-    // A link to the badges finds their window hidden until now. The fonts set the heights above it.
-    if (location.hash === "#hero-badges-window") {
-      document.fonts.ready.then(() => $("hero-badges-window").scrollIntoView({ block: "start" }));
+    return pinned({ id: b.id, image_2x: b.image_2x, image_4x: BADGE_IMG.test(known.image_4x) ? known.image_4x : "",
+      picture: CT.validPicture(known.picture) ? known.picture : null },
+    { id: "held-" + b.id, cls: "badge-entry", name: a, lines: [kind, el("p", "badge-how", b.how_earned)] });
+  }
+
+  function drawBadges(card, held, library) {
+    const label = nameOf(card);
+    $("hero-badges-intro").replaceChildren(place(label), held.length
+      ? " holds " + num(held.length) + (held.length === 1 ? " verified Community Tokens badge." : " verified Community Tokens badges.")
+      : " is enrolled and ready for its first Community Tokens badge.");
+    const byId = new Map(library.filter((b) => b && ID_RE.test(b.id)).map((b) => [b.id, b]));
+    $("hero-badges-list").replaceChildren(...(held.length ? shelf(held.map((b) => heldBadge(b, card.name, byId.get(b.id))))
+      : [el("p", "case-note", "Badges appear automatically once the gateway records qualifying compute or Foundation awards.")]));
+  }
+
+  const unpicked = new Set(); // the badges that the owner left out of the code, which a new drawing keeps
+  let embed = null; // {box, name, held}
+
+  // drawEmbed writes the footer's preview and its code, which stands on other people's sites.
+  function drawEmbed() {
+    const picked = embed.held.filter((b) => !unpicked.has(b.id));
+    $("embed-copy").disabled = picked.length === 0;
+    if (!picked.length) {
+      $("embed-preview").replaceChildren(el("p", "empty", "Select at least one badge above."));
+      setText($("embed-bundle"), "");
+      return;
+    }
+    const strip = el("div", "embed-strip");
+    strip.append(...picked.map((b) => small(b, b.label)));
+    $("embed-preview").replaceChildren(strip);
+    const site = location.origin;
+    const to = '<a href="' + attr(site + heroPath(embed.box)) + '"';
+    const img = (b) => '<img src="' + attr(site + b.image) + '" width="88" height="31" alt="' + attr(b.label) + '">';
+    const aria = embed.name + " on Community Tokens (" + picked.length + (picked.length === 1 ? " badge" : " badges") + ")";
+    setText($("embed-bundle"), $("embed-single-link").checked
+      ? to + ' aria-label="' + attr(aria) + '">' + picked.map(img).join("") + "</a>"
+      : picked.map((b) => to + ">" + img(b) + "</a>").join("\n"));
+  }
+
+  function drawPicks(card, held) {
+    $("hero-embed-window").hidden = held.length === 0;
+    embed = { box: card.name, name: nameOf(card), held: held };
+    $("embed-checks").replaceChildren(...held.map((b) => {
+      const label = el("label", "tick embed-check");
+      const tick = el("input");
+      tick.type = "checkbox";
+      tick.checked = !unpicked.has(b.id);
+      tick.value = b.id;
+      label.append(tick, el("span", "", b.label));
+      return label;
+    }));
+    drawEmbed();
+  }
+  $("embed-checks").addEventListener("change", (e) => {
+    if (e.target.checked) {
+      unpicked.delete(e.target.value);
+    } else {
+      unpicked.add(e.target.value);
+    }
+    drawEmbed();
+  });
+  $("embed-single-link").addEventListener("change", drawEmbed);
+
+  // ---- Edit profile (PATCH /api/boxes/{name}) ----
+
+  const panel = $("hero-edit-panel");
+  const fields = [["edit-display-name", "display_name"], ["edit-location", "location"], ["edit-description", "description"]];
+
+  function edit(on) {
+    panel.hidden = !on;
+    $("hero-edit-toggle").setAttribute("aria-expanded", String(on));
+    $("edit-owner-key").value = "";
+    say($("edit-status"), "", false);
+    if (on) {
+      for (const [id, field] of fields) {
+        $(id).value = words(shown.card[field]);
+      }
+      $("edit-owner-key").focus();
+    } else {
+      $("hero-edit-toggle").focus({ preventScroll: true });
+    }
+  }
+  $("hero-edit-toggle").addEventListener("click", () => edit(panel.hidden));
+  $("edit-cancel").addEventListener("click", () => edit(false));
+
+  window.addEventListener("pagehide", () => { // Back would show the page with the key in it
+    $("edit-owner-key").value = "";
+  });
+
+  panel.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const status = $("edit-status");
+    const key = $("edit-owner-key").value.trim();
+    if (!key) {
+      say(status, "Paste this box's owner key first.", true);
+      $("edit-owner-key").focus();
+      return;
+    }
+    $("edit-save").disabled = true;
+    say(status, "Saving...", false);
+    const r = await call("PATCH", "/api/boxes/" + encodeURIComponent(box), {
+      headers: { Authorization: "Bearer " + key },
+      body: Object.fromEntries(fields.map(([id, field]) => [field, $(id).value.trim()])),
+    });
+    $("edit-save").disabled = false;
+    if (!r.ok) {
+      say(status, r.status === 0 ? "Could not reach the gateway." : r.data && r.message ? r.message : "Could not update profile.", true);
+      return;
+    }
+    edit(false);
+    announce("Saved.");
+    await loadHero();
+  });
+
+  $("hero-invite").addEventListener("click", () => CT.inviteFriend());
+
+  // ---- The heroes next door ----
+
+  function drawNeighbours(card, cards, view) {
+    const byName = new Map(cards.map((c) => [c.name, c]));
+    const row = [...view.entries.keys()].filter((n) => byName.has(n));
+    const at = row.indexOf(card.name);
+    $("next-door").hidden = at < 0 || row.length < 3;
+    if (!$("next-door").hidden) {
+      for (const [id, n] of [["hero-before", at - 1], ["hero-after", at + 1]]) {
+        const next = byName.get(row[(n + row.length) % row.length]);
+        $(id).href = heroPath(next.name);
+        setText($(id).querySelector("bdi"), nameOf(next));
+      }
     }
   }
 
-  const boxName = requestedBox();
-  if (boxName) {
-    loadHero(boxName);
+  // loadHero reads the computer and everything about it, and draws its page. The first time it goes where the
+  // address leads, once all that stands above has its height.
+  async function loadHero() {
+    const [cardRes, board, badgeRes, vouchRes, heroRes, boxesRes, stories] = await Promise.all([
+      call("GET", "/api/boxes/" + encodeURIComponent(box)),
+      call("GET", "/api/leaderboard"),
+      call("GET", "/api/badges"),
+      call("GET", "/api/vouches?subject_type=box&subject_id=" + encodeURIComponent(box)),
+      call("GET", "/api/heroes"),
+      call("GET", "/api/boxes"),
+      call("GET", "/api/showcase"),
+    ]);
+    if (cardRes.status === 404) {
+      open(false);
+      $("shopfront").hidden = false; // the answer before this one may have hidden it
+      nameSign("Heroes");
+      notice("Who lives here?", "Hero profile not found for " + box + ".",
+        "The name may have a typo, or that computer has left the network. Every hero of today stands on the shelf below, and there is a place for yours.", false);
+      loadDirectory();
+      return;
+    }
+    if (!cardRes.ok || !isBox(cardRes.data)) {
+      if (!shown) { // a page that is there already stays
+        open(false);
+        $("shopfront").hidden = true;
+        directoryPart.hidden = true;
+        notice("The line is busy", cardRes.message || "The hero profile did not load.", "This page is about " + box + ". The computer itself may be well.", true);
+        nameSign(box);
+      }
+      return;
+    }
+
+    const card = cardRes.data;
+    const view = heroesOf(heroRes);
+    const others = boxesRes.ok && Array.isArray(boxesRes.data) ? boxesRes.data.filter(isBox) : [];
+    const held = list(card.badges).filter(validBadge);
+    const vouchers = vouchRes.ok && vouchRes.data ? list(vouchRes.data.vouchers).filter((v) => typeof v === "string" && v) : [];
+    const first = !shown;
+    const entry = view.entries.get(card.name);
+    shown = { card: card, room: roomsOf(others, view).get(card.name) || furnish([card]).get(card.name), kind: entry && entry.kind, today: view.today === card.name };
+    $("hero-notice").hidden = true;
+    $("hero-wait").hidden = true;
+    $("hero-profile").hidden = false;
+    drawCard(card, view, board.ok && board.data ? list(board.data.founding) : [], vouchers);
+    drawStatuses(card);
+    drawParts(card);
+    drawStory(card, held, stories);
+    drawBadges(card, held, badgeRes.ok ? list(badgeRes.data) : []);
+    drawPicks(card, held);
+    drawNeighbours(card, others, view);
+    CT.ownBox(card.name);
+    open(true, true);
+    if (first) {
+      window.setTimeout(() => statuses.start(), 5000);
+      document.fonts.ready.then(arrive);
+    }
+  }
+
+  // arrive goes to the part that the address names, which was hidden until now. The box's card in the dashboard
+  // leads to the invite.
+  function arrive() {
+    let to = null;
+    try {
+      to = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    } catch (e) {
+      return;
+    }
+    if (to && to.id === "invite-a-friend") {
+      CT.inviteFriend();
+    } else if (to && to.closest(".floor") && to.getClientRects().length > 0) {
+      to.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }
+
+  $("hero-again").addEventListener("click", async () => {
+    const b = $("hero-again");
+    b.disabled = true;
+    await loadHero();
+    b.disabled = false;
+    const to = shown ? $("hero-title") : b.hidden ? $("notice-title") : b;
+    if (to !== b) {
+      to.tabIndex = -1;
+    }
+    to.focus({ preventScroll: true });
+  });
+
+  if (box) {
+    nameSign(box);
+    open(true, false);
+    loadHero();
   } else {
+    document.title = "Heroes · Community Tokens";
+    open(false);
     loadDirectory();
   }
-  CT.siteInfo();
 });

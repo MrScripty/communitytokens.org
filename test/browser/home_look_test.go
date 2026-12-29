@@ -122,10 +122,10 @@ func TestHomeBehindDoor(t *testing.T) {
 			p.wait("the answer held", `!!window.go`, 5*time.Second)
 			p.click(".door.open [data-shut]")
 			p.do("let it through", chromedp.Evaluate[chromedp.Void](`void (window.hold = "", window.go())`))
-			const live = "Your box is live. Continue here to save its owner key: the page shows it once."
+			const live = "Your computer has joined. Continue here to save its owner key: the page shows it once."
 			p.wait("the news that the box is live", news+` === "`+live+`|`+lime+`|`+live+`" && document.querySelector("#announce").textContent === "`+live+`"`, 10*time.Second)
 			p.click(`[data-open="share"]`)
-			p.stands("share 4; Step 4 of 4; Your box is live")
+			p.stands("share 4; Step 4 of 4; Your computer has joined")
 			p.finish(s)
 		})
 	}
@@ -212,6 +212,16 @@ func TestHomeClosedWindows(t *testing.T) {
 				}
 				if w.id == "home-activity" {
 					p.snap("activity", "")
+					for _, width := range []int64{701, 768, 834, 901, 999, 1000, 1040, 1141, 1240, 1241, 1366, 1500, 1600, 1800, 2000} {
+						if vp.width != 1000 {
+							break // once is enough
+						}
+						p.do("another screen", chromedp.EmulateViewport(width, vp.height))
+						if cut := eval[[]string](p, "what the taskbar cuts", taskCuts); len(cut) > 0 {
+							t.Errorf("at %d px with Recent Activity closed the taskbar cuts %q", width, cut)
+						}
+					}
+					p.do("back", chromedp.EmulateViewport(vp.width, vp.height, chromedp.EmulateScale(vp.scale)))
 				}
 				p.press("bring it back", kb.Enter)
 				if w.id == "home-activity" && vp.mobile { // it stands under the map, to which Network leads
@@ -229,12 +239,16 @@ func TestHomeClosedWindows(t *testing.T) {
 }
 
 // taskCuts are the labels of the taskbar whose letters are wider than their place or run out of their button.
-const taskCuts = `[...document.querySelectorAll(".task .btn > span:not(.visually-hidden)")].filter((s) => s.checkVisibility()).filter((s) => {
+const taskCuts = `(() => {
+	const clock = document.querySelector("#clock"); // two digits for the hour, whatever the time of this run
+	if (clock.textContent) clock.textContent = "10:58 p.m.";
+	return [...document.querySelectorAll(".task .btn > span:not(.visually-hidden)")].filter((s) => s.checkVisibility()).filter((s) => {
 	const r = document.createRange(), b = s.closest(".btn").getBoundingClientRect(), c = s.getBoundingClientRect();
 	r.selectNodeContents(s);
 	const t = r.getBoundingClientRect();
 	return t.width > c.width + 0.1 || t.left < b.left + 1.5 || t.right > b.right - 1.5 || parseFloat(getComputedStyle(s).letterSpacing) < 0 || b.right > innerWidth;
-}).map((s) => s.innerText + " of " + s.getBoundingClientRect().width.toFixed(1) + " px")`
+}).map((s) => s.innerText + " of " + s.getBoundingClientRect().width.toFixed(1) + " px");
+})()`
 
 // TestHomeLabels: on the narrowest phones each button of the taskbar has room for its whole word.
 func TestHomeLabels(t *testing.T) {
@@ -429,10 +443,10 @@ func TestHomeMenuRow(t *testing.T) {
 	f := startHomeAPI(t)
 	p := newTab(t, viewport{name: "menu-row", width: 1440, height: 900, scale: 1})
 	openHome(p, f)
-	for _, w := range []int64{701, 768, 1024, 1140, 1200, 1201, 1249, 1250, 1280, 1366, 1440, 1920, 2560} {
+	for _, w := range []int64{701, 768, 1024, 1140, 1200, 1249, 1250, 1280, 1319, 1320, 1366, 1439, 1440, 1920, 2560} {
 		p.do("the width", chromedp.EmulateViewport(w, 900))
 		want := "10 words on 1 rows, 2 beside them, no button"
-		if w <= 1200 {
+		if w < 1250 {
 			want = "0 words on 0 rows, 0 beside them, a button"
 		}
 		if got := eval[string](p, "the menu", `(() => { const seen = [...document.querySelectorAll("#menubar a")].filter((a) => a.checkVisibility()), l = seen.filter((a) => !a.closest(".aid")).map((a) => Math.round(a.getBoundingClientRect().top));

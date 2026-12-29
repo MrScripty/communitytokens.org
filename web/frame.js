@@ -1,6 +1,6 @@
-// What the landing page, the shelves and the page of each entry share: the pause of all motion, which is
-// remembered, the rest of what nobody sees, the boxes that lean towards the pointer, and the taskbar with
-// its Start menu, its marks, its clock and the count of computers that are awake.
+// What every page in the frame shares (frame.go): the pause of all motion, which is remembered, the rest of what
+// nobody sees, the tabs of a window, the boxes that lean towards the pointer, and the taskbar with its Start
+// menu, its marks, its clock and the count of computers that are awake.
 "use strict";
 
 (function () {
@@ -67,7 +67,27 @@
     }
   }
 
-  rest(all(".hero, .roof, .slot, .bulbs, .pane, .ground, .stage, .plate, .cast, .way, .shots figure"));
+  rest(all(".floor, .hero, .roof, .slot, .bulbs, .pane, .ground, .stage, .plate, .cast, .way, .shots figure"));
+
+  // ---- Tabs ----
+
+  // <div class="tabs" role="group" data-tabs="log"> holds a button with data-show for each leaf of the window,
+  // and the leaf is an element with data-leaf="log:" and the same word. The page is written with one of them
+  // pressed and the other leaves hidden. A drawing in a leaf that was hidden takes its size on the resize.
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tabs] button[data-show]");
+    if (!b) {
+      return;
+    }
+    const tabs = b.closest("[data-tabs]");
+    for (const other of tabs.querySelectorAll("button[data-show]")) {
+      other.setAttribute("aria-pressed", String(other === b));
+    }
+    for (const leaf of all('[data-leaf^="' + tabs.dataset.tabs + ':"]')) {
+      leaf.hidden = leaf.dataset.leaf !== tabs.dataset.tabs + ":" + b.dataset.show;
+    }
+    window.dispatchEvent(new Event("resize"));
+  });
 
   // ---- Boxes ----
 
@@ -114,28 +134,67 @@
   for (const door of all('[popovertarget="menu"]')) {
     door.addEventListener("click", () => menu.classList.toggle("from-top", door.classList.contains("menu-door")));
   }
+  // The arrows go from line to line and round, Home and End to the first and the last. A link closes the menu, since it
+  // may lead to a part of this page.
+  menu.addEventListener("keydown", (e) => {
+    const lines = [...menu.querySelectorAll("a, button")].filter((l) => l.checkVisibility());
+    const at = lines.indexOf(document.activeElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[e.key];
+    if (to !== undefined) {
+      e.preventDefault();
+      lines.at(to % lines.length).focus();
+    }
+  });
+  menu.addEventListener("click", (e) => {
+    if (e.target.closest("a")) {
+      menu.hidePopover();
+    }
+  });
 
-  // The button of the part that is in front is pressed in. After the end of the last part, none is.
-  const parts = all('.task .parts a[href^="#"]').map((a) => ({ a: a, part: document.getElementById(a.hash.slice(1)) })).filter((p) => p.part);
-
-  function mark() {
+  // front is the element of list that somebody reads now: the last that has begun above the middle of the
+  // screen, and where nothing more scrolls the last in sight. Before the first of them it is the first, and
+  // after the end of the last it is null.
+  function front(list) {
     const line = window.innerHeight * 0.45;
-    const there = parts.map((p) => ({ a: p.a, r: p.part.getBoundingClientRect() })).filter((p) => p.r.height > 0);
+    const there = list.map((el) => ({ el: el, r: el.getBoundingClientRect() })).filter((p) => p.r.height > 0);
     const begun = there.filter((p) => p.r.top <= line);
-    let best = begun.reduce((b, p) => (b && b.r.top >= p.r.top ? b : p), null);
-    if (best && begun.length === there.length && best.r.bottom <= line) {
-      best = null;
-    } else if (!best) {
-      best = parts[0];
+    const best = begun.reduce((b, p) => (b && b.r.top >= p.r.top ? b : p), null);
+    if (!best) {
+      return list[0] || null;
     }
-    for (const p of parts) {
-      p.a.setAttribute("aria-current", String(!!best && p.a === best.a));
+    if (begun.length === there.length && best.r.bottom <= line) {
+      return null;
     }
+    const box = best.el.closest(".window.is-max > .window-body") || document.scrollingElement;
+    const end = box.scrollTop + box.clientHeight >= box.scrollHeight - 2;
+    return end ? there.reduce((b, p) => (p.r.top < window.innerHeight && p.r.top > b.r.top ? p : b), best).el : best.el;
   }
 
-  mark();
-  window.addEventListener("scroll", mark, { passive: true });
+  // follow runs fn now and whenever something scrolls, a window that fills the screen too, or changes size.
+  const followers = [];
+  function follow(fn) {
+    followers.push(fn);
+    fn();
+  }
+  const mark = () => followers.forEach((fn) => fn());
+  window.addEventListener("scroll", mark, { passive: true, capture: true });
   window.addEventListener("resize", mark);
+
+  // The button of the part that is in front is pressed in. A page of one screen, with no street, marks its own.
+  const parts = all('.task .parts a[href^="#"]').map((a) => ({ a: a, part: document.getElementById(a.hash.slice(1)) })).filter((p) => p.part);
+  follow(() => {
+    if (!document.querySelector(".ground")) {
+      return;
+    }
+    // A window that fills the screen has the others behind it: its own part is in front, or the one it lies in.
+    const big = document.querySelector(".window.is-max");
+    const near = big ? parts.filter((p) => big.contains(p.part)) : parts;
+    const around = big && parts.find((p) => p.part.contains(big));
+    const now = near.length > 0 ? front(near.map((p) => p.part)) : around ? around.part : null;
+    for (const p of parts) {
+      p.a.setAttribute("aria-current", String(p.part === now));
+    }
+  });
 
   const clock = document.getElementById("clock");
   const tick = () => window.CT.setText(clock, new Date().toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" }));
@@ -165,8 +224,9 @@
     }
   }
 
-  // The landing page reads the count for its map, and the site's settings too, and hands the count on.
-  if (!document.querySelector("[data-net-figure]")) {
+  // A page with a map reads the count for it, and the site's settings too, and hands the count on. The messenger on a
+  // box's own address reaches that box alone.
+  if (!document.querySelector("[data-net-figure]") && !document.body.hasAttribute("data-box")) {
     window.CT.poller(async () => {
       const r = await window.CT.call("GET", "/api/stats");
       awake(r.ok && r.data ? r.data.boxes_online : null);
@@ -174,5 +234,6 @@
     window.CT.siteInfo();
   }
 
-  window.CTShowcase = { rests: rests, rest: rest, lean: lean, awake: awake, mark: mark };
+  window.CTFrame = { rests: rests, rest: rest, lean: lean, awake: awake, mark: mark, front: front, follow: follow };
+  window.CTShowcase = window.CTFrame; // the name that app.js has for it
 })();

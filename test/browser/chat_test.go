@@ -650,7 +650,7 @@ func (p *chatTab) checkDonate(where string) {
 		return
 	}
 	got := p.eval("the Donate line", `(() => { const l = document.querySelector("[data-donate-line]"), a = l.querySelector("a[data-donate]");
-		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
+		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("#about footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
 	if want := chatDonate + " | _blank | noopener noreferrer | false | true | " + chatDonateLine; got != want {
 		p.t.Errorf("Donate line %s %q, want %q", where, got, want)
 	}
@@ -1137,6 +1137,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("contacts' marks while offline %q, want grey on all four", got)
 	}
 	p.snap("box-host-offline", "")
+	p.click("#box-start-paste")
 	p.typeInto("#key", key)
 	p.click("#key-use")
 	if !p.check("key taken", `document.querySelector("#key-ask").hidden && document.querySelector("#key").value === ""`) {
@@ -1201,18 +1202,18 @@ func checkChatPage(t *testing.T, p *chatTab) {
 	t.Helper()
 	fonts := chatRun(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, ""))`))
-	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans") {
-		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
+	if !strings.Contains(strings.Join(fonts, ","), "Pixelify CT") {
+		t.Errorf("fonts loaded %q, want Pixelify CT", fonts)
 	}
 	fam := chatRun(p, "families", chromedp.Evaluate[[]string](`["h1", ".contact-name", "#transcript", "#message", "body"]
 		.map(s => s + ": " + getComputedStyle(document.querySelector(s)).fontFamily)`))
 	for _, f := range fam {
 		heading := strings.HasPrefix(f, "h1") || strings.HasPrefix(f, ".contact-name")
-		if heading != strings.Contains(f, "Pixelify Sans") || (!heading && !strings.Contains(f, "Verdana")) {
+		if heading != strings.Contains(f, "Pixelify CT") || (!heading && !strings.Contains(f, "Verdana")) {
 			t.Errorf("font family %q", f)
 		}
 	}
-	minSize := 14.0
+	minSize := 16.0
 	if p.vp.width >= 1920 {
 		minSize = 20
 	}
@@ -1257,7 +1258,7 @@ func checkChatPage(t *testing.T, p *chatTab) {
 		}
 	}
 	// A code block scrolls sideways on purpose (overflow-x auto), so its own scroll is no cut.
-	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact, .toolbar, .statusbar")]
+	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact-plate, .toolbar, .statusbar")]
 		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1 &&
 			!(el.matches("pre.code") && getComputedStyle(el).overflowX === "auto"))
 		.map(el => { const edge = el.getBoundingClientRect().right;
@@ -1339,7 +1340,10 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 					continue
 				}
 				switch pu.Path {
-				case "/_/status", "/_/site", "/_/img/logo-32.png", "/api/boxes", "/api/site", "/api/boxes/" + chatBox:
+				case "/_/status", "/_/site", "/api/boxes", "/api/browser-nodes", "/api/site", "/api/stats", "/api/boxes/" + chatBox:
+					continue
+				}
+				if strings.Contains(pu.Path, "/img/") { // the edge of a button that is pressed for the first time
 					continue
 				}
 				reqs = append(reqs, u)
@@ -1446,7 +1450,9 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 
 	// Box host without a key (local commands work before pasting a key), site /messenger with key,
 	// then box host with key (real document navigation between each).
-	checkOrigin("box host no key", s.boxOrigin+"/", false)
+	if !vp.mobile { // on a phone the start has the whole screen until there is a key
+		checkOrigin("box host no key", s.boxOrigin+"/", false)
+	}
 	checkOrigin("site /messenger", s.origin+"/messenger#k="+key, true)
 	checkOrigin("box host with key", s.boxOrigin+"/#k="+key, true)
 
@@ -1529,7 +1535,7 @@ func TestChatRooms(t *testing.T) {
 
 	// 1. No key: the room bar says to get one, with the key field's link.
 	p.click("#room-new")
-	p.wait("the room bar to ask for a key", meta+` === "Paste an API key first. Get a key"`, 5*time.Second)
+	p.wait("the room bar to ask for a key", meta+` === "Press Accept & Start Chatting first. Get a key"`, 5*time.Second)
 	if got, want := p.eval("the room bar's link", `document.querySelector("#room-meta a").href`), s.origin+"/#get-an-api-key"; got != want {
 		t.Errorf("the room bar links %q, want the key field's link %q", got, want)
 	}
@@ -1540,6 +1546,7 @@ func TestChatRooms(t *testing.T) {
 	// 2. A made-up key: the gateway refuses it, and the page forgets it.
 	const refused = "The gateway refused this key. Paste another one."
 	p.expect("/api/rooms", http.StatusUnauthorized)
+	p.click("#quick-start-paste")
 	p.typeInto("#key", "ctk_"+strings.Repeat("a", 32))
 	p.click("#key-use")
 	p.click("#room-new")

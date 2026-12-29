@@ -81,7 +81,9 @@ type fakeAPI struct {
 	banter      map[string]any            // the /api/banter a test sets; nil gives idle bunny
 	heroesSet   map[string]any            // fields of /api/heroes a test sets over the defaults (heroesOf)
 	cardOf      map[string]map[string]any // by the name of a box, fields of its card a test sets over cardSet
+	tabs        []any                     // the vouched browser tabs /api/browser-nodes lists; nil lists none
 	hits        map[string]int
+	answers     map[string]any // by path, what a test has the API say in place of what follows here
 }
 
 // hit is how many requests the path has had.
@@ -89,6 +91,14 @@ func (f *fakeAPI) hit(path string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.hits[path]
+}
+
+// answer is what a test has set for path.
+func (f *fakeAPI) answer(path string) (any, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	said, ok := f.answers[path]
+	return said, ok
 }
 
 func startFakeAPI(t *testing.T) *fakeAPI {
@@ -106,7 +116,7 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 		}
 		f.mu.Lock()
 		boxes, events, ledgerRows, delay, gwName := append([]standIn(nil), f.boxes...), append([]map[string]any(nil), f.events...), append([]map[string]any(nil), f.ledgerRows...), f.boxesDelay, f.gatewayName
-		board, ledgerTotal, statsSet, banter, gateways := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet), maps.Clone(f.banter), f.gateways
+		board, ledgerTotal, statsSet, banter, gateways, tabs := f.leaderboard, f.ledgerTotal, maps.Clone(f.statsSet), maps.Clone(f.banter), f.gateways, f.tabs
 		if r.URL.Path == "/api/activity" {
 			f.activityAt, f.activityAsk = append(f.activityAt, time.Now()), append(f.activityAsk, r.URL.RawQuery)
 		}
@@ -121,6 +131,11 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			panic(http.ErrAbortHandler)
 		}
 		var body any
+		if said, ok := f.answer(r.URL.Path); ok {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(said)
+			return
+		}
 		switch r.URL.Path {
 		case "/api/boxes":
 			select {
@@ -175,13 +190,13 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 				body = map[string]any{"speaker": "bunny", "text": ""}
 			}
 		case "/api/browser-nodes":
-			body = []any{}
+			body = append([]any{}, tabs...)
 		case "/api/constellation":
 			gws := gateways
 			if gws == nil {
 				gws = []map[string]any{}
 			}
-			body = map[string]any{"total_gateways": 1, "online_gateways": 1, "total_online_boxes": 0, "gateways": gws}
+			body = map[string]any{"total_gateways": max(1, len(gws)), "online_gateways": max(1, len(gws)), "total_online_boxes": 0, "gateways": gws}
 		case "/api/showcase":
 			body = []any{}
 		case "/api/heroes":
@@ -315,7 +330,7 @@ func callEvents(boxes []standIn) []map[string]any {
 // and two phones (390x844 and 412x915), where the audience may open the dashboard. No label,
 // computer, the gateway or its label may overlap another, every one stays inside the drawing, and
 // every declared place shows: on its label, or in the line under the drawing, or counted there as
-// on the cards below. The drawing keeps its height through a layout at an odd width, and on a
+// in the list below. The drawing keeps its height through a layout at an odd width, and on a
 // phone stays under 600 px high. The map's controls cost the labels nothing: no layout leaves more
 // places off its labels, or runs more links through them, than the drawing did before it became a map.
 func TestNetworkLabels(t *testing.T) {
@@ -487,7 +502,7 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 		t.Errorf("%s, %d boxes: the drawing is %.0f px high on a phone, want 160 to 600", size, len(boxes), r.Height)
 	}
 	more := 0
-	if m := regexp.MustCompile(`; (\d+) more on the cards\.$`).FindStringSubmatch(r.Line); m != nil {
+	if m := regexp.MustCompile(`; (\d+) more in the list below\.$`).FindStringSubmatch(r.Line); m != nil {
 		more, _ = strconv.Atoi(m[1])
 	}
 	missing := 0
@@ -511,7 +526,7 @@ func checkNetwork(t *testing.T, p *tab, boxes []standIn) {
 			missing++
 		}
 	}
-	if r.Line == "Declared places are on the cards." {
+	if r.Line == "Declared places are in the list below." {
 		more = missing
 	}
 	if missing != more {
@@ -567,7 +582,8 @@ func TestActivityFeed(t *testing.T) {
 	if len(recent) != 2 || !strings.HasSuffix(recent[0], "sevslaptop served 32 tokens") || !strings.HasSuffix(recent[1], "sevslaptop · Vancouver came online") {
 		t.Errorf("Recent Activity reads %q, want the call and the box coming online", recent)
 	}
-	p.snap("recent-activity", "#activity-window")
+	p.snapPart("recent-activity", "activity-window")
+	p.showLeaf("live-console")
 
 	// A new box comes online while every /api/boxes answer takes 4.5 s.
 	f.mu.Lock()
@@ -917,12 +933,12 @@ func TestStatsMedia(t *testing.T) {
 			p.wait("a dash where the API lacks the field", eq+` === "–" && `+images+` === "–" && `+videos+` === "–" && `+secs+` === "–"`, 15*time.Second)
 
 			if vp.width == 1920 {
-				// A 1080 projector less a browser's bar, with the taskbar showing: the live windows
+				// A 1080 projector less a browser's bar, with a window closed: the live windows
 				// still fit, and the network drawing keeps its floor.
 				setStats(nil)
 				p.wait("the media figures again", images+` === "4,321"`, 15*time.Second)
 				p.do("close the Ledger", chromedp.Click(chromedp.CSS("#usage-ledger .tb-close")))
-				p.wait("the taskbar", `!!document.querySelector(".taskbar") && document.querySelector(".taskbar").getClientRects().length > 0`, 5*time.Second)
+				p.wait("its place in the taskbar", `document.activeElement === document.querySelector('nav.task [data-window="usage-ledger"].gone')`, 5*time.Second)
 				p.do("resize to 1920x1040", chromedp.EmulateViewport(1920, 1040, chromedp.EmulateScale(vp.scale)))
 				p.wait("the layout at 1920x1040", `innerWidth === 1920 && innerHeight === 1040`, 5*time.Second)
 				pause(t.Context(), 300*time.Millisecond)
@@ -986,16 +1002,13 @@ func TestTopBoxesFollowLeaderboard(t *testing.T) {
 		return strings.Join(names, ",")
 	}
 
-	// On the projector the window has a fixed height and fit keeps the rows it shows, the first ones;
-	// on a phone the window grows and shows all five.
-	prefix := `((o, w) => o.length > 0 && (w + ",").startsWith(o + ","))(` + order + `, ` + jsString(want(board[:5])) + `)`
+	// The list scrolls in its window on the projector and on a phone, and has all five.
 	proj := newTab(t, viewport{name: "top-boxes-1920x1080", width: 1920, height: 1080, scale: 1})
 	proj.name = "dash"
 	setBoard(board...)
 	proj.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
-	proj.wait("the leaderboard's first rows", prefix, 15*time.Second)
-	t.Logf("projector shows %q", eval[string](proj, "the rows", order))
-	proj.snap("top-boxes", "#top-window")
+	proj.wait("the leaderboard's first five", order+` === `+jsString(want(board[:5])), 15*time.Second)
+	proj.snapPart("top-boxes", "top-window")
 	proj.finish(&site{port: f.port})
 
 	p := newTab(t, viewport{name: "top-boxes-390x844", width: 390, height: 844, scale: 2, mobile: true})

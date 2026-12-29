@@ -68,7 +68,11 @@ func TestHomeMap(t *testing.T) {
 			p.snap("first-screen", "")
 			first := []string{"#net", ".net-figures", "#try-public-ai", "#join-community", "#share-compute", `.begin a[href="#get-an-api-key"]`}
 			if vp.mobile {
-				first = append(first[:3], `.task a[href="#share-your-computer"]`, `.task a[href="#get-an-api-key"]`)
+				first = first[:3]
+				if vp.height < 780 {
+					first = first[2:] // on a low screen the ways in come before the map
+				}
+				first = append(slices.Clone(first), `.task a[href="#share-your-computer"]`, `.task a[href="#get-an-api-key"]`)
 			}
 			for _, sel := range first {
 				if got := eval[string](p, "first screen", `(() => {
@@ -239,25 +243,25 @@ func TestHomeMenuFolds(t *testing.T) {
 	f := startHomeAPI(t)
 	const look = `(() => {
 		const seen = (s) => document.querySelector(s).getClientRects().length > 0;
-		return [seen("#menu-toggle") ? "button" : "no button", seen("#menubar") ? "menu" : "no menu", document.querySelector("#menu-toggle").getAttribute("aria-expanded")].join(", ");
+		return [seen("#menu-toggle") ? "button" : "no button", seen("#menubar") ? "row of links" : "no links", document.querySelector("#menu").matches(":popover-open") ? "the Start menu" : "closed"].join(", ");
 	})()`
 	p := newTab(t, viewport{name: "home-menu", width: 390, height: 844, scale: 2, mobile: true})
 	openHome(p, f)
-	if got := eval[string](p, "the head", look); got != "button, no menu, false" {
+	if got := eval[string](p, "the head", look); got != "button, no links, closed" {
 		t.Errorf("a phone opens with %s", got)
 	}
 	p.click("#menu-toggle")
-	if got := eval[string](p, "the head", look); got != "button, menu, true" {
+	if got := eval[string](p, "the head", look); got != "button, no links, the Start menu" {
 		t.Errorf("after the button: %s", got)
 	}
 	p.snap("open", "")
-	p.click(`#menubar a[href="#how-it-works"]`)
-	if got := eval[string](p, "the head", look); got != "button, no menu, false" {
+	p.click(`#menu a[href="#how-it-works"]`)
+	if got := eval[string](p, "the head", look); got != "button, no links, closed" {
 		t.Errorf("after a link: %s", got)
 	}
 	w := newTab(t, viewport{name: "home-menu-wide", width: 1280, height: 800, scale: 1})
 	openHome(w, f)
-	if got := eval[string](w, "the head", look); !strings.HasPrefix(got, "no button, menu") {
+	if got := eval[string](w, "the head", look); !strings.HasPrefix(got, "no button, row of links") {
 		t.Errorf("a wide screen shows %s", got)
 	}
 	p.finish(&site{port: f.port})

@@ -1,30 +1,6 @@
 {{/* The reception desk at /sysop (sysop.go, ADR 0089): a message to the community's human team. The page sends
-nothing itself. letter.js writes the message into a mail link and copies it, and sysop.js knows the topics. */ -}}
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Message the Sysop · Community Tokens</title>
-<meta name="description" content="Write to the human team of Community Tokens: help, joining, the Showcase, a fault, a partnership. You need no key.">
-{{template "icons"}}
-<link rel="stylesheet" href="/showcase.css">
-<link rel="stylesheet" href="/sysop.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/showcase-shared.js" defer></script>
-<script src="/letter.js" defer></script>
-<script src="/sysop.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body class="sysop">
-<a class="skip" href="#main">Skip to the message</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
-<header class="window top">
-  <a class="home" href="/"><img src="/img/logo.webp" width="36" height="36" alt=""><span>Community Tokens <b>Sysop</b></span></a>
-  {{template "head-menu" "/sysop"}}
-</header>
-
+nothing itself. letter.js writes the message into a mail link and copies it, and sysop.js knows the topics.
+The frame writes what stands around it. */ -}}
 <main id="main">
 <section class="lobby" aria-labelledby="sysop-title">
   <div class="panes" aria-hidden="true"></div>
@@ -48,11 +24,7 @@ nothing itself. letter.js writes the message into a mail link and copies it, and
         <div class="titlebar">
           <img src="/img/showcase/icon-letter.svg" width="20" height="20" alt="">
           <h2 id="message-title">New message</h2>
-          <span class="title-buttons">
-            <button type="button" class="tb-min" aria-label="Minimize New message"><span></span></button>
-            <button type="button" class="tb-max" aria-label="Maximize New message"><span></span></button>
-            <button type="button" class="tb-close" aria-label="Close New message"><span></span></button>
-          </span>
+          {{template "buttons" "New message"}}
         </div>
         <div class="window-body">
           <form id="letter" data-to="{{inbox}}" autocomplete="off" novalidate>
@@ -102,15 +74,3 @@ nothing itself. letter.js writes the message into a mail link and copies it, and
   </ul>
 </section>
 </main>
-
-{{template "street" "/sysop"}}
-<nav class="task" aria-label="This page">
-  {{template "start"}}
-  <div class="parts">
-    <a class="btn" href="#message" data-window="message"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><span><i class="long">New message</i><i class="brief">Write</i></span></a>
-    <a class="btn" href="#more"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">More at the desk</i><i class="brief">More</i></span></a>
-  </div>
-  {{template "tray"}}
-</nav>
-</body>
-</html>

@@ -57,12 +57,14 @@ func TestBadgeImages(t *testing.T) {
 			}
 		}
 	}
-	// The pages and the other images still revalidate on each load.
-	for _, p := range []string{"/", "/dashboard", "/badges", "/badges.js", "/img/icons/globe-24.png", "/img/hall.png"} {
+	// The pages, sheets and scripts revalidate on each load. A page has dozens of pictures, so a browser that comes
+	// back within a day asks for none of them.
+	for p, want := range map[string]string{"/": "no-cache", "/dashboard": "no-cache", "/badges": "no-cache", "/badges.js": "no-cache", "/frame.css": "no-cache",
+		"/img/icons/globe-24.png": "public, max-age=86400", "/img/hall.png": "public, max-age=86400", "/img/showcase/cast-frog.webp": "public, max-age=86400"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
-		if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
-			t.Errorf("%s: Cache-Control %q, want no-cache", p, got)
+		if got := rec.Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s: Cache-Control %q, want %q", p, got, want)
 		}
 	}
 }
@@ -83,7 +85,7 @@ func artPictures() []badges.Picture {
 }
 
 // TestBadgeArt: each picture is compiled in and served as a PNG and as a WebP at 1x and 2x, the PNGs
-// at the size the manifest gives and twice it, each file under 300 KB, and revalidated on each load
+// at the size the manifest gives and twice it, each file under 300 KB, and kept for a day
 // where the badge images keep for a week.
 func TestBadgeArt(t *testing.T) {
 	h := Handler()
@@ -103,8 +105,8 @@ func TestBadgeArt(t *testing.T) {
 				t.Errorf("%s: %d %q", name, rec.Code, rec.Header().Get("Content-Type"))
 				continue
 			}
-			if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
-				t.Errorf("%s: Cache-Control %q, want no-cache", name, got)
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=86400" {
+				t.Errorf("%s: Cache-Control %q, want a day", name, got)
 			}
 			if rec.Body.Len() > 300_000 {
 				t.Errorf("%s is %d bytes, over 300 KB", name, rec.Body.Len())

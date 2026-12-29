@@ -327,7 +327,7 @@ func TestWayToAHuman(t *testing.T) {
 			deskShots(p)
 			mayCopy(p, s.origin)
 			openSteps(p, s, "/")
-			const link = `.menubar a[href="/sysop"]`
+			link := `.menubar a[href="/sysop"]`
 			press := func(sel string) {
 				t.Helper()
 				if !eval[bool](p, sel+" in sight", `(() => { const r = document.querySelector(`+jsString(sel)+`).getBoundingClientRect(); return scrollY === 0 && r.top >= 0 && r.bottom <= innerHeight && r.height > 0; })()`) {
@@ -337,6 +337,7 @@ func TestWayToAHuman(t *testing.T) {
 			}
 			if vp.mobile {
 				press("#menu-toggle")
+				link = `#menu a[href="/sysop"]`
 			}
 			press(link)
 			p.wait("the desk", `location.pathname === "/sysop" && !!document.querySelector("#letter [data-mail]")?.href.includes("&body=")`, 10*time.Second)
@@ -412,17 +413,21 @@ func TestSysopWindow(t *testing.T) {
 			seen(false)
 			p.click("#message .tb-min")
 			seen(true)
-			p.click("#message .tb-max")
-			if got := eval[[]float64](p, "the window's edges", `(() => { const r = document.getElementById("message").getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom]; })()`); !slices.Equal(got, []float64{0, 0, 0, 0}) {
-				t.Errorf("maximized, the window leaves %v of the screen free", got)
+			biggest := func() { // a phone has no button for it, as in all of the frame
+				t.Helper()
+				wbOf(p).dblclick("fill the screen", `document.getElementById("message-title")`)
 			}
-			for _, sel := range []string{"#message .tb-max", "#letter-text"} {
+			biggest()
+			if got := eval[[]float64](p, "the window's edges", `(() => { const r = document.getElementById("message").getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, document.querySelector("nav.task").getBoundingClientRect().top - r.bottom]; })()`); !slices.Equal(got, []float64{0, 0, 0, 0}) {
+				t.Errorf("maximized, the window leaves %v of the screen above the taskbar free", got)
+			}
+			for _, sel := range []string{"#message .tb-min", "#letter-text"} {
 				if !eval[bool](p, sel, `(() => { const el = document.querySelector(`+jsString(sel)+`), r = el.getBoundingClientRect(); return document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)?.closest(`+jsString(sel)+`) === el; })()`) {
 					t.Errorf("maximized, %s lies under something", sel)
 				}
 			}
 			p.snap("whole-screen", "")
-			p.click("#message .tb-max")
+			biggest()
 			if got := eval[string](p, "the text", `document.getElementById("letter-text").value`); got != "Hello" {
 				t.Errorf("the message became %q", got)
 			}
@@ -630,6 +635,9 @@ func TestHelpAndSupportInEveryMenu(t *testing.T) {
 					for _, fault := range eval[[]string](p, "the menu", menuFaults) {
 						t.Errorf("%s at %d px: %s", page, width, fault)
 					}
+					if fault := eval[string](p, "the row", `document.querySelector("header.top") ? `+headRow+` : ""`); fault != "" {
+						t.Errorf("%s at %d px: %s", page, width, fault)
+					}
 					if slices.Contains([]int64{1440, 768, 390}, width) {
 						p.snap(fmt.Sprintf("menu%s-%d", strings.ReplaceAll(page, "/", "-"), width), "header")
 					}
@@ -648,9 +656,9 @@ const menuFaults = `(() => {
 	let folded = "";
 	let links = both(head.querySelector("nav"));
 	if (!links.every(Boolean) && seen(fold)) {
-		if (fold.getAttribute("aria-expanded") !== "true") fold.click();
+		if (!menu.matches(":popover-open")) fold.click();
 		folded = "home";
-		links = both(head);
+		links = both(menu);
 	} else if (!links.every(Boolean) && menu) {
 		if (!seen(head.querySelector(".menu-door"))) out.push("the head has no Menu button");
 		menu.showPopover();

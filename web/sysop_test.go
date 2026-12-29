@@ -92,7 +92,7 @@ func TestRoleAddresses(t *testing.T) {
 	ours := regexp.MustCompile(`[\w.+-]+@(?:communitytokens|economyofwisdom)\.\w+`)
 	want := map[string][]string{
 		"index.html":    {"compute@communitytokens.org"},
-		"donate.html":   {"donations@communitytokens.org"},
+		"donate.html":   {"compute@communitytokens.org", "donations@communitytokens.org"},
 		"entry.html":    {"showcase@communitytokens.org"},
 		"security.html": {"security@communitytokens.org", "sysop@communitytokens.org"},
 		"sysop.html":    {"sysop@communitytokens.org"},
@@ -192,11 +192,7 @@ func TestMenusTellHelpFromSupport(t *testing.T) {
 	}
 	for _, page := range append([]string{"browser-node.html"}, pages...) {
 		got := squash(read(t, page))
-		class := ""
-		if page == "dashboard.html" {
-			class = ` class="button"`
-		}
-		want := `<li class="aid"><a` + class + ` href="/donate"` + here(page, "donate.html") + `>Support Public AI</a><a` + class + ` href="/sysop"` + here(page, "sysop.html") +
+		want := `<li class="aid"><a href="/donate"` + here(page, "donate.html") + `>Support Public AI</a><a href="/sysop"` + here(page, "sysop.html") +
 			` title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>`
 		if n := strings.Count(got, want); n != 1 {
 			t.Errorf("%s has %d menus with %s", page, n, want)
@@ -205,12 +201,14 @@ func TestMenusTellHelpFromSupport(t *testing.T) {
 			t.Errorf("%s still has a menu that says Support alone", page)
 		}
 		if strings.Contains(got, `id="menu"`) {
-			start := `<li><a href="/sysop"` + here(page, "sysop.html") + `><span>Message the Sysop<small>Contact our human team</small></span></a></li>`
-			if !strings.Contains(got, start) {
-				t.Errorf("%s: the Start menu lacks %s", page, start)
-			}
-			if !strings.Contains(got, `<li><a href="/donate">Support Public AI</a></li>`) {
-				t.Errorf("%s: the Start menu lacks Support Public AI", page)
+			menu := got[strings.Index(got, `id="menu"`):]
+			for _, line := range []string{ // with a picture, or as words alone in the short menu
+				`<a href="/sysop"` + here(page, "sysop.html") + `>(<img src="/img/showcase/icon-letter.svg"[^>]*>)?<span>Message the Sysop<small>Contact our human team</small></span></a></li>`,
+				`<a href="/donate"` + here(page, "donate.html") + `>(<img src="/img/icons/seedling-24.png"[^>]*>)?Support Public AI</a></li>`,
+			} {
+				if !regexp.MustCompile(line).MatchString(menu) {
+					t.Errorf("%s: the Start menu lacks %s", page, line)
+				}
 			}
 		}
 	}

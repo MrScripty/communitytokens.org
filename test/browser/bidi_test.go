@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func TestChatBidi(t *testing.T) {
 	served.Store(gatewayName)
 	card := map[string]any{"name": name, "display_name": display, "location": place, "status": "online", "slots": 2,
 		"in_flight": 0, "queue": 0, "models": []map[string]any{{"name": model}}}
-	chat := web.Chat()
+	chat, site := web.Chat(), web.Handler()
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body any
 		switch r.URL.Path {
@@ -49,6 +50,8 @@ func TestChatBidi(t *testing.T) {
 			body = card
 		case "/api/boxes":
 			body = []any{card}
+		case "/api/stats":
+			body = map[string]any{"boxes_online": 1}
 		case "/api/browser-nodes":
 			body = []any{}
 		case "/api/constellation":
@@ -56,7 +59,11 @@ func TestChatBidi(t *testing.T) {
 		case "/_/site", "/api/site":
 			body = map[string]any{"donate_url": "", "gateway_name": served.Load()}
 		default:
-			chat.ServeHTTP(w, r)
+			if strings.HasPrefix(r.URL.Path, "/_/") || r.URL.Path == "/" || r.URL.Path == "/messenger" {
+				chat.ServeHTTP(w, r)
+			} else { // the files of the frame, as the site has them
+				site.ServeHTTP(w, r)
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -111,7 +118,7 @@ func TestChatBidi(t *testing.T) {
 	// A phone: the status bar holds the whole line, wrapped.
 	served.Store(defaultName)
 	m := newChatTab(t, chatViewport{name: "gateway-390x844", width: 390, height: 844, scale: 2, mobile: true})
-	m.open(origin + "/")
+	m.open(origin + "/#k=ctk_" + strings.Repeat("a", 32))
 	m.wait("the status names the gateway", `document.querySelector("#status").textContent === "Connected to the `+defaultName+`" && document.fonts.status === "loaded"`, 10*time.Second)
 	if !m.check("the status fits its pane", `(() => { const s = document.querySelector("#status"); return s.scrollWidth <= s.clientWidth + 1; })()`) {
 		t.Error("the status line runs past its pane on a phone")

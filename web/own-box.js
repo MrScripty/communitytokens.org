@@ -52,7 +52,7 @@
 
   function day(ts) {
     const d = new Date(ts);
-    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" }) : "";
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "";
   }
 
   // tiles is a row of labelled values: [label, value, what is under it].
@@ -78,7 +78,7 @@
     wrap.setAttribute("role", "region");
     wrap.setAttribute("aria-labelledby", id);
     wrap.tabIndex = 0;
-    const t = el("table", "stack");
+    const t = el("table", "grid stack");
     const head = el("tr");
     for (const name of heads) {
       const th = el("th", "", name);
@@ -212,7 +212,9 @@
     notes.push("Test calls and calls with your own key do not count. A failed call counts too, also one that another box took over.");
     notes.push("After a repair, the operator can put your box back on the starting score. The history below stays as it is.");
     if (scored.length > 0) {
-      nodes.push(notesList(notes));
+      const fold = el("details", "fold");
+      fold.append(el("summary", "", "How the score works"), notesList(notes));
+      nodes.push(fold);
     }
 
     for (const top of Array.isArray(r.top_boxes) ? r.top_boxes : []) {
@@ -308,7 +310,7 @@
     const box = el("div", "copyable");
     const code = el("code", "code cmd-code", found.cmd);
     code.id = "own-cmd-" + i;
-    const copy = el("button", "copy", "Copy");
+    const copy = el("button", "btn sm copy", "Copy");
     copy.type = "button";
     copy.dataset.copy = code.id;
     copy.setAttribute("aria-label", "Copy the command");
@@ -478,7 +480,7 @@
 
   function minute(ts) {
     const d = new Date(ts);
-    return isNaN(d) ? DASH : d.toLocaleString("en-CA", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return isNaN(d) ? DASH : d.toLocaleString("en-GB", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   }
 
   const listOf = (v) => (Array.isArray(v) ? v : []);
@@ -542,7 +544,7 @@
     if (made && made.id === i.id) {
       words.append(" ", el("strong", "", "This is the link above."));
     }
-    const back = el("button", "", "Take back");
+    const back = el("button", "btn sm", "Take back");
     back.type = "button";
     back.dataset.invite = i.id;
     back.setAttribute("aria-label", "Take back the invite made " + minute(i.made_at));
@@ -665,7 +667,7 @@
       return;
     }
     if (!field.value.trim()) {
-      say(result, "Enter the owner key of " + current + " in the field above first.", true);
+      say(result, "Enter the owner key of " + current + " in the field Owner key first.", true);
       field.focus();
       return;
     }
@@ -681,6 +683,9 @@
     inviteBusy = false;
     drawInvites();
     say(result, end.words, end.bad);
+    if (!end.bad) {
+      say($("own-result"), ""); // it asked for the key and the press that made this
+    }
     if (next && (document.activeElement === document.body || document.activeElement === from)) {
       const to = end.refused ? field : next();
       const at = to.closest("[hidden]") ? $("own-invite-title") : to;
@@ -753,7 +758,7 @@
 
   // ---- The owner's own status (presence.js, ADR 0070) ----
 
-  const PLAN = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "long", day: "numeric" });
+  const PLAN = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "long", day: "numeric" });
 
   // drawShare sets the switch to what this browser shares for the box on the page. The line under it
   // answers a press, and goes once sharing starts or stops from somewhere else: the bar, another page
@@ -781,7 +786,7 @@
     }
     const key = field.value.trim();
     if (!key) {
-      say(result, "Enter the owner key of " + box + " in the field above first.", true);
+      say(result, "Enter the owner key of " + box + " in the field Owner key first.", true);
       field.focus();
       return;
     }

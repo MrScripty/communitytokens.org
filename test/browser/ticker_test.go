@@ -138,7 +138,17 @@ func tickerWalk(t *testing.T, vp viewport) {
 	p.do("press it", chromedp.KeyEvent(kb.Enter))
 	atRest := func(when string) {
 		t.Helper()
-		settles(p, "the lines "+when, `JSON.stringify(`+linesInSight+`) === `+jsString(`["`+strings.Join(tickerLines, `","`)+`"]`))
+		inSight := tickerLines
+		if vp.mobile { // the strip is one line high there, and a finger brings the others
+			inSight = tickerLines[:1]
+		}
+		settles(p, "the lines "+when, `JSON.stringify(`+linesInSight+`) === `+jsString(`["`+strings.Join(inSight, `","`)+`"]`))
+		if vp.mobile {
+			const slide = `document.querySelector(".ticker").scrollTo({ behavior: "instant", left: `
+			p.do("to the end of the strip", chromedp.Evaluate[chromedp.Void](slide+`9999 })`))
+			settles(p, "the end of the last line "+when, `document.querySelectorAll(".ticker .line")[2].getBoundingClientRect().right <= document.querySelector(".ticker").getBoundingClientRect().right + 1`)
+			p.do("back to its start", chromedp.Evaluate[chromedp.Void](slide+`0 })`))
+		}
 		if d := drift(p); d != 0 {
 			t.Errorf("%s the ticker moved %.1f px", when, d)
 		}

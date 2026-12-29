@@ -158,12 +158,12 @@ func TestOwnBoxWindows(t *testing.T) {
 
 			// Close goes to the taskbar and back; closing the second clears both.
 			p.click("#own-perf-window .tb-close")
-			p.click(".taskbar button")
+			p.click(":is(.taskbar button, .task .reopen)")
 			p.wait("the window back with its figures", opened+` && document.querySelector("#own-perf").textContent.includes("2nd of 6")`, 5*time.Second)
 			p.click("#own-perf-window .tb-close")
 			p.click("#own-hw-window .tb-close")
 			p.wait("closing both clears the page", cleared, 5*time.Second)
-			if got := eval[string](p, "the focus and the taskbar", `document.activeElement.id + " " + document.querySelectorAll(".taskbar button").length`); got != "own-key 0" {
+			if got := eval[string](p, "the focus and the taskbar", `document.activeElement.id + " " + document.querySelectorAll(".taskbar button, .task .reopen").length`); got != "own-key 0" {
 				t.Errorf("after closing both: focus and taskbar buttons %q, want own-key 0", got)
 			}
 

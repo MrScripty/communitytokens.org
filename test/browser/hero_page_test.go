@@ -6,7 +6,6 @@ package browser
 
 import (
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +26,7 @@ func openHero(t *testing.T, name, path string, set func(*fakeAPI)) (*tab, *fakeA
 }
 
 // TestHeroPageUnknownBox: the page says that it knows no box of that name, above the directory, and
-// goes on saying so once the directory is there. A directory that fails adds its own words.
+// goes on saying so once the directory is there. A directory that fails says so in its own place.
 func TestHeroPageUnknownBox(t *testing.T) {
 	const unknown = "Hero profile not found for nobody."
 	t.Run("the directory loads", func(t *testing.T) {
@@ -43,7 +42,8 @@ func TestHeroPageUnknownBox(t *testing.T) {
 	})
 	t.Run("the directory fails", func(t *testing.T) {
 		p, _ := openHero(t, "unknown-down", "/hero/nobody", func(f *fakeAPI) { f.down = []string{"/api/boxes"} })
-		p.wait("both messages", `document.getElementById("hero-error").textContent === `+jsString(unknown+" The server answered 500."), 10*time.Second)
+		p.wait("both messages", `document.getElementById("hero-error").textContent === `+jsString(unknown)+` &&
+			document.getElementById("directory-error").textContent === "The server answered 500."`, 10*time.Second)
 	})
 }
 
@@ -85,7 +85,7 @@ func TestHeroPageFigures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, _ := openHero(t, "figures-"+tc.name, "/hero/harbour", func(f *fakeAPI) { f.cardSet = tc.set })
-			p.wait("the figures", `document.querySelectorAll("#hero-stats .hero-stat").length === 6`, 10*time.Second)
+			p.wait("the figures", `document.querySelectorAll("#hero-stats .hero-stat").length === 4`, 10*time.Second)
 			if got := eval[string](p, "the figures", tiles); got != tc.want {
 				t.Errorf("the page shows %q, want %q", got, tc.want)
 			}
@@ -131,9 +131,8 @@ func TestHeroPageChatFollowsStatus(t *testing.T) {
 	if !chat() {
 		t.Error("the chat button did not come back with the box")
 	}
-	want := "http://harbour." + domain
-	if got := eval[string](p, "the chat address", `document.getElementById("hero-chat-link").href`); !strings.HasPrefix(got, want) {
-		t.Errorf("the chat button opens %q", got)
+	if got, want := eval[string](p, "the chat address", `document.getElementById("hero-chat-link").getAttribute("href")`), "/messenger?box=harbour"; got != want {
+		t.Errorf("the chat button opens %q, want %q, where nobody needs a key", got, want)
 	}
 
 	f.set([]standIn{{"kits", "Vancouver"}}, nil)

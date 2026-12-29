@@ -49,7 +49,7 @@ Proposed
 - `scripts/test/test_build.sh` compares the notices with the modules
   `go version -m` finds in each finished binary.
   `scripts/test/test_third_party_notices.sh` tests the refusals.
-- `LICENSE`, `web/vendor/`, `web/fonts/` and `web/chat/fonts/` become gate
+- `LICENSE`, `web/vendor/`, `web/fonts/` and `web/chat/fonts/` (gone since ADR 0082) become gate
   files, since a change there can stop a build.
 
 ## Consequences

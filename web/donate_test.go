@@ -83,14 +83,14 @@ func TestDonatePage(t *testing.T) {
 		`alt="Give the gift of compute: contribute compute power to Public AI"`,
 		`<a class="donate-gift" href="/#share-your-computer"`,
 		`<a class="donate-go" data-donate target="_blank" rel="noopener noreferrer" hidden aria-label="Donate">`,
-		`<p class="donate-mail" data-donate-fallback hidden>To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a>.</p>`,
+		`<p class="donate-mail well" data-donate-fallback hidden>To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p>`,
 		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
 			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
 		`An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
 		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>`,
 		`<li><a href="/showcase">Showcase</a></li>`,
 		`<script src="/common.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`,
-		`<link rel="stylesheet" href="/style.css">`,
+		`<link rel="stylesheet" href="/frame.css"> <link rel="stylesheet" href="/donate.css">`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("donate.html lacks %q", want)
@@ -107,7 +107,7 @@ func TestDonatePage(t *testing.T) {
 		t.Error("the page hard-codes a Stripe link")
 	}
 	// One house-style pass over the visible words.
-	words := visible(read(t, "donate.html"))
+	words := strings.Replace(visible(read(t, "donate.html")), "Open Government Licence – Vancouver", "", 1) // the licence's own name, in the foot
 	for _, bad := range []string{"—", "–", " just ", " really ", " basically ", " actually ", " simply "} {
 		if strings.Contains(words, bad) {
 			t.Errorf("donate.html has %q", bad)
@@ -115,6 +115,64 @@ func TestDonatePage(t *testing.T) {
 	}
 	if regexp.MustCompile(`(?i)\bnot\b[^.]*,\s*(but\s+)?\b`).MatchString(strings.ReplaceAll(words, "not-for-profit", "")) {
 		t.Errorf("donate.html has an X-not-Y sentence: %q", words)
+	}
+}
+
+// TestThreeGifts: money, compute and time each have a window of their own with the way to begin. A shared
+// computer stands beside the money, with a billboard, a heading and a big button as the money has. One line
+// says where to get help, and without a script the page still tells how to give.
+func TestThreeGifts(t *testing.T) {
+	html := squash(read(t, "donate.html"))
+	page := parsePage(t, "donate.html", html)
+	const repo = "https://github.com/economyofwisdom/communitytokens.org"
+	for id, want := range map[string][]string{
+		"support-give": {`<h1>Support the Future of Public AI</h1>`, `Looking for help? <a href="/sysop">Message the Sysop</a> to reach our human team.`, `<noscript><p class="donate-mail well">To give now, email <a href="mailto:donations@communitytokens.org">donations@communitytokens.org</a></p></noscript>`},
+		"give-compute": {
+			`<h2>Give the Gift of Compute</h2>`, `<a class="btn big go" href="/#share-your-computer">Share your computer</a>`,
+			"Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.", // the landing page's own words
+			"a model in Ollama, LM Studio, vLLM or llama.cpp", `href="mailto:compute@communitytokens.org?subject=Community%20Tokens%20invite%20request&amp;body=`, `href="/browser-node"`,
+			`or write to <span class="mail">compute@communitytokens.org</span>.`, // a mail link opens nothing on a computer without a mail program (ADR 0079)
+		},
+		"give-time": {`<h2 id="time-title">Give Your Time</h2>`, `href="` + repo + `/issues/new/choose"`, `href="` + repo + `/blob/main/CONTRIBUTING.md"`, `href="/showcase#add"`},
+	} {
+		if got := page.find(byID(id)); len(got) != 1 || !got[0].is("window") {
+			t.Errorf("the page has no window #%s", id)
+			continue
+		}
+		part, _, _ := strings.Cut(html[strings.Index(html, `id="`+id+`"`):], "</section>")
+		for _, w := range want {
+			if !strings.Contains(part, w) {
+				t.Errorf("#%s lacks %q", id, w)
+			}
+		}
+	}
+	// Both billboards show a hand that presses. The one for money leads to the payment link once there is one,
+	// and stays a picture while there is none.
+	if want := `<a class="donate-board" data-donate target="_blank" rel="noopener noreferrer">`; !strings.Contains(html, want) {
+		t.Errorf("the billboard for money lacks %q", want)
+	}
+	// The money and the compute are two halves of one floor, and the rest comes below them.
+	at := -1
+	for _, id := range []string{"support-give", "give-compute", "pathways", "give-time", "sustainability"} {
+		i := strings.Index(html, `id="`+id+`"`)
+		if i <= at {
+			t.Errorf("#%s stands at %d, ahead of the part before it", id, i)
+		}
+		at = i
+	}
+	if n := len(page.find(byClass("side"))); n != 2 {
+		t.Errorf("the first floor has %d halves, want one for the money and one for the compute", n)
+	}
+	if n := len(page.find(func(n *node) bool { return n.is("btn") && n.is("go") })); n != 1 {
+		t.Errorf("%d buttons are lime, want the one that begins sharing a computer", n)
+	}
+	if n := strings.Count(html, "Looking for help?"); n != 1 {
+		t.Errorf("%d lines say where to get help, want one", n)
+	}
+	for _, a := range page.find(func(n *node) bool { return n.tag == "a" && n.attr["target"] == "_blank" }) {
+		if a.attr["rel"] != "noopener noreferrer" {
+			t.Errorf("the link to %q opens a tab that can reach back", a.attr["href"])
+		}
 	}
 }
 

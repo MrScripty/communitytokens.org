@@ -381,7 +381,20 @@ window.CT = (function () {
   // is set. Without one, or when the settings do not load, the donation page shows its email line.
   // It also fills the key form's rate line with the limits the gateway enforces, and leaves the line
   // hidden when the settings do not load or lack them. It returns the settings, or null.
-  async function siteInfo() {
+  // The frame asks for them on every page, and some pages do too, so whoever asks gets the one answer. After a
+  // read that failed the next caller asks again.
+  let settings = null;
+  function siteInfo() {
+    settings = settings || readSiteInfo().then((s) => {
+      if (!s) {
+        settings = null;
+      }
+      return s;
+    });
+    return settings;
+  }
+
+  async function readSiteInfo() {
     const r = await call("GET", "/api/site");
     rateLine(r.ok && r.data ? r.data.rate_per_minute : undefined, r.ok && r.data ? r.data.rate_per_day : undefined);
     const link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";
@@ -584,6 +597,12 @@ window.CT = (function () {
   // What nvidia-smi printed in place of a GPU on cards of agents up to 0.1.21, as internal/proto has it.
   const NVIDIA_ERRORS = ["no devices were found", "nvidia-smi has failed", "failed to initialize nvml", "nvml library version", "unable to determine the device handle"];
 
+  // noGPU tells whether a text on a card is what nvidia-smi said in place of a GPU.
+  function noGPU(text) {
+    const said = typeof text === "string" ? text.trim().toLowerCase() : "";
+    return NVIDIA_ERRORS.some((e) => said.startsWith(e));
+  }
+
   // kindOf is the gateway's own rule: a Mac, a station with more than one GPU that works, else a PC.
   function kindOf(hardware) {
     const h = hardware && typeof hardware === "object" ? hardware : {};
@@ -594,7 +613,7 @@ window.CT = (function () {
     let gpus = 0;
     for (const entry of text(h.gpu).split(",")) {
       const [, many, name] = /^(?:(\d+)\s*[\u00d7x]\s+)?(.*)$/.exec(entry.trim());
-      if (name && !NVIDIA_ERRORS.some((e) => name.startsWith(e))) {
+      if (name && !noGPU(name)) {
         gpus += many ? Number(many) : 1;
       }
     }
@@ -613,6 +632,6 @@ window.CT = (function () {
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure,
   };
 })();
