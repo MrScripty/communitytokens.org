@@ -30,8 +30,9 @@ The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`,
 `go.mod`, `internal/agent/agent.go` (its Version line, which
 `scripts/build.sh` and `deploy/deploy.sh` read) and everything under
 `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and
-`testdata/secrets/`, with `LICENSE`, `web/vendor/`, `web/fonts/` and
-`web/chat/fonts/`, which a build turns into its licence texts (ADR 0067). They
+`testdata/secrets/`, with `LICENSE`, `web/vendor/` and `web/fonts/`,
+which a build turns into its licence texts (ADR 0067), and `web/chat/fonts/`,
+which the messenger has emptied: it uses the site's fonts. They
 are every file a selftest (`scripts/test/*.sh`) tests or reads, and
 `GATE_FILES_RE` in `check.sh` lists them;
 `scripts/test/test_check.sh` fails when a selftest reads a file the pattern
@@ -370,6 +371,9 @@ deploy/admin.sh feature-on BOX
   the day, the windows and the lines. When it was the day's hero, the next in the
   queue has the rest of the day. Its card, its Hero Profile, its badges and its
   row on the leaderboard stay, and it goes on answering calls.
+- Within a minute the box also leaves `/sitemap.xml`, which search engines read, and
+  the hint on the page for a wrong address. A search engine that knows its Hero
+  Profile already may show it for longer.
 - `feature-on BOX` shows it again, with its place in the queue. On the day it was
   hero it is the hero again.
 - Each command prints what it did, or that the box is already in that state.

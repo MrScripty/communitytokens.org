@@ -136,6 +136,8 @@ type Gateway struct {
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
 	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
 	drawn             drawnShelf         // the previews of shared links that stand for one box or one maker's entry (drawn.go)
+	lost              lostState          // the page for an address that leads nowhere, ready to send (lost.go)
+	shown             shownBoxes         // the computers that the front page shows, for the sitemap and for a hint on that page (sitemap.go)
 	entryTries        *rateWindow        // bounds the entries sent for the showcase, the refused ones included, per key and per client address
 	entrySends        openSends          // the entries being sent now
 	steward           deskHolder         // the steward's desk on a host of its own (desk.go)
@@ -237,6 +239,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
 	m.HandleFunc("GET /_/visit", g.visitFrame)
+	m.HandleFunc("GET /robots.txt", g.robots)
+	m.HandleFunc("GET /sitemap.xml", g.sitemap)
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
@@ -344,7 +348,7 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.Site.ServeHTTP(w, web.At(r, g.baseURL()))
+	g.Site.ServeHTTP(w, web.Nowhere(web.At(r, g.baseURL()), g.notFound))
 }
 
 // SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional
@@ -1542,8 +1546,9 @@ func dayStart(t time.Time) time.Time {
 
 // statsView is /api/stats: counted from the database and the hub, never estimated. Live hardware
 // totals (memory_gb_shared, gpu_cores_shared) come from the cards of boxes online now; enrolled
-// hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Keys are
-// consumer keys issued (today and all time). Calls and tokens count served calls (2xx) and the
+// hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Both count a
+// computer that runs several boxes once (computers). Keys are consumer keys issued (today and all
+// time). Calls and tokens count served calls (2xx) and the
 // tokens their engines reported (prompt plus completion), both today and all time; "today" is
 // since midnight in Vancouver, by when the call arrived. Equivalent tokens (all time), images
 // created and seconds transcribed (all time) sum the media accounting recorded on the same served
@@ -1621,6 +1626,37 @@ func (g *Gateway) statsBody(ctx context.Context) ([]byte, error) {
 	return c.body, nil
 }
 
+// hardwareFigures are the hardware figures the stats add up.
+type hardwareFigures struct{ memoryGB, gpus, vramGB, gpuCores int }
+
+// computers holds the figures of each computer that boxes stand on, so the stats count one that runs
+// several boxes once (ADR 0076). A box whose agent named no computer is one of its own.
+type computers map[string]hardwareFigures
+
+// add counts what b's card reports. Each figure is the largest that any box on the computer reports,
+// so the order of the boxes changes nothing and no box lowers what another one adds.
+func (c computers) add(b store.Box, has hardwareFigures) {
+	id := b.ComputerID
+	if id == "" {
+		id = "box " + b.Name // no id has a space (computerIDRE)
+	}
+	most := c[id]
+	c[id] = hardwareFigures{memoryGB: max(most.memoryGB, has.memoryGB), gpus: max(most.gpus, has.gpus),
+		vramGB: max(most.vramGB, has.vramGB), gpuCores: max(most.gpuCores, has.gpuCores)}
+}
+
+// sum adds the computers up.
+func (c computers) sum() hardwareFigures {
+	var all hardwareFigures
+	for _, has := range c {
+		all.memoryGB += has.memoryGB
+		all.gpus += has.gpus
+		all.vramGB += has.vramGB
+		all.gpuCores += has.gpuCores
+	}
+	return all
+}
+
 func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, error) {
 	v := statsView{Throughput: make([]minuteView, 60)}
 	boxes, err := g.st.ListBoxes(ctx)
@@ -1629,6 +1665,7 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 	}
 	disabled := map[string]bool{}
 	models := map[string]bool{}
+	enrolled, online := computers{}, computers{}
 	for _, b := range boxes {
 		if b.Disabled {
 			disabled[b.Name] = true
@@ -1645,22 +1682,20 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 		}
 		hw := plausibleHardware(c.Hardware)
 		gpus, vramGB := countHardwareGPUs(hw)
-		v.MemoryGBTotal += hw.MemoryGB
-		v.GPUsTotal += gpus
-		v.GPUVRAMGBTotal += vramGB
-		v.GPUCoresTotal += hw.GPUCores
+		has := hardwareFigures{memoryGB: hw.MemoryGB, gpus: gpus, vramGB: vramGB, gpuCores: hw.GPUCores}
+		enrolled.add(b, has)
 		if !g.hub.Online(b.Name) {
 			continue
 		}
 		v.BoxesOnline++
-		v.MemoryGBShared += hw.MemoryGB
-		v.GPUsShared += gpus
-		v.GPUVRAMGBShared += vramGB
-		v.GPUCoresShared += hw.GPUCores
+		online.add(b, has)
 		for _, m := range c.Models {
 			models[m.Name] = true
 		}
 	}
+	total, shared := enrolled.sum(), online.sum()
+	v.MemoryGBTotal, v.GPUsTotal, v.GPUVRAMGBTotal, v.GPUCoresTotal = total.memoryGB, total.gpus, total.vramGB, total.gpuCores
+	v.MemoryGBShared, v.GPUsShared, v.GPUVRAMGBShared, v.GPUCoresShared = shared.memoryGB, shared.gpus, shared.vramGB, shared.gpuCores
 	hidden := func(box string) bool { return isTest(box) || disabled[box] }
 	v.ModelsShared = len(models)
 	v.BrowserTabsOnline = g.countOnlineBrowserTabs()
@@ -1846,6 +1881,10 @@ type libraryBadgeView struct {
 	Image     string `json:"image"`
 	Image2x   string `json:"image_2x"`
 	Image4x   string `json:"image_4x"`
+	// LastDay is the last day, in Vancouver, on which a computer that joins receives the badge, as 2026-12-31,
+	// and Over says that the day has passed. Genesis Member alone has one.
+	LastDay string `json:"last_day,omitempty"`
+	Over    bool   `json:"over,omitempty"`
 	// Picture is the badge's large picture, set only for a badge with supplied art.
 	Picture *pictureView `json:"picture,omitempty"`
 }
@@ -1877,9 +1916,14 @@ func (g *Gateway) badgeLibrary(w http.ResponseWriter, r *http.Request) {
 	all := badges.All()
 	out := make([]libraryBadgeView, 0, len(all))
 	for _, b := range all {
-		out = append(out, libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
+		v := libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
 			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x"),
-			Picture: pictureOf(b.Picture, b.Label)})
+			Picture: pictureOf(b.Picture, b.Label)}
+		if b.ID == genesisBadge {
+			last, open := foundingUntil(g.now())
+			v.LastDay, v.Over = last.Format(time.DateOnly), !open
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

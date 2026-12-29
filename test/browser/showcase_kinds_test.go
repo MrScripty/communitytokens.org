@@ -357,7 +357,7 @@ func TestKindsKeyRefused(t *testing.T) {
 	p.click("#add-first-open")
 	p.click("#add-notice")
 	p.click("#add-first-make")
-	p.wait("the reason", `document.getElementById("add-notice-bad").textContent === "New keys are paused now. A key that you have already still works."`, 5*time.Second)
+	p.wait("the reason", `document.getElementById("add-notice-bad").textContent === "New keys are paused for now. A key that you have already still works."`, 5*time.Second)
 	if got := eval[string](p, "what was typed", `document.getElementById("add-name").value`); got != "Moss Garden" {
 		t.Errorf("the title is %q", got)
 	}

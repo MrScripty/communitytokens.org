@@ -650,7 +650,7 @@ func (p *chatTab) checkDonate(where string) {
 		return
 	}
 	got := p.eval("the Donate line", `(() => { const l = document.querySelector("[data-donate-line]"), a = l.querySelector("a[data-donate]");
-		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
+		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("#about footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
 	if want := chatDonate + " | _blank | noopener noreferrer | false | true | " + chatDonateLine; got != want {
 		p.t.Errorf("Donate line %s %q, want %q", where, got, want)
 	}
@@ -1025,7 +1025,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.expect("/v1/chat/completions", 413)
 	p.do("a message over 1 MB", chromedp.Evaluate[chromedp.Void](`document.querySelector("#message").value = "word ".repeat(220000)`))
 	p.click("#send")
-	p.waitOr("request too large", jsSystem+`.includes("`+chatBox+`: request too large.`+clearHint+`")`, 15*time.Second)
+	p.waitOr("request too large", jsSystem+`.includes("`+chatBox+`: This is too much for one message. Make it shorter, or send a smaller file.`+clearHint+`")`, 15*time.Second)
 	if got := chatRun(p, "system lines", chromedp.Evaluate[[]string](jsSystem)); len(got) != 3 {
 		t.Errorf("error lines %q, want 3", got)
 	}
@@ -1038,7 +1038,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("engine requests %d; a failed turn must stay out of the history", len(rs))
 	}
 
-	// 5. Busy: two calls hold both slots; the page shows the load and the gateway's "box busy".
+	// 5. Busy: two calls hold both slots; the page shows the load and says that the computer is busy.
 	held := make(chan int, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
@@ -1060,7 +1060,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.wait("both slots in use", `document.querySelector("#load").textContent === "2 of 2 slots in use, 0 waiting"`, 10*time.Second)
 	p.expect("/v1/chat/completions", 429)
 	p.send("Are you there?", false)
-	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box busy")`, 10*time.Second)
+	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is busy with other questions. Try again in a minute, or pick another one.")`, 10*time.Second)
 	p.snap("busy", "")
 	close(eng.release)
 	for i := 0; i < 2; i++ {
@@ -1117,7 +1117,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	t.Logf("offline on the site %.1f s after the agent stopped", time.Since(stopped).Seconds())
 	p.expect("/v1/chat/completions", 503)
 	p.send("Still there?", false)
-	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
+	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("site-offline", "")
 
 	// The box host without a key: the paste field, then the offline answer.
@@ -1137,13 +1137,14 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("contacts' marks while offline %q, want grey on all four", got)
 	}
 	p.snap("box-host-offline", "")
+	p.click("#box-start-paste")
 	p.typeInto("#key", key)
 	p.click("#key-use")
 	if !p.check("key taken", `document.querySelector("#key-ask").hidden && document.querySelector("#key").value === ""`) {
 		t.Error("the pasted key was not taken, or stays in its field")
 	}
 	p.send("Hello?", true)
-	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
+	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("box-host-offline-answer", "")
 	checkChatPage(t, p)
 
@@ -1201,18 +1202,18 @@ func checkChatPage(t *testing.T, p *chatTab) {
 	t.Helper()
 	fonts := chatRun(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, ""))`))
-	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans") {
-		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
+	if !strings.Contains(strings.Join(fonts, ","), "Pixelify CT") {
+		t.Errorf("fonts loaded %q, want Pixelify CT", fonts)
 	}
 	fam := chatRun(p, "families", chromedp.Evaluate[[]string](`["h1", ".contact-name", "#transcript", "#message", "body"]
 		.map(s => s + ": " + getComputedStyle(document.querySelector(s)).fontFamily)`))
 	for _, f := range fam {
 		heading := strings.HasPrefix(f, "h1") || strings.HasPrefix(f, ".contact-name")
-		if heading != strings.Contains(f, "Pixelify Sans") || (!heading && !strings.Contains(f, "Verdana")) {
+		if heading != strings.Contains(f, "Pixelify CT") || (!heading && !strings.Contains(f, "Verdana")) {
 			t.Errorf("font family %q", f)
 		}
 	}
-	minSize := 14.0
+	minSize := 16.0
 	if p.vp.width >= 1920 {
 		minSize = 20
 	}
@@ -1257,7 +1258,7 @@ func checkChatPage(t *testing.T, p *chatTab) {
 		}
 	}
 	// A code block scrolls sideways on purpose (overflow-x auto), so its own scroll is no cut.
-	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact, .toolbar, .statusbar")]
+	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact-plate, .toolbar, .statusbar")]
 		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1 &&
 			!(el.matches("pre.code") && getComputedStyle(el).overflowX === "auto"))
 		.map(el => { const edge = el.getBoundingClientRect().right;
@@ -1339,7 +1340,10 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 					continue
 				}
 				switch pu.Path {
-				case "/_/status", "/_/site", "/_/img/logo-32.png", "/api/boxes", "/api/site", "/api/boxes/" + chatBox:
+				case "/_/status", "/_/site", "/api/boxes", "/api/browser-nodes", "/api/site", "/api/stats", "/api/boxes/" + chatBox:
+					continue
+				}
+				if strings.Contains(pu.Path, "/img/") { // the edge of a button that is pressed for the first time
 					continue
 				}
 				reqs = append(reqs, u)
@@ -1446,7 +1450,9 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 
 	// Box host without a key (local commands work before pasting a key), site /messenger with key,
 	// then box host with key (real document navigation between each).
-	checkOrigin("box host no key", s.boxOrigin+"/", false)
+	if !vp.mobile { // on a phone the start has the whole screen until there is a key
+		checkOrigin("box host no key", s.boxOrigin+"/", false)
+	}
 	checkOrigin("site /messenger", s.origin+"/messenger#k="+key, true)
 	checkOrigin("box host with key", s.boxOrigin+"/#k="+key, true)
 
@@ -1529,7 +1535,7 @@ func TestChatRooms(t *testing.T) {
 
 	// 1. No key: the room bar says to get one, with the key field's link.
 	p.click("#room-new")
-	p.wait("the room bar to ask for a key", meta+` === "Paste an API key first. Get a key"`, 5*time.Second)
+	p.wait("the room bar to ask for a key", meta+` === "Press Accept & Start Chatting first. Get a key"`, 5*time.Second)
 	if got, want := p.eval("the room bar's link", `document.querySelector("#room-meta a").href`), s.origin+"/#get-an-api-key"; got != want {
 		t.Errorf("the room bar links %q, want the key field's link %q", got, want)
 	}
@@ -1538,8 +1544,9 @@ func TestChatRooms(t *testing.T) {
 	}
 
 	// 2. A made-up key: the gateway refuses it, and the page forgets it.
-	const refused = "The gateway refused this key. Paste another one."
+	const refused = "We do not know this key. Paste another one."
 	p.expect("/api/rooms", http.StatusUnauthorized)
+	p.click("#quick-start-paste")
 	p.typeInto("#key", "ctk_"+strings.Repeat("a", 32))
 	p.click("#key-use")
 	p.click("#room-new")
@@ -1554,7 +1561,7 @@ func TestChatRooms(t *testing.T) {
 	p.typeInto("#key", busy)
 	p.click("#key-use")
 	p.click("#room-new")
-	p.wait("the gateway's words", meta+`.startsWith("this key has 3 open rooms")`, 5*time.Second)
+	p.wait("the gateway's words", meta+`.startsWith("This key has 3 open rooms")`, 5*time.Second)
 	if !p.check("the key stays", `document.querySelector("#key-ask").hidden && !document.querySelector("#key-held").hidden`) {
 		t.Fatal("the page forgot a key the gateway did not refuse")
 	}

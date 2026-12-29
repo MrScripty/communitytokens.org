@@ -103,7 +103,7 @@ func TestPlayLive(t *testing.T) {
 			if eval[bool](p, "the game after closing", `document.querySelector("#arcade iframe") !== null`) {
 				t.Error("the game goes on in a closed window")
 			}
-			eval[bool](p, "open again", `(document.querySelector(".taskbar button").click(), true)`)
+			eval[bool](p, "open again", `(document.querySelector(".task .reopen").click(), true)`)
 			if !eval[bool](p, "the game again", `document.querySelector("#arcade iframe") !== null && !document.getElementById("arcade").hidden`) {
 				t.Error("the window came back without its game")
 			}

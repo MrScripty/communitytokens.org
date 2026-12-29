@@ -5,7 +5,9 @@
 Proposed. It amends ADR 0071: the page around the map is new, and the map's
 computers have faces. It amends ADR 0075 (the place of the Recent Activity window
 and its number of lines), ADR 0066 (the page shows no game in a frame) and ADR 0077
-(the page has the showcase's look and its shelf). Amended by ADR 0089: the menu has
+(the page has the showcase's look and its shelf). Amended by ADR 0082: the head of the
+document, the street, the menu and the taskbar come from the frame of all pages, and a
+window that fills the screen leaves the taskbar in sight. Amended by ADR 0089: the menu has
 "Support Public AI" and "Message the Sysop", and folds up to 1200 px, and the steps for
 joining lead to the sysop too.
 
@@ -51,8 +53,8 @@ three mock-ups on 28 December 2026. The design is
 - **The computers have faces.** `createNetworkMap({ alone: true })` draws a smile for a
   box that is online, an open mouth while the API says that a call is under way or has
   told of one it answered, and closed eyes for one that is offline. The key, the lines
-  and the summary for screen readers also give the status. The dashboard's map has no
-  faces.
+  and the summary for screen readers also give the status. The dashboard's map got
+  the same faces with ADR 0084.
 - **Each form shows one step at a time.** The two forms stand behind doors, one of them
   open at most. Sharing a computer has four steps, and getting a key has two. The
   answer to a field opens the step that holds it. What was typed stays when somebody
@@ -92,7 +94,8 @@ three mock-ups on 28 December 2026. The design is
 - **A limit on the weight.** The first screen may weigh 900 KB on a laptop and 700 KB on
   a phone. `TestHomeWeight` measures both.
 - **Two pictures moved.** The banner and the picture of the relay were on this page and
-  in the README. They are in `docs/img/` now, for the README alone.
+  in the README. They moved to `docs/img/`, for the README alone. On 29 December
+  2026 the README got pictures of its own (`docs/art/readme/`), and both left.
 
 ## Consequences
 

@@ -15,20 +15,25 @@ var officialAccounts = []struct{ name, url string }{
 	{"LinkedIn", "https://www.linkedin.com/showcase/communitytokens/"},
 }
 
-// TestHomeFootSaysWhatATokenIs: the home page's foot says what a token is, and lists our official
+// TestFootSaysWhatATokenIs: the foot of every page in the frame says what a token is, and lists our official
 // accounts as text links that open a tab of their own.
-func TestHomeFootSaysWhatATokenIs(t *testing.T) {
-	foot := regexp.MustCompile(`(?s)<footer.*?</footer>`).FindString(squash(read(t, "index.html")))
+func TestFootSaysWhatATokenIs(t *testing.T) {
 	accounts := make([]string, 0, len(officialAccounts))
 	for _, a := range officialAccounts {
 		accounts = append(accounts, `<a href="`+a.url+`" target="_blank" rel="noopener noreferrer">`+a.name+`</a>`)
 	}
-	for _, want := range []string{
-		`<p>A token is a small piece of text, often part of a word, that a model reads or writes.</p>`,
-		`<p>Our official accounts: ` + strings.Join(accounts, " · ") + `</p>`,
-	} {
-		if !strings.Contains(foot, want) {
-			t.Errorf("index.html's footer lacks %q", want)
+	for file, page := range allPages(t) {
+		if !framed(file) {
+			continue
+		}
+		foot := regexp.MustCompile(`(?s)<footer.*?</footer>`).FindString(squash(page))
+		for _, want := range []string{
+			`<p>A token is a small piece of text, often part of a word, that a model reads or writes.</p>`,
+			`<p>Our official accounts: ` + strings.Join(accounts, " · ") + `</p>`,
+		} {
+			if !strings.Contains(foot, want) {
+				t.Errorf("the foot of %s lacks %q", file, want)
+			}
 		}
 	}
 }

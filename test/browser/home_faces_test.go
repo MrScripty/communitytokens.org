@@ -36,7 +36,8 @@ func openFaces(p *tab, f *fakeAPI) {
 }
 
 // TestHomeFaces: a computer's face says what the API says of its box. Online it smiles, with a call
-// under way its mouth is open, and offline it sleeps, by the next read. The dashboard's have no face.
+// under way its mouth is open, and offline it sleeps, by the next read. The dashboard's do the same
+// (TestMapFaces).
 func TestHomeFaces(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startHomeAPI(t)
@@ -76,14 +77,6 @@ func TestHomeFaces(t *testing.T) {
 		t.Errorf("%d computers smile, want the 9 online", n)
 	}
 	p.finish(&site{port: f.port})
-
-	f.setDown()
-	d := newTab(t, viewport{name: "faces-dashboard", width: 1440, height: 900, scale: 1})
-	openMap(t, d, f, 14, 1)
-	if n := eval[int](d, "faces on the dashboard", `document.querySelectorAll("#net-svg [data-face], #net-svg .face").length`); n != 0 {
-		t.Errorf("the dashboard's map has %d faces, want none", n)
-	}
-	d.finish(&site{port: f.port})
 }
 
 // TestHomeFacesOfTheMoment: a vouched browser tab has a face too, open while it is busy. A call that a
@@ -211,6 +204,7 @@ func TestHomeFaceSizes(t *testing.T) {
 					.filter((el) => { const r = el.getBoundingClientRect(); return r.width < 24 || r.height < 24; }).map((el) => el.parentElement.dataset.box)`); len(small) > 0 {
 					t.Errorf("%s: under 24 px to press: %q", what, small)
 				}
+				p.do("the map in sight", chromedp.Evaluate[chromedp.Void](`document.querySelector("#net").scrollIntoView({ block: "center", behavior: "instant" })`))
 				if wrong := eval[[]string](p, "what a press meets", misses); len(wrong) > 0 {
 					t.Errorf("%s: presses that miss their box: %q", what, wrong)
 				}

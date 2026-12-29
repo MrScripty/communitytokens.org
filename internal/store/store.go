@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS boxes (
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
   referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0,
-  health_since INTEGER NOT NULL DEFAULT 0, invites_off INTEGER NOT NULL DEFAULT 0, feature_off INTEGER NOT NULL DEFAULT 0);
+  health_since INTEGER NOT NULL DEFAULT 0, invites_off INTEGER NOT NULL DEFAULT 0, feature_off INTEGER NOT NULL DEFAULT 0,
+  computer_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
@@ -221,6 +222,7 @@ var addedColumns = [][3]string{
 	{"keys", "expires_at", "INTEGER"},                              // Unix seconds when a session key expires; NULL for permanent keys
 	{"gateway_invites", "public_url", "TEXT NOT NULL DEFAULT ''"},  // the one origin the invite enrolls; "" takes the address it is used with
 	{"gateway_invites", "approved_id", "TEXT NOT NULL DEFAULT ''"}, // the one gateway id the invite enrolls; "" takes the id it is used with
+	{"boxes", "computer_id", "TEXT NOT NULL DEFAULT ''"},           // the hash of its computer that its agent last sent (SetBoxComputer); "" when none, and private
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -341,6 +343,9 @@ type Box struct {
 	SwitchedOff                                                                bool
 	HealthSince                                                                int64 // Unix seconds of the last box-health-reset; 0 for never
 	FeatureOff                                                                 bool  // the steward took the box off the front page (admin feature-off)
+	// ComputerID is the hash its agent sent of the computer it runs on (ADR 0076), "" when it sent
+	// none. The stats group boxes by it, and it goes in no answer and no log.
+	ComputerID string
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -417,13 +422,13 @@ location,referred_by,switched_off,feature_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since,feature_off`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since,feature_off,computer_id`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince, &b.FeatureOff)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince, &b.FeatureOff, &b.ComputerID)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -444,6 +449,15 @@ func (s *Store) BoxByTokenHash(ctx context.Context, hash string) (Box, error) {
 // SetBoxCard stores the latest card the box's agent sent.
 func (s *Store) SetBoxCard(ctx context.Context, name, cardJSON string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE boxes SET card_json=? WHERE name=?`, cardJSON, name)
+	return err
+}
+
+// SetBoxComputer stores the hash of the computer the box's agent runs on, "" for none, for an agent
+// that connected with the token that hashes to tokenHash. It changes no row when the box has since
+// been enrolled again or released, so an agent on the old computer cannot mark the new one.
+func (s *Store) SetBoxComputer(ctx context.Context, name, tokenHash, computerID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE boxes SET computer_id=? WHERE name=? AND token_hash=? AND computer_id<>?`,
+		computerID, name, tokenHash, computerID)
 	return err
 }
 
@@ -859,8 +873,9 @@ type Confirm struct {
 // with c.OwnerKey as its owner key. For a taken name the enrollment must have proved possession of
 // that same box (its Proof is the box's owner key id); the box keeps its created time, usage and
 // owner key unchanged, takes the new card, and its token is cleared until the agent collects a new
-// one. An uninvited re-enrollment (empty invite) requires an existing, enabled box whose owner key
-// is enabled and matches Proof. An owner's invite makes a new box, which it refers to the box that
+// one. Its computer's hash is cleared too, until that agent sends its own. An uninvited
+// re-enrollment (empty invite) requires an existing, enabled box whose owner key is enabled and
+// matches Proof. An owner's invite makes a new box, which it refers to the box that
 // made it whatever the enrollment says; for a taken name it counts as none and stays open. Either
 // way the box records the enrollment, so only this enrollment's agent collects the next token. An
 // empty display name keeps the box's own, or on a new box is the box name. The enrollment's location
@@ -963,7 +978,7 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 		return "", false, ErrKeyDisabled
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
-machine_id=?, owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,
+machine_id=?, computer_id='', owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,
 		machine, c.MachineID, ownerID, c.Code, loc, box); err != nil {
 		return "", false, err
 	}

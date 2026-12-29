@@ -1,23 +1,3 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Showcase · Community Tokens</title>
-<meta name="description" content="Play, watch and read: games, apps, books and creative media. Community computers play in many of them, or helped to make them.">
-{{template "icons"}}
-<link rel="stylesheet" href="/showcase.css">
-<link rel="stylesheet" href="/entries.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/showcase-shared.js" defer></script>
-<script src="/showcase.js" defer></script>
-<script src="/showcase-lights.js" defer></script>
-<script src="/showcase-city.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-{{template "top" "/"}}
 <main id="main">
 <section class="hero" id="featured" aria-labelledby="featured-title">
   <div class="sky"></div>
@@ -152,8 +132,8 @@
 <template id="book">
   <li class="slot">
     <span class="board"></span>
-    <span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"><i class="band"></i></span><span class="face cover"><img width="180" height="240" alt="" loading="lazy" hidden><b class="cloth" hidden></b><span class="shine"></span><span class="band" hidden><i class="pc sign-pc lit"></i><span>Made by <span data-boxes></span><span class="more"></span></span></span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
-    <div class="tag"><h3><a></a></h3><p></p></div>
+    <span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"><i class="band"></i></span><span class="face cover"><img width="180" height="240" alt="" loading="lazy" hidden><b class="cloth" hidden></b><span class="shine"></span><span class="band" hidden><i class="pc sign-pc lit"></i><span><span class="by">Made by </span><span data-boxes></span><span class="more"></span></span></span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
+    <div class="tag"><h3><a></a></h3><p></p><span class="btn soft" aria-hidden="true">Read</span></div>
   </li>
 </template>
 
@@ -163,21 +143,6 @@
     <p id="reader-line"></p>
     <div class="acts"><a class="btn go" id="reader-open" target="_blank" rel="noopener noreferrer">Open in its own tab</a><a class="btn" id="reader-save">Download HTML</a></div>
     <div id="reader-made"><details><summary></summary><ul class="credits"></ul></details><p class="small"></p></div>
-    <p class="small">The preview runs in a script-free sandbox. Read the <a href="/security">Security &amp; Privacy FAQ</a> for details.</p>
+    <p class="small">The preview runs in a script-free sandbox. Read <a href="/security">Security &amp; Privacy</a> for details.</p>
   </div>
 </dialog>
-
-{{template "street" "/showcase"}}
-<nav class="task" aria-label="This page">
-  {{template "start"}}
-  <div class="parts">
-    <a class="btn" href="#featured"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><span><i class="long">Featured</i><i class="brief">City</i></span></a>
-    <a class="btn" href="#collection"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Shelves</i><i class="brief">Shop</i></span></a>
-    <a class="btn" href="#stories"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">Books</i><i class="brief">Books</i></span></a>
-    {{if .Add.Shown}}<a class="btn" href="#add"><img src="/img/showcase/icon-add.svg" width="20" height="20" alt=""><span><i class="long">Add yours</i><i class="brief">Add</i></span></a>
-    {{- else}}<a class="btn" href="#next"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Next door</i><i class="brief">Hall</i></span></a>{{end}}
-  </div>
-  {{template "tray"}}
-</nav>
-</body>
-</html>

@@ -103,6 +103,11 @@ class Scene:
     def shade(self, part, colour=INK):
         self.im = Image.blend(self.im, Image.new("RGBA", (W, H), colour), part)
 
+    def shade_box(self, x, y, w, h, part, colour=INK):
+        """A piece of the picture in shadow, so that what stands before it is clear."""
+        piece = self.im.crop((x, y, x + w, y + h))
+        self.put(Image.blend(piece, Image.new("RGBA", piece.size, colour), part), x, y)
+
     def dots(self, mask, colour):
         """Colour through a pattern of dots, as dense as mask (0 to 1) says: the site's light and shadow."""
         t = np.tile(BAYER, (H // 4 + 1, W // 4 + 1))[:H, :W]
@@ -625,32 +630,55 @@ def bubble(s, x, y, w, h, c, tail=None):
             s.box(tx + 1 + (i * side if side < 0 else 0), y + h - 2 + i, 10 - i, 1, c)
 
 
+def chat(name, frame=0):
+    """A picture of the messenger's own (web/chat/img), and of one of its characters the frame."""
+    im = Image.open(IMG.parent / "chat/img" / name).convert("RGBA")
+    if name.startswith("cast-"):
+        im = im.crop((frame * 96, 0, frame * 96 + 96, 84))
+        im = im.crop(im.getbbox())
+    return im
+
+
 @scene
 def messenger():
-    s = city(300, 280, 0.25)
-    s.light(200, 105, 240, 130, "#2a3aa8", 0.5)
-    for x, y, f in ((32, 66, "smile"), (368, 66, "wink"), (32, 150, "laugh"), (368, 150, "happy")):
-        s.line([(x, y), (200, 108)])
-        s.parcel((x, y), (200, 108), 0.24)
-        c = computer(f, w=44)
-        s.put(c, x - 22, y - 21)
-    s.window(76, 8, 248, 194, "Public AI Messenger")
-    s.bevel(82, 28, 236, 168, "#0a1550", True)
-    for i in range(6):
-        s.box(83, 29 + i * 28, 234, 28, (10 + i * 4, 21 + i * 5, 80 + i * 14, 255))
-    wiz = fit("wizard.webp", 108)
-    s.light(140, 146, 74, 70, "#6fd0ff", 0.45)
-    s.put(wiz, 84, 88)
-    bubble(s, 146, 32, 166, 66, WHITE, (152, -1))
-    s.words("Ask", 229, 31, 3, NAVY, None, None)
-    s.words("public AI", 229, 60, 3, NAVY, None, None)
-    bubble(s, 262, 112, 50, 28, LIME)
+    """The house at night: each assistant is at home behind a window, and a lime line runs from there to the chat."""
+    s = Scene("#251322")
+    s.tile(art("showcase/brick.webp"), 0, 0, W, H)
+    s.shade(0.2)
+    s.tile(art("showcase/cornice.webp", 2), 0, 0, W, 24)
+    # four windows, each a piece of a room with whoever lives there
+    homes = ((6, 34, "engineering", cast("bear"), 60), (6, 122, "coding", chat("cast-lime.webp"), 80),
+             (318, 34, "research", cast("wizard"), 60), (318, 122, "common", cast("robot"), 150))
+    for x, y, room, who, left in homes:
+        s.light(x + 38, y + 30, 64, 52, "#ffbe6e", 0.6)
+        side = x + 76 if x < 200 else x
+        s.line([(side, y + 30), (200, y + 30)])
+        s.box(x, y, 76, 72, INK)
+        s.box(x + 1, y + 1, 74, 70, "#6a5a80")
+        s.box(x + 3, y + 3, 70, 66, INK)
+        s.put(chat(f"room-{room}.webp").crop((left, 78, left + 68, 140)), x + 4, y + 4)
+        k = min(1, 56 / who.height)
+        s.stand(who.resize((round(who.width * k), round(who.height * k)), NEAR) if k < 1 else who, x + 38, y + 64)
+        s.box(x + 37, y + 1, 2, 6, "#6a5a80")
+        s.bevel(x - 2, y + 70, 80, 5, "#6a5a80")
+    # the chat, in the room of the one who is asked
+    s.window(94, 16, 212, 184, "Messenger")
+    s.bevel(100, 36, 200, 158, "#0a1550", True)
+    s.put(chat("room-creative.webp").resize((468, 182), NEAR).crop((40, 26, 238, 182)), 101, 37)
+    s.shade_box(101, 37, 198, 156, 0.28)
+    bunny = cast("bunny")
+    s.light(136, 150, 60, 60, "#ffd98a", 0.4)
+    s.stand(big(bunny) if bunny.height < 50 else bunny, 138, 186)
+    bubble(s, 107, 41, 186, 66, WHITE, (142, -1))
+    s.words("Ask", 200, 40, 3, NAVY, None, None)
+    s.words("public AI", 201, 69, 3, NAVY, None, None)
+    bubble(s, 236, 116, 56, 28, LIME)
     for i in range(3):
-        s.box(273 + i * 10, 123, 6, 6, INK)
-    s.bevel(208, 158, 104, 26, WHITE, True)
-    s.box(214, 164, 2, 14, INK)
-    s.bevel(270, 160, 40, 22, LIME)
-    s.d.polygon([(284, 165), (284, 177), (296, 171)], fill=INK)
+        s.box(250 + i * 10, 127, 6, 6, INK)
+    s.bevel(188, 160, 106, 26, WHITE, True)
+    s.box(194, 166, 2, 14, INK)
+    s.bevel(252, 162, 40, 22, LIME)
+    s.d.polygon([(266, 167), (266, 179), (278, 173)], fill=INK)
     return s
 
 
@@ -1001,6 +1029,37 @@ def sysop():
     s.words("the Sysop", 200, 66, 3, WHITE, LIME_DARK, None)
     s.words("our human team", 200, 112, 2, YELLOW, None, None, drop=0)
     s.stand(cast("cat", 1), 352, 88)
+    return s
+
+
+@scene
+def faq():
+    """The booth of questions: its sign on two poles, and the five keepers under the awning."""
+    s = city(560, 150, 0.2)
+    s.light(200, 40, 230, 90, LIME, 0.3, 7)
+    s.box(12, 100, 376, 110, INK)
+    s.box(14, 100, 372, 110, "#2c150c")
+    keepers = (("new", "bunny"), ("careful", "bear"), ("share", "step-share"), ("makers", "critter"), ("code", "wizard"))
+    for i, (stand, who) in enumerate(keepers):
+        x = 17 + i * 74
+        s.put(art(f"faq/stand-{stand}.webp").crop((29, 4, 99, 88)), x, 104)
+        s.stand(fit(who + ".webp", 66), x + 35, 187)
+        s.box(x, 187, 70, 4, LIME if i == 0 else "#c98a3f")
+        s.box(x, 191, 70, 1, INK)
+    s.tile(art("showcase/desk-front.webp"), 14, 193, 386, H)
+    s.box(12, 192, 376, 1, INK)
+    for x in (110, 282):
+        s.box(x, 80, 8, 22, INK)
+        s.box(x + 2, 80, 4, 22, "#6d6088")
+    s.tile(art("showcase/awning.webp", 2), 4, 92, 396, 122)
+    s.box(80, 4, 240, 82, INK)
+    s.box(82, 6, 236, 78, "#3b3150")
+    s.box(84, 8, 232, 74, "#05071f")
+    s.d.rectangle((85, 9, 314, 80), outline="#1f9c12", width=4)
+    s.d.rectangle((86, 10, 313, 79), outline=LIME, width=2)
+    s.words("Questions?", 200, 11, 3, WHITE, LIME_DARK, None, drop=2, space=2)
+    s.words("Short answers", 200, 50, 2, "#8dff7a", LIME_DARK, None, drop=1)
+    s.stand(cast("cat", 1), 356, 95)
     return s
 
 

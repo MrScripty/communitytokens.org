@@ -1,6 +1,6 @@
 Copyright 2021 The Pixelify Sans Project Authors (https://github.com/eifetx/Pixelify-Sans)
 Pixelify CT is Pixelify Sans, changed by Community Tokens in December 2026: some of its letters and
-figures, B, C, E, G, Z, c, e, j, 5 and 7 among them, are drawn again so that they read at every weight.
+figures, B, C, E, G, Z, c, e, j, 2, 5 and 7 among them, are drawn again so that they read at every weight.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

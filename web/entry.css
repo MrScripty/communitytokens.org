@@ -113,7 +113,7 @@
 }
 
 .crumbs .btn {
-  min-height: 2.6rem;
+  min-height: 2.75rem;
   padding: 0.2rem 1rem 0.3rem;
   font-size: 1.125rem;
 }
@@ -225,34 +225,35 @@
 }
 
 .plate .acts [data-play-here] {
-  min-height: 2.6rem;
+  min-height: 2.75rem;
   padding-block: 0.2rem 0.3rem;
   font-size: 1.125rem;
 }
 
-.facts {
+.traits {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(3, auto);
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
 }
 
-.facts div {
+.traits div {
   padding: 0.55rem 0.9rem 0.6rem;
 }
 
-.facts div + div {
+.traits div + div {
   border-left: 2px solid #808080;
   box-shadow: inset 2px 0 0 #fff;
 }
 
-.facts dt {
+.traits dt {
   font: 1.25rem/1 var(--term);
   color: #262626;
 }
 
-.facts dd {
+.traits dd {
   margin-top: 0.25rem;
   font: 700 1rem/1.35 var(--body);
   text-wrap: balance;
@@ -264,7 +265,8 @@
   background: var(--paper);
   color: #000;
   border: 2px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font-size: 1rem;
   line-height: 1.45;
 }
@@ -334,6 +336,7 @@
   color: #000;
   border: 3px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
   box-shadow: 0 0 0 1px #05061a;
 }
 
@@ -376,6 +379,7 @@
   padding: 0 0.75rem 0.1rem;
   border: 2px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
   font: 500 1.0625rem/1 var(--pixel);
   white-space: nowrap;
 }
@@ -387,6 +391,7 @@
 .clockset input:checked + span {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-thin-down.svg");
 }
 
 .clockset input:focus-visible + span {
@@ -548,7 +553,7 @@
 
 /* The place behind the figures comes from their own game, and the band under it holds the names. --g is the
    height of that ground, --name the width of a name, --in what the figure's empty margins let names share. */
-.floor {
+.planks {
   --g: 10.6rem;
   --name: 138px;
   --in: -27px;
@@ -586,13 +591,13 @@
   margin: calc(var(--g) - 12px - 84px * var(--k)) 0 calc(0.85rem + 6px) var(--in);
 }
 
-[data-entry="battlehorn"] .floor {
+[data-entry="battlehorn"] .planks {
   --name: 112px;
   --in: -40px;
 }
 
 /* one or two in a window: the next whole size */
-:is([data-entry="bear-bunny-lizard"], [data-entry="box-fighters"], [data-entry="project-picket"]) .floor {
+:is([data-entry="bear-bunny-lizard"], [data-entry="box-fighters"], [data-entry="project-picket"]) .planks {
   --g: 15.5rem;
   --name: 224px;
   --in: -32px;
@@ -608,21 +613,21 @@
   white-space: normal;
 }
 
-[data-entry="bear-bunny-lizard"] .floor {
+[data-entry="bear-bunny-lizard"] .planks {
   background-position: 0 var(--g), 12% calc(var(--g) - 318px);
 }
 
-[data-entry="solnechnogorsk-pixels"] .floor {
+[data-entry="solnechnogorsk-pixels"] .planks {
   --name: 116px;
   --in: -38px;
 }
 
-[data-entry="solnechnogorsk-pixels"] .n8 .floor {
+[data-entry="solnechnogorsk-pixels"] .n8 .planks {
   --name: 138px;
   --in: -27px;
 }
 
-[data-entry="solnechnogorsk-pixels"] .n3 .floor {
+[data-entry="solnechnogorsk-pixels"] .n3 .planks {
   --name: 94px;
   --in: -49px;
 }
@@ -1152,6 +1157,15 @@ figure:only-child .reel {
   padding: 4px 11px 6px;
 }
 
+/* A name that takes the whole line has its button in a line of its own, clear of who plays. */
+@media (min-width: 701px) and (max-width: 1439px) {
+  .more-boxes .slot[data-entry="solnechnogorsk-pixels"] .tag .btn {
+    grid-area: 4 / 1 / auto / -1;
+    justify-self: start;
+    margin-top: 0.4rem;
+  }
+}
+
 /* "Vancouver" stands whole beside Watch, the widest of the buttons. */
 @media (max-width: 1439px) {
   .more-boxes .tag h3 {
@@ -1346,12 +1360,12 @@ figure:only-child .reel {
     grid-column: 1 / -1;
   }
 
-  [data-entry="solnechnogorsk-pixels"] .n8 .floor {
+  [data-entry="solnechnogorsk-pixels"] .n8 .planks {
     --name: 112px;
     --in: -40px;
   }
 
-  [data-entry="vancouver-pixels"] .floor {
+  [data-entry="vancouver-pixels"] .planks {
     --name: 128px;
     --in: -32px;
   }
@@ -1412,7 +1426,7 @@ figure:only-child .reel {
 
 /* Eight figures in two rows of four, each row --row high with the ground of the town under it */
 @media (min-width: 701px) and (max-width: 1023px) {
-  [data-entry="solnechnogorsk-pixels"] .n8 .floor {
+  [data-entry="solnechnogorsk-pixels"] .n8 .planks {
     --row: 14.75rem;
     --name: auto;
     --in: calc(50% - 96px);
@@ -1425,7 +1439,7 @@ figure:only-child .reel {
 }
 
 @media (max-width: 960px) {
-  [data-entry="vancouver-pixels"] .floor {
+  [data-entry="vancouver-pixels"] .planks {
     --name: 100px;
     --in: -46px;
   }
@@ -1436,6 +1450,18 @@ figure:only-child .reel {
 
   .more-boxes .slot:nth-child(4) {
     display: flex;
+  }
+}
+
+/* three and four figures in one row on the narrowest screen that has the cards beside each other */
+@media (min-width: 701px) and (max-width: 767px) {
+  [data-entry="vancouver-pixels"] .planks {
+    --name: 90px;
+    --in: -51px;
+  }
+
+  [data-entry="project-picket"] .planks {
+    --name: 200px;
   }
 }
 
@@ -1455,11 +1481,11 @@ figure:only-child .reel {
     min-width: 0;
   }
 
-  .facts {
+  .traits {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .facts div {
+  .traits div {
     display: grid;
     grid-template-columns: 7.4rem minmax(0, 1fr);
     gap: 0.6rem;
@@ -1467,12 +1493,12 @@ figure:only-child .reel {
     padding: 0.5rem 0.75rem;
   }
 
-  .facts dd {
+  .traits dd {
     margin: 0;
     text-wrap: wrap;
   }
 
-  .facts div + div {
+  .traits div + div {
     border-left: 0;
     border-top: 2px solid #808080;
     box-shadow: inset 0 2px 0 #fff;
@@ -1630,7 +1656,7 @@ figure:only-child .reel {
   }
 
   /* Up to two in a window stay large. More go in rows, each on its own ground. */
-  .casts .cast .floor {
+  .casts .cast .planks {
     --g: 10.6rem;
     --name: 150px;
     --in: -21px;
@@ -1647,7 +1673,7 @@ figure:only-child .reel {
     white-space: normal;
   }
 
-  .casts .cast.n3 .floor {
+  .casts .cast.n3 .planks {
     --g: 7rem;
     --name: 106px;
     --in: 5px;
@@ -1657,7 +1683,7 @@ figure:only-child .reel {
     --k: 1;
   }
 
-  .casts .cast:is(.n4, .n5, .n6, .n7, .n8) .floor {
+  .casts .cast:is(.n4, .n5, .n6, .n7, .n8) .planks {
     --name: 106px;
     --in: 5px;
     row-gap: 0.8rem;
@@ -1669,7 +1695,7 @@ figure:only-child .reel {
     margin-block: 6px 0.75rem;
   }
 
-  .casts .cast.n4 .floor {
+  .casts .cast.n4 .planks {
     --name: 164px;
     --in: -14px;
   }
@@ -1680,7 +1706,7 @@ figure:only-child .reel {
   }
 
   /* the animals of the lake are small, so they keep their size */
-  [data-entry="solnechnogorsk-pixels"] .casts .cast.n3 .floor {
+  [data-entry="solnechnogorsk-pixels"] .casts .cast.n3 .planks {
     --g: 10.6rem;
     --in: -43px;
   }
@@ -1689,7 +1715,7 @@ figure:only-child .reel {
     --k: 2;
   }
 
-  [data-entry="solnechnogorsk-pixels"] .casts .cast:is(.n5, .n8) .floor {
+  [data-entry="solnechnogorsk-pixels"] .casts .cast:is(.n5, .n8) .planks {
     --in: -43px;
   }
 
@@ -1862,17 +1888,17 @@ figure:only-child .reel {
     width: 784px;
   }
 
-  .casts .cast.n2 .floor {
+  .casts .cast.n2 .planks {
     --name: 132px;
     --in: -30px;
   }
 
-  .casts .cast.n3 .floor {
+  .casts .cast.n3 .planks {
     --name: 88px;
     --in: -4px;
   }
 
-  [data-entry="solnechnogorsk-pixels"] .casts .cast.n3 .floor {
+  [data-entry="solnechnogorsk-pixels"] .casts .cast.n3 .planks {
     --in: -52px;
   }
 }

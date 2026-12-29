@@ -204,7 +204,7 @@ func (g *Gateway) heroPage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil || !ok {
 		general, _ := web.PreviewOf("/hero")
-		g.Site.ServeHTTP(w, web.As(r, g.baseURL(), general)) // a name that no box has stays out of the page
+		g.Site.ServeHTTP(w, web.Nowhere(web.As(r, g.baseURL(), general), g.notFound)) // a name that no box has stays out of the page
 		return
 	}
 	serveWritten(w, r, web.HeroPage(heroHead(h), g.baseURL()))
