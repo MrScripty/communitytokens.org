@@ -26,6 +26,7 @@ Chat, play, or watch home computers play. Share your computer, or build a living
 
 <p>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/genesis-member@2x.png" width="88" height="31" alt="Genesis Member"></a>
+  <a href="https://communitytokens.org/badges"><img src="web/img/badges/first-light@2x.png" width="88" height="31" alt="First Light"></a>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/compute-provider@2x.png" width="88" height="31" alt="Compute Provider"></a>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/gpu-contributor@2x.png" width="88" height="31" alt="GPU Contributor"></a>
   <a href="https://communitytokens.org/badges"><img src="web/img/badges/friend-bringer@2x.png" width="88" height="31" alt="Friend Bringer"></a>

@@ -5,6 +5,9 @@ Date: 2026-12-11. Status: approved approach (Sev, 2026-12-11); design awaiting S
 Update 2026-12-11: Sev moved the Genesis Member deadline to the end of 31 December 2026, Vancouver time. The text below keeps the earlier 16 December date as history.
 
 Update 2026-12-23: eleven more rule badges and new art for the modality stickers (#407), after April's badge sheets (#148). See "The first set from April's sheets" below. Later that day three badges for speed, calls without a failure and time online joined them (#392). See "Performance badges" below.
+
+Update 2026-12-29: First Light, for the computers that join from 1 January to 31 March 2027 (ADR 0097). See "The badges for the day of joining" below.
+
 ## Intent
 
 Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-1990s look, reusable across the project, and badges awarded to producers on their cards. Ryan's two mock-ups ("Community Membership Badges" and "Pixel Icon Library") set the look. The badges recognise what a producer has contributed, from data the site records, and the room sees them at the Vancouver AI Meetup on Wednesday 16 December 2026. Badges for every person, consumers included, need a person record first and are issue #27.
@@ -187,10 +190,26 @@ Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/
 Added 28 December 2026. `/badges` stands in the frame of all pages (ADR 0082), in the look that Sev approved that day.
 
 - **Your first day.** A case of its own holds what a computer can have on the day it joins: Genesis Member, Compute Provider and GPU Contributor, each with what its owner does for it, beside the way to the form. The lines there promise what the rules give: ct-agent finds the graphics chip of every Mac, and on Linux and Windows an NVIDIA card alone.
-- **The last day.** `/api/badges` gives Genesis Member two more fields, from its rule: `last_day`, such as 2026-12-31, and `over` once that day has passed in Vancouver. From then on the badge lies on a shelf with the words "Its last day was 31 December 2026".
+- **The last day.** `/api/badges` gives Genesis Member two more fields, from its rule: `last_day`, such as 2026-12-31, and `over` once that day has passed in Vancouver. From then on the badge lies on a shelf with the words "Its last day was 31 December 2026". Since ADR 0097 both badges for the day of joining have the two fields.
 - **Shelves.** The other rule badges lie on four shelves: Kinds of work, Steady work, Strong machines, Good company. `TestBadgeShelves` holds each rule badge to one place, and a badge that the page lacks shows on a last shelf.
 - **One window for the code.** A press on a badge shows its embed code in "Code for your site": beside the cases on a screen over 1100 px, and under the badge on a smaller one and in the case in front. `/badges#<id>` picks that badge or sticker, and `?box=` puts the box's name in the code, as before.
 - **The cases are parts.** `web/cases.css` and `web/cases.js` draw a case, its shelves and a badge on its cushion for any page in the frame. The tiles, the cushions and the star are in `web/img/cases/`.
 - **Pictures wait.** Each picture below the first case loads as somebody comes near.
 - **Three answers, three messages.** Badges, stickers and icons load apart. Each says while it waits, and after a failure says why and has a button to try again.
 - **The sentences of two badges.** Compute Provider and Public AI Supporter said "its first call (a 2xx ledger row)" and "100 calls". The gateway counts calls made with a key other than the box's own, so both sentences say that now, here, on the cards and in `badges.json`. The line on what a box's own key is stands over the rule badges, whose labels name it.
+
+## The badges for the day of joining
+
+Added 29 December 2026 (ADR 0097).
+
+| id | Label | Kind | How it is earned |
+|---|---|---|---|
+| genesis-member | Genesis Member | rule | The box was enrolled by the end of 31 December 2026, Vancouver time. |
+| first-light | First Light | rule | The box joined between 1 January and 31 March 2027, Vancouver time. |
+
+- **The look.** First Light is the sun between the Lions, the two peaks north of Vancouver, on a face of deep night blue.
+  Genesis Member keeps its laurel on black.
+- **The place.** `/badges` has the one that can be had today in the case for the first day. In `show_order` both stand
+  after the Foundation's badges, Genesis Member ahead.
+- **The days.** `web/badges.js` names both in its case and on the shelf "From the first days". `/api/badges` says
+  which of them it lists today and which day is over.
