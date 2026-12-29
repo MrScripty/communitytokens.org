@@ -186,6 +186,21 @@ func TestCommunityRules(t *testing.T) {
 	if n := strings.Count(rules, `<li class="answer rule"><h4`); n != 5 || !strings.Contains(rules, "five plain rules") {
 		t.Errorf("the Community Rules hold %d rules, want five and the words that say so", n)
 	}
+	// The principles stand ahead of the rules, in the words of the two members who wrote them.
+	before, _, _ := strings.Cut(rules, "five plain rules")
+	last := -1
+	for _, want := range []string{"People before prestige.", "Contribution before competition.", "Collaboration before confrontation.",
+		"Accessibility before jargon.", "Community before clout.", "says what comes first, and the rest can follow from it.", "Let contribution be valued more than performance."} {
+		at := strings.Index(before, want)
+		if at <= last {
+			t.Errorf("%q does not stand in its place ahead of the rules", want)
+		}
+		last = at
+	}
+	// Owners cannot pause or remove what is somebody else's, so the rule names the stewards alone.
+	if strings.Contains(rules, "active compute providers") || !strings.Contains(rules, `<a href="/sysop">message the Sysop</a>`) {
+		t.Error("the rule on moderation gives owners a power they lack, or leaves out how to object")
+	}
 	text := strings.ToLower(visible(rules))
 	for _, c := range []struct{ subject, want string }{
 		{"child sexual abuse material", "child sexual abuse material"},

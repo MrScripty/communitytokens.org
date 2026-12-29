@@ -404,7 +404,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 
 ## What a producer can and cannot see
 
-A producer runs the agent and the model, so the text of every call to their box passes through their computer. The notice a consumer accepts before getting a key says: "Your prompts are processed on the producer's own computer, which can read them." (`web/index.html`, `#notice`). It goes on: "Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results." The messenger says the producer's own computer runs the model and can read what the user sends (`web/chat/messenger.html:56`), and `POST /api/keys` refuses a request without `"accept": true` (`internal/gateway/api.go:487-490`).
+A producer runs the agent and the model, so the text of every call to their box passes through their computer. The notice a consumer accepts before getting a key says: "Your prompts are processed on a volunteer's own computer, whose owner can read them." (`web/index.html`, `#notice`). It goes on: "Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results." The messenger says the producer's own computer runs the model and can read what the user sends (`web/chat/messenger.html:56`), and `POST /api/keys` refuses a request without `"accept": true` (`internal/gateway/api.go:487-490`).
 
 The operator's invite used to stand in front of every new box. With owners' invites (ADR 0086) a computer can join, and answer calls to `auto` as any other box does, without a word from the operator, who sees it in `admin invite-tree`.
 

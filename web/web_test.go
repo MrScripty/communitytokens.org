@@ -944,7 +944,7 @@ func TestPageCopy(t *testing.T) {
 		`<b>An initiative under the Economy of Wisdom Foundation</b> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
 		"<h3>The Compute Community Centre for the People</h3> <p>The Economy of Wisdom Foundation proposes a community centre with a compute room inside it.",
 		`<a href="https://economyofwisdom.org/compute-community-centre/">Read the proposal</a>`,
-		"Your prompts are processed on the producer's own computer, which can read them. " +
+		"Your prompts are processed on a volunteer's own computer, whose owner can read them. " +
 			"Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. " +
 			"Do not send personal or confidential information. Use is subject to fair-use limits and may be " +
 			"logged as counts, never as text.",

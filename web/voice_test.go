@@ -30,10 +30,7 @@ var cold = []struct{ words, say string }{
 
 // coldAllowed are the places where one of these words stays, each for its reason.
 var coldAllowed = map[string][]string{
-	// The notice that people accept with a key. It is one text on every page that makes one, and Sev decides on it.
-	"index.html":    {"processed on the producer's own computer"},
-	"the form":      {"processed on the producer's own computer"},
-	"security.html": {"Every user and compute provider is responsible", "Stewards and active compute providers, through peer vouching"}, // the Community Rules, word for word
+	"security.html": {"Every user and compute provider is responsible"}, // the Community Rules, word for word
 	// The owner's own figures and the ledger count the calls that failed, and say so.
 	"own-box.js":   {"failed", "Failed calls"},
 	"dashboard.js": {" failed"},

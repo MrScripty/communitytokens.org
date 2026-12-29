@@ -24,6 +24,12 @@ as programs get them ("invalid owner key").
   `/security#report`. The feedback had it on the page behind. Somebody who found a hole must find the way at once.
 - **The gateway keeps its short answers, and the pages say them in our words.** Programs read `invalid key` and `rate
   limit`. `SAID` in `web/common.js` has what a visitor reads: what happened, and the next step.
+- **Five principles open the Community Rules,** in the words of the two members who wrote them: "People before prestige.
+  Contribution before competition. Collaboration before confrontation. Accessibility before jargon. Community before
+  clout." One sentence of ours says that "before" rules out neither half. The five rules stay under them.
+- **Two agreements changed, by Sev's decision of 29 December.** The notice that comes with a key says "a volunteer's own
+  computer, whose owner can read them" in place of "the producer's own computer, which can read them". The rule on
+  moderation gives stewards alone the power to pause or remove, since owners never had it, and says how to object.
 - **A test holds the word list.** `TestVoice` reads every page and script of a visitor's and names the few places where a
   word stays. `TestGatewaysShortAnswers` fails when the gateway stops giving an answer that `SAID` knows.
 

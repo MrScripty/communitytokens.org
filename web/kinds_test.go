@@ -225,7 +225,7 @@ func TestFormSpeaksOfEveryKind(t *testing.T) {
 
 // TestKeyNotice: the form makes a key too, so it shows the notice that the landing page shows, word for word.
 func TestKeyNotice(t *testing.T) {
-	const notice = "Your prompts are processed on the producer's own computer, which can read them."
+	const notice = "Your prompts are processed on a volunteer's own computer, whose owner can read them."
 	for name, page := range map[string]string{"the landing page": served(t, "/"), "the form": addPage(Add{Takes: true})} {
 		if n := strings.Count(page, notice); n != 1 {
 			t.Errorf("%s has the notice %d times", name, n)
