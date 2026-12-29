@@ -5,7 +5,7 @@
 Proposed. It amends ADR 0077: shadows and gradients are for every page in the frame, and the
 pause of motion is kept for all of them. It amends ADR 0079: on the landing page too a window
 that fills the screen leaves the taskbar in sight. The other pages of the site move into the
-frame one by one, each in a pull request of its own.
+frame one by one, each on a branch of its own, and go live together in one pull request.
 
 ## Context
 
@@ -34,7 +34,8 @@ its first one for a window that somebody closed.
   out of the address (ADR 0086).
 - **The places are one list.** The head has seven of them, without the page one is on, and
   behind a groove the two for giving and for help (ADR 0089) on every page. Those two stay in sight
-  where the others fold. The Start menu has all fourteen, each with its picture, and marks the page.
+  where the others fold. Beside all the links the name of the page stands under that of the site. The
+  Start menu has all fourteen, each with its picture, and marks the page.
 - **A window's own size waits.** A page may give a window a margin, a width or a height; the frame
   sets them aside while the window fills the screen.
 - **`frame.css` draws what pages share,** and each page adds one sheet of its own. A class in it
@@ -91,6 +92,8 @@ its first one for a window that somebody closed.
   read previews, the page would be empty.
 - **Two sheets, one for the frame and one for what stands in windows.** Each page needs both, and a
   builder would have to know which one has a rule.
-- **All pages in one pull request.** Nobody could review it, and the work could not be shared out.
+- **All pages built on one branch.** The work could not be shared out, and nobody could review it. Each page has a
+  branch and a review of its own, and the branches meet on `feat/shared-frame`: Sev wants one look on the whole
+  site on the same day.
 - **A length for the chains of every sign,** or a script that measures them, as in the drawings. The
   chains are longer than any band is high, and the ceiling cuts them.
