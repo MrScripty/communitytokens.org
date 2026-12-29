@@ -208,22 +208,26 @@ without any passkey.
 
 ### One version, on a phone
 
-The mock-ups at 390 and 1024 pixels show this order. They hold another maker's picture, so they stay out of this
-public repository.
+Sev, 28 December: "the approval should be simple." So the first screen after the mail's link has three things: the box,
+"Open the game" and Approve. It fits the 390 by 664 pixels that Safari leaves of an iPhone's screen, and
+`TestDeskFirstScreen` holds it to these words: "New game by Ada", "Play the game", "Approve". Everything else waits below.
 
-1. **The box** on its lit shelf, with three views: Phone, Laptop, Its page. Each view is a frame with the shelf or
+What asks for a second look stands above the box: a newer version, each check, a claim of community computers, and what a
+change to a live entry changes. Each has one short sentence.
+
+1. **The box** on its lit shelf. Below it stand three ways to look: Phone, Laptop, Its page. Each is a frame with the shelf or
    the page, written by the templates of `/showcase` and `/showcase/{name}`, at 390 or 1440 pixels. What Sev sees
    is what visitors will. The frames run no scripts, and their links lead nowhere.
-2. **Open the game**, in a new tab with `noopener noreferrer`. The word follows the category. A trailer and a shop
-   link (ADR 0088) have buttons of their own. A link shows the picture as it was sent.
-3. **The slip**: who sent it and when, where it and its two other links open, what it costs, whether the maker claims community computers,
-   how it was made, and each `check` in yellow. For a change to a live entry, the slip shows the old and the new
+2. **The bar at the foot of the screen**: Open the game, in a new tab with `noopener noreferrer`, and Approve, the largest,
+   under the right thumb. The word on the first follows the category. The bar stays there as the page scrolls. On a laptop it has
+   Decline and Ask for a change too.
+3. **The other links** of a book or a film (ADR 0088), the picture as it was sent, then **Decline** and **Ask for a change**.
+4. **The slip**: who sent it and when, where it and its two other links open, what it costs, whether the maker claims community computers,
+   and how it was made. For a change to a live entry, the slip shows the old and the new
    words side by side where they differ.
-4. **Dress the box**, closed on a phone with its values in the bar, open on a laptop.
-5. **Look before you decide**: the four checks of `docs/operations.md`. The ticks help Sev keep count and block
+5. **Dress the box**, closed on a phone with its values in the bar, open on a laptop.
+6. **Look before you decide**: the four checks of `docs/operations.md`. The ticks help Sev keep count and block
    nothing. Below them stands "I saw it call community computers. Give it the lime strip."
-6. **The bar at the bottom**: Decline, Ask for a change, Approve. Approve is the largest and stands under the right
-   thumb.
 
 Ask and Decline open a sheet with a few ready reasons to press and change, and a box for 500 letters. The maker
 reads the reason with their key.
@@ -484,6 +488,7 @@ command in place of the link.
 | The page of a version begins with the box, and that of a live entry too | The checks, and a word that the version is newer, stand above the box. After an approval Undo and the place in front come first | Approve is in sight from the start, and the checks were not |
 | An artwork alone starts with None | So do a book, a blog, music and a film | Their covers show whole and nearly always have the title in them. A box of a game or an app keeps our letters |
 | The title's room is 624 pixels wide, 40 from the end | It is 600 wide and 48 from the end | The fronts have several shapes, and the cover fills each. The narrowest one cuts 6% from each side, and the strip cuts 3% from the top and the foot |
+| All three answers stand in the bar on a phone | "Open the game" and Approve do. Decline and Ask for a change stand below the box | Sev: "the approval should be simple" |
 | The desk says "Open the game" | It says "Play the game", "Read the book" or "Look at the artwork" | Each category has its verb in `web/kinds.go` |
 | "I saw it call community computers" | For a finished work it says "I saw the calls of its maker's key in the ledger" | A book makes no calls. `showcase-queue` has the label of the key, which is out of the desk's reach |
 | The button counts "9 more boxes" | "9 more creations" | Books and pictures in frames stand there too |

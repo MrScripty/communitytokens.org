@@ -643,7 +643,7 @@ func TestDeskKinds(t *testing.T) {
 						want = append(want, o.Verb)
 					}
 				}
-				if got := eval[[]string](p, "the buttons that open it", `[document.querySelector(".yes a.btn"), ...document.querySelectorAll(".under .btn")].filter((b) => b.checkVisibility()).map((b) => b.innerText.split("\\n")[0].trim())`); !slices.Equal(got, want) {
+				if got := eval[[]string](p, "the buttons that open it", `[document.querySelector(".yes a.btn"), ...document.querySelectorAll(".under .btn")].filter((b) => b.checkVisibility()).map((b) => b.innerText.split("\n")[0].trim())`); !slices.Equal(got, want) {
 					t.Errorf("%s: the buttons say %q, want %q", k.Word, got, want)
 				}
 				if k.Object != "box" && !eval[bool](p, "the object in the frame", `document.querySelector("#stage").contentDocument.querySelector(".as-`+k.Object+`") !== null`) {

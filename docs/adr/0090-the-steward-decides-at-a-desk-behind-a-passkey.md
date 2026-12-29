@@ -39,6 +39,8 @@ The design is `docs/design/2026-12-28-steward-desk-design.md`.
 - **The desk reaches the showcase alone.** It shows a version as it would stand, approves, asks, declines, dresses, puts in
   front and takes down. Its code gets an interface without keys, boxes, invites or settings. A GET changes nothing, and a POST
   has to come from the desk's own origin.
+- **The approval is simple.** On a phone the first screen after the mail's link has the box, "Open the ..." and Approve. What asks for
+  a second look stands above the box in short sentences. The slip, the dress, the checks and the two other answers wait below.
 - **Undo for 30 minutes.** What a decision drops waits in `showcase_undo` for that time, pictures included. "Forget it now"
   deletes it sooner.
 - **The gateway draws the box at approval.** It sets the title on the maker's picture in one of five letterings or none, and

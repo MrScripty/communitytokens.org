@@ -689,8 +689,11 @@ use. **Sign out** at the foot of the first page ends that at once, and `desk-clo
 it on every device. A burst of entries makes one mail. Mails are 15 minutes apart, at most 12 go out in 24 hours, and an entry that still
 waits after a day gets one reminder.
 
-- **Look:** the box on a phone, on a laptop, and its own page. Open the game, and go
-  through the four checks of "The showcase queue".
+- **Look:** the first screen on a phone has the box, the button that opens the game, and
+  **Approve**. Yellow notes above the box ask for a second look. Open the game, and keep
+  the four checks of "The showcase queue" in mind. They stand further down, with the box
+  on a laptop, its own page, and the two other answers. When a note says that it claims
+  community computers, look for the calls and tick the strip before you approve.
 - **Dress the box:** the title in one of five letterings, or none for a picture that has
   its title in it; the title at the top or the foot; the colour of the side; and the
   picture closer. The automatic choice is on it already, so Approve alone gives a
