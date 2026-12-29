@@ -21,7 +21,7 @@ func TestBrowserNodePageCopy(t *testing.T) {
 		"Sharing your tab to the community pool requires a peer-vouched key or a box owner key so every browser worker stays accountable.",
 		"Trust boundary: browser tabs carry the explicit label Vouched browser tab (wasm-tab)",
 		"stay separate from dedicated boxes and the Founding Heroes leaderboard, serve 1 call at a time, and disconnect at once if the key or peer vouch is revoked.",
-		"Session activity (metadata only; prompts stay private)",
+		"Session activity (metadata only)",
 		"Online vouched browser tabs appear here while their contributors keep BrowserNode.exe open.",
 		"BrowserNode.exe needs JavaScript.",
 	} {

@@ -12,10 +12,11 @@ import (
 // says it is the Vancouver gateway or the hub, and none gives the hub's address as its own. The
 // address stands in the markup only where a script puts the page's own host in its place. Our
 // games and apps are the same ones for all of them, each at one address (ADR 0066). The human team is
-// one for all of them too, so its mail addresses may stand there (ADR 0091).
+// one for all of them too, so its mail addresses may stand there (ADR 0091), and so may our account on Bluesky,
+// which is called after the hub.
 func TestPagesNameTheirOwnGateway(t *testing.T) {
 	comment := regexp.MustCompile(`(?m)^\s*//.*$|(?s)<!--.*?-->`)
-	allowed := regexp.MustCompile(`https://[a-z-]+\.app\.communitytokens\.org/|>fighters\.app\.communitytokens\.org<|github\.com/economyofwisdom/communitytokens\.org|data-site-host>communitytokens\.org<|=== "communitytokens\.org"|\b(?:compute|donations|security|sysop)@communitytokens\.org\b`)
+	allowed := regexp.MustCompile(`https://[a-z-]+\.app\.communitytokens\.org/|>fighters\.app\.communitytokens\.org<|github\.com/economyofwisdom/communitytokens\.org|https://bsky\.app/profile/communitytokens\.org"|data-site-host>communitytokens\.org<|=== "communitytokens\.org"|\b(?:compute|donations|security|sysop)@communitytokens\.org\b`)
 	read := func(fsys fs.FS, name string) string {
 		b, err := fs.ReadFile(fsys, name)
 		if err != nil {

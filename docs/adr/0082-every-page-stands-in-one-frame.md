@@ -50,8 +50,8 @@ its first one for a window that somebody closed.
 - **On a phone the Donate image leaves the head,** and Support Public AI in the Start menu leads there. The
   landing page still has the image in its head between 375 and 700 px.
 - **The operator's line stands in the footer.** The head has the name of the page in its place. The
-  licences, the line on receipts, the credits for the map data and the Foundation's logo are on every
-  page, and the partners (ADR 0027) on the landing page alone.
+  licences, the line on receipts, what a token is, our official accounts, the credits for the map data and the
+  Foundation's logo are on every page, and the partners (ADR 0027) on the landing page alone.
 - **Windows live beside the taskbar.** A window that fills the screen ends above it. Start, the menu
   and the parts work, a part of that window scrolls inside it, and a link to any other part restores
   the page first. Escape closes an open menu before it restores the window. A closed window comes

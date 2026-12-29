@@ -90,10 +90,13 @@ and the image stays away. */}}
     </div>{{else}}<img src="/img/economyofwisdom-logo.webp" width="180" height="180" alt="Economy of Wisdom Foundation logo" loading="lazy">{{end}}
     <div>
       {{if .Partners}}<p class="for-people">By the People. For the People.</p>
+      {{template "token"}}
       <p><b>An initiative under the Economy of Wisdom Foundation</b> · {{template "github"}} · {{template "human"}}</p>
       <p>In partnership with the <a href="https://bc-ai.ca/" target="_blank" rel="noopener noreferrer"><span class="nowrap">BC + AI</span> Ecosystem Association</a></p>
-      {{else}}<p>An initiative under the Economy of Wisdom Foundation · {{template "github"}} · {{template "human"}}</p>
-      {{end}}<p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
+      {{else}}{{template "token"}}
+      <p>An initiative under the Economy of Wisdom Foundation · {{template "github"}} · {{template "human"}}</p>
+      {{end}}{{template "accounts"}}
+      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
       {{if .Partners}}<p>Partner logos belong to their owners</p>{{else}}{{template "map-credits"}}{{end}}
       <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
       {{if .Partners}}<details><summary>Credits</summary>{{template "map-credits"}}</details>{{end}}
@@ -103,6 +106,10 @@ and the image stays away. */}}
 {{end}}
 
 {{define "github"}}<a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>{{end}}
+
+{{define "token"}}<p>A token is a small piece of text, often part of a word, that a model reads or writes.</p>{{end}}
+
+{{define "accounts"}}<p>Our official accounts: <a href="https://x.com/communitytokens" target="_blank" rel="noopener noreferrer">X</a> · <a href="https://bsky.app/profile/communitytokens.org" target="_blank" rel="noopener noreferrer">Bluesky</a> · <a href="https://www.youtube.com/@communitytokens" target="_blank" rel="noopener noreferrer">YouTube</a> · <a href="https://www.twitch.tv/communitytokens" target="_blank" rel="noopener noreferrer">Twitch</a> · <a href="https://www.linkedin.com/showcase/communitytokens/" target="_blank" rel="noopener noreferrer">LinkedIn</a></p>{{end}}
 
 {{define "human"}}<a href="/sysop">Message the Sysop</a>, our human team{{end}}
 

@@ -126,6 +126,11 @@ var links = map[string]bool{
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
 	"https://bc-ai.ca/":                                      true, // the partner the landing page's footer names (ADR 0027)
+	"https://x.com/communitytokens":                          true, // our official accounts, in the foot of every page
+	"https://bsky.app/profile/communitytokens.org":           true,
+	"https://www.youtube.com/@communitytokens":               true,
+	"https://www.twitch.tv/communitytokens":                  true,
+	"https://www.linkedin.com/showcase/communitytokens/":     true,
 	"mailto:donations@communitytokens.org":                   true, // the donation page's line for giving by email
 	"https://&lt;box&gt;.":                                   true, // the API address the AI user section shows as text, up to the site's host
 
