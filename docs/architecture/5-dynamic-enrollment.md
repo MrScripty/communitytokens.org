@@ -289,7 +289,7 @@ sequenceDiagram
 
 | # | What happens | Code |
 |---|---|---|
-| 1, 2 | Start with an unused invite and the taken name. Without an owner key the answer says `taken: true`, and the page shows "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." | `internal/gateway/enroll.go:237-361`, `web/app.js` (`start`), `web/index.html` (`#taken`) |
+| 1, 2 | Start with an unused invite and the taken name. Without an owner key the answer says `taken: true`, and the page shows "This name is taken. Is the box yours? Run the command on the computer that serves it, or enter its owner key. Otherwise press Start again and choose another name." | `internal/gateway/enroll.go:237-361`, `web/app.js` (`start`), `web/index.html` (`#taken`) |
 | 3, 4 | `ct-agent enroll` reads the saved configuration and finds T1 for the same server | `internal/agent/agent.go:812-818` |
 | 5, 6 | Redeem with `box_token`. The gateway records the box's owner key id as proof and answers as for a new box | `internal/gateway/enroll.go:424-463`, `internal/store/store.go:722-726` |
 | 7 | Confirm. The box keeps its created time, usage and owner key; it takes the new card and machine id; its token hash is cleared until the new agent collects one. A display name or location left empty keeps the box's own | `internal/store/store.go:828-838`, `internal/store/store.go:828-861` |
