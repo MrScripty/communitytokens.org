@@ -98,5 +98,5 @@ cd ../ct-<topic>
 ## Licences
 
 - Source code contributions fall under **GNU AGPL-3.0** ([`LICENSE`](LICENSE)).
-- Original artwork, mascots, badges and branding assets under `web/img/`, `web/chat/img/` and `tools/art/` and the banner and relay picture in `docs/img/` are covered separately under **CC BY-NC-ND 4.0** ([`LICENSE-ARTWORK`](LICENSE-ARTWORK)).
+- Original artwork, mascots, badges and branding assets under `web/img/`, `web/chat/img/` and `tools/art/` and the README's pictures under `docs/img/` are covered separately under **CC BY-NC-ND 4.0** ([`LICENSE-ARTWORK`](LICENSE-ARTWORK)).
 - Partner logos under `web/img/partners/` belong to their owners and sit outside both licences ([ADR 0027](docs/adr/0027-partner-logos-sit-outside-the-artwork-licence.md)).
