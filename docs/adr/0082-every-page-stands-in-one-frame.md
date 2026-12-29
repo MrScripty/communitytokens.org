@@ -4,8 +4,8 @@
 
 Proposed. It amends ADR 0077: shadows and gradients are for every page in the frame, and the
 pause of motion is kept for all of them. It amends ADR 0079: on the landing page too a window
-that fills the screen leaves the taskbar in sight. The other pages of the site move into the
-frame one by one, each on a branch of its own, and go live together in one pull request.
+that fills the screen leaves the taskbar in sight. Every page of the site stands in the
+frame, the messenger among them, and they go live together in one pull request.
 
 ## Context
 
@@ -46,7 +46,8 @@ its first one for a window that somebody closed.
   goes when the last page has left it. `TestShowcaseSheets` finds the new sheets by itself and holds
   them to the other rules: motion only for visitors who take it, and files from this site alone.
 - **Text is 16 px or more, and 20 px on a screen from 1920 px on.** The sheet sets the root once,
-  and sizes are in rem. The Showcase keeps 16 px there for now.
+  and sizes are in rem. The shelves of the Showcase keep 16 px there, and
+  their head, menu and taskbar are drawn a quarter larger, so they stay in their places from page to page.
 - **On a phone the Donate image leaves the head,** and Support Public AI in the Start menu leads there. The
   landing page still has the image in its head between 375 and 700 px.
 - **The operator's line stands in the footer.** The head has the name of the page in its place. The
@@ -68,6 +69,25 @@ its first one for a window that somebody closed.
   pages meets in no line.
 - **Security is the first page to move.** Its words are the ones it had, less the colon after each
   bold lead that has become a heading, and with a new sentence on the pause.
+- **The messenger is a house at night.** Each assistant is at home behind a lit window, and the one that somebody
+  picked has a lime line to the chat. Until a visitor has a key the start has the whole screen of a phone, with its
+  button in sight at 360 by 640, 375 by 553 and 320 by 568 px without a swipe (`TestMessengerPageStart`). It names the
+  computer that somebody chose, or says that none is online. After it a phone shows the conversation and the composer;
+  the box, the model and the key lie on a sheet above the taskbar, with the page's answer to a wrong key, and Options
+  and About are windows over the page. The conversation lives in the tab, so while there is one the head and the menu
+  open their pages in another tab.
+- **On a low screen the messenger keeps every control.** At a height of 500 px or less, as on a phone held sideways or
+  a laptop at 200 % zoom, the names of the assistants stand beside the chat and the same sheet has the box, the model
+  and the key. The taskbar goes away for the keyboard of a phone alone (`TestMessengerReachLowScreen`). An open room
+  takes one line on a phone (`TestMessengerReachRoom`).
+- **A chat begins without a key.** Chat on a card of the dashboard and on a Hero Profile leads to
+  `/messenger?box=NAME`, where a visitor starts with a session key for 24 hours (ADR 0041) and that computer is chosen.
+  A computer's own address takes an API key, and its lime button leads to the same place. For a computer that takes
+  vouched keys only, or that does not chat, both say so ahead of the start, and another computer answers
+  (`TestMessengerReachPromises`).
+- **Whoever writes before the start is led to its card.** The focus goes to the card and leaves its button alone, since
+  the Enter that sent the message, held a little longer, would accept a notice that nobody has read.
+- **Whoever takes no motion gets no button to pause it.**
 - **On Support a computer has as much room as money.** Two halves of one size stand side by side, each
   with its billboard, its window and its big button, and the lime button of the page is the one that
   begins sharing. Time has a window of its own, with three ways to begin. One line tells whoever looks
@@ -77,14 +97,22 @@ its first one for a window that somebody closed.
 
 - A change to the head, the menu or the footer is one edit, and shows on every page in the frame. A
   fault in it does too.
-- Until the last page has moved the site has two looks, and `style.css` stays.
-- The Showcase and the landing page keep the eleven places of the Start menu that people know (`ShortMenu`),
-  with the pictures and the lines of the whole menu since ADR 0094, and `showcase.css` sets back a few values of
-  the frame for them. Both go with the last page.
-- The messenger is served on box addresses as well, from its own folder. It takes the frame's sheet
-  under an address of its own when it moves.
-- `TestContrast` reads `style.css` alone. For a page in the frame the browser test measures the words
-  against the pixels behind them, and it runs by hand.
+- Every page has moved, so no page loads `style.css`. The file stays for one more change, since the badge composer,
+  the art tools and the test of the icons read its palette.
+- The Start menu has the same fourteen places on every page. On the landing page the button that stands for the row of
+  links on a narrow screen opens that menu too, so the site has one menu. `showcase.css` still sets back a few values
+  of the frame for the shelves.
+- The messenger is served on box addresses as well, where `/` and `/_/` are the messenger's and every other path is
+  the API's. `web/messenger.go` writes the page once for the site and once for a box: there it takes each file of the
+  frame from `/_/`, and its links lead to the site. `TestChatOnABox` asks for every address that the page and its
+  sheets name.
+- In the local gate `TestSheetsContrast` checks each rule of the loaded sheets that names both its ground and the
+  colour of its words. Words on a ground from another rule, or on a picture, are measured against the pixels behind
+  them by the browser tests, which run by hand: no workflow on GitHub runs that stage. `TestContrast` still reads
+  `style.css`.
+- A page has dozens of small pictures, so a browser keeps those under `/img/` for a day (`TestBadgeImages`). A picture
+  that is drawn anew reaches a returning visitor within the day. The pages themselves go out packed
+  (`TestFilesPacked`), and a browser asks for each again on every load.
 - A page in the frame downloads `frame.css` whole, tables and fields too: about 10 KB packed.
 
 ## Options turned down

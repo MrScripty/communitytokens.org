@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. It amends ADR 0082: the short Start menu has its pictures and lines too.
+Proposed. It amends ADR 0082: each place in the Start menu has its picture, and etched lines stand between the groups.
 
 ## Context
 
