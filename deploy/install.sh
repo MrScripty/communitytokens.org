@@ -49,6 +49,30 @@ main() {
 	'' | *[!A-Za-z0-9.:-]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
 	*) ;;
 	esac
+	host=${hostport%%:*}
+	case ${hostport} in
+	*:*)
+		portpart=${hostport#*:}
+		case ${portpart} in
+		'' | *[!0-9]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
+		*) ;;
+		esac
+		;;
+	*) ;;
+	esac
+	# Gateways are reached by DNS name, loopback aside.
+	if [ "${proto}" = "=https" ] && [ "${host}" != "127.0.0.1" ]; then
+		lastlabel=${host##*.}
+		case ${lastlabel} in
+		'' | *[!0-9]*) ;;
+		*) fail "CT_SERVER must name a host by DNS, such as https://communitytokens.org" ;;
+		esac
+		case ${host} in
+		0[xX]*[!0-9A-Fa-f]* | *[!.0-9xXa-fA-F]*) ;;
+		0[xX]*) fail "CT_SERVER must name a host by DNS, such as https://communitytokens.org" ;;
+		*) ;;
+		esac
+	fi
 
 	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
 		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from ${server}: it ends with the code."

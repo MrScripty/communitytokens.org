@@ -18,6 +18,9 @@
 #   deploy/admin.sh rate-limit 600 10000   (calls per key a minute and in 24 hours; 120 and 2000 until set)
 #   deploy/admin.sh rate-limit --clear     (back to 120 and 2000)
 #   deploy/admin.sh disable-key ID         (by id or ledger label: box calls and /mcp answer 401 to the key)
+#   deploy/admin.sh enable-key ID          (by id or ledger label; a box's retired owner key stays disabled)
+#   deploy/admin.sh key-info ID            (one key's record, vouches and ledger rows by box and status; no hash, address or secret)
+#   deploy/admin.sh top-keys [DAYS]        (the 20 keys with the most ledger rows over DAYS days; 7 by default)
 #   deploy/admin.sh donate-url https://buy.stripe.com/...   (the Stripe Donate button; https://donate.stripe.com/... also)
 #   deploy/admin.sh donate-url --clear                       (the --donate-url flag applies again)
 #   deploy/admin.sh gateway-name "Fraser Valley Community Gateway"   (the name the site shows for the gateway: 1 to 40 letters, digits, spaces, hyphens, apostrophes)
@@ -64,8 +67,8 @@
 #   deploy/admin.sh gateways | disable-gateway ID | enable-gateway ID | remove-gateway ID
 #   deploy/admin.sh --target frankfurt beacon status   (beacon enroll, once, leave and status: a gateway's heartbeat to the hub; enroll starts its unit, and takes the hub's invite on standard input with --invite-stdin)
 #
-# SSH is the same as deploy/deploy.sh's: ubuntu@ELASTIC_IP from the target file, the key
-# ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in deploy/aws/known_hosts, no agent
+# SSH is the same as deploy/deploy.sh's: SSH_USER@SSH_HOST (by DNS name) from the target file,
+# the key ~/.ssh/id_rsa (CT_SSH_KEY names another), the host key pinned in known_hosts, no agent
 # or port forwarding.
 # bash 3.2 (macOS) or later.
 set -euo pipefail
@@ -109,6 +112,7 @@ done
 line="${line}${after}"
 # shellcheck disable=SC2029 # line is quoted for the remote shell above
 exec ssh -i "${CT_SSH_KEY:-${HOME}/.ssh/id_rsa}" -o IdentitiesOnly=yes -o BatchMode=yes \
-	-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${here}/aws/known_hosts" -o ConnectTimeout=10 \
+	-o StrictHostKeyChecking=yes -o CheckHostIP=no -o "Port=${SSH_PORT}" \
+	-o "UserKnownHostsFile=${target_known_hosts}" -o ConnectTimeout=10 \
 	-o ForwardAgent=no -o ClearAllForwardings=yes \
-	"${SSH_USER}@${ELASTIC_IP}" "${line}"
+	"${SSH_USER}@${SSH_HOST}" "${line}"

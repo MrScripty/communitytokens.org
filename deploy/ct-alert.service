@@ -56,9 +56,9 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 
-# Network: out to SNS and to the instance metadata address, which has the role, and to no other private or
-# link-local address. An address on both lists is allowed; loopback holds the systemd-resolved stub resolver.
-# It listens on no port.
+# Network: out to SNS (with the instance metadata address on AWS) or an SMTP mail server, and to no
+# other private or link-local address. An address on both lists is allowed; loopback holds the
+# systemd-resolved stub resolver. It listens on no port.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10 64:ff9b::/96 168.63.129.16/32 192.0.0.0/24 224.0.0.0/4 fec0::/10 ff00::/8
 IPAddressAllow=localhost 169.254.169.254/32

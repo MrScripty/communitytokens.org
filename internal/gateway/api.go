@@ -133,6 +133,7 @@ type Gateway struct {
 	inviteRate        *rateWindow        // bounds the invites that owners ask for, per owner key id and per client address, and the enrollments one starts
 	inviteReads       *rateWindow        // bounds the other requests about a box's invites, per owner key id
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
+	roomReadIP        *rateWindow        // bounds Co-Create room reads per client address
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
 	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
 	drawn             drawnShelf         // the previews of shared links that stand for one box or one maker's entry (drawn.go)
@@ -164,6 +165,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		inviteReads:       newRateWindow(time.Minute),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
+		roomReadIP:        newRateWindow(time.Minute),
 		entryTries:        newRateWindow(time.Minute),
 		entryBodyTime:     entryBodyTime,
 		cover:             normalCover,
