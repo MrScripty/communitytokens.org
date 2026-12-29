@@ -133,6 +133,8 @@ type Gateway struct {
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
 	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
 	drawn             drawnShelf         // the previews of shared links that stand for one box or one maker's entry (drawn.go)
+	lost              lostState          // the page for an address that leads nowhere, ready to send (lost.go)
+	shown             shownBoxes         // the computers that the front page shows, for the sitemap and for a hint on that page (sitemap.go)
 	entryTries        *rateWindow        // bounds the entries sent for the showcase, the refused ones included, per key and per client address
 	entrySends        openSends          // the entries being sent now
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
@@ -233,6 +235,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
 	m.HandleFunc("GET /_/visit", g.visitFrame)
+	m.HandleFunc("GET /robots.txt", g.robots)
+	m.HandleFunc("GET /sitemap.xml", g.sitemap)
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
@@ -336,7 +340,7 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.Site.ServeHTTP(w, web.At(r, g.baseURL()))
+	g.Site.ServeHTTP(w, web.Nowhere(web.At(r, g.baseURL()), g.notFound))
 }
 
 // SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional

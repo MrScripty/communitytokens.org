@@ -102,7 +102,7 @@ func TestFrame(t *testing.T) {
 			t.Errorf("%s has no header.window, where presence.js puts an owner's status", file)
 		}
 		here := page.find(func(n *node) bool { return n.attr["aria-current"] == "page" })
-		if want := map[bool]int{true: 0, false: 1}[file == "entry.html"]; len(here) != want { // the menu has no line for one entry
+		if want := map[bool]int{true: 0, false: 1}[file == "entry.html" || file == "lost.html"]; len(here) != want { // the menu has no line for one entry, and none for a wrong address
 			t.Errorf("%s marks %d links as this page, want %d", file, len(here), want)
 		}
 		tasks := page.find(func(n *node) bool { return n.tag == "nav" && n.is("task") })
