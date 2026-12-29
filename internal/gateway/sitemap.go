@@ -79,8 +79,14 @@ func (g *Gateway) readShown(ctx context.Context) ([]shownBox, error) {
 }
 
 // closed are the paths that robots stay off. They are for programs: calls, connections, downloads, and the files of
-// the messenger, where the count of visits stands as well.
-var closed = []string{"/api/", "/v1/", "/mcp", "/_/", "/agent/", "/exec/", "/dl/"}
+// the messenger, where the count of visits stands as well. opened are the parts of them that a page needs to draw
+// itself: a Hero Profile that a robot reads without them says that the gateway is away. A robot goes by the longest
+// rule that fits.
+var (
+	closed = []string{"/api/", "/v1/", "/mcp", "/_/", "/agent/", "/exec/", "/dl/"}
+	opened = []string{"/_/img/", "/_/messenger.css", "/_/messenger.js", "/api/activity", "/api/badges", "/api/banter", "/api/boxes", "/api/browser-nodes",
+		"/api/constellation", "/api/heroes", "/api/leaderboard", "/api/ledger", "/api/showcase", "/api/site", "/api/stats", "/api/stickers", "/api/vouches"}
+)
 
 func (g *Gateway) robots(w http.ResponseWriter, r *http.Request) {
 	if g.Site == nil {
@@ -88,7 +94,7 @@ func (g *Gateway) robots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	serveKept(w, r, "text/plain; charset=utf-8", "public, max-age=3600",
-		[]byte("User-agent: *\nDisallow: "+strings.Join(closed, "\nDisallow: ")+"\n\nSitemap: "+g.baseURL()+"/sitemap.xml\n"))
+		[]byte("User-agent: *\nAllow: "+strings.Join(opened, "\nAllow: ")+"\nDisallow: "+strings.Join(closed, "\nDisallow: ")+"\n\nSitemap: "+g.baseURL()+"/sitemap.xml\n"))
 }
 
 type siteURL struct {

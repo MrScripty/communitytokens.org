@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/xml"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -140,27 +141,76 @@ func TestSitemapOfACity(t *testing.T) {
 	}
 }
 
+// robotsRule tells whether a robot may fetch path: the longest rule that fits it counts, and Allow wins a tie.
+func robotsRule(allow, closed []string, path string) bool {
+	longest := func(rules []string) int {
+		n := 0
+		for _, r := range rules {
+			if strings.HasPrefix(path, r) {
+				n = max(n, len(r))
+			}
+		}
+		return n
+	}
+	return longest(allow) >= longest(closed)
+}
+
+// readsOf are the addresses under /api/ and /_/ that the page at path and its scripts name.
+func (e *gwEnv) readsOf(path string) []string {
+	e.t.Helper()
+	html := string(e.open(path).want(e.t, http.StatusOK).body)
+	named := regexp.MustCompile(`"(/(?:api|_)/[a-zA-Z0-9/._-]+)`)
+	var out []string
+	for _, m := range named.FindAllStringSubmatch(html, -1) {
+		out = append(out, m[1])
+	}
+	for _, src := range regexp.MustCompile(`<script[^>]* src="([^"]+)"`).FindAllStringSubmatch(html, -1) {
+		for _, m := range named.FindAllStringSubmatch(string(e.do("GET", src[1], nil).want(e.t, http.StatusOK).body), -1) {
+			out = append(out, m[1])
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // TestRobots: robots.txt names the sitemap and keeps robots off what is for programs, and off nothing that
-// the sitemap names or that a shared link shows.
+// the sitemap names, that a shared link shows, or that a page of the sitemap reads to draw itself.
 func TestRobots(t *testing.T) {
 	t.Parallel()
-	e := siteEnv(t)
+	e := siteEnv(t, func(g *Gateway) { g.Chat = web.Chat() })
 	e.enroll("moss-rig", testCard("moss"), "")
 	got := e.do("GET", "/robots.txt", nil).want(t, http.StatusOK)
 	body := string(got.body)
 	if ct := got.hdr.Get("Content-Type"); ct != "text/plain; charset=utf-8" || !strings.HasSuffix(body, "\nSitemap: "+testSite+"/sitemap.xml\n") {
 		t.Fatalf("robots.txt as %q:\n%s", ct, body)
 	}
-	var closed []string
+	var closed, allow []string
 	for line := range strings.Lines(body) {
+		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "Allow: "); ok {
+			allow = append(allow, path)
+		}
 		if path, ok := strings.CutPrefix(strings.TrimSpace(line), "Disallow: "); ok {
 			closed = append(closed, path)
 		}
 	}
-	for _, path := range []string{"/api/", "/v1/", "/_/", "/mcp"} {
-		if !slices.Contains(closed, path) {
+	// What takes a key, makes something or counts a visit stays closed, and so do the interface for programs and what
+	// a box's own address answers.
+	kept := []string{"/api/keys", "/api/enroll/start", "/api/enroll/status", "/api/enroll/confirm", "/api/presence", "/api/rooms", "/api/pool/order", "/api/recommend", "/_/visit", "/_/status", "/_/site"}
+	for _, path := range append([]string{"/api/anything", "/v1/models", "/_/anything", "/mcp", "/dl/ct-agent"}, kept...) {
+		if robotsRule(allow, closed, path) {
 			t.Errorf("robots.txt leaves %s open", path)
 		}
+	}
+	reads := 0
+	for _, page := range []string{"/", "/dashboard", "/hero", "/hero/moss-rig", "/leaderboard", "/badges", "/showcase", "/messenger", "/security", "/donate", "/browser-node"} {
+		for _, path := range e.readsOf(page) {
+			if reads++; !robotsRule(allow, closed, path) && !slices.ContainsFunc(kept, func(k string) bool { return strings.HasPrefix(path, k) }) {
+				t.Errorf("robots.txt keeps robots off %s, which %s reads", path, page)
+			}
+		}
+	}
+	if reads < 40 {
+		t.Errorf("the pages read %d addresses, want more: the test looks in the wrong place", reads)
 	}
 	for _, bad := range []string{"steward", "admin", "ctk_", "moss-rig"} {
 		if strings.Contains(body, bad) {
@@ -172,10 +222,8 @@ func TestRobots(t *testing.T) {
 		open = append(open, testSite+p.Picture)
 	}
 	for _, at := range append(open, testSite+"/hero/moss-rig/preview.png", testSite+"/frame.css", testSite+"/frame.js") {
-		for _, path := range closed {
-			if strings.HasPrefix(at, testSite+path) {
-				t.Errorf("robots.txt keeps robots off %s", at)
-			}
+		if !robotsRule(allow, closed, strings.TrimPrefix(at, testSite)) {
+			t.Errorf("robots.txt keeps robots off %s", at)
 		}
 	}
 }
