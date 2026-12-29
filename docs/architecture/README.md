@@ -157,6 +157,8 @@ C4's fourth level, code, is the source files themselves: every document names th
 | [9-tools-domain-model.md](9-tools-domain-model.md) | Which concepts make up the MCP tools work, which package owns each, and which way may packages import? |
 | [10-opt-in-task-allocation.md](10-opt-in-task-allocation.md) | Planned: how does opt-in multi-node task allocation work while keeping the gateway content-blind ([ADR 0029](../adr/0029-content-blind-gateway-and-opt-in-task-creation-nodes.md))? |
 
+The words that visitors read follow [voice.md](../voice.md): whom the site talks to, its word list, and what stays as plain as it is.
+
 For a first explanation, read this page, then [1-system-context.md](1-system-context.md) and [5-dynamic-chat-call.md](5-dynamic-chat-call.md).
 
 ## Glossary

@@ -33,7 +33,7 @@
 
 function main(handed, takeKey) {
   let consumerKey = handed;
-  const { $, num, BOX_RE, show, setText, say, announce, clock, secs, plural, errorOf, call, poller, keyOnClick, svgEl, place, isolated, who, served, tokensOf, eventText: recentText } = CT;
+  const { $, num, BOX_RE, show, setText, say, announce, clock, secs, plural, errorOf, inWords, call, poller, keyOnClick, svgEl, place, isolated, who, served, tokensOf, eventText: recentText } = CT;
   const EVERY = 2000; // stats, boxes and activity
   const LEDGER_EVERY = 5000;
   const TOP_EVERY = 5000; // Top boxes, as often as the leaderboard page reads /api/leaderboard
@@ -271,7 +271,7 @@ function main(handed, takeKey) {
     const err = $("cards-error");
     health("boxes", r.ok && Array.isArray(r.data));
     if (!r.ok || !Array.isArray(r.data)) {
-      say(err, r.status !== 0 ? r.message || "The list did not load."
+      say(err, r.status !== 0 ? r.words || "The list did not load. The page keeps trying."
         : "Cannot reach the server. " + (firstCards ? "The page keeps trying." : "This list may be out of date."), true);
       show("cards-wait", false); // the error stands in its place
       renderPeople(null);
@@ -1314,7 +1314,7 @@ function main(handed, takeKey) {
     }
     const model = f.model.value;
     if (!model || !card || !card.api_base) {
-      say(f.meta, "This box lists no model to call.", true);
+      say(f.meta, "This box lists no model yet. Pick another one.", true);
       return;
     }
     const ctl = new AbortController();
@@ -1331,7 +1331,7 @@ function main(handed, takeKey) {
     let failure = "";
     const onEvent = (obj) => {
       if (obj.error) {
-        failure = errorOf(obj) || "The box reported an error.";
+        failure = inWords(errorOf(obj)) || "Something went wrong on this box. Try again, or pick another one.";
         return;
       }
       const ch = Array.isArray(obj.choices) ? obj.choices[0] : null;
@@ -1367,14 +1367,14 @@ function main(handed, takeKey) {
         } catch (e) {
           data = null;
         }
-        failure = errorOf(data) || "The box answered " + res.status + ".";
+        failure = inWords(errorOf(data)) || "This box had a problem (" + res.status + "). Try again, or pick another one.";
       } else if ((res.headers.get("Content-Type") || "").includes("text/event-stream")) {
         await readStream(res, onEvent);
       } else {
         onEvent(await res.json());
       }
     } catch (e) {
-      failure = ctl.signal.aborted ? "Stopped." : "Could not reach the box.";
+      failure = ctl.signal.aborted ? "Stopped." : "This box did not answer. Try again, or pick another one.";
     }
     entry.ctl = null;
     f.send.textContent = "Send";
@@ -1608,7 +1608,7 @@ function main(handed, takeKey) {
     const r = await call("GET", "/api/ledger?limit=50");
     const err = $("ledger-error");
     if (!r.ok || !r.data) {
-      say(err, r.status === 0 ? "Cannot reach the server. The ledger may be out of date." : r.message || "The ledger did not load.", true);
+      say(err, r.status === 0 ? "Cannot reach the server. The ledger may be out of date." : r.words || "The ledger did not load. The page keeps trying.", true);
       return;
     }
     setText(err, "");
@@ -1693,7 +1693,7 @@ function main(handed, takeKey) {
         call("GET", "/api/leaderboard"),
       ]);
       if (!statsR.ok && !boxesR.ok && !ledgerR.ok) {
-        say(note, "Could not reach the server to build the report.", true);
+        say(note, "Cannot reach the server, so the report is not ready. Try again in a minute.", true);
         return;
       }
       const now = new Date();
@@ -1838,13 +1838,13 @@ function main(handed, takeKey) {
     "cannot vouch for your own box": "A box cannot vouch for itself.",
     "cannot vouch for your own key": "An owner key cannot vouch for itself.",
     "unknown key": "That label matches no key. Check the 6 characters.",
-    "unknown box": "That name matches no box on the network.",
-    "invalid box name": "That is not a valid box name.",
-    "key is disabled": "That key is turned off.",
+    "unknown box": "That name matches no box on the network. Check it on the card of the box.",
+    "invalid box name": "A box name has 3 to 32 lowercase letters, digits and hyphens. Check it and try again.",
+    "key is disabled": "That key is turned off. Ask its holder for the label of a new one.",
     "vouch not found": "Your box has not vouched for that, so there is nothing to revoke.",
   };
   const vouchKind = () => ($("vouch-kind-box").checked ? "box" : "key");
-  const refusal = (r) => VOUCH_REFUSALS[r.message] || r.message || "The server refused it.";
+  const refusal = (r) => VOUCH_REFUSALS[r.message] || r.words || "That did not go through. Try again in a minute.";
 
   function setVouchKind(kind) {
     $("vouch-kind-" + kind).checked = true;
@@ -2137,7 +2137,7 @@ function main(handed, takeKey) {
         pill.className = "constellation-pill mark " + (online ? "on" : "off");
         setText(pill, gw.self ? "This gateway" : online ? "ONLINE" : "OFFLINE");
         const loc = typeof gw.location === "string" ? gw.location : ""; // bidi: shown below through place()
-        sub.replaceChildren(...(loc ? [place(loc), " · "] : []), gw.open_to_members ? "Open to local producers" : "Steward-curated membership");
+        sub.replaceChildren(...(loc ? [place(loc), " · "] : []), gw.open_to_members ? "Open to new computers" : "Members chosen by its steward");
         setText(boxes, "Boxes: " + n(gw.online_boxes) + " online / " + n(gw.total_boxes) + " total");
         setText(day, "24h: " + n(gw.calls_24h) + " calls · " + n(gw.tokens_24h) + " tokens");
         setText(caps, "Capabilities: " + (Array.isArray(gw.capabilities) && gw.capabilities.length ? gw.capabilities.join(", ") : "–"));

@@ -471,7 +471,7 @@ func TestAddYoursRefused(t *testing.T) {
 
 	s.gw.ShowcaseEntries = false
 	p.click("#add-next")
-	p.untilFault("add-next|null||This gateway takes no entries for the showcase: the hub's showcase is at https://communitytokens.org/showcase.")
+	p.untilFault("add-next|null||This gateway takes no entries for the showcase. The hub's showcase is at https://communitytokens.org/showcase.")
 	s.gw.ShowcaseEntries = true
 	p.fill("#add-key", "ctk_nobody")
 	p.click("#add-next")
@@ -483,7 +483,7 @@ func TestAddYoursRefused(t *testing.T) {
 	}
 	p.fill("#add-key", "ctk_guest")
 	p.click("#add-next")
-	p.untilFault("add-key|true|This key expires: use an ordinary key, since you need it again to see the answer.|")
+	p.untilFault("add-key|true|This key expires. Use an ordinary key, since you need it again to see the answer.|")
 
 	// Three wait already for this key.
 	for i := range 3 {
@@ -494,7 +494,7 @@ func TestAddYoursRefused(t *testing.T) {
 	}
 	p.fill("#add-key", makerKey)
 	p.click("#add-next")
-	p.untilFault("add-next|null||You have 3 entries waiting for an answer: wait for one, or take one down, which removes its approved version too.")
+	p.untilFault("add-next|null||You have 3 entries waiting for an answer. Wait for one, or take one down, which removes its approved version too.")
 	kept("at the limit")
 
 	// The connection breaks: the form says so, and the same press works once it is back.
@@ -875,7 +875,7 @@ func TestAddYoursOddWords(t *testing.T) {
 		p.snap("sending", "")
 		eval[bool](p, "press again", `(document.getElementById("add-next").click(), true)`)
 		eval[bool](p, "the gateway is busy", `(window.__answer(), true)`)
-		p.untilFault("add-next|null||The gateway is busy with other pictures: try again in a moment.")
+		p.untilFault("add-next|null||The gateway is busy with other pictures. Try again in a moment.")
 		if !eval[bool](p, "the words in sight", `(() => { const r = document.getElementById("add-bad").getBoundingClientRect(), n = document.getElementById("add-next").getBoundingClientRect(); return r.top > 146 && n.bottom < document.querySelector("nav.task").getBoundingClientRect().top; })()`) {
 			t.Errorf("%s: the answer or the button to press again is off the screen", vp.name)
 		}

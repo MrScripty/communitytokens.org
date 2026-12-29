@@ -580,7 +580,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       forgive("invite");
       invitePlaced(true);
     } else {
-      say($("invite-lost"), "This link lacks a whole invite code. Ask " + (referredBy || "whoever sent it") + " to send it again.", true);
+      say($("invite-lost"), "A part of the invite code is missing from this link. Ask " + (referredBy || "whoever sent it") + " to send it again.", true);
     }
     return true;
   }
@@ -618,12 +618,12 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
   function enrollsOn(name) {
     const line = $("enroll-gateway");
     if (!name) {
-      line.textContent = "This form enrolls on " + siteHost + ".";
+      line.textContent = "Your computer will join " + siteHost + ".";
       return;
     }
     const who = document.createElement("bdi");
     who.textContent = name;
-    line.replaceChildren("This form enrolls on ", who, ", " + siteHost + ".");
+    line.replaceChildren("Your computer will join ", who, ", " + siteHost + ".");
   }
 
   function gatewayItem(gw, origin) {
@@ -770,7 +770,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     if ($("invite").value.trim() || $("start-owner-key").value.trim()) {
       return true;
     }
-    refuse("invite", "Enter an invite code, or enter your box's owner key to re-enroll it.");
+    refuse("invite", "Enter an invite code. To bring back a box of yours, enter its owner key.");
     return false;
   }
 
@@ -877,10 +877,10 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
         if (fromTaken) {
           clearEnrollment(); // the command that waits is of that invite
         }
-        refuse(field, r.message);
+        refuse(field, r.words);
         return;
       }
-      say(msg, r.message || "The server's answer lacks a code.", true);
+      say(msg, r.words || "The command did not arrive. Press the button again.", true);
       if (field) {
         $(field === "location" ? "owner-location" : "owner-key").focus();
       }
@@ -942,9 +942,9 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     const waiting = $("waiting-status");
     if (!r.ok) {
       if (r.status === 404 || r.status === 410) {
-        expire(r.message);
+        expire(r.words);
       } else {
-        say(waiting, r.status === 0 ? "Cannot reach the server. Trying again." : r.message, true);
+        say(waiting, r.status === 0 ? "Cannot reach the server. Trying again." : r.words, true);
       }
       return;
     }
@@ -963,7 +963,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
         news("Your computer ran the command. Continue here to confirm it.");
       }
     } else if (s.state === "expired") {
-      expire(en.lastMessage || "This code has expired.");
+      expire(en.lastMessage || EXPIRED);
     } else if (s.state === "confirmed") {
       statusPoller.stop();
     }
@@ -1065,16 +1065,16 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       return;
     }
     if (r.status === 410) {
-      expire(r.message);
+      expire(r.words);
       return;
     }
     if (fieldOf(r) === "invite") { // it ended since the start, and the command with it
       clearEnrollment();
-      refuse("invite", r.message);
+      refuse("invite", r.words);
       return;
     }
-    say(msg, r.message, true);
-    en.lastMessage = r.message;
+    say(msg, r.words, true);
+    en.lastMessage = r.words;
     input.select();
     statusPoller.now(); // the fifth wrong code expires the enrollment; the status shows it
   });
@@ -1115,6 +1115,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     news("Your computer has joined." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
   }
 
+  const EXPIRED = "This code has expired. Press Start again for a new one.";
   function expire(message) {
     statusPoller.stop();
     en.code = "";
@@ -1122,7 +1123,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     en.state = "expired";
     show("enroll-command", false);
     show("enroll-machine", false);
-    say($("expired-message"), message || "This code has expired.", true);
+    say($("expired-message"), message || EXPIRED, true);
     show("enroll-expired", true);
     $("start-again").classList.add("go");
     land(share, $("start-again"));
@@ -1198,13 +1199,13 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       if (r.status === 429) {
         const at = retryDate(r);
         const text = at
-          ? "This network has used its keys for this hour. Try again at " + localHHMM(at) + ", or paste a key you saved."
-          : "This network has used its keys for this hour. Try again later, or paste a key you saved.";
+          ? "Your network has used its new keys for this hour. Try again at " + localHHMM(at) + ", or paste a key you saved."
+          : "Your network has used its new keys for this hour. Try again later, or paste a key you saved.";
         showKeyRefusal(msg, text);
       } else if (r.status === 503) {
-        showKeyRefusal(msg, "New keys are paused. Keys already issued still work.");
+        showKeyRefusal(msg, "New keys are paused for now. A key that you have already still works.");
       } else {
-        say(msg, r.message || "The server's answer lacks a key.", true);
+        say(msg, r.words || "The key did not arrive. Press the button again.", true);
       }
       return;
     }
@@ -1245,7 +1246,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       return;
     }
     if (!r.ok || !r.data || !Array.isArray(r.data.vouchers)) {
-      say(status, r.message || "Could not check the vouches.", true);
+      say(status, r.words || "The vouches did not load. Press Check again.", true);
       return;
     }
     const steward = r.data.vouchers.includes("steward");

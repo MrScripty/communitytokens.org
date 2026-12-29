@@ -712,8 +712,8 @@ func TestControlRoomEmpty(t *testing.T) {
 			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
 			p.wait("the empty shelf", `document.querySelector("#cards-empty").checkVisibility()`, 15*time.Second)
 			for id, words := range map[string]string{
-				"cards-empty":   "A card appears here when a producer shares a computer.",
-				"dash-bn-empty": "Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.",
+				"cards-empty":   "A card appears here when somebody shares a computer.",
+				"dash-bn-empty": "A shared tab appears here while somebody keeps BrowserNode.exe open.",
 			} {
 				eval[bool](p, "go there", `(document.getElementById("`+id+`").scrollIntoView({ block: "center", behavior: "instant" }), true)`)
 				p.wait("a computer asleep in "+id, `(() => { const i = document.querySelector("#`+id+` img"); return !!i && i.src.includes("asleep") && i.complete && i.naturalWidth > 0; })()`, 10*time.Second)

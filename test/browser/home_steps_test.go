@@ -192,7 +192,7 @@ func TestHomeSteps(t *testing.T) {
 			// Next without a code says so beside the field, and typing takes the words away.
 			p.do("go to the invite", chromedp.Evaluate[chromedp.Void](`document.querySelector("#invite").focus()`))
 			p.press("Enter", kb.Enter)
-			settles(p, "the invite is missing", besideField+`("invite") === "Enter an invite code, or enter your box's owner key to re-enroll it."`)
+			settles(p, "the invite is missing", besideField+`("invite") === "Enter an invite code. To bring back a box of yours, enter its owner key."`)
 			p.stands("share 2; Step 2 of 4; #invite")
 			invite := invited(t, s)
 			p.typeInto("#invite", invite)
@@ -401,15 +401,15 @@ func TestHomeStepsRefused(t *testing.T) {
 	}
 	for _, c := range []struct{ what, invite, key, name, place, field, step, words string }{
 		{"an unknown invite", "cti_unknown", "", "studio", "Vancouver", "invite", "2",
-			"invalid invite: Vancouver Community Gateway does not know this code. An invite works only on the gateway that made it: check the code, and which gateway sent it"},
-		{"a used invite", used, "", "studio", "Vancouver", "invite", "2", "invite already used"},
-		{"an owner key for a new name", "", owner, "studio", "", "invite", "2", "invalid invite: an invite code is required for a new box"},
-		{"a wrong owner key", "", "ctk_wrong", "cedar", "", "start-owner-key", "2", "invalid owner key"},
+			"This gateway does not know this invite code. A code works only on the gateway that made it: check the code, and which gateway sent it."},
+		{"a used invite", used, "", "studio", "Vancouver", "invite", "2", "This invite code has already let a computer in. Each works once, so ask for a new one."},
+		{"an owner key for a new name", "", owner, "studio", "", "invite", "2", "This name is new here, so it takes an invite code. To bring back a box of yours, check its name."},
+		{"a wrong owner key", "", "ctk_wrong", "cedar", "", "start-owner-key", "2", "This owner key does not fit the box. Check the key and the name of the box, and try again."},
 		{"a wrong owner key beside an invite", fresh, "ctk_wrong", "cedar", "", "start-owner-key", "2",
-			"box name is taken: enroll it again with its owner key, or from the agent that holds its box token; to free the name, the operator runs ct-gateway admin release-name cedar"},
-		{"a reserved name", fresh, "", "admin", "", "box", "3", "box name is reserved"},
-		{"a disabled box", "", elm, "elm", "", "box", "3", "box is disabled"},
-		{"a place with a digit", fresh, "", "studio", "Pier 39", "location", "3", "location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods"},
+			"This name is taken. If the box is yours, check its owner key. Otherwise choose another name."},
+		{"a reserved name", fresh, "", "admin", "", "box", "3", "The site keeps this name for itself. Choose another one."},
+		{"a disabled box", "", elm, "elm", "", "box", "3", "This box is switched off on the network. Message the Sysop to find out why."},
+		{"a place with a digit", fresh, "", "studio", "Pier 39", "location", "3", "A place takes letters, spaces, hyphens, apostrophes and periods, 40 at most."},
 	} {
 		send(c.invite, c.key, c.name, c.place)
 		p.stands("share " + c.step + "; Step " + c.step + " of 4; #" + c.field)
@@ -429,7 +429,7 @@ func TestHomeStepsRefused(t *testing.T) {
 		enrollCall(t, s, "start", map[string]string{"box": "cedar", "owner_key": owner}, "")
 	}
 	send("", owner, "cedar", "")
-	settles(p, "too many starts", `document.querySelector("#start-message").textContent === "too many re-enrollment starts for this owner key: try again later" && document.querySelector("#start-message").checkVisibility()`)
+	settles(p, "too many starts", `document.querySelector("#start-message").textContent === "That was a lot of starts with this owner key. Try again later." && document.querySelector("#start-message").checkVisibility()`)
 	if got := eval[string](p, "the step", stepNow); got != "share 3; Step 3 of 4; #start-button" {
 		t.Errorf("after too many starts the visitor stands at %q", got)
 	}
@@ -473,7 +473,7 @@ func TestHomeStepsTaken(t *testing.T) {
 		settles(p, "the owner key is missing", `document.querySelector("#owner-message").textContent === "Enter the box's owner key." && document.activeElement.id === "owner-key"`)
 		p.typeInto("#owner-key", "ctk_wrong")
 		p.press("a wrong key", kb.Enter)
-		settles(p, "the wrong key", `document.querySelector("#owner-message").textContent.startsWith("box name is taken: ") && document.activeElement.id === "owner-key"`)
+		settles(p, "the wrong key", `document.querySelector("#owner-message").textContent.startsWith("This name is taken. ") && document.activeElement.id === "owner-key"`)
 		if c.typed == "" {
 			p.snap("wrong-key", "")
 		}
@@ -553,11 +553,11 @@ func TestHomeStepsExpired(t *testing.T) {
 		p.fill("#confirm-code", wrong)
 		p.press("a wrong code", kb.Enter)
 		if i < 5 {
-			settles(p, "a wrong code", `document.querySelector("#confirm-message").textContent === "confirmation code does not match" && !document.querySelector("#confirm-button").disabled`)
+			settles(p, "a wrong code", `document.querySelector("#confirm-message").textContent === "This code differs from the one in your terminal. Check it there, and type it again." && !document.querySelector("#confirm-button").disabled`)
 		}
 	}
 	p.stands("share 4; Step 4 of 4; #start-again")
-	if got := p.text("#expired-message"); got != "confirmation code does not match: that was the fifth wrong code, so this enrollment has expired; start again" {
+	if got := p.text("#expired-message"); got != "That was the fifth code that did not match, so this command has ended. Press Start again for a new one." {
 		t.Errorf("after the fifth wrong code the page says %q", got)
 	}
 	p.snap("fifth", "")
@@ -573,10 +573,10 @@ func TestHomeStepsExpired(t *testing.T) {
 	if err := s.st.ExpireEnrollment(t.Context(), hex.EncodeToString(sum[:]), time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	settles(p, "a word that the code expired", `document.querySelector("#announce").textContent === "This code has expired."`)
+	settles(p, "a word that the code expired", `document.querySelector("#announce").textContent === "This code has expired. Press Start again for a new one."`)
 	p.click(`[data-open="share"]`)
 	p.stands("share 4; Step 4 of 4; #start-again")
-	if got := p.text("#expired-message"); got != "This code has expired." {
+	if got := p.text("#expired-message"); got != "This code has expired. Press Start again for a new one." {
 		t.Errorf("after its time the page says %q", got)
 	}
 	p.snap("expired", "")
@@ -651,7 +651,7 @@ func TestHomeStepsKey(t *testing.T) {
 
 			admin(t, s, "pause-keys", "on")
 			p.click("#key-button")
-			settles(p, "keys paused", `document.querySelector("#key-message").textContent === "New keys are paused. Keys already issued still work. Open the messenger."`)
+			settles(p, "keys paused", `document.querySelector("#key-message").textContent === "New keys are paused for now. A key that you have already still works. Open the messenger."`)
 			admin(t, s, "pause-keys", "off")
 			admin(t, s, "key-rate", "1")
 			p.click("#key-button")
@@ -674,7 +674,7 @@ func TestHomeStepsKey(t *testing.T) {
 
 			// The second in an hour is refused with the time of the next. The first stays.
 			p.click("#key-button")
-			settles(p, "the hour", `/^This network has used its keys for this hour\. Try again at \d\d:\d\d, or paste a key you saved\. Open the messenger\.$/.test(document.querySelector("#key-message").textContent)`)
+			settles(p, "the hour", `/^Your network has used its new keys for this hour\. Try again at \d\d:\d\d, or paste a key you saved\. Open the messenger\.$/.test(document.querySelector("#key-message").textContent)`)
 			p.snap("hour", "")
 			p.next()
 			p.stands("key 2; Step 2 of 2; Your key")
@@ -741,7 +741,7 @@ func TestHomeStepsWidths(t *testing.T) {
 				t.Errorf("the card of a long name stands on the steps: %s", got)
 			}
 			p.click("#start-button")
-			settles(p, "the refusal", besideField+`("invite").startsWith("invalid invite: ")`)
+			settles(p, "the refusal", besideField+`("invite").startsWith("This gateway does not know this invite code. ")`)
 			look("2-refused")
 			p.fill("#invite", invited(t, s))
 			p.next()

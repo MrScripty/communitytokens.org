@@ -169,7 +169,7 @@ func TestWaysToTheFAQ(t *testing.T) {
 			t.Errorf("the foot of %s lacks %s", file, want)
 		}
 	}
-	if desk := squash(read(t, "sysop.html")); !strings.Contains(desk, `<a class="btn" href="/security">Read the answers</a> <a class="btn" href="/faq">Read the FAQ</a></li>`) {
+	if desk := squash(read(t, "sysop.html")); !strings.Contains(desk, ` <a class="btn" href="/faq">Read the FAQ</a></li>`) {
 		t.Error("the reception desk has no button to the FAQ")
 	}
 }
@@ -244,7 +244,7 @@ func TestFAQQuotes(t *testing.T) {
 		{"web/showcase-add.html", []string{"Sent one already?"}},
 		{"web/entry.html", []string{"Report it by email"}},
 		{"web/app.js", []string{"This code has expired"}},
-		{"internal/gateway/enroll.go", []string{"invalid invite"}},
+		{"web/common.js", []string{"This gateway does not know this invite code"}},
 		{"internal/gateway/proxy.go", []string{"rate limit"}},
 	} {
 		for _, words := range f.words {

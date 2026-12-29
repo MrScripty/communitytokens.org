@@ -91,7 +91,7 @@ func TestBrowserNodePicksForTheCPU(t *testing.T) {
 	}
 	p.startLoad(webLLMModel)
 	p.contains("#bn-load-note", "The first load downloads "+eval[string](p.tab, "what the row says", `document.querySelector(".row:has(:checked) .first").textContent`)+". The model comes from Hugging Face")
-	p.contains("#bn-load-status", "WebGPU is unavailable in this browser.")
+	p.contains("#bn-load-status", "This browser cannot use the graphics chip here (WebGPU).")
 	p.want("the error colour", `document.getElementById("bn-load-status").classList.contains("error")`, "true")
 }
 
@@ -239,14 +239,14 @@ func TestBrowserNodeShareSays(t *testing.T) {
 	p.load(webLLMModel)
 
 	p.click("#bn-share-start")
-	p.contains("#bn-share-status", "Paste a peer-vouched key or box owner key first.")
+	p.contains("#bn-share-status", "Paste your vouched key first, or a box's owner key.")
 	p.want("the focus", `document.activeElement.id`, "bn-share-key")
 	p.want("the buttons", state, idle)
 
 	key, _ := issueTestKey(t, p.s.origin, "Without a vouch")
 	p.typeInto("#bn-share-key", key)
 	p.click("#bn-share-start")
-	p.contains("#bn-share-status", "sharing a browser tab requires a peer-vouched key or a box owner key")
+	p.contains("#bn-share-status", "This key has no vouch yet. Ask somebody who shares a box to vouch for it, or use a box's owner key.")
 	p.want("the error colour", `document.getElementById("bn-share-status").classList.contains("error")`, "true")
 	p.want("the buttons", state, idle)
 	p.fits("refused")
@@ -256,7 +256,7 @@ func TestBrowserNodeShareSays(t *testing.T) {
 	p.share()
 	_, leave := connectStubBrowserTab(t, p.s.origin, p.ownerKey, "Newer tab", "stub-model")
 	defer leave()
-	p.contains("#bn-share-status", "Disconnected from community pool (replaced by newer tab).")
+	p.contains("#bn-share-status", "This tab is no longer shared (replaced by newer tab). Press Share this tab to share it again.")
 	p.want("the buttons", state, idle)
 }
 

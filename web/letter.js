@@ -64,14 +64,14 @@
         says(await copy(l.text) ? "Your message is long, so we copied it. Paste it into the email that opens, and press Send there."
           : "Your message is too long for the link. Copy it by hand, and paste it into the email that opens.");
       } else {
-        says("If your email opened, read the message there and press Send. If it did not, press Copy the message.");
+        says("If your email app opened, read the message there and press Send. If it did not, press Copy the message.");
       }
     });
 
     root.querySelector('[data-take="letter"]').addEventListener("click", async () => {
       const l = now();
       says(await copy("To: " + to + "\nSubject: " + l.subject + "\n\n" + l.text) ? "Copied. Paste it into a new email to " + to + "."
-        : "The browser would not copy it. Select your message, copy it by hand, and send it to " + to + ".");
+        : "Your browser did not let us copy it. Select your message, copy it by hand, and send it to " + to + ".");
     });
 
     root.querySelector('[data-take="address"]').addEventListener("click", async () => {
@@ -79,7 +79,7 @@
         says("Copied: " + to);
       } else {
         window.getSelection().selectAllChildren(part("address"));
-        says("The browser would not copy it. The address is selected, so you can copy it by hand.");
+        says("Your browser did not let us copy it. The address is selected, so you can copy it by hand.");
       }
     });
 

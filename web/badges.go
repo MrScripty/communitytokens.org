@@ -9,7 +9,7 @@ var badgesSource string
 var _ = stand(badgesSource, Frame{
 	Path:    "/badges",
 	Title:   "Badges · Community Tokens",
-	Line:    "The badges a producer's box can hold, how each one is awarded, the code that shows one on another site, and the pixel icons they draw.",
+	Line:    "The badges a shared computer can hold, how each one is awarded, the code that shows one on another site, and the pixel icons they draw.",
 	Name:    "Badges",
 	Sheets:  []string{"/cases.css", "/badges.css"},
 	Scripts: []string{"/cases.js", "/badges.js"},

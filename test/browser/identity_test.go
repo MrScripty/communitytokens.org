@@ -164,7 +164,7 @@ func TestChatIdentityPersonalizationAndWizard(t *testing.T) {
 		const sub = document.querySelector("#voice-stage-sub");
 		return !stage.hidden &&
 			eng.textContent === "Underlying voice: George · Kokoro" &&
-			sub.textContent.includes("with Harrison.");
+			sub.textContent.includes("Harrison reads the answer aloud.");
 	})()`, 5*time.Second)
 	p.click("#chat-mode-text")
 	p.wait("returned to text mode", `document.querySelector("#voice-stage").hidden`, 5*time.Second)

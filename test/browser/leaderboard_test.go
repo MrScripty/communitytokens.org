@@ -558,7 +558,7 @@ func TestLeaderboardAnswers(t *testing.T) {
 		t.Helper()
 		p.wait(what, state+` === `+jsString(want), 15*time.Second)
 	}
-	const failed = "The server answered 500."
+	const failed = "The server had a problem (500). Try again in a minute."
 	reads("the wait", failed+"|Waiting for the scores.|Waiting for the scores.|0|0")
 	p.snap("waiting", "")
 	f.setDown()
