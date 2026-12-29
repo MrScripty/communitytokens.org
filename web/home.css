@@ -172,8 +172,8 @@ html {
   display: inline-block;
   margin-top: 0.2rem;
   padding: 0.1rem 0.6rem 0.2rem;
-  border: 1px solid;
-  border-color: #808080 #fff #fff #808080;
+  border: 2px solid;
+  border-color: var(--sunk);
   background: #000018;
   color: var(--lime);
   font-weight: 500;
@@ -2447,11 +2447,11 @@ a.gateway-option .gateway-name {
   }
 
   .wordmark {
-    font-size: 2.25rem;
+    font-size: 2.125rem;
   }
 
   .tagline {
-    font-size: 0.9375rem;
+    padding-left: 0.8rem;
   }
 
   .say {
