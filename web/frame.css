@@ -72,8 +72,13 @@ body {
   overflow-x: clip;
 }
 
-/* The pixel font joins f and i into something that reads as an A. Each font shorthand turns that on again. */
-* {
+/* The pixel font joins f and i into something that reads as an A. Each font shorthand turns that on again, also in
+   what a sheet writes before and after an element. */
+*,
+::before,
+::after,
+::placeholder,
+::file-selector-button {
   font-variant-ligatures: none !important;
 }
 

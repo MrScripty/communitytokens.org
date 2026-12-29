@@ -13,13 +13,22 @@ import (
 var cssRule = regexp.MustCompile(`(?s)([^{};]+)\{([^{}]*)\}`)
 
 // TestWindowsParts: the interface has one set of parts (ADR 0091), and frame.css draws it. Every title bar has
-// the picture of its window. A page's own sheet sizes a button, a window or a title bar, and leaves the bevel and
+// the picture of its window, which the window's button in the taskbar has too. A page's own sheet sizes a button, a window or a title bar, and leaves the bevel and
 // the blue to the frame. Lime light under a thing belongs to the boxes on the shelf.
 func TestWindowsParts(t *testing.T) {
 	for file, page := range inFrame(t) {
 		for _, bar := range page.find(func(n *node) bool { return n.is("titlebar") || n.is("bar") }) {
 			if first := bar.elements(); len(first) == 0 || !first[0].is("pc") && (first[0].tag != "img" || first[0].attr["alt"] != "") {
 				t.Errorf("%s: the title bar %q does not begin with a picture", file, strings.Join(strings.Fields(bar.textContent()), " "))
+			}
+		}
+		for _, part := range page.find(func(n *node) bool { return n.is("btn") && n.attr["data-window"] != "" }) {
+			win := page.find(byID(part.attr["data-window"]))
+			icon := part.find(byTag("img"))
+			if len(win) != 1 || len(icon) != 1 {
+				t.Errorf("%s: the taskbar's button for #%s has %d pictures and %d windows", file, part.attr["data-window"], len(icon), len(win))
+			} else if got := win[0].find(byTag("img")); len(got) == 0 || got[0].attr["src"] != icon[0].attr["src"] {
+				t.Errorf("%s: #%s has another picture than its button in the taskbar, %s", file, part.attr["data-window"], icon[0].attr["src"])
 			}
 		}
 		for _, b := range page.find(byClass("btn")) {

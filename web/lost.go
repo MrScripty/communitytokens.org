@@ -39,7 +39,7 @@ var lostFrame = Frame{
 	Name:   "404",
 	Sheets: []string{"/lost.css"},
 	Parts: []Part{
-		{To: "ways", Name: "Ways out", Brief: "Ways", Icon: "/img/showcase/icon-out.svg", Window: true},
+		{To: "ways", Name: "Ways out", Brief: "Ways", Icon: "/img/icons/globe-24.png", Window: true},
 		{To: "/#share-your-computer", Name: "Share your computer", Brief: "Share", Icon: "/img/icons/server-stack-24.png"},
 	},
 	Walkers: []string{"raccoon", "ghost", "frog"}, // the cat sits on the window

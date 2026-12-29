@@ -9,6 +9,7 @@ package browser
 import (
 	"context"
 	"io"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -437,6 +438,66 @@ func TestFrameOneAnswer(t *testing.T) {
 		p.mu.Unlock()
 		if n != 1 {
 			t.Errorf("%s asks for the site's settings %d times", path, n)
+		}
+	}
+}
+
+// TestFrameLigatures: the pixel font joins f and i into something that reads as an A, so "first" became "Arst". On
+// every page in the frame its letters stand apart, in what a sheet writes before and after an element too, and
+// after a font shorthand, which turns the joining on again.
+func TestFrameLigatures(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startAdd(t)
+	p := newTab(t, viewport{name: "frame-letters", width: 1440, height: 900, scale: 1})
+	for _, path := range append([]string{"/", "/showcase", "/showcase/box-fighters", "/hero/sevslaptop"}, framedPages(t, s)...) {
+		openShowcase(p, s.origin+path)
+		if path == "/showcase" { // the form for makers loads as one comes near
+			eval[bool](p, "the form for makers", `(document.querySelector("#add").scrollIntoView({ behavior: "instant" }), true)`)
+			p.wait("the form for makers", `!document.querySelector("#add").classList.contains("waits")`, 10*time.Second)
+		}
+		got := eval[struct {
+			Seen   int
+			Joined []string
+			Widths []float64
+		}](p, "the letters", `(() => {
+			const joined = new Set();
+			let seen = 0;
+			const look = (el, part, name) => {
+				const cs = getComputedStyle(el, part);
+				if (!/^"?Pixelify/.test(cs.fontFamily)) return;
+				seen++;
+				if (cs.fontVariantLigatures !== "none") joined.add(name + (part || ""));
+			};
+			for (const el of document.body.querySelectorAll("*")) for (const part of [null, "::before", "::after", "::placeholder", "::file-selector-button"]) look(el, part, el.tagName.toLowerCase() + "." + [...el.classList].join("."));
+			// A part that a sheet still to come writes with a shorthand.
+			const sheet = new CSSStyleSheet();
+			sheet.replaceSync('.probe::before { content: "fi"; font: 40px var(--pixel); }');
+			document.adoptedStyleSheets = [sheet];
+			const probe = document.createElement("p"), wide = (html, css) => {
+				const e = document.createElement("span");
+				e.textContent = html;
+				e.style.cssText = "position: absolute; white-space: nowrap; font: 40px var(--pixel);" + css;
+				document.querySelector("#main").append(e);
+				const w = e.getBoundingClientRect().width;
+				e.remove();
+				return w;
+			};
+			probe.className = "probe";
+			document.querySelector("#main").append(probe);
+			look(probe, "::before", "a part to come");
+			const widths = [wide("fi", ""), wide("f", "") + wide("i", ""), wide("fi", "font-variant-ligatures: normal !important")];
+			probe.remove();
+			document.adoptedStyleSheets = [];
+			return { Seen: seen, Joined: [...joined], Widths: widths };
+		})()`)
+		if len(got.Joined) > 0 {
+			t.Errorf("%s: the letters may join in %q", path, got.Joined)
+		}
+		if got.Seen < 10 {
+			t.Errorf("%s: the test saw %d parts in the pixel font", path, got.Seen)
+		}
+		if len(got.Widths) != 3 || math.Abs(got.Widths[0]-got.Widths[1]) > 0.5 || math.Abs(got.Widths[2]-got.Widths[0]) < 1 {
+			t.Errorf("%s: fi is as wide as %v; want f and i beside each other, and another width where they join", path, got.Widths)
 		}
 	}
 }
