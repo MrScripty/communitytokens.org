@@ -62,7 +62,7 @@
   /* on: --map-night */
   /* A night-coloured edge round each letter keeps a link that runs under a label from cutting it. */
   stroke: var(--map-night);
-  stroke-width: 4px;
+  stroke-width: 8px;
   stroke-linejoin: round;
   paint-order: stroke;
 }
@@ -118,24 +118,12 @@
   }
 }
 
-.node .px-o {
-  fill: var(--map-black);
-}
-
-.node .px-g {
-  fill: var(--map-grey);
-}
-
 .node .screen {
   fill: var(--map-lime);
 }
 
 .node[data-status="offline"] .screen {
   fill: var(--map-dark);
-}
-
-.node[data-status="offline"] .px-g {
-  fill: var(--map-shade);
 }
 
 .node[data-kind="wasm-tab"] .screen {
@@ -152,7 +140,7 @@
   fill: var(--map-white);
 }
 
-/* ---- The computers with faces, on a map that stands alone ---- */
+/* ---- The computers and their faces ---- */
 
 .faces .edge {
   fill: var(--map-edge);
@@ -227,6 +215,11 @@
 
 .faces .link[data-status="offline"] {
   stroke: var(--map-off-lit);
+}
+
+/* Whoever stands beside a computer: eight steps side by side, of which its frame shows one */
+.guard {
+  overflow: hidden;
 }
 
 /* ---- The key under the drawing ---- */
@@ -313,6 +306,16 @@
 
   :root:not(.still) .in-sight .node:nth-child(5n + 4) .eyes {
     animation-delay: -4.6s;
+  }
+
+  :root:not(.still) .in-sight .guard image {
+    animation: net-guard 3.2s steps(8) infinite;
+  }
+
+  @keyframes net-guard {
+    to {
+      transform: translateX(-768px);
+    }
   }
 
   @keyframes blink {

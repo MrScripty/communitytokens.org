@@ -183,7 +183,7 @@ func TestAddYoursWholeWay(t *testing.T) {
 		t.Fatal("the changed entry has the revision of the first")
 	}
 
-	// Approved, its box stands after ours with the strip that the steward gave, and leads to its page.
+	// Approved, its box stands after ours and ahead of the empty one, with the strip that the steward gave, and leads to its page.
 	admin("showcase-approve", second, "--pool")
 	openShowcase(p, s.origin+"/showcase")
 	loadAll(p)

@@ -52,7 +52,7 @@
 
   function day(ts) {
     const d = new Date(ts);
-    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-CA", { year: "numeric", month: "short", day: "numeric" }) : "";
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "";
   }
 
   // tiles is a row of labelled values: [label, value, what is under it].
@@ -78,7 +78,7 @@
     wrap.setAttribute("role", "region");
     wrap.setAttribute("aria-labelledby", id);
     wrap.tabIndex = 0;
-    const t = el("table", "stack");
+    const t = el("table", "grid stack");
     const head = el("tr");
     for (const name of heads) {
       const th = el("th", "", name);
@@ -212,7 +212,9 @@
     notes.push("Test calls and calls with your own key do not count. A failed call counts too, also one that another box took over.");
     notes.push("After a repair, the operator can put your box back on the starting score. The history below stays as it is.");
     if (scored.length > 0) {
-      nodes.push(notesList(notes));
+      const fold = el("details", "fold");
+      fold.append(el("summary", "", "How the score works"), notesList(notes));
+      nodes.push(fold);
     }
 
     for (const top of Array.isArray(r.top_boxes) ? r.top_boxes : []) {
@@ -308,7 +310,7 @@
     const box = el("div", "copyable");
     const code = el("code", "code cmd-code", found.cmd);
     code.id = "own-cmd-" + i;
-    const copy = el("button", "copy", "Copy");
+    const copy = el("button", "btn sm copy", "Copy");
     copy.type = "button";
     copy.dataset.copy = code.id;
     copy.setAttribute("aria-label", "Copy the command");
@@ -381,6 +383,7 @@
     $("own-hw").replaceChildren(...nodes);
   }
 
+  const WENT_WRONG = "That did not go through. Try again in a minute.";
   const REFUSALS = {
     "invalid key": "That key was not accepted. Check it and try again.",
     "box is disabled": "This box is turned off on the network, so its windows stay shut.",
@@ -409,7 +412,7 @@
 
   // refusal is what a failed answer means to the owner of box.
   function refusal(r, box) {
-    return REFUSALS[r.message] || (r.status === 403 ? "That key does not open this box. Enter the owner key of " + box + "." : r.message) || "The server refused it.";
+    return REFUSALS[r.message] || (r.status === 403 ? "That key does not open this box. Enter the owner key of " + box + "." : r.words) || WENT_WRONG;
   }
 
   async function open(box) {
@@ -445,7 +448,7 @@
     if (hw.ok && hw.data) {
       renderHardware(hw.data);
     } else {
-      $("own-hw").replaceChildren(el("p", "message error", hw.message || "The server sent no hardware profile."));
+      $("own-hw").replaceChildren(el("p", "message error", hw.words || "The hardware profile did not arrive. Press Open to try again."));
     }
     say(result, "Open below. The gateway reads new calls every 15 seconds: press Open to see the latest.");
     put($("own-hw-window"), "open");
@@ -473,12 +476,10 @@
   let inviteRows = ""; // what the two lists show
   let toInvite = false; // the owner came by Invite a friend, so Open leaves them there
 
-  // sentence writes the gateway's words as the page's own.
-  const sentence = (s) => (text(s) ? s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".") : "");
 
   function minute(ts) {
     const d = new Date(ts);
-    return isNaN(d) ? DASH : d.toLocaleString("en-CA", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return isNaN(d) ? DASH : d.toLocaleString("en-GB", { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   }
 
   const listOf = (v) => (Array.isArray(v) ? v : []);
@@ -509,7 +510,7 @@
     }
     $("own-invite-share").hidden = typeof navigator.share !== "function";
     $("own-invite-none").hidden = !none;
-    setText($("own-invite-none"), none ? sentence(invites.message) || "This box can make no more invites for now." : "");
+    setText($("own-invite-none"), none ? window.CT.inWords(text(invites.message)) || "This box can make no more invites for now." : "");
     make.hidden = none;
     make.parentElement.hidden = none;
     make.disabled = inviteBusy;
@@ -542,7 +543,7 @@
     if (made && made.id === i.id) {
       words.append(" ", el("strong", "", "This is the link above."));
     }
-    const back = el("button", "", "Take back");
+    const back = el("button", "btn sm", "Take back");
     back.type = "button";
     back.dataset.invite = i.id;
     back.setAttribute("aria-label", "Take back the invite made " + minute(i.made_at));
@@ -596,7 +597,7 @@
         invites = null;
         made = null;
       }
-      return { words: sentence(refusal(r, current)), bad: true, refused: refused };
+      return { words: refusal(r, current), bad: true, refused: refused };
     }
     const before = invites;
     invites = r.data;
@@ -631,7 +632,7 @@
     if (done) {
       return { words: made ? "Your link is ready." : LINK_GONE };
     }
-    return !list.bad && !(invites.can_make > 0) ? list : { words: sentence(r.message) || "The server refused it.", bad: true };
+    return !list.bad && !(invites.can_make > 0) ? list : { words: r.words || WENT_WRONG, bad: true };
   }
 
   async function takeBack(ask, id) {
@@ -651,7 +652,7 @@
       return list;
     }
     if (!over) {
-      return { words: sentence(r.message) || "The server refused it.", bad: true };
+      return { words: r.words || WENT_WRONG, bad: true };
     }
     const words = r.ok ? "Taken back. That link lets nobody in now." : "That invite was no longer open.";
     return { words: list.words && !list.bad ? words + " " + list.words : words }; // the link shown went meanwhile
@@ -665,7 +666,7 @@
       return;
     }
     if (!field.value.trim()) {
-      say(result, "Enter the owner key of " + current + " in the field above first.", true);
+      say(result, "Enter the owner key of " + current + " in the field Owner key first.", true);
       field.focus();
       return;
     }
@@ -681,6 +682,9 @@
     inviteBusy = false;
     drawInvites();
     say(result, end.words, end.bad);
+    if (!end.bad) {
+      say($("own-result"), ""); // it asked for the key and the press that made this
+    }
     if (next && (document.activeElement === document.body || document.activeElement === from)) {
       const to = end.refused ? field : next();
       const at = to.closest("[hidden]") ? $("own-invite-title") : to;
@@ -753,7 +757,7 @@
 
   // ---- The owner's own status (presence.js, ADR 0070) ----
 
-  const PLAN = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "long", day: "numeric" });
+  const PLAN = new Intl.DateTimeFormat("en-GB", { year: "numeric", month: "long", day: "numeric" });
 
   // drawShare sets the switch to what this browser shares for the box on the page. The line under it
   // answers a press, and goes once sharing starts or stops from somewhere else: the bar, another page
@@ -781,7 +785,7 @@
     }
     const key = field.value.trim();
     if (!key) {
-      say(result, "Enter the owner key of " + box + " in the field above first.", true);
+      say(result, "Enter the owner key of " + box + " in the field Owner key first.", true);
       field.focus();
       return;
     }
@@ -795,7 +799,7 @@
       say(result, r.status === 0 ? "Cannot reach the server. Check the connection and try again." :
         r.status === 403 && !REFUSALS[r.message] ? "That key does not own this box. Enter the owner key of " + box + "." :
           r.status === 429 ? "Too many tries for now. Wait a minute and try again." :
-            REFUSALS[r.message] || r.message || "The server refused it.", true);
+            REFUSALS[r.message] || window.CT.inWords(r.message) || WENT_WRONG, true);
     }
     if (document.activeElement === document.body) { // a disabled button drops the focus
       $("own-share").focus({ preventScroll: true });

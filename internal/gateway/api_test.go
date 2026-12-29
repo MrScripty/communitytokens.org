@@ -1349,6 +1349,39 @@ func TestCardBadges(t *testing.T) {
 	}
 }
 
+// TestBadgesLastDay: /api/badges gives the last day on which a computer that joins receives Genesis Member, as
+// its rule has it, and says from the next midnight in Vancouver on that the day is over.
+func TestBadgesLastDay(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc, quietHub)
+	deadline := time.Date(2027, 1, 1, 0, 0, 0, 0, vancouver)
+	for _, c := range []struct {
+		at   time.Time
+		over any
+	}{{deadline.Add(-time.Second), nil}, {deadline, true}} {
+		fc.Advance(c.at.Sub(fc.Now()))
+		var got []map[string]any
+		e.do("GET", "/api/badges", nil).want(t, 200).decode(t, &got)
+		dated := 0
+		for _, b := range got {
+			if b["id"] != genesisBadge {
+				if b["last_day"] != nil || b["over"] != nil {
+					t.Errorf("%v has a last day: %v, %v", b["id"], b["last_day"], b["over"])
+				}
+				continue
+			}
+			dated++
+			if b["last_day"] != "2026-12-31" || b["over"] != c.over {
+				t.Errorf("at %s Genesis Member's last day is %v and over %v, want 2026-12-31 and %v", c.at, b["last_day"], b["over"], c.over)
+			}
+		}
+		if dated != 1 {
+			t.Errorf("%d entries for Genesis Member", dated)
+		}
+	}
+}
+
 // TestBadgesAPI: GET /api/badges lists the badge library in the manifest's order, each badge as
 // its id, label, kind, how it is earned and its 1x, 2x and 4x images, which web/ holds. It
 // carries nothing about any box, a test box's awards included, and is never cached.
@@ -1374,6 +1407,9 @@ func TestBadgesAPI(t *testing.T) {
 		wantFields := []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label"}
 		if b.Picture != nil {
 			wantFields = []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label", "picture"}
+		}
+		if b.ID == genesisBadge { // the one with a last day, which the tests' clock is past: TestBadgesLastDay
+			wantFields = []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label", "last_day", "over"}
 		}
 		if f := fieldsOf(g); !slices.Equal(f, wantFields) {
 			t.Errorf("badge %d fields %q, want %q", i, f, wantFields)

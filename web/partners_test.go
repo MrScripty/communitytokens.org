@@ -102,8 +102,8 @@ func TestPartnerLogo(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^\.road \.partner-logo \{\s*image-rendering: auto;\s*\}`).MatchString(home) {
 		t.Error("home.css does not scale the partner's logo smoothly")
 	}
-	if !regexp.MustCompile(`(?m)^\.road img \{\s*width: 64px;\s*height: 64px;`).MatchString(read(t, "showcase.css")) {
-		t.Error("showcase.css does not give the logos in the foot one size")
+	if !regexp.MustCompile(`(?m)^\.road img \{\s*width: 64px;\s*height: 64px;`).MatchString(read(t, "frame.css")) {
+		t.Error("frame.css does not give the logos in the foot one size")
 	}
 	if !regexp.MustCompile(`(?m)^\.nowrap \{\s*white-space: nowrap;\s*\}`).MatchString(home) {
 		t.Error("home.css has no .nowrap rule")

@@ -54,8 +54,9 @@
   margin: 8px 0 8px 8px;
   overflow: hidden;
   background: #14173f;
-  border: 3px solid;
-  border-color: #404040 #fff #fff #404040;
+  border: 2px solid;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
   container-type: inline-size;
 }
 
@@ -139,7 +140,7 @@
 .turns p {
   padding: 0.2rem 0.7rem 0.3rem;
   border: 1px solid;
-  border-color: #808080 #fff #fff #808080;
+  border-color: var(--sunk);
 }
 
 .turns p:first-child {
@@ -163,7 +164,8 @@
   background: #02031a;
   color: #dfe4ff;
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font: 1.5rem/1.15 var(--term);
   text-align: center;
   text-wrap: balance;

@@ -132,11 +132,11 @@ flowchart LR
 | Native chat translation | For an Ollama model whose card turns thinking off, when the body holds only fields the native chat carries (`uncarried` finds nothing): rebuilds the body for Ollama's `/api/chat` with `think: false`, the tools, and the turns' tool calls and tool results, then turns Ollama's answer, tool calls included, back into OpenAI chat completion JSON or server-sent events | `internal/agent/ollama_native.go:102-441`, `:539-586`, `:666-787`, `:820-842`, `:857-1027` |
 | Engine client | `engineClient`: its dialer refuses any address that is not a loopback IP; `Proxy: nil`; no redirects; 5 s dial timeout | `internal/agent/agent.go:281-295` |
 | Engine detection | `engine.DetectAll` probes Ollama at `127.0.0.1:11434`, LM Studio at `:1234`, vLLM at `:8000` and llama-server or other OpenAI-compatible servers at `:8080` concurrently; `engine.DetectAt` probes one saved or `--engine` loopback address as Ollama, then as an OpenAI-shaped server, naming vLLM, llama-server or Strata from its own replies (`owned_by` or `Server` header; LM Studio on port 1234, an OpenAI-compatible server elsewhere) and reading `max_model_len` or `context_length` when reported; LM Studio reports neither there, so `engine.ListedContexts` reads its `GET /api/v1/models`, and asks a server without a name for it too: the context of a loaded instance is `served` (the smallest when several are loaded), and a model that is not loaded has its `model maximum`; Ollama models loaded in `/api/ps` sort ahead of unloaded models; every call has its own 2 s timeout | `internal/engine/engine.go` |
-| Hardware detection | `hw.Detect` reads chip, memory, GPU (enumerating every NVIDIA GPU with VRAM on Linux and Windows, ordered by total VRAM descending), OS and architecture on macOS, Linux or Windows, and refuses other systems; `hw.Hostname` reads the computer's name | `internal/hw/hw_darwin.go`, `hw_linux.go`, `hw_windows.go`, `hw_other.go`, `hw.go` |
+| Hardware detection | `hw.Detect` reads chip, memory, GPU (enumerating every NVIDIA GPU with VRAM on Linux and Windows, ordered by total VRAM descending), OS and architecture on macOS, Linux or Windows, and refuses other systems; `hw.Hostname` reads the computer's name; `hw.MachineID` reads the operating system's machine id, which stays on the computer, and gives none in a container it recognizes (ADR 0076) | `internal/hw/hw_darwin.go`, `hw_linux.go`, `hw_windows.go`, `hw_other.go`, `hw.go`, `machineid.go` |
 | Config store | Finds the default path, reads the file, writes it through a temporary file renamed into place | `internal/agent/agent.go:79-126` |
 | Run lock | Takes an exclusive, non-blocking `flock` on `<config>.lock` on macOS and Linux, or `LockFileEx` on Windows, and writes the holder's process id and box into it | `internal/agent/lock_unix.go:14-35`; `internal/agent/lock_windows.go`; `internal/agent/lock_other.go:1-7` |
 | Engine | Ollama, LM Studio, vLLM or llama.cpp's llama-server, at the addresses detection probes | `internal/engine/engine.go:22-25` |
-| Operating system probes | `sysctl`, `system_profiler`, `sw_vers` and `scutil` on macOS; `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release` and `nvidia-smi` on Linux; the registry's `ProcessorNameString`, `GlobalMemoryStatusEx`, `RtlGetVersion` and `nvidia-smi` on Windows | `internal/hw/hw_darwin.go:21-36`; `internal/hw/hw_linux.go:18-39`; `internal/hw/hw_windows.go`; `internal/hw/hw.go:171` |
+| Operating system probes | `sysctl`, `system_profiler`, `sw_vers`, `scutil` and `ioreg` on macOS; `/proc/cpuinfo`, `/proc/meminfo`, `/etc/os-release`, `/etc/machine-id` and `nvidia-smi` on Linux; the registry's `ProcessorNameString` and `MachineGuid`, `GlobalMemoryStatusEx`, `RtlGetVersion` and `nvidia-smi` on Windows | `internal/hw/hw_darwin.go:21-36`; `internal/hw/hw_linux.go:18-39`; `internal/hw/hw_windows.go`; `internal/hw/hw.go:171` |
 | config.json | The settings file | `internal/agent/agent.go:92-99` |
 | config.json.lock | The run lock's file | `internal/agent/agent.go:1023`; `internal/agent/lock_unix.go:19` |
 | Caddy | Terminates TLS for `communitytokens.org` and the box hosts | `deploy/Caddyfile:38-42`, `:50-57` |
@@ -336,7 +336,7 @@ One frame per WebSocket text message, as JSON; every key except `t` is left out 
 
 | Type | Direction | Carries | Agent code |
 |---|---|---|---|
-| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version | `internal/agent/agent.go:1169`, `:1347` |
+| `hello` | agent to gateway | `card`: hostname, hardware, engine, shared models, agent version; and beside it `computer_id`, a hash of this computer's machine id for this gateway alone, left out when there is none (`computerID`, ADR 0076) | `internal/agent/agent.go:1169`, `:1347` |
 | `hello` (later) | agent to gateway | `card` with the shared models a rescan found; sent after a rescan (a `--rescan-every` tick, every 30 s by default) when the set changed, or a context on LM Studio, at least 10 s after the last card | `internal/agent/agent.go` (`serve`, `rescan`) |
 | `welcome` | gateway to agent | `h: {"box": <name>}` and optional `notice` for an advisory update message | `internal/agent/agent.go` |
 | `notice` | gateway to agent | `notice`: advisory or required update notice (`level`, `code`, `current_version`, `min_version`, `latest_version`, `message`, `update_command`, `docs_url`), delivered live or before closing an unsupported agent | `internal/agent/agent.go`; `internal/gateway/notice.go` |
@@ -598,6 +598,7 @@ The code decides in each case.
 - `internal/hw/hw_darwin.go`
 - `internal/hw/hw_linux.go`
 - `internal/hw/hw_other.go`
+- `internal/hw/machineid.go`
 - `internal/hw/service.go`
 - `go.mod`
 - `deploy/Caddyfile`

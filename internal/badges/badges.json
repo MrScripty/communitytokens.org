@@ -6,7 +6,7 @@
     "icon": "gpu-chip",
     "theme": "teal",
     "kind": "rule",
-    "how_earned": "The box answered its first call (a 2xx ledger row).",
+    "how_earned": "The box answered its first call made with a key other than its own.",
     "params": {"calls": 1}
   },
   {
@@ -46,7 +46,7 @@
     "icon": "globe",
     "theme": "cobalt",
     "kind": "rule",
-    "how_earned": "The box has answered 100 calls.",
+    "how_earned": "The box has answered 100 calls made with keys other than its own.",
     "params": {"calls": 100}
   },
   {

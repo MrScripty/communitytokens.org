@@ -140,10 +140,6 @@ func checkButton(t *testing.T, p *tab, what, sel string, fine bool) {
 	}
 
 	if tabTo(p, sel) {
-		f := lookOf(p, sel)
-		if f.Bg != hoverGreen || f.Color != hoverInk {
-			t.Errorf("%s with keyboard focus is %s, want green %s and dark text", what, f, hoverGreen)
-		}
 		if got := eval[string](p, "focus ring", `getComputedStyle(document.querySelector(`+jsString(sel)+`)).outlineStyle`); got == "none" {
 			t.Errorf("%s with keyboard focus has no focus ring", what)
 		}
@@ -157,8 +153,8 @@ func checkButton(t *testing.T, p *tab, what, sel string, fine bool) {
 	} else {
 		pointer(p, sel)
 		h := lookOf(p, sel)
-		if h.Bg != hoverGreen || h.Color != hoverInk {
-			t.Errorf("%s hovered is %s, want green %s and dark text", what, h, hoverGreen)
+		if h.Bg == hoverGrey || h.Bg == hoverGreen || h.Color != hoverInk {
+			t.Errorf("%s hovered is %s, want a lighter grey, since lime marks the biggest step alone", what, h)
 		}
 		if h.Top == h.Bottom {
 			t.Errorf("%s hovered lost its bevel: %s", what, h)
@@ -233,14 +229,17 @@ func hoverWalk(t *testing.T, vp viewport) {
 	p.wait("the messenger", `!!document.querySelector("#send") && document.fonts.status === "loaded"`, 10*time.Second)
 	fine = eval[bool](p, "hover media", `matchMedia("(hover: hover)").matches`)
 
-	// Every button rests grey but the chosen one of a pair of modes, which is navy.
+	// Every button rests grey but the chosen one of a pair of modes, which is navy, and the biggest step of each window.
 	green = eval[[]string](p, "resting faces", `[...document.querySelectorAll("button.btn")]
-		.filter((e) => getComputedStyle(e).backgroundColor !== (e.matches('.btn-mode[aria-pressed="true"]') ? "rgb(0, 0, 128)" : "`+hoverGrey+`"))
+		.filter((e) => e.getAttribute("aria-current") !== "true" && getComputedStyle(e).backgroundColor !== (e.matches('.btn-mode[aria-pressed="true"]') ? "rgb(0, 0, 128)" : e.id === "quick-start-btn" || e.id === "options-ok" || e.id === "room-new" || e.id === "voice-talk-btn" ? "`+hoverGreen+`" : "`+hoverGrey+`"))
 		.map((e) => "#" + e.id + " " + getComputedStyle(e).backgroundColor)`)
 	if len(green) > 0 {
 		t.Errorf("messenger buttons that do not rest grey, or navy for the chosen mode: %q", green)
 	}
 
+	if vp.mobile {
+		return // on a phone the start has the whole screen until there is a key: TestMessengerPageStart
+	}
 	hoverShot(p, vp, "messenger", "rest", ".compose")
 	checkButton(t, p, "Send", "#send", fine)
 	if fine {
@@ -253,9 +252,9 @@ func hoverWalk(t *testing.T, vp viewport) {
 			t.Error("#stop should be hidden and disabled while idle")
 		}
 
-		rest := eval[string](p, "title button", `getComputedStyle(document.querySelector(".tb-min .wb")).backgroundColor`)
+		rest := eval[string](p, "title button", `getComputedStyle(document.querySelector(".tb-min")).backgroundColor`)
 		pointer(p, ".tb-min")
-		hov := eval[string](p, "title button", `getComputedStyle(document.querySelector(".tb-min .wb")).backgroundColor`)
+		hov := eval[string](p, "title button", `getComputedStyle(document.querySelector(".tb-min")).backgroundColor`)
 		if rest != hoverGrey || hov == rest || hov == hoverGreen {
 			t.Errorf("the title-bar button goes from %s to %s on hover, want grey to a lighter face and not green", rest, hov)
 		}

@@ -1,5 +1,5 @@
-/* The steward's desk (ADR 0090), over showcase.css, whose windows, buttons and boxes it uses. Every button is
-   44 pixels high or more, and the pages work without a script but for the passkey. */
+/* The steward's desk (ADR 0090), over frame.css, whose windows, buttons and fields it uses, and showcase.css, whose
+   boxes it shows. Every button is 44 pixels high or more, and the pages work without a script but for the passkey. */
 
 .steward {
   padding-bottom: 2rem;
@@ -212,8 +212,9 @@
   min-height: 3.25rem;
   padding: 0 0.8rem;
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
   border-radius: 0;
+  box-shadow: var(--well);
   background: #fff;
   color: #000;
   font: 2rem/1 var(--term);
@@ -318,6 +319,7 @@
   color: #000;
   border: 2px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
   border-radius: 0;
   font: 700 1rem/1 var(--title);
   cursor: pointer;
@@ -326,6 +328,7 @@
 .views button[aria-pressed="true"] {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-thin-down.svg");
 }
 
 .view {
@@ -535,7 +538,8 @@
   padding: 0.6rem;
   background: #fff;
   border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
   font: 1.1875rem/1.2 var(--term);
   overflow-wrap: anywhere;
 }
@@ -625,6 +629,7 @@
   background: var(--grey);
   border: 2px solid;
   border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
   font: 700 1rem/1.2 var(--title);
   cursor: pointer;
 }
@@ -642,6 +647,7 @@
 .steward .picks label:has(input:checked) {
   background: #fff;
   border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-thin-down.svg");
   outline: 3px solid #000080;
   outline-offset: 1px;
 }
@@ -737,7 +743,7 @@
   font-weight: 400;
 }
 
-.crop input {
+.crop [type="range"] {
   width: 100%;
   height: 2.75rem;
   margin: 0;
@@ -766,14 +772,6 @@
   padding: 0.5rem 0;
   font-weight: 400;
   cursor: pointer;
-}
-
-.checks input,
-.strip input {
-  width: 26px;
-  height: 26px;
-  margin: 0;
-  accent-color: #000080;
 }
 
 .steward label.strip,
@@ -889,13 +887,7 @@ dialog.sheet-up::backdrop {
 
 .steward textarea {
   display: block;
-  width: 100%;
   padding: 0.6rem;
-  border: 2px solid;
-  border-color: #404040 #fff #fff #404040;
-  border-radius: 0;
-  background: #fff;
-  color: #000;
   font: 1.0625rem/1.45 var(--body);
 }
 

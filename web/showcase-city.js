@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { rests } = window.CTShowcase;
+  const { rests } = window.CTFrame;
   const HOLD = 7000; // each moment stays long enough to be read
   const one = (sel) => document.querySelector(sel);
 

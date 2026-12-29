@@ -1,0 +1,2540 @@
+/* The frame of every page: the head, the Start menu, the street and the taskbar, and what stands in between:
+   floors and signs, windows and buttons, tabs, fields, tables, lists, and the marks of a status. A page
+   loads this sheet first and its own after it. It may draw shadows and gradients (ADR 0077), and what moves
+   stands at its foot, for visitors who take motion. Each class here means one thing on every page.
+
+   Frames, title bars, buttons, fields, status bars and menus are the interface, after the desktops of 1998, and
+   this sheet alone draws their edges and their blue (ADR 0094). The worlds between them belong to each page. The
+   measures of the edges were read from 98.css by Jordan Scales (MIT, github.com/jdan/98.css).
+
+   Text is 16 px or more. The root is 16 px, and 20 px on a screen 1920 px wide or more, so sizes are in rem. */
+@font-face {
+  font-family: "Pixelify CT";
+  src: url("/fonts/PixelifyCT.ttf") format("truetype");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "VT323";
+  src: url("/fonts/VT323-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+:root {
+  --navy: #000080;
+  --grey: #c0c0c0;
+  --light: #dfdfdf;
+  --lime: #39ff14;
+  --lime-dark: #178a00;
+  --night: #05062a;
+  --paper: #fffbea;
+  --pixel: "Pixelify CT", Verdana, Tahoma, sans-serif;
+  --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
+  --title: Tahoma, Verdana, "Segoe UI", Arial, sans-serif;
+  --term: "VT323", ui-monospace, Menlo, monospace;
+  --edge: clamp(1rem, 5vw, 4.5rem);
+  --page: 1500px;
+  --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
+  --task: 3.25rem;
+  --checker: repeating-conic-gradient(#02041c 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+
+  /* What lies sunken in a window, a field or a picture: a border of 2 px or more in these colours, and this
+     shadow inside it. */
+  --sunk: #808080 #fff #fff #808080;
+  --well: inset 2px 2px 0 #0a0a0a, inset -2px -2px 0 #dfdfdf;
+
+  /* The same for a picture that covers what lies under it: its border is the inner edge, and the outer one lies
+     on the window. */
+  --sunk-picture: #0a0a0a #dfdfdf #dfdfdf #0a0a0a;
+  --well-picture: -2px -2px 0 #808080, 2px 2px 0 #fff;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding: 1rem 0 5rem;
+}
+
+body {
+  margin: 0;
+  padding-bottom: var(--task);
+  background: #15102a;
+  color: #fff;
+  font: 1.0625rem/1.55 var(--body);
+  overflow-x: clip;
+}
+
+/* The pixel font joins f and i into something that reads as an A. Each font shorthand turns that on again, also in
+   what a sheet writes before and after an element. */
+*,
+::before,
+::after,
+::placeholder,
+::file-selector-button {
+  font-variant-ligatures: none !important;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+fieldset,
+legend {
+  margin: 0;
+  padding: 0;
+}
+
+fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--pixel);
+  font-weight: 500;
+  line-height: 1.05;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+button {
+  color: inherit;
+  font: inherit;
+}
+
+i {
+  font-style: normal;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+:root:not(.js) .needs-js,
+:root:not(.js) .title-buttons {
+  display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -5rem;
+  z-index: 60;
+  padding: 0.7rem 1rem;
+  background: var(--lime);
+  color: #000;
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+/* Two tones, so the ring is seen on night, wood, grey and paper alike */
+:focus-visible {
+  outline: 3px solid #000;
+  outline-offset: 0;
+  box-shadow: 0 0 0 6px var(--lime) !important;
+}
+
+[tabindex="-1"]:focus-visible {
+  outline: none;
+  box-shadow: none !important;
+}
+
+/* ---- Frames and buttons ---- */
+
+.win,
+.window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--grey);
+  color: #000;
+  border: 3px solid;
+  border-color: #fff #808080 #808080 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
+  box-shadow: 0 0 0 1px #05061a, 10px 10px 0 rgb(3 4 24 / 0.5);
+}
+
+.bar,
+.titlebar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.4rem;
+  padding: 0.2rem 0.4rem 0.2rem 0.7rem;
+  background: var(--navy) linear-gradient(90deg, #000080, #1084d0 calc(100% + 3rem)); /* 4.5:1 for white up to nine tenths of the way */
+  color: #fff;
+}
+
+.bar > img,
+.titlebar > img {
+  width: 20px;
+  flex: none;
+}
+
+.bar h2,
+.bar h3,
+.bar p,
+.titlebar h2,
+.titlebar .title {
+  flex: 1;
+  min-width: 0;
+  font: 700 1.0625rem/1.25 var(--title);
+}
+
+/* The title-bar buttons, wired by window-buttons.js: a face of 30 by 28 with its sign */
+.title-buttons {
+  display: flex;
+  gap: 2px;
+  flex: none;
+}
+
+.title-buttons button {
+  width: 1.875rem;
+  height: 1.75rem;
+  padding: 0;
+  background: var(--grey);
+  border: 2px solid;
+  border-color: #fff #202020 #202020 #fff;
+  border-image: url("/img/edge-thin.svg") 2 / 2px;
+  cursor: pointer;
+}
+
+.title-buttons .tb-max + .tb-close {
+  margin-left: 4px;
+}
+
+.title-buttons button:hover {
+  background: var(--light);
+}
+
+.title-buttons button:active,
+.window.is-max .tb-max {
+  border-color: #202020 #fff #fff #202020;
+  border-width: 3px 1px 1px 3px;
+  border-image-source: url("/img/edge-thin-down.svg");
+}
+
+.title-buttons button > span {
+  display: block;
+  height: 100%;
+  background: center / 1.125rem 1.03125rem no-repeat;
+  image-rendering: pixelated;
+}
+
+.title-buttons .tb-min > span {
+  background-image: url("/img/showcase/icon-minimize.svg");
+}
+
+.title-buttons .tb-max > span {
+  background-image: url("/img/showcase/icon-maximize.svg");
+}
+
+.title-buttons .tb-close > span {
+  background-image: url("/img/showcase/icon-close.svg");
+}
+
+/* A window that fills the screen leaves the taskbar in sight, and what does not fit scrolls inside it. The size
+   and the margin that a page gives it wait until it is back in its place. */
+.window.is-max {
+  position: fixed;
+  inset: 0 0 var(--task);
+  z-index: 39;
+  width: auto !important;
+  max-width: none !important;
+  height: auto !important;
+  max-height: none !important;
+  margin: 0 !important;
+}
+
+.window.is-max > .window-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* the floor that holds it comes to the front with it, up to the taskbar */
+.floor:has(.is-max) {
+  z-index: 39;
+}
+
+.has-max {
+  overflow: hidden;
+}
+
+/* A button stands out of its window by an edge of four tones. Pressed, its edge is turned round and its label goes
+   down by one pixel each way, while the button keeps its place: the border is one pixel wider at the head and
+   the left, and the edge is drawn --cut wide whatever the border is. A page may change the size of a button and
+   leaves its edge alone. */
+.btn {
+  --cut: 3;
+  --up: url("/img/edge-raised.svg");
+  --down: url("/img/edge-raised-down.svg");
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 3rem;
+  padding: 0.45rem 1.2rem 0.55rem;
+  background: var(--grey);
+  color: #000;
+  border: calc(var(--cut) * 1px) solid;
+  border-color: #fff #404040 #404040 #fff;
+  border-image: var(--up) var(--cut) / calc(var(--cut) * 1px);
+  border-radius: 0;
+  font: 500 1.25rem/1 var(--pixel);
+  text-decoration: none;
+  vertical-align: middle; /* by its frame, since its label moves */
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--light);
+}
+
+.btn:active:not(:disabled, [aria-disabled="true"]) {
+  border-width: calc(var(--cut) * 1px + 1px) calc(var(--cut) * 1px - 1px) calc(var(--cut) * 1px - 1px) calc(var(--cut) * 1px + 1px);
+  border-color: #404040 #fff #fff #404040;
+  border-image-source: var(--down);
+}
+
+/* The main choice of a window has a thin black line round it. The biggest step is green, one for each window. */
+.btn.default,
+.btn.go {
+  box-shadow: 0 0 0 1px #000;
+}
+
+.btn.go {
+  --up: url("/img/edge-go.svg");
+  --down: url("/img/edge-go-down.svg");
+  background: var(--lime);
+}
+
+.btn.go:hover {
+  background: #8bff74;
+}
+
+/* The keyboard's place: dots inside the button, and the two tones of the ring around it */
+.btn:focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: calc(var(--cut) * -1px - 4px);
+  box-shadow: 0 0 0 3px #000, 0 0 0 6px var(--lime) !important;
+}
+
+.btn .out {
+  width: 14px;
+  opacity: 0.8;
+}
+
+.btn.big {
+  min-height: 4.25rem;
+  padding: 0.7rem 1.9rem 0.85rem;
+  font-size: 1.875rem;
+}
+
+.btn.big .out {
+  width: 18px;
+}
+
+/* The day on which something was read or recorded */
+.dated {
+  flex: none;
+  padding: 0 0.45rem 0.1rem;
+  background: #ffe66b;
+  color: #000;
+  border: 1px solid #000;
+  font: 1.125rem/1.15 var(--term);
+  white-space: nowrap;
+}
+
+.pc {
+  display: block;
+  width: 52px;
+  height: 40px;
+  flex: none;
+  background: center / contain no-repeat;
+  image-rendering: pixelated;
+}
+
+.sign-pc {
+  background-image: url("/img/showcase/pc.svg");
+}
+
+.sign-mac {
+  background-image: url("/img/showcase/mac.svg");
+}
+
+.sign-station {
+  background-image: url("/img/showcase/station.svg");
+}
+
+[data-on] .sign-pc,
+.sign-pc.lit {
+  background-image: url("/img/showcase/pc-on.svg");
+}
+
+[data-on] .sign-mac,
+.sign-mac.lit {
+  background-image: url("/img/showcase/mac-on.svg");
+}
+
+.sign-station.lit {
+  background-image: url("/img/showcase/station-on.svg");
+}
+
+/* Somebody of the cast: eight steps of 96 by 84 side by side, of which one shows */
+.pet {
+  --k: 2;
+  width: calc(96px * var(--k));
+  max-width: none;
+  height: calc(84px * var(--k));
+  object-fit: cover;
+  object-position: 0 0;
+  pointer-events: none;
+}
+
+/* ---- The head of the page ---- */
+
+.top {
+  position: relative;
+  z-index: 5;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 3.25rem;
+  padding: 0.35rem var(--side);
+  background: var(--navy);
+  color: #fff;
+  border: 0;
+  border-bottom: 3px solid #404040;
+  box-shadow: inset 0 3px 0 #fff;
+}
+
+.top .home {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 2.5rem;
+  font: 700 1.125rem/1.1 var(--title);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.top .home img {
+  width: 2.25rem;
+}
+
+.top .home b {
+  color: var(--lime);
+}
+
+.top .pages {
+  margin-left: auto;
+}
+
+.top .pages ul {
+  display: flex;
+  align-items: center;
+}
+
+.top .pages a {
+  display: block;
+  padding: 0.55rem 0.4rem;
+  font: 700 1rem/1.2 var(--title);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.top .pages a:hover {
+  background: #fff;
+  color: var(--navy);
+}
+
+/* The two for giving and for help stand one above the other behind a groove, apart from the pages. They stay in
+   sight where the pages fold into the Start menu. */
+.top .aid {
+  display: grid;
+  align-content: center;
+  margin-left: 0.35rem;
+  padding-left: 0.35rem;
+  border-left: 1px solid #5c63d8;
+}
+
+.top .pages .aid a {
+  padding-block: 0.125rem;
+  line-height: 1.25;
+}
+
+.aid small {
+  display: none;
+}
+
+.top .pages a[aria-current] {
+  color: var(--lime);
+}
+
+.top .pages a[aria-current]:hover {
+  color: var(--navy);
+}
+
+.top .menu-door {
+  display: none;
+  min-height: 2.4rem;
+  margin-left: auto;
+  padding: 0.2rem 0.9rem 0.3rem;
+  font-size: 1.125rem;
+}
+
+.donate-head {
+  flex: none;
+}
+
+.donate-head img {
+  width: 7.5rem;
+  height: 2.5rem;
+}
+
+/* what presence.js adds for whoever shares that they are here */
+.presence-bar {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  margin: 0.2rem 0;
+  padding: 0.4rem 0.8rem;
+  background: #fff;
+  color: #000;
+  font-size: 1rem;
+}
+
+.presence-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.presence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.btn-sm {
+  min-height: 2.4rem;
+  font-size: 1.125rem;
+}
+
+.wire {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wire path {
+  fill: none;
+  stroke-width: 4;
+  stroke-linejoin: miter;
+  shape-rendering: crispEdges;
+}
+
+.wire .edge {
+  stroke: var(--night);
+  stroke-width: 8;
+}
+
+.wire .trunk,
+.wire .branch {
+  stroke: var(--lime);
+}
+
+.wire .spark {
+  stroke: #fff;
+  stroke-width: 8;
+  stroke-dasharray: 5 200;
+  stroke-dashoffset: 6;
+}
+
+/* ---- Signs ---- */
+
+.neon {
+  z-index: 1;
+  padding: 1rem 2.2rem 1.2rem;
+  background: #070823;
+  border: 4px solid #0b0b1e;
+  box-shadow: inset 0 0 0 4px var(--lime), 0 0 0 3px #4c3f5d, 0 0 26px 4px rgb(57 255 20 / 0.35);
+  color: #fff;
+  font-size: 4rem;
+  line-height: 0.95;
+  text-align: center;
+  white-space: nowrap;
+  text-shadow: 0 4px 0 #0d5a00, 0 0 18px rgb(57 255 20 / 0.55);
+}
+
+/* ---- A wall of brick, and the light that falls on it ---- */
+
+.facade {
+  position: relative;
+  z-index: 1;
+  padding: 0 0 11rem;
+  overflow-x: clip;
+  background: #251322 url("/img/showcase/brick.webp") 50% 0 / 256px 256px;
+  image-rendering: pixelated;
+}
+
+.facade > * {
+  image-rendering: auto;
+}
+
+.desk {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 var(--edge);
+}
+
+/* the light that falls from a window onto the brick around it */
+.glowing {
+  position: relative;
+}
+
+.glowing::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: -3rem calc(var(--edge) * -0.6) -4rem;
+  background: radial-gradient(closest-side, rgb(255 181 96 / 0.34), rgb(255 181 96 / 0.16) 70%, transparent);
+  -webkit-mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  pointer-events: none;
+}
+
+.glowing > * {
+  position: relative;
+}
+
+.awning {
+  z-index: 3;
+  height: 60px;
+  margin: 0 -14px -30px;
+  background: url("/img/showcase/awning.webp") 50% 0 / 56px 60px repeat-x;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 8px 0 rgb(3 4 24 / 0.45));
+  pointer-events: none;
+}
+
+.awning + .win {
+  padding-top: 26px;
+}
+
+/* ---- Tabs ---- */
+
+.tools {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 1rem;
+  min-height: 3.3rem;
+  padding: 0.4rem 0.75rem 0;
+}
+
+.tabs {
+  display: flex;
+  align-items: flex-end;
+}
+
+.tabs button {
+  flex: none;
+  min-height: 2.6rem;
+  margin: 4px 0 0;
+  padding: 0.4rem 1.1rem 0.5rem;
+  background: #b0b0b0;
+  color: #000;
+  border: 3px solid;
+  border-color: #fff #404040 transparent #fff;
+  border-bottom: 0;
+  border-radius: 0;
+  font: 500 1.1875rem/1.2 var(--pixel);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tabs button span {
+  margin-left: 0.4rem;
+  font: 1.25rem/1 var(--term);
+  color: #1c1c1c;
+}
+
+.tabs b {
+  font-weight: inherit;
+}
+
+/* The short word of a tab, for where the long one has no room */
+.tabs .few {
+  display: none;
+}
+
+.tabs button:hover {
+  background: var(--light);
+}
+
+.tabs button[aria-pressed="true"] {
+  position: relative;
+  z-index: 2;
+  margin: 0 -3px -3px;
+  padding: 0.55rem 1.3rem 0.75rem;
+  background: var(--grey);
+  box-shadow: inset 0 5px 0 var(--lime-dark);
+}
+
+.tabs button:focus-visible {
+  outline: 3px dotted #000;
+  outline-offset: -10px;
+}
+
+/* A sign in amber hangs on two chains. */
+.sign {
+  position: relative;
+  z-index: 3;
+  display: table;
+  margin: 0 auto;
+  padding: 0.45rem 1.4rem 0.6rem;
+  background: #120a14;
+  color: #fff3d6;
+  border: 3px solid #ffb84a;
+  box-shadow: 0 0 0 3px #05051a, 0 0 22px 4px rgb(255 170 70 / 0.35);
+  font-size: 1.5625rem;
+  line-height: 1.2;
+  text-shadow: 0 0 10px rgb(255 170 70 / 0.7);
+}
+
+.sign::before,
+.sign::after {
+  content: "";
+  position: absolute;
+  bottom: calc(100% + 6px);
+  width: 4px;
+  height: var(--chain, 34px);
+  background: repeating-linear-gradient(#8f94b8 0 4px, #4b5080 4px 8px);
+}
+
+.sign::before {
+  left: 22px;
+}
+
+.sign::after {
+  right: 22px;
+}
+
+/* ---- The street ---- */
+
+.ground {
+  position: relative;
+  z-index: 2;
+  height: 148px;
+  overflow-x: clip;
+  background: url("/img/showcase/pavement.webp") 50% 0 / 240px 148px repeat-x;
+  image-rendering: pixelated;
+}
+
+.ground img {
+  position: absolute;
+  max-width: none;
+}
+
+.lamp {
+  bottom: 44px;
+}
+
+.lamp.left {
+  left: var(--side);
+}
+
+.lamp.right {
+  right: var(--side);
+}
+
+.glow {
+  position: absolute;
+  bottom: 6px;
+  width: 680px;
+  height: 240px;
+  background: url("/img/showcase/lampglow.webp") 0 0 / 100% 100%;
+}
+
+.glow.left {
+  left: calc(var(--side) - 316px);
+}
+
+.glow.right {
+  right: calc(var(--side) - 316px);
+}
+
+.ground .bear {
+  left: calc(var(--side) + 9%);
+  bottom: 30px;
+}
+
+.ground .robot {
+  left: calc(var(--side) + 17%);
+  bottom: 24px;
+}
+
+.ground .frog {
+  right: calc(var(--side) + 11%);
+  bottom: 26px;
+}
+
+.road {
+  position: relative;
+  background: #15102a;
+}
+
+.road .in {
+  display: flex;
+  align-items: center;
+  gap: 1.4rem;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 1.5rem var(--edge) 2.5rem;
+  font-size: 1rem;
+  color: #e4e2f4;
+}
+
+.road img {
+  width: 64px;
+  height: 64px;
+  padding: 4px;
+  background: #e4e2f4;
+}
+
+.road a {
+  padding: 3px 0;
+  color: #fff;
+}
+
+/* ---- The taskbar and the Start menu ---- */
+
+.task {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  height: var(--task);
+  padding: 0.3rem 0.45rem;
+  background: var(--grey);
+  color: #000;
+  border-top: 3px solid #fff;
+  box-shadow: 0 -1px 0 #808080;
+}
+
+.task .btn {
+  height: 2.5rem;
+  min-height: 0;
+  padding: 0 0.9rem 0.1rem;
+  font-size: 1.125rem;
+}
+
+/* small buttons have an edge of one pixel to a tone */
+.task .btn,
+.btn.sm:not(.go) {
+  --cut: 2;
+  --up: url("/img/edge-thin.svg");
+  --down: url("/img/edge-thin-down.svg");
+}
+
+.task .btn img {
+  width: 20px;
+  flex: none;
+}
+
+.task .parts {
+  display: flex;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.task .parts .btn {
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  padding-inline: 0.7rem 0.9rem;
+  font: 700 1rem/1.1 var(--title);
+}
+
+.task .parts span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+}
+
+/* A window that somebody closed comes back from here. With one, the parts take the room of the small computers,
+   and slide where that is too little. */
+.task .reopen {
+  max-width: 11rem;
+}
+
+.task .reopen::before {
+  content: "";
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background: url("/img/showcase/icon-app.svg") center / contain no-repeat;
+}
+
+.task .parts.more {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.task .parts.more .btn {
+  flex-shrink: 0;
+}
+
+.task .parts.more .btn:focus-visible {
+  outline: 3px solid #000;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 6px var(--lime) !important;
+}
+
+.task:has(.parts.more) :is(.set, .awake) {
+  display: none;
+}
+
+.task .btn[aria-current="true"] {
+  background: #fff;
+  border-color: #404040 #fff #fff #404040;
+  border-image: none;
+}
+
+/* With room for longer words the part one is on is held down, on the fine weave of white and grey. On a phone it
+   stays white, where its short word reads better. */
+@media (min-width: 701px) {
+  .task .btn[aria-current="true"] {
+    padding-top: 2px;
+    background: repeating-conic-gradient(#fff 0 25%, var(--grey) 0 50%) 0 0 / 2px 2px;
+    border-color: #0a0a0a #fff #fff #0a0a0a;
+    box-shadow: inset 2px 2px 0 #808080, inset -1px -1px 0 var(--light);
+  }
+}
+
+.task .brief {
+  display: none;
+}
+
+.task .start {
+  flex: none;
+}
+
+.task .start {
+  padding: 0 0.9rem 0.1rem 0.5rem;
+  font-size: 1.3125rem;
+}
+
+.task .start img {
+  width: 28px;
+}
+
+body:has(.menu:popover-open:not(.from-top)) .start,
+body:has(.menu.from-top:popover-open) .menu-door {
+  border-color: #404040 #fff #fff #404040;
+  border-image-source: var(--down);
+  background: #d4d4d4;
+}
+
+.task .cut {
+  width: 4px;
+  height: 2.2rem;
+  margin: 0 0.25rem;
+  border: 1px solid;
+  border-color: #fff #808080 #808080 #fff;
+}
+
+.tray {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  height: 2.5rem;
+  flex: 1 1 0; /* what the parts leave it: they keep their words whole, and it gives up small computers */
+  min-width: min-content;
+  max-width: max-content;
+  margin-left: auto;
+  padding: 0 0.8rem 0 0.35rem;
+  border: 2px solid;
+  border-color: var(--sunk);
+  font: 1.3rem/1 var(--term);
+  white-space: nowrap;
+}
+
+.tray .set {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap; /* one that has no room goes to a second row, which is out of sight */
+  justify-content: flex-end;
+  gap: 5px;
+  height: 20px;
+  overflow: hidden;
+}
+
+.tray > :not(.set) {
+  flex: none;
+}
+
+.tray .pc {
+  width: 26px;
+  height: 20px;
+}
+
+.calm {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.75rem;
+  padding: 0 0.6rem;
+  background: none;
+  border: 1px solid transparent;
+  font: 1.3rem/1 var(--term);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* whoever takes no motion has none to pause */
+@media (prefers-reduced-motion: reduce) {
+  .calm,
+  .menu .calm {
+    display: none;
+  }
+}
+
+.calm[aria-pressed="true"] {
+  background: #fff;
+  border-color: #404040 #fff #fff #404040;
+}
+
+.calm:hover {
+  background: var(--light);
+  border-color: #fff #808080 #808080 #fff;
+}
+
+.calm img {
+  width: 0.875rem;
+}
+
+.menu {
+  position: fixed;
+  inset: auto auto calc(var(--task) + 2px) 0.45rem;
+  z-index: 45;
+  grid-template-columns: 2.6rem 15.5rem;
+  max-height: calc(100vh - var(--task) - 1rem);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.menu:not(:popover-open) {
+  display: none;
+}
+
+.menu:popover-open {
+  display: grid;
+}
+
+.menu.from-top {
+  inset: 3.4rem var(--edge) auto auto;
+}
+
+.menu-side {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0.8rem 0;
+  background: linear-gradient(0deg, #000080, #1084d0);
+  color: #fff;
+  font: 700 1.25rem/1 var(--title);
+}
+
+.menu-side span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+
+.menu a,
+.menu .calm {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0 1rem;
+  border: 0;
+  font: 700 1rem/1 var(--title);
+  text-decoration: none;
+}
+
+.menu small {
+  display: block;
+  margin-top: 0.3rem;
+  font: 1rem/1 var(--title);
+}
+
+.menu li:has(small) a {
+  min-height: 3.4rem;
+}
+
+.menu a:hover,
+.menu a:focus-visible,
+.menu .calm:hover {
+  background: var(--navy);
+  color: #fff;
+}
+
+.menu a:focus-visible {
+  outline-offset: -3px;
+  outline-color: var(--lime);
+  box-shadow: none !important;
+}
+
+.menu a[aria-current]:not(:hover, :focus-visible) {
+  background: #fff;
+}
+
+.menu .calm,
+.menu .first-of { /* an etched line above each group */
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
+}
+
+.menu .calm:hover img {
+  filter: invert(1);
+}
+
+/* ---- The ticker ---- */
+
+/* A strip of lights on a building. At rest it shows its three lines whole and once. */
+.zipper {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  min-height: 47px;
+  background: #02031a;
+  border-bottom: 3px solid #1d2472;
+}
+
+.ticker {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem 0.4rem var(--side);
+  font: 500 1.25rem/1.3 var(--pixel);
+}
+
+.ticker .run {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2.4rem;
+}
+
+.ticker .copy {
+  display: none;
+}
+
+.ticker .line {
+  white-space: nowrap;
+}
+
+.ticker b {
+  color: var(--lime);
+  font: 1.3em/0.85 var(--term);
+}
+
+.hush {
+  flex: none;
+  align-self: stretch;
+  justify-content: center;
+  width: 44px;
+  margin-right: max(0px, calc(var(--side) - 14px));
+  padding: 0;
+  border: 0;
+}
+
+.hush img {
+  filter: invert(1);
+}
+
+.hush:hover,
+.hush[aria-pressed="true"] {
+  background: #1d2472;
+}
+
+/* ==== What the pages have that the Showcase does without ==== */
+
+/* ---- Floors: every page is a place, and a place is one floor or several ---- */
+
+/* A page names the wall behind its windows with --wall, --wall-size, --wall-at, --wall-repeat and
+   --wall-colour, and --shade darkens a loud one. Three walls stand ready: a Frame's Scene puts one behind the
+   whole page, and the same class on a floor puts it there. */
+.scene-brick {
+  --wall: url("/img/showcase/brick.webp");
+  --wall-size: 256px 256px;
+  --wall-colour: #251322;
+}
+
+.scene-shop {
+  --wall: url("/img/showcase/wall.webp");
+  --wall-size: 480px 192px;
+  --wall-colour: #0b1a70;
+}
+
+.scene-city {
+  --wall: url("/img/showcase/city-night-large.webp");
+  --wall-size: 2560px 1440px;
+  --wall-at: 50% -560px;
+  --wall-repeat: no-repeat;
+  --wall-colour: #14143a;
+}
+
+.floor {
+  position: relative;
+  isolation: isolate;
+  padding-bottom: 3.5rem;
+  overflow-x: clip;
+  background: var(--wall-colour, #15102a);
+}
+
+.floor::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: linear-gradient(var(--shade, rgb(5 6 26 / 0)), var(--shade, rgb(5 6 26 / 0))), var(--wall, none) var(--wall-at, 50% 0) / var(--wall-size, auto) var(--wall-repeat, repeat);
+  image-rendering: pixelated;
+}
+
+/* the ceiling: the edge of the roof, and its shadow on the wall */
+.floor::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 72px;
+  background: url("/img/showcase/cornice.webp") 50% 0 / 32px 48px repeat-x, linear-gradient(rgb(3 4 24 / 0.6), rgb(3 4 24 / 0)) 0 48px / 100% 24px no-repeat;
+  image-rendering: pixelated;
+}
+
+/* a link to a floor below stops at its sign, past the ceiling */
+.floor + .floor {
+  scroll-margin-top: -4.5rem;
+}
+
+.floor > .desk {
+  position: relative;
+}
+
+/* The band under the ceiling: a sign on chains, and whoever stands on the window below it. The chains are longer
+   than any band is high, and the ceiling cuts them. A floor with a lower ceiling sets --ceiling. */
+.lintel {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 1.5rem;
+  min-height: 9rem;
+  padding-top: 48px;
+  clip-path: inset(var(--ceiling, 46px) -100vw -100vh);
+}
+
+.lintel .sign,
+.lintel .neon {
+  --chain: 40rem;
+  flex: none;
+}
+
+.lintel .sign {
+  margin: 0 0 1rem;
+}
+
+.lintel .neon {
+  position: relative;
+  margin-bottom: 1.4rem;
+  padding: 0.6rem 1.5rem 0.8rem;
+  font-size: 2.5rem;
+}
+
+.lintel .neon::after {
+  content: "";
+  position: absolute;
+  left: 2rem;
+  right: 2rem;
+  top: auto;
+  bottom: calc(100% + 4px);
+  height: var(--chain);
+  background: linear-gradient(90deg, #8f94b8 0 4px, transparent 4px calc(100% - 4px), #8f94b8 0);
+}
+
+.lintel .pet {
+  flex: none;
+  margin-bottom: -4px;
+}
+
+.lintel .far {
+  margin-left: auto;
+}
+
+/* the foot of the house: brick above the pavement, which the street lamps light */
+.house-foot {
+  height: 190px;
+  background: url("/img/showcase/cornice.webp") 50% 0 / 32px 48px repeat-x, #251322 url("/img/showcase/brick.webp") 50% 0 / 256px 256px;
+  image-rendering: pixelated;
+}
+
+/* ---- Inside a window ---- */
+
+h4 {
+  margin: 0;
+}
+
+:where(.win, .window) a:where(:not(.btn, .home, .pages a, .menu a)) {
+  color: var(--navy);
+}
+
+code {
+  font: max(16px, 0.9375em)/1.3 ui-monospace, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.pad {
+  padding: 0.9rem 1rem 1rem;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.sunk {
+  background: #fff;
+  color: #000;
+  border: 2px solid;
+  border-color: var(--sunk);
+}
+
+.lede,
+.hint {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.btn.sm {
+  min-height: 2.4rem;
+  padding: 0.15rem 0.8rem 0.3rem;
+  font-size: 1.125rem;
+}
+
+.btn.sq {
+  width: 2.4rem;
+  padding-inline: 0;
+}
+
+.btn.sq :is(svg, img) {
+  width: 18px;
+  height: 18px;
+}
+
+.btn:is(:disabled, [aria-disabled="true"]) {
+  color: #4a4a4a;
+  text-shadow: 1px 1px 0 #fff;
+  box-shadow: none;
+  cursor: default;
+}
+
+.btn.go:disabled {
+  --up: url("/img/edge-raised.svg");
+  background: var(--grey);
+}
+
+/* where a figure or a word comes from: declared, detected, ledger */
+.src {
+  padding: 0 0.3rem;
+  border: 1px solid #6a6a6a;
+  color: #333;
+  font: 400 1.125rem/1 var(--term);
+  white-space: nowrap;
+}
+
+/* The bar at the foot of a window: the last child of its body */
+.statusbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 6px 5px;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.statusbar > * {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2rem;
+  padding: 0.15rem 0.7rem;
+  border: 1px solid;
+  border-color: var(--sunk);
+}
+
+.statusbar .grow {
+  flex: 1 1 14rem;
+}
+
+/* ---- Status: a shape, a colour and a word together ---- */
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+
+.mark::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: #fff;
+  border: 2px solid #000;
+}
+
+.mark.on::before {
+  background: var(--lime);
+  box-shadow: inset 2px 2px 0 #d9ffd0;
+}
+
+.mark.off::before {
+  background: linear-gradient(#000, #000) 50% 50% / 8px 2px no-repeat, #a8a8a8;
+}
+
+.mark.away::before {
+  background: linear-gradient(90deg, #ffb84a 50%, #fff 50%);
+}
+
+.mark.tab::before {
+  background: #46b0ff;
+  border-style: dashed;
+}
+
+.mark.bad::before {
+  content: "!";
+  display: grid;
+  place-content: center;
+  background: #a00000;
+  color: #fff;
+  font: 700 12px/1 var(--title);
+}
+
+/* an error: CT.say sets the class error */
+.bad,
+.error {
+  color: #8a0000;
+}
+
+/* ---- Dark displays: figures that change, and consoles ---- */
+
+/* A figure or a drawing that lies in a window. One with a picture right up to its edge takes the class picture too. */
+.well {
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+}
+
+.well.picture {
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
+}
+
+.led {
+  background: #02031a;
+  color: #cfd6ff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 1.25rem/1.1 var(--term);
+}
+
+.led b {
+  color: var(--lime);
+  font-weight: 400;
+}
+
+.console {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  overflow: auto;
+  background: #000;
+  color: #b8ffa8;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 1.25rem/1.2 var(--term);
+  scrollbar-color: #c0c0c0 #1a1a1a;
+}
+
+/* ---- Fields ---- */
+
+.field {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.field > label,
+.field > .label {
+  font: 700 1rem/1.5 var(--title);
+}
+
+:where(.win, .window) :is([type="text"], [type="url"], [type="search"], [type="password"], [type="email"], select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  background-color: #fff;
+  color: #000;
+  border: 2px solid;
+  border-color: var(--sunk);
+  border-radius: 0;
+  box-shadow: var(--well);
+  font: 1rem/1.4 var(--body);
+}
+
+:where(.win, .window) :is([type="checkbox"], .tick [type="radio"]) {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  appearance: none;
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+}
+
+:where(.win, .window) [type="checkbox"]:checked {
+  background: #fff url("/img/tick.svg") center / 14px 14px no-repeat;
+  image-rendering: pixelated;
+}
+
+/* one of several: the same, in a circle and with a dot */
+:where(.win, .window) .tick [type="radio"] {
+  border-radius: 50%;
+}
+
+:where(.win, .window) .tick [type="radio"]:checked {
+  background: radial-gradient(#000 4px, #fff 5px);
+}
+
+/* A step of a form is a group box, a fieldset with its name on the line. A phone keeps the width for the fields. */
+@media (min-width: 701px) {
+  .groupbox {
+    padding: 0.2rem 0.9rem 0.9rem;
+    border: 2px solid #808080;
+    border-image: url("/img/edge-etched.svg") 2;
+  }
+
+  fieldset.groupbox > legend {
+    margin: 0 0 0.3rem -0.3rem;
+    padding: 0 0.5rem;
+  }
+}
+
+:where(.win, .window) textarea {
+  padding-block: 0.5rem;
+  resize: vertical;
+}
+
+:where(.win, .window) select:not([multiple]) {
+  padding-right: 2.6rem;
+  appearance: none;
+  background: #fff url("/img/icon-down.svg") right 2px center / 32px 34px no-repeat;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+:where(.win, .window) ::placeholder {
+  color: #5a5a5a;
+  opacity: 1;
+}
+
+.tick {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+/* ---- Tabs in a working window: one size down, and the leaf under each ---- */
+
+.tabs.small button {
+  min-height: 2.25rem;
+  padding: 0.2rem 0.8rem 0.35rem;
+  font-size: 1.0625rem;
+}
+
+.tabs.small button[aria-pressed="true"] {
+  padding: 0.35rem 0.95rem 0.55rem;
+}
+
+.tabs.small button span {
+  margin-left: 0.3rem;
+}
+
+.leaf {
+  position: relative;
+  border-top: 3px solid #fff;
+}
+
+/* ---- Tables: grey heads, white paper, thin lines ---- */
+
+.table-wrap {
+  overflow: auto;
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+}
+
+table.grid {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.grid :is(th, td) {
+  padding: 0.4rem 0.75rem;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.grid tbody :is(th, td) {
+  border-bottom: 1px solid #d4d4d4;
+}
+
+.grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--grey);
+  border: 2px solid;
+  border-color: #fff #808080 #808080 #fff;
+  font: 700 1rem/1.3 var(--title);
+}
+
+.grid :is(th, td).num {
+  text-align: right;
+}
+
+.grid td.num {
+  font: 1.25rem/1 var(--term);
+}
+
+.grid tbody tr:hover > * {
+  background: #e6e9ff;
+}
+
+.grid tfoot :is(th, td) {
+  position: sticky;
+  bottom: 0;
+  background: var(--light);
+  border-top: 2px solid #808080;
+  border-bottom: 0;
+}
+
+/* ---- Lists that one picks from: the picked row is navy ---- */
+
+.rows {
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+}
+
+.rows > li {
+  border-bottom: 1px solid #d4d4d4;
+}
+
+.rows .row {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.2rem 0.75rem;
+  background: none;
+  color: #000;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rows .row:hover {
+  background: #e6e9ff;
+}
+
+.rows .row:is([aria-pressed="true"], [aria-expanded="true"], [aria-current="true"]) {
+  background: var(--navy);
+  color: #fff;
+}
+
+.rows .row:focus-visible {
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 6px var(--lime) !important;
+}
+
+/* ---- Facts: a name and its value ---- */
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem 1rem;
+}
+
+.facts .wide {
+  grid-column: 1 / -1;
+}
+
+.facts dt {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font: 700 1rem/1.3 var(--title);
+}
+
+.facts dd {
+  margin-top: 0.15rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.badge-row,
+.sticker-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+:is(.badge-row, .sticker-row) img {
+  width: 88px;
+  height: 31px;
+  image-rendering: auto;
+}
+
+/* ---- What folds ---- */
+
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  font: 700 1rem/1.3 var(--title);
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary::before {
+  content: "+";
+  display: grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  background: #fff;
+  color: #000;
+  border: 1px solid #000;
+  font: 700 16px/1 var(--title);
+}
+
+.fold[open] > summary::before {
+  content: "\2212";
+}
+
+/* ---- A window that opens over the page: a dialog of the classes win and on-top, with a .bar and Close alone ---- */
+
+.on-top {
+  position: fixed;
+  width: min(40rem, calc(100vw - 1.5rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+}
+
+.on-top:not([open]) {
+  display: none;
+}
+
+.on-top::backdrop {
+  background: rgb(3 4 24 / 0.75);
+}
+
+/* ---- The Start menu with a picture for each place ---- */
+
+.menu a img {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-right: 0.7rem;
+  object-fit: contain;
+}
+
+/* ---- Other screens ---- */
+
+/* A big screen or a projector: 20 px to the letter, and a wider page. */
+@media (min-width: 1920px) {
+  :root {
+    --page: 1840px;
+  }
+
+  html {
+    font-size: 20px;
+  }
+
+  .hush {
+    width: 54px;
+  }
+}
+
+/* The menu keeps to a low screen. */
+@media (max-height: 760px) {
+  .menu:has(li img) :is(a, .calm) {
+    min-height: 2.25rem;
+  }
+
+  .menu:has(li img) li:has(small) a {
+    min-height: 2.75rem;
+  }
+}
+
+/* The head has room for all its links beside the name of the page from a small laptop on. */
+@media (max-width: 1439px) {
+  .awake {
+    display: none;
+  }
+
+  .top .pages a {
+    padding-inline: 0.3rem;
+  }
+}
+
+/* Closer together, since a page that is no link itself has one link more. */
+@media (min-width: 1336px) and (max-width: 1439px) {
+  .top {
+    column-gap: 0.3rem;
+  }
+
+  .top .pages a {
+    padding-inline: 0.18rem;
+  }
+}
+
+@media (max-width: 1335px) {
+  .top .pages li:not(.aid) {
+    display: none;
+  }
+
+  .top .menu-door {
+    display: inline-flex;
+    margin-left: 0;
+  }
+}
+
+/* Beside all the links the name of the page stands under that of the site, as the two at the end stand one above
+   the other, so a long name has room too. */
+@media (min-width: 1336px) {
+  .top .home b {
+    display: block;
+  }
+}
+
+@media (max-width: 840px) {
+  .top .pages {
+    display: none;
+  }
+
+  .top .menu-door {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 1290px) {
+  .tray .calm span { /* out of sight, and still the button's name */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 1100px) {
+  .tray .set {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .task .parts .btn {
+    padding: 0 0.6rem;
+  }
+
+  .task .parts .btn img,
+  #clock {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  :root {
+    --edge: 0.5rem;
+    --task: 4.1rem;
+  }
+
+  .scene-city {
+    --wall: url("/img/showcase/city-night-phone.webp");
+    --wall-size: 900px 1600px;
+    --wall-at: 50% -420px;
+  }
+
+  .win,
+  .window {
+    box-shadow: 0 0 0 1px #05061a, 5px 5px 0 rgb(3 4 24 / 0.5);
+  }
+
+  .top {
+    gap: 0.6rem;
+    padding: 0.2rem 0.9rem;
+    box-shadow: inset 0 3px 0 #fff;
+  }
+
+  .bar h2,
+  .bar h3,
+  .bar p,
+  .titlebar h2,
+  .titlebar .title {
+    font-size: 1rem;
+  }
+
+  .top .home {
+    font-size: 1rem;
+  }
+
+  .top .home b {
+    display: block;
+  }
+
+  /* as high as a thumb */
+  .btn,
+  .btn.sm,
+  .btn-sm,
+  .top .menu-door {
+    min-height: 2.75rem;
+  }
+
+  .btn.sq {
+    width: 2.75rem;
+  }
+
+  /* the menu leads there; a window fills the screen as it is */
+  .donate-head,
+  .title-buttons .tb-max {
+    display: none;
+  }
+
+  .title-buttons .tb-max + .tb-close {
+    margin-left: 0;
+  }
+
+  /* a thumb has 44 px each way: the faces keep their size and take presses around them */
+  .bar,
+  .titlebar {
+    min-height: 2.75rem;
+    gap: 0.45rem;
+    padding-inline: 0.5rem;
+    letter-spacing: -0.015em;
+  }
+
+  .title-buttons {
+    gap: 14px;
+  }
+
+  .title-buttons button {
+    position: relative;
+  }
+
+  .title-buttons button::after {
+    content: "";
+    position: absolute;
+    inset: calc((1.5rem - 2.75rem) / 2) calc((1.625rem - 2.75rem) / 2);
+  }
+
+  .floor {
+    padding-bottom: 2rem;
+  }
+
+  .lintel {
+    min-height: 8rem;
+    gap: 0.75rem;
+    padding-inline: 0.5rem;
+  }
+
+  .lintel .sign {
+    padding: 0.35rem 1rem 0.5rem;
+    font-size: 1.3125rem;
+  }
+
+  .lintel .neon {
+    padding: 0.5rem 0.9rem 0.65rem;
+    font-size: 1.375rem;
+  }
+
+  .lintel .pet {
+    --k: 1;
+  }
+
+  .tabs button {
+    flex: 1 1 auto;
+    padding-inline: 0.5rem;
+  }
+
+  /* a row of a table becomes a slip of paper: each value under the name of its column */
+  .grid.stack thead {
+    display: none;
+  }
+
+  .grid.stack,
+  .grid.stack :is(tbody, tfoot) {
+    display: block;
+  }
+
+  .grid.stack tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.1rem 1rem;
+    padding: 0.6rem 0.75rem;
+    border-bottom: 2px solid #808080;
+  }
+
+  .grid.stack :is(td, th) {
+    position: static;
+    display: block;
+    padding: 0.05rem 0;
+    text-align: left;
+    border: 0;
+    white-space: normal;
+  }
+
+  .grid.stack :is(td, th)[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: #404040;
+    font: 1rem/1.4 var(--body);
+  }
+
+  .grid.stack td:empty {
+    display: none;
+  }
+
+  .grid.stack .lead {
+    grid-column: 1 / -1;
+    font-weight: 700;
+  }
+
+  .lamp.right,
+  .glow.right,
+  .ground .robot {
+    display: none;
+  }
+
+  .ground .bear {
+    left: 24%;
+  }
+
+  .ground .frog {
+    right: 0;
+  }
+
+  .road .in {
+    align-items: flex-start;
+    gap: 1rem;
+    padding: 1.2rem 1rem 2rem;
+  }
+
+  .road img {
+    width: 48px;
+    height: 48px;
+    flex: none;
+  }
+
+  .task {
+    gap: 0.25rem;
+    padding: 0.25rem;
+  }
+
+  .task .cut,
+  .tray {
+    display: none;
+  }
+
+  .task .parts {
+    flex: 1;
+    display: grid;
+    grid-auto-columns: auto;
+    grid-auto-flow: column;
+    gap: 0.25rem;
+    height: 100%;
+  }
+
+  .task .btn,
+  .task .start,
+  .task .parts .btn {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.2rem;
+    height: 100%;
+    padding: 0 0.15rem;
+    font: 700 1rem/1.1 var(--title);
+  }
+
+  .task .start {
+    flex: 0 0 4.1rem;
+  }
+
+  .task .btn img,
+  .task .start img,
+  .task .parts .btn img {
+    display: block;
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+  }
+
+  .task .parts span {
+    max-width: 100%;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+
+  .task .long {
+    display: none;
+  }
+
+  .task .brief {
+    display: inline;
+  }
+
+  .task .parts.more {
+    grid-auto-columns: max-content;
+  }
+
+  .task .parts.more .btn {
+    min-width: 3.9rem;
+    padding-inline: 0.3rem;
+  }
+
+  .task .reopen {
+    max-width: 6.5rem;
+  }
+
+  .task .reopen::before {
+    width: 24px;
+    height: 24px;
+  }
+
+  .menu.from-top {
+    right: 0.5rem;
+  }
+
+  .zipper {
+    min-height: 43px;
+  }
+
+  /* at rest it stays one line, and a finger moves it on */
+  .ticker {
+    padding: 0.35rem 0 0.45rem 0.75rem;
+    overflow-x: auto;
+    font-size: 1.125rem;
+    line-height: 1.2;
+    scrollbar-width: none;
+  }
+
+  .ticker .run {
+    flex-wrap: nowrap;
+    gap: 0 1.6rem;
+    width: max-content;
+  }
+
+  .hush {
+    margin: 0;
+  }
+}
+
+/* Five short words stand whole beside Start on a phone of 375 px too. */
+@media (max-width: 389px) {
+  .task .parts {
+    gap: 0.05rem;
+  }
+
+  .task .parts .btn {
+    padding: 0;
+  }
+}
+
+@media (max-width: 374px) {
+  .top {
+    gap: 0.3rem;
+    padding-inline: 0.6rem;
+  }
+
+  /* a title keeps its line beside its picture */
+  .bar,
+  .titlebar {
+    gap: 0.4rem;
+    padding-left: 0.4rem;
+    letter-spacing: -0.04em;
+  }
+
+  .top .home {
+    gap: 0.5rem;
+  }
+
+  .top .menu-door {
+    padding-inline: 0.6rem;
+  }
+
+  .task .parts span {
+    letter-spacing: -0.05em;
+  }
+
+  .task .start {
+    flex-basis: 3.25rem;
+  }
+
+  .ticker {
+    padding-left: 0.5rem;
+    font-size: 1rem;
+    letter-spacing: -0.02em;
+  }
+}
+
+/* Where the visitor's own colours replace ours, what is chosen takes the highlight of the system. */
+@media (forced-colors: active) {
+  /* Their signs are pictures in black, so the buttons keep the faces that these stand on. */
+  .title-buttons button,
+  .calm {
+    forced-color-adjust: none;
+    color: #000;
+  }
+
+  .calm {
+    background: var(--grey);
+  }
+
+  /* shadows go here, so the focus is a line, and a tick is the browser's own */
+  .btn:focus-visible {
+    outline: 3px solid;
+    outline-offset: 0;
+  }
+
+  :where(.win, .window) :is([type="checkbox"], .tick [type="radio"]) {
+    appearance: auto;
+  }
+
+  /* the shape and the colour of a status say what its word says */
+  .mark::before {
+    forced-color-adjust: none;
+  }
+
+  .menu a[href][aria-current="page"],
+  .tabs button[aria-pressed="true"],
+  .tabs button[aria-pressed="true"] span,
+  .rows .row:is([aria-pressed="true"], [aria-expanded="true"], [aria-current="true"]),
+  .task .btn[aria-current="true"],
+  .calm[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .hush {
+    background: #02031a;
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+
+  html:not(.still) {
+    scroll-behavior: smooth;
+  }
+
+  .neon {
+    animation: strike 0.7s 0.3s steps(1) both, buzz 9s 1.4s steps(1) infinite;
+  }
+
+  .pet {
+    animation: pet 3.2s steps(8) infinite;
+  }
+
+  .pet.late {
+    animation-delay: -1.4s;
+  }
+
+  .pet.later {
+    animation-delay: -2.2s;
+  }
+
+  .wire .trunk,
+  .wire .branch {
+    stroke-dasharray: 12 8;
+    animation: flow 0.7s linear infinite;
+  }
+
+  /* What nobody sees stands still, and the pause stops all of it. */
+  .away,
+  .away *,
+  .away::before,
+  .away::after,
+  .away *::before,
+  .away *::after {
+    animation-play-state: paused !important;
+  }
+
+  html.still *,
+  html.still *::before,
+  html.still *::after {
+    animation-play-state: paused !important;
+    transition: none !important;
+  }
+
+  html.still .neon {
+    animation: none;
+  }
+
+  @keyframes pet {
+    to {
+      object-position: calc(-768px * var(--k)) 0;
+    }
+  }
+
+  @keyframes flow {
+    to {
+      stroke-dashoffset: 20;
+    }
+  }
+
+  @keyframes hum {
+    to {
+      opacity: 0.68;
+    }
+  }
+
+  @keyframes strike {
+    0%,
+    24%,
+    50% {
+      color: #8b97b8;
+      box-shadow: inset 0 0 0 4px #2a5a2c, 0 0 0 3px #4c3f5d;
+    }
+
+    12%,
+    36%,
+    70% {
+      color: #fff;
+      box-shadow: inset 0 0 0 4px var(--lime), 0 0 0 3px #4c3f5d;
+    }
+  }
+
+  @keyframes buzz {
+    0%,
+    91%,
+    94%,
+    100% {
+      color: #fff;
+    }
+
+    92%,
+    95% {
+      color: #a9d8a0;
+    }
+  }
+
+  :root:not(.still) .ticker {
+    display: flex;
+    overflow: hidden;
+    padding: 0.4rem 0 0.5rem var(--side);
+    font-size: 1.5rem;
+    line-height: 1.15;
+    white-space: nowrap;
+    -webkit-mask: linear-gradient(90deg, transparent 0, #000 var(--side), #000 calc(100% - 9rem), transparent calc(100% - 1rem));
+    mask: linear-gradient(90deg, transparent 0, #000 var(--side), #000 calc(100% - 9rem), transparent calc(100% - 1rem));
+  }
+
+  :root:not(.still) .ticker .run {
+    flex: none;
+    display: block;
+    animation: ticker 28s linear infinite;
+  }
+
+  :root:not(.still) .ticker .line {
+    display: inline-block;
+    padding-right: 3.4rem;
+    white-space: nowrap;
+  }
+
+  :root:not(.still) .ticker:hover .run {
+    animation-play-state: paused;
+  }
+
+  /* A phone shows one whole line at a time, and each holds for four seconds. */
+  @media (max-width: 700px) {
+    :root:not(.still) .ticker {
+      position: relative;
+      display: block;
+      height: 40px;
+      padding: 0;
+      font-size: 1.125rem;
+      -webkit-mask: none;
+      mask: none;
+    }
+
+    :root:not(.still) .ticker .run {
+      animation: none;
+    }
+
+    :root:not(.still) .ticker .copy {
+      display: none;
+    }
+
+    :root:not(.still) .ticker .line {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0 0 0 0.75rem;
+      animation: held 12s steps(1) infinite;
+    }
+
+    :root:not(.still) .ticker .line:nth-child(2) {
+      animation-delay: 4s;
+    }
+
+    :root:not(.still) .ticker .line:nth-child(3) {
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 0;
+      line-height: 1;
+      animation-delay: 8s;
+    }
+
+    :root:not(.still) .ticker .line:nth-child(3) b {
+      font-size: 1.125rem;
+      line-height: 0.9;
+    }
+
+    :root:not(.still) .ticker .line:nth-child(n + 2) {
+      opacity: 0;
+    }
+  }
+
+  @media (max-width: 374px) {
+    :root:not(.still) .ticker {
+      font-size: 1rem;
+    }
+
+    :root:not(.still) .ticker .line {
+      gap: 0.35rem;
+      padding-left: 0.5rem;
+    }
+  }
+
+  /* It holds for four seconds at 1999, and again each time that it comes round. */
+  @keyframes ticker {
+    0%,
+    14% {
+      transform: none;
+    }
+
+    100% {
+      transform: translateX(-100%);
+    }
+  }
+
+  @keyframes held {
+    0% {
+      opacity: 1;
+    }
+
+    33.33%,
+    100% {
+      opacity: 0;
+    }
+  }
+}

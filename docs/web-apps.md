@@ -42,7 +42,12 @@ app cannot make a key for them: that page shows what they agree to.
 Leave your own key out of the page. Everyone who opens a page can read what is in
 it.
 
-By default a key may make 120 calls a minute and 2000 a day.
+How many calls a key may make in a minute and in a day differs from one gateway to the next, and can change. Each
+one says its own at `/api/site`, as `rate_per_minute` and `rate_per_day`:
+
+```sh
+curl https://communitytokens.org/api/site
+```
 
 ## Tell people who can read what they send
 

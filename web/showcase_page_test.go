@@ -9,10 +9,6 @@ import (
 	"testing"
 )
 
-// showcaseSheets are the style sheets of the showcase's own look: what its pages and the landing page
-// share, the form for makers, the page of one entry, and the landing page.
-var showcaseSheets = []string{"showcase.css", "showcase-add.css", "entry.css", "home.css", "home-heroes.css", "sysop.css", "showcase-help.css"}
-
 // served is a file of the site as a visitor's browser gets it.
 func served(t *testing.T, path string) string {
 	t.Helper()
@@ -222,11 +218,11 @@ func TestShowcaseHouse(t *testing.T) {
 	}
 }
 
-// TestShowcaseSheets: the showcase's own style sheets may have shadows and gradients (ADR 0077). Like
-// the site's, they move something only for visitors who take motion, load from this site alone, and
+// TestShowcaseSheets: the style sheets of the frame and of the pages in it may have shadows and gradients
+// (ADR 0077, ADR 0082). Like the older one, they move something only for visitors who take motion, load from this site alone, and
 // keep the title-bar buttons' hit area.
 func TestShowcaseSheets(t *testing.T) {
-	for _, name := range showcaseSheets {
+	for _, name := range lookSheets() {
 		css := served(t, "/"+name)
 		outside := regexp.MustCompile(`(?s)@media \(prefers-reduced-motion: no-preference\) \{.*?\n\}\n`).ReplaceAllString(css, "")
 		for _, m := range regexp.MustCompile(`(animation|animation-name|scroll-behavior|transition)\s*:.*|@keyframes.*|navigation: auto`).FindAllString(outside, -1) {
@@ -246,18 +242,18 @@ func TestShowcaseSheets(t *testing.T) {
 		}
 	}
 	// With forced colours the browser drops our backgrounds, so what is chosen takes the system's highlight.
-	for name, state := range map[string]string{"showcase.css": `.tabs button[aria-pressed="true"]`, "entry.css": ".clockset input:checked + span"} {
+	for name, state := range map[string]string{"frame.css": `.tabs button[aria-pressed="true"]`, "entry.css": ".clockset input:checked + span"} {
 		_, forced, _ := strings.Cut(served(t, "/"+name), "@media (forced-colors: active) {\n")
 		forced, _, _ = strings.Cut(forced, "\n}\n")
 		if !strings.Contains(forced, state) || !strings.Contains(forced, "background: Highlight;") {
 			t.Errorf("%s: with forced colours %s looks like its neighbours", name, state)
 		}
 	}
-	css := served(t, "/showcase.css")
+	css := served(t, "/frame.css")
 	if !strings.Contains(css, "animation:") || !strings.Contains(css, "@media (prefers-reduced-motion: no-preference) {\n") {
-		t.Error("the check on motion finds nothing to check in showcase.css")
+		t.Error("the check on motion finds nothing to check in frame.css")
 	}
-	if !regexp.MustCompile(`(?s)\.title-buttons button \{[^}]*width: 30px;[^}]*height: 28px;`).MatchString(css) {
+	if !regexp.MustCompile(`(?s)\.title-buttons button \{[^}]*width: 1\.875rem;[^}]*height: 1\.75rem;`).MatchString(css) {
 		t.Error("the title-bar buttons are under 24 px each way")
 	}
 }
@@ -288,17 +284,16 @@ func TestEntrySheet(t *testing.T) {
 	}
 }
 
-// TestShowcaseRemembersPause: the pause of all motion is the one thing the showcase keeps in the
-// browser. It holds a 1 or nothing, and the security page tells of it.
+// TestShowcaseRemembersPause: the pause of all motion is the one thing the frame keeps in the browser. It holds a 1 or nothing, and the security page tells of it.
 func TestShowcaseRemembersPause(t *testing.T) {
-	js := read(t, "showcase-shared.js")
+	js := read(t, "frame.js")
 	got := ourStorage(js)
 	want := []string{"return window.localStorage.getItem(PAUSED) === \"1\";", "window.localStorage.setItem(PAUSED, \"1\");", "window.localStorage.removeItem(PAUSED);"}
 	if !slices.Equal(got, want) {
-		t.Errorf("showcase-shared.js names storage in %q, want %q", got, want)
+		t.Errorf("frame.js names storage in %q, want %q", got, want)
 	}
 	if !strings.Contains(visible(read(t, "security.html")), "Pause motion") {
-		t.Error("security.html does not tell of the pause that the showcase remembers")
+		t.Error("security.html does not tell of the pause that the pages remember")
 	}
 }
 

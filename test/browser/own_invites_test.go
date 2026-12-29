@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	inviteFull = "This box may have 3 invites out at a time: a place is free again when a new box answers its first call for another key, " +
+	inviteFull = "This box may have 3 invites out at a time. A place is free again when a new box answers its first call for another key, " +
 		"or when you take back an invite that is still open."
 	inviteIdle = "Bring a friend's computer. Your link lets one computer in."
 	inviteLine = "Bring a friend's computer. Your link lets one computer in and works for 30 days."
@@ -159,6 +159,7 @@ func TestInviteFriend(t *testing.T) {
 			// The way there: the card in the dashboard, then the button on the profile.
 			p.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 			p.wait("the box's card", `!!document.querySelector("#box-sev a[data-f=invite]")`, 10*time.Second)
+			p.pick("sev")
 			p.click("#box-sev a[data-f=invite]")
 			const atKey = `document.activeElement?.id === "own-key" &&
 				document.querySelector("#own-result").textContent === "Enter the owner key of sev, then press Make an invite link."`
@@ -170,7 +171,7 @@ func TestInviteFriend(t *testing.T) {
 			p.snap("before", "#own-window")
 
 			p.click("#own-invite-make")
-			p.says("Enter the owner key of sev in the field above first.")
+			p.says("Enter the owner key of sev in the field Owner key first.")
 			p.typeInto("#own-key", other)
 			p.click("#own-invite-make")
 			p.says("That key does not open this box. Enter the owner key of sev.")
@@ -215,7 +216,7 @@ func TestInviteFriend(t *testing.T) {
 			p.hold("the code stays out of the title, the address and the stores", `![document.title, location.href, JSON.stringify(history.state),
 				JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), document.cookie].join(" ").includes("cti_")`)
 			p.hold("the code stands in one place on the page", `document.documentElement.outerHTML.split("cti_").length === 2`)
-			if got := p.list("#own-invite-open"); !regexp.MustCompile(`^Made .+, \d\d:\d\d\. Ends .+ 20\d\d\. This is the link above\. ?Take back$`).MatchString(got) {
+			if got := p.list("#own-invite-open"); !regexp.MustCompile(`^Made \d+ \w+ 20\d\d at \d\d:\d\d\. Ends \d+ \w+ 20\d\d\. This is the link above\. ?Take back$`).MatchString(got) {
 				t.Errorf("the open invites read %q", got)
 			}
 			if got := p.text("#own-invite-places"); got != "2 of 3 places free." {
