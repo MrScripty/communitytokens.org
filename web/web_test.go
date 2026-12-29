@@ -150,7 +150,7 @@ var links = map[string]bool{
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
 	"https://bc-ai.ca/":                                      true, // the partner the landing page's footer names (ADR 0027)
-	"mailto:sev@economyofwisdom.com":                         true, // the donation page's line for giving by email
+	"mailto:donations@communitytokens.org":                   true, // the donation page's line for giving by email
 	"https://&lt;box&gt;.":                                   true, // the API address the AI user section shows as text, up to the site's host
 }
 
@@ -205,6 +205,7 @@ func TestPageKeepsToCSP(t *testing.T) {
 // TestNoThirdPartyRequests: everything a page loads (scripts, styles, fonts, images, icons) comes
 // from the site itself; the only addresses elsewhere are the links a reader may follow.
 func TestNoThirdPartyRequests(t *testing.T) {
+	mailWithSubject := regexp.MustCompile(`^mailto:(sysop|compute|showcase)@communitytokens\.org\?subject=`)
 	attr := regexp.MustCompile(`(?is)<([a-z]+)\b([^>]*?)\s(src|srcset|href)="([^"]*)"`)
 	for _, page := range pages {
 		html := read(t, page)
@@ -212,9 +213,9 @@ func TestNoThirdPartyRequests(t *testing.T) {
 			tag, rest, name, val := strings.ToLower(m[1]), m[2], m[3], m[4]
 			for _, u := range strings.Split(val, ",") {
 				u = strings.Fields(strings.TrimSpace(u) + " x")[0]
-				// The invite request opens the reader's mail program and loads nothing.
+				// A mail link with its subject opens the reader's mail program and loads nothing.
 				if strings.HasPrefix(u, "/") || strings.HasPrefix(u, "#") ||
-					tag == "a" && strings.HasPrefix(u, "mailto:sev@economyofwisdom.com?subject=") {
+					tag == "a" && mailWithSubject.MatchString(u) {
 					continue
 				}
 				external := tag == "a" && name == "href" || tag == "link" && strings.Contains(rest, `rel="license"`)
@@ -880,12 +881,12 @@ func TestPageCopy(t *testing.T) {
 		"<h3>A public ledger counts every answered call</h3> <p>A row holds the box, the model, the times, and how long the question and the answer were. It holds no prompt or answer text.</p>",
 		`<p>Compute provider</p>`, `<h2 id="share-title">Share your computer</h2>`,
 		"<p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>",
-		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", `<li>An invite code, which we send you: write to <span class="mail">sev@economyofwisdom.com</span></li>`, ">Begin, 4 steps<",
+		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", `<li>An invite code, which we send you: write to <span class="mail">compute@communitytokens.org</span></li>`, ">Begin, 4 steps<",
 		`<p>AI user</p>`, `<h2 id="key-title">Get an API key</h2>`,
 		"<p>Call the community's computers from your own code. Any OpenAI-compatible client can use the key.</p>",
 		"<li>One notice to read and accept</li>", ">Begin, 2 steps<", `href="/messenger">Chat in the browser<`,
 		"Start one on the computer you want to share. Our command looks for it in any of these four:",
-		`<b>No invite code yet?</b> Write to <span class="mail">sev@economyofwisdom.com</span>, and we send you one.`,
+		`<b>No invite code yet?</b> Write to <span class="mail">compute@communitytokens.org</span>, and we send you one.`,
 		"An invite code works only on the gateway that made it.",
 		"Your box name and its saved owner key bring it back without a new invite code.",
 		"There is room at the table", "Share a computer, put your creation on the shelf, or help build the site on GitHub.",

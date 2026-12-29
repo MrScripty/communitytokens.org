@@ -534,7 +534,7 @@ func TestHelpInTheForm(t *testing.T) {
 				t.Errorf("the message at step 2 is %q, want %q", got, want)
 			}
 			p.fill("#help-text", "Which picture fits?")
-			if to, subject, body := mailOf(p, "#help-letter"); to != web.Inbox || subject != "Help with showcasing my creation" || body != "Which picture fits?" {
+			if to, subject, body := mailOf(p, "#help-letter"); to != web.ShowcaseInbox || subject != "Help with showcasing my creation" || body != "Which picture fits?" {
 				t.Errorf("the changed message goes to %q about %q and reads %q", to, subject, body)
 			}
 			closeIt()
