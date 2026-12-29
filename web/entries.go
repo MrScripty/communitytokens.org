@@ -54,10 +54,10 @@ type Group struct {
 	Figures           []Figure
 }
 
-// Entry is one of our own games and apps, as the showcase tells it.
+// Entry is one of our own games and apps, or what another maker sent, as the showcase tells it.
 type Entry struct {
-	Name, Kind, Title, Line, Address, By string // Kind: "game" or "app"
-	Verb                                 string // Play, Watch or Talk
+	Name, Kind, Title, Line, Address, By string // Kind: the word of its category (kinds.go)
+	Verb                                 string // Play where the visitor takes part, Watch where they look on, or Talk; on another maker's entry it is the category's
 	Pool, Paid, InPage                   bool
 	About, Made                          []string // paragraphs
 	Computers                            []Computer
@@ -89,6 +89,10 @@ type Entry struct {
 	StepsLine           string
 	Floor               string // the scenery behind the figures
 	Back                string // the heading on the back of the box
+
+	// Trailer and Shop are two more links on another maker's own site or on somebody else's, empty where there
+	// is none.
+	Trailer, Shop string
 
 	// Guest says that another maker sent the entry, and the steward approved it. Its cover is the one that
 	// the gateway made of the maker's picture, and it has none of the fields above that tell of our own art.
@@ -124,6 +128,47 @@ func EntryNamed(name string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
+}
+
+// Category is the entry's category with its words.
+func (e Entry) Category() Kind { return KindOf(e.Kind) }
+
+// StripWords is what the lime strip says, in its two lines. A game that one watches says so, and the visitor
+// has a part in every other one.
+func (e Entry) StripWords() []string {
+	if e.Kind == "game" && e.Verb == "Watch" {
+		return []string{"Watch community", "computers play"}
+	}
+	return []string{e.Category().Strip, "community computers"}
+}
+
+// Object is how another maker's entry stands on the shelf, as the box template takes it: book, record, tape or
+// frame. It is empty for a box, which all of ours are.
+func (e Entry) Object() string {
+	if o := e.Category().Object; e.Guest && o != "box" {
+		return o
+	}
+	return ""
+}
+
+// extra is one of the two links beside the main one, as the entry's page shows it.
+type extra struct {
+	Verb, Address string
+	Host          []string
+}
+
+// Extras are the links beside the main one that the entry's category has a verb for.
+func (e Entry) Extras() []extra {
+	var out []extra
+	for _, x := range []struct {
+		Offer
+		address string
+	}{{e.Category().Trailer, e.Trailer}, {e.Category().Shop, e.Shop}} {
+		if x.Verb != "" && x.address != "" {
+			out = append(out, extra{x.Verb, x.address, hostOf(x.address)})
+		}
+	}
+	return out
 }
 
 // coverWidths are the widths each cover comes in. The page shows a cover 160, 240 or 320 pixels wide.

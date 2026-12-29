@@ -1,20 +1,21 @@
 {{/* What the landing page, the shelves and the page of each entry share, beside the frame (frame.html). The server writes them (showcase_page.go). */}}
 
-{{define "strip"}}<span class="lime"><i class="pc sign-pc lit"></i><span>Played by <br>community computers</span></span>{{end}}
+{{/* The lime strip of an entry, whose two lines are the data. */}}
+{{define "strip"}}<span class="lime"><i class="pc sign-pc lit"></i><span>{{index . 0}} <br>{{index . 1}}</span></span>{{end}}
 
-{{define "box"}}<span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"><b{{if .Guest}} dir="auto"{{end}}>{{.Title}}</b>{{if .Pool}}<i class="lime"></i>{{end}}</span><span class="face cover{{if not .Pool}} plain{{end}}{{if .Guest}} sent{{end}}">
-      {{- if .Guest}}<img src="{{.Cover}}" srcset="{{.CoverSet}}" sizes="{{.Sizes}}" width="720" height="960" alt=""{{if .Later}} loading="lazy"{{end}}>{{else}}{{with .Cover}}<img src="{{.}}" srcset="{{$.CoverSet}}" sizes="{{$.Sizes}}" width="320" height="400" alt=""{{if $.Later}} loading="lazy"{{end}}>{{end}}{{end}}<span class="shine"></span>{{if .Pool}}{{template "strip"}}{{end}}</span>
+{{define "box"}}<span class="box{{with .Object}} as-{{.}}{{end}}" aria-hidden="true"><span class="cube"><span class="lean">{{if eq .Object "record"}}<span class="face disc"></span>{{end}}<span class="face lid"></span><span class="face spine"><b{{if .Guest}} dir="auto"{{end}}>{{.Title}}</b>{{if .Pool}}<i class="lime"></i>{{end}}</span><span class="face cover{{if not .Pool}} plain{{end}}{{if .Guest}} sent{{end}}">
+      {{- if .Guest}}<img src="{{.Cover}}" srcset="{{.CoverSet}}" sizes="{{.Sizes}}" width="720" height="960" alt=""{{if .Later}} loading="lazy"{{end}}>{{else}}{{with .Cover}}<img src="{{.}}" srcset="{{$.CoverSet}}" sizes="{{$.Sizes}}" width="320" height="400" alt=""{{if $.Later}} loading="lazy"{{end}}>{{end}}{{end}}<span class="shine"></span>{{if .Pool}}{{template "strip" .StripWords}}{{end}}</span>
       {{- if and .Later (eq .Name "bear-bunny-lizard")}}<span class="napper"></span>{{end}}</span></span><span class="on-wall"></span><span class="on-wood"></span>{{if .Pool}}<span class="halo"></span>{{end}}</span>{{end}}
 
 {{define "slot"}}
-<li class="slot" data-entry="{{.Name}}" data-kind="{{.Kind}}">
+<li class="slot" data-entry="{{.Name}}" data-kind="{{.Kind}}" data-shelf="{{.Category.Shelf}}">
   <span class="board"></span>
   {{template "box" .}}
   {{- if eq .Name "battlehorn"}}<i class="pc sign-pc lit prop"></i>{{end}}
   <div class="tag">
     <h3><a href="/showcase/{{.Name}}">{{.Title}}</a></h3>
     <a class="btn go soft" href="{{.Address}}" target="_blank" rel="noopener noreferrer"><img src="/img/showcase/icon-play-lime.svg" width="18" height="18" alt="">{{.Verb}}<span class="visually-hidden"> {{.Title}}, opens in a new tab</span></a>
-    <p><span class="wide">{{.Line}}</span><span class="slim">{{or .Brief .Line}}</span>{{if .Pool}}<span class="visually-hidden"> Played by community computers.</span>{{end}}</p>
+    <p><span class="wide">{{.Line}}</span><span class="slim">{{or .Brief .Line}}</span>{{if .Pool}}<span class="visually-hidden">{{range .StripWords}} {{.}}{{end}}.</span>{{end}}</p>
     {{- with .Note}}<p class="heed">{{.}}</p>{{end}}
     {{- with .On}}<p class="on">{{with $.Signs}}<i class="pc sign-{{index . 0}} lit" aria-hidden="true"></i>{{end}}<span><span class="visually-hidden">Thinks on: </span>{{.}}</span></p>{{end}}
   </div>
@@ -23,13 +24,25 @@
 
 {{/* The empty box. The whole of it is one link to the window for makers, whose address is the data. */}}
 {{define "room"}}
-<li class="slot room-for" data-kind="room">
+<li class="slot room-for" data-kind="room" data-shelf="room">
   <span class="board"></span>
-  <span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"></span><span class="face cover"><span class="blank"><i class="plus"></i><span id="room-for">Your game here</span></span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
+  <span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"></span><span class="face cover"><span class="blank"><i class="plus"></i><span id="room-for">Your creation here</span></span><span class="how-to">Send us the link</span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
   <div class="tag">
-    <h3><a href="{{.}}">Room for yours<span class="visually-hidden">, add your game or app</span></a></h3>
+    <h3><a href="{{.}}">Create living worlds<span class="visually-hidden">, and add yours here</span></a></h3>
     <span class="btn soft" aria-hidden="true">Add yours</span>
-    <p><span class="wide">You host it, and send us the link. We check it and set up its box.</span><span class="slim">You host it and send us the link.</span></p>
+    <p><span class="wide">It stays on your own site. Send us the link, and we look at it and set it up here.</span><span class="slim">It stays on your site. Send us the link.</span></p>
+  </div>
+</li>
+{{end}}
+
+{{/* The empty book, which stands behind the last of the books. */}}
+{{define "room-book"}}
+<li class="slot room-for" data-kind="room" data-shelf="room">
+  <span class="board"></span>
+  <span class="box as-book" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"></span><span class="face cover"><span class="blank"><i class="plus"></i><span>Your book here</span></span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
+  <div class="tag">
+    <h3><a href="{{.}}">Room for yours<span class="visually-hidden">, add your book</span></a></h3>
+    <p>A novel, a comic, a blog. It stays on your site, and we link to it.</p>
   </div>
 </li>
 {{end}}
@@ -39,17 +52,17 @@
 
 {{/* The box of another maker, and its card: the title over the whole width, then the site beside Play. */}}
 {{define "guest"}}
-<li class="slot guest" data-entry="{{.Name}}" data-kind="{{.Kind}}" data-side="{{.BoxSide}}">
+<li class="slot guest" data-entry="{{.Name}}" data-kind="{{.Kind}}" data-shelf="{{.Category.Shelf}}" data-side="{{.BoxSide}}">
   <span class="board"></span>
   {{template "box" .}}
   <div class="tag">
     <h3><a href="/showcase/{{.Name}}"><bdi>{{.Title}}</bdi></a></h3>
-    <p class="line"><bdi>{{.Line}}</bdi>{{if .Pool}}<span class="visually-hidden"> Played by community computers.</span>{{end}}</p>
+    <p class="line"><bdi>{{.Line}}</bdi>{{if .Pool}}<span class="visually-hidden">{{range .StripWords}} {{.}}{{end}}.</span>{{end}}</p>
     <div class="till">
       <p class="site"><span class="visually-hidden">Opens on another site: </span>{{template "host" .Site}}</p>
       {{if .Paid}}<p class="costs">Costs money</p>{{end}}
     </div>
-    <a class="btn go soft" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow"><img src="/img/showcase/icon-play-lime.svg" width="18" height="18" alt="">{{.Verb}}<span class="visually-hidden"> <bdi>{{.Title}}</bdi>, opens in a new tab</span></a>
+    <a class="btn go soft" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow"><img src="/img/showcase/icon-{{.Category.Sign}}-lime.svg" width="18" height="18" alt="">{{.Verb}}<span class="visually-hidden"> <bdi>{{.Title}}</bdi>, opens in a new tab</span></a>
   </div>
 </li>
 {{end}}
@@ -58,3 +71,6 @@
 {{define "credits"}}<p class="makers"><span class="wide">By {{.Maker}}.{{range .With}} {{template "names" .Titles}} with {{.Who}}.{{end}}{{range .Others}} <bdi>{{.Title}}</bdi> by <bdi>{{.By}}</bdi>.{{end}}</span> <span class="slim">By {{.Maker}}{{range .With}}, {{.Many}} of them with {{.Who}}{{end}}.{{with .Rest}} Others by {{template "names" .}}.{{end}}</span></p>{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}{{if last $i $}} and {{else}}, {{end}}{{end}}<bdi>{{$name}}</bdi>{{end}}{{end}}
+
+{{/* What everybody accepts who gets a key, on the landing page and in the form for makers. */}}
+{{define "key-notice"}}Your prompts are processed on the producer's own computer, which can read them. Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.{{end}}

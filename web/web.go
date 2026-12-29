@@ -4,7 +4,7 @@
 // badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0027),
 // the pictures that a shared link shows in img/preview (preview.go, ADR 0080),
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
-// the shop that they stand in, the figures of the computers in img/figures (ADR 0083),
+// the shop that they stand in and the reception desk of /sysop (sysop.go, ADR 0089), the figures of the computers in img/figures (ADR 0083),
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
 // title-bar buttons, presence.js, which says that a box's owner is here, and visits.js, which counts a
 // visit (visits.go), are served here and by the messenger (Chat).
@@ -37,7 +37,7 @@ import (
 //go:embed invite-link.js app.js home.js home-heroes.js home.css home-heroes.css network-map.js network-map.css
 
 // The Showcase, the form for makers and the page of one entry.
-//go:embed showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js showcase.css showcase-add.css entry.css
+//go:embed showcase.js showcase-lights.js showcase-city.js showcase-add.js showcase-help.js letter.js entry.js showcase.css showcase-add.css showcase-help.css entry.css
 
 // The dashboard.
 //go:embed dashboard.html dashboard.js
@@ -56,6 +56,9 @@ import (
 
 // Support.
 //go:embed donate.html donate.js
+
+// The reception desk. It writes its letter with letter.js, as the form for makers does.
+//go:embed sysop.js sysop.css
 
 // Security.
 //go:embed security.js security.css img/papers/stone.webp img/papers/bars.webp img/papers/lantern.webp
@@ -131,7 +134,7 @@ func TakesGzip(r *http.Request) bool {
 func pagePath(file string) string { return "/" + strings.TrimSuffix(file, ".html") }
 
 // Handler serves the dashboard at /dashboard, the badges page at /badges, the leaderboard at /leaderboard,
-// the donation page at /donate, and, written from entries.json, the landing page at /, the showcase at
+// the donation page at /donate, the desk of the sysop at /sysop, and, written from entries.json, the landing page at /, the showcase at
 // /showcase and the colours of its boxes at /entries.css, and each other embedded file at its own path;
 // every other path is 404. The gateway answers / and /showcase itself, with the boxes of other makers too.
 // Each page carries the tags of its preview, under the address that At or As gave the request. Each file

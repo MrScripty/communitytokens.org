@@ -56,7 +56,7 @@ func framedPages(t *testing.T, s *site) []string {
 
 // headRow says what does not stand in the one row of the head.
 const headRow = `(() => {
-	const seen = [...document.querySelectorAll("header.top > *, header.top .pages a")].filter((el) => el.checkVisibility());
+	const seen = [...document.querySelectorAll("header.top > *, header.top .pages li")].filter((el) => el.checkVisibility());
 	const mid = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
 	const off = seen.filter((el) => Math.abs(mid(el) - mid(seen[0])) > 6).map((el) => el.textContent.trim().slice(0, 30));
 	return off.length ? "the head takes more than one row: " + off.join(", ") : "";
@@ -392,7 +392,7 @@ func TestFrameMenu(t *testing.T) {
 					const bad = a.filter((x) => !x.querySelector("img") || x.getBoundingClientRect().height < 24).map((x) => x.textContent);
 					return [a.length, r.top >= 0 && r.bottom <= document.querySelector("nav.task").getBoundingClientRect().top, document.activeElement === a[0], bad.join()].join();
 				})()`)
-				if got != "13,true,true," {
+				if got != "14,true,true," {
 					t.Errorf("%s: places, on the screen, focus on the first, those without a picture: %s", path, got)
 				}
 				p.snap("menu"+strings.ReplaceAll(path, "/", "-"), "")

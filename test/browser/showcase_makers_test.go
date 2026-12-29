@@ -36,6 +36,7 @@ import (
 // made is an entry as a maker sends it.
 type made struct {
 	Name, Kind, Title, Line, Address, By, Made string
+	Trailer, Shop                              string
 	Paid, Strip                                bool // Strip is what the steward gives
 	Cover                                      []byte
 }
@@ -130,7 +131,7 @@ func putOnShelf(t *testing.T, s *site, list []made) {
 			t.Fatalf("no key for %s: %v", m.Name, err)
 		}
 		var sent struct{ Revision string }
-		if err := json.Unmarshal(send("/api/showcase/entries", k.Key, map[string]any{"name": m.Name, "kind": m.Kind, "title": m.Title, "line": m.Line, "address": m.Address, "by": m.By, "made": m.Made,
+		if err := json.Unmarshal(send("/api/showcase/entries", k.Key, map[string]any{"name": m.Name, "kind": m.Kind, "title": m.Title, "line": m.Line, "address": m.Address, "by": m.By, "made": m.Made, "trailer": m.Trailer, "shop": m.Shop,
 			"paid": m.Paid, "accept": true, "cover": base64.StdEncoding.EncodeToString(m.Cover)}), &sent); err != nil {
 			t.Fatal(err)
 		}
@@ -152,10 +153,15 @@ const guestFaults = `(() => {
 		if (!img.naturalWidth) { say("the cover did not load"); continue; }
 		if (Math.abs(img.naturalWidth / img.naturalHeight - 0.75) > 0.01) say("the cover is " + img.naturalWidth + " by " + img.naturalHeight);
 		const fit = Math.min(img.offsetWidth / 3, img.offsetHeight / 4);
-		if (getComputedStyle(img).objectFit !== "contain" && Math.abs(img.offsetWidth / 3 - img.offsetHeight / 4) > 0.5) say("the cover is stretched to " + img.offsetWidth + " by " + img.offsetHeight);
+		if (!strip && img.offsetHeight < cover.clientHeight - 1) say("the cover leaves " + (cover.clientHeight - img.offsetHeight) + " px of the front bare");
+		if (s.querySelector(".as-frame") && getComputedStyle(img).objectFit !== "contain") say("the frame cuts its picture");
+		if (getComputedStyle(img).objectFit === "cover" && Math.max(img.offsetWidth / 3, img.offsetHeight / 4) * 3 > img.offsetWidth * 1.12) say("the front cuts more than 6% from each side");
+		if (getComputedStyle(img).objectFit === "fill" && Math.abs(img.offsetWidth / 3 - img.offsetHeight / 4) > 0.5) say("the cover is stretched to " + img.offsetWidth + " by " + img.offsetHeight);
 		if (img.offsetLeft < 0 || img.offsetTop < 0 || img.offsetLeft + img.offsetWidth > box.w || img.offsetTop + img.offsetHeight > (strip ? strip.offsetTop : box.h) + 0.5) say("the cover is cut");
-		if (fit * 3 < box.w * 0.9) say("the cover fills " + Math.round(fit * 300 / box.w) + "% of the width");
+		if (fit * 3 < box.w * (s.querySelector(".as-frame") ? 0.85 : 0.9)) say("the cover fills " + Math.round(fit * 300 / box.w) + "% of the width");
 		if (getComputedStyle(img).imageRendering !== "auto") say("the cover is scaled as pixels");
+		const says = strip?.querySelector(":scope > span");
+		if (says?.checkVisibility() && says.offsetWidth > strip.clientWidth - 2) say("the strip has no room for its words: " + says.offsetWidth + " of " + strip.clientWidth);
 		const side = getComputedStyle(s.querySelector(".spine")).backgroundColor;
 		if (side === "rgba(0, 0, 0, 0)" || side === "rgb(34, 34, 51)") say("the side has no colour");
 		const name = s.querySelector(".spine b"), low = s.querySelector(".spine .lime");
@@ -251,7 +257,7 @@ func TestMakersReadable(t *testing.T) {
 		openShowcase(p, s.origin+path)
 		loadAll(p)
 		seen := 0
-		for _, sel := range []string{".plate", ".back", ".report", ".slot.guest:nth-last-child(1) .tag", ".slot.guest:nth-last-child(2) .tag"} {
+		for _, sel := range []string{".plate", ".back", ".report", ".slot.guest:nth-last-child(3) .tag", ".slot.guest:nth-last-child(4) .tag"} {
 			if !eval[bool](p, "scroll to "+sel, `(() => { document.adoptedStyleSheets = []; const e = document.querySelector(`+jsString(sel)+`); e?.scrollIntoView({ block: "center", behavior: "instant" }); return !!e; })()`) {
 				continue
 			}

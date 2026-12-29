@@ -20,7 +20,7 @@ import (
 func TestHomeServesMakers(t *testing.T) {
 	t.Parallel()
 	e := newShelfEnv(t)
-	e.gw.cover = func(raw []byte) ([]byte, string, error) { return raw, "image/png", nil }
+	e.gw.cover = func(raw []byte, _ bool) ([]byte, string, error) { return raw, "image/png", nil }
 	for i, title := range []string{"First Box", "Second Box", "Third Box", "Fourth Box", "Fifth Box", "Waiting Box"} {
 		var out entryJSON
 		e.as(e.maker(fmt.Sprint("maker", i)), fmt.Sprint("203.0.113.", i+1), "POST", entriesPath, entryBody(t, map[string]any{"title": title})).want(t, http.StatusCreated).decode(t, &out)

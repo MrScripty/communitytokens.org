@@ -55,7 +55,7 @@ func (e entryEnv) shelf(path string) []string {
 func TestShowcaseMakersOnTheShelf(t *testing.T) {
 	t.Parallel()
 	e := newShelfEnv(t)
-	e.gw.cover = func(raw []byte) ([]byte, string, error) { return raw, "image/png", nil }
+	e.gw.cover = func(raw []byte, _ bool) ([]byte, string, error) { return raw, "image/png", nil }
 	sent := map[string]entryJSON{}
 	for i, title := range []string{"Old Box", "Lit Box", "New Box", "Sent Back", "Turned Down", "Still Waiting"} {
 		key := e.maker(fmt.Sprint("maker", i))
@@ -170,7 +170,7 @@ func TestShowcaseMakerPage(t *testing.T) {
 func TestShowcasePagesOfMakers(t *testing.T) {
 	t.Parallel()
 	e := newShelfEnv(t)
-	e.gw.cover = func(raw []byte) ([]byte, string, error) { return raw, "image/png", nil }
+	e.gw.cover = func(raw []byte, _ bool) ([]byte, string, error) { return raw, "image/png", nil }
 	for i := range 50 {
 		var out entryJSON
 		key := e.maker(fmt.Sprint("m", i))

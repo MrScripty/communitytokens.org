@@ -96,7 +96,7 @@ func TestHomePageBoxes(t *testing.T) {
 			html.UnescapeString(links[1].attr["href"]) != e.Address || links[1].attr["target"] != "_blank" || words(links[1]) != e.Verb+" "+e.Title+", opens in a new tab" {
 			t.Errorf("%s: the links of its box are not the title and %s", e.Name, e.Verb)
 		}
-		if text := words(b); !strings.Contains(text, e.Line) || !strings.Contains(text, e.Note) || !strings.Contains(text, "Played by community computers.") || strings.Contains(text, "Thinks on") {
+		if text := words(b); !strings.Contains(text, e.Line) || !strings.Contains(text, e.Note) || !strings.Contains(text, strings.Join(e.StripWords(), " ")+".") || strings.Contains(text, "Thinks on: ") {
 			t.Errorf("%s: the box says %q", e.Name, text)
 		}
 		cover := b.find(byClass("cover"))[0].find(byTag("img"))
@@ -105,17 +105,17 @@ func TestHomePageBoxes(t *testing.T) {
 		}
 	}
 	sign := parsePage(t, "index.html", served(t, "/")).find(func(n *node) bool { return n.attr["id"] == s.attr["aria-labelledby"] })
-	if len(sign) != 1 || sign[0].tag != "h2" || words(sign[0]) != "Games and apps" {
-		t.Error("the shelf does not go by the name of the sign over it, Games and apps")
+	if len(sign) != 1 || sign[0].tag != "h2" || words(sign[0]) != "Showcase Games, apps, books and creative media" {
+		t.Error("the shelf does not go by the name of the sign over it")
 	}
 	text := words(s)
-	for _, want := range []string{"Take one off the shelf", "Lime strip: volunteers' computers do the thinking in this one."} {
+	for _, want := range []string{"Pick one to play or watch", "Lime strip: volunteers' computers think in this one, or helped to make it."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the shelf lacks %q", want)
 		}
 	}
 	last := s.find(byTag("a"))
-	if a := last[len(last)-1]; a.attr["href"] != "/showcase" || words(a) != "See the whole Showcase" {
+	if a := last[len(last)-1]; a.attr["href"] != "/showcase" || words(a) != "See the whole Showcase with books and creative media" {
 		t.Errorf("the last link of the shelf is %q to %q", words(a), a.attr["href"])
 	}
 }

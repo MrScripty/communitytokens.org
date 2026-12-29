@@ -156,6 +156,7 @@
       keyForget: $("key-forget"),
       keyNote: $("key-note"),
       getKey: $("get-key"),
+      human: document.querySelector("a[data-human]"),
       quickStart: $("quick-start"),
       quickStartTitle: $("quick-start-title"),
       quickStartRemember: $("quick-start-remember"),
@@ -392,6 +393,7 @@
     }
 
     ui.getKey.href = siteOrigin() + "/#get-an-api-key";
+    ui.human.href = siteOrigin() + "/sysop"; // a box host has no such page
     if (ON_SITE && ui.toolbar) {
       ui.toolbar.classList.add("on-site");
     }

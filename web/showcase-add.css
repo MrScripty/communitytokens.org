@@ -90,6 +90,11 @@ html:not(.js) .add noscript {
   --ink: #ffe04a;
 }
 
+/* the paper label is light, whatever is printed */
+.add-side .box.as-tape {
+  --ink: #14143c;
+}
+
 .add-side .spine b {
   top: 14px;
   font-size: 26px;
@@ -268,7 +273,7 @@ html:not(.js) .add noscript {
   font: 500 1.625rem/1.1 var(--pixel);
 }
 
-/* Game or app: two big buttons, of which one is pressed in */
+/* The categories: a wall of buttons, of which one is pressed in */
 .asks {
   margin: 0.8rem 0 0.4rem;
   font-weight: 700;
@@ -276,8 +281,9 @@ html:not(.js) .add noscript {
 
 .kinds {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 11rem));
-  gap: 0.75rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+  max-width: 44rem;
   margin-bottom: 0.3rem;
 }
 
@@ -287,12 +293,21 @@ html:not(.js) .add noscript {
   align-items: center;
   gap: 0.8rem;
   min-height: 3.5rem;
-  padding: 0.4rem 1rem 0.5rem;
+  padding: 0.4rem 0.8rem 0.5rem;
   background: var(--grey);
   border: 3px solid;
   border-color: #fff #404040 #404040 #fff;
-  font: 500 1.25rem/1 var(--pixel);
+  font: 500 1.1875rem/1.05 var(--pixel);
   cursor: pointer;
+}
+
+.kinds img {
+  flex: none;
+}
+
+.kinds[aria-invalid="true"] {
+  outline: 3px solid #a00000;
+  outline-offset: 4px;
 }
 
 .kinds label:hover {
@@ -514,6 +529,51 @@ html:not(.js) .add noscript {
   grid-template-columns: 32px 1fr;
   gap: 0.9rem;
   align-items: center;
+}
+
+/* Where somebody without a key gets one */
+.first {
+  max-width: 44rem;
+  margin-top: 1rem;
+  padding: 0.9rem 1rem 1rem;
+  background: var(--paper);
+  border: 3px solid;
+  border-color: #808080 #fff #fff #808080;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.first .btn {
+  min-height: 2.75rem;
+  margin-top: 0.7rem;
+  font-size: 1.125rem;
+}
+
+.first .notice {
+  margin-top: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  background: #fff;
+  border: 2px solid #808080;
+}
+
+.first p:focus {
+  outline: none;
+  box-shadow: none !important;
+}
+
+.first code {
+  display: block;
+  margin-top: 0.7rem;
+  padding: 0.6rem 0.8rem;
+  background: #fff;
+  border: 2px solid #808080;
+  font: 1.25rem/1.2 var(--term);
+  overflow-wrap: anywhere;
+}
+
+.first .acts {
+  gap: 0.6rem;
+  margin: 0;
 }
 
 .nav {
@@ -865,12 +925,38 @@ html:not(.js) .add noscript {
   }
 
   .kinds label {
-    justify-content: center;
-    padding-inline: 0.5rem;
+    gap: 0.5rem;
+    min-height: 3.25rem;
+    padding: 0.3rem 0.5rem 0.4rem;
+    font-size: 1.0625rem;
+  }
+
+  .kinds img {
+    width: 24px;
+    height: 24px;
   }
 
   .kinds {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem;
+  }
+
+  .kinds label:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .first .btn {
+    width: 100%;
+  }
+
+  .first .acts .btn {
+    flex: 1 1 40%;
+    width: auto;
+    margin-top: 0;
+  }
+
+  .first .acts {
+    margin-top: 0.7rem;
   }
 
   .nav {

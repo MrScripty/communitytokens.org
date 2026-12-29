@@ -81,7 +81,7 @@ func TestMakersBoxes(t *testing.T) {
 			strings.TrimSpace(squash(play.textContent())) != e.Verb+" "+e.Title+", opens in a new tab" {
 			t.Errorf("%s: the button %q leads to %q with rel %q", e.Name, squash(play.textContent()), play.attr["href"], play.attr["rel"])
 		}
-		if strip := len(b.find(byClass("cover"))[0].find(byClass("lime"))) == 1; strip != e.Pool || strings.Contains(text, "Played by community computers.") != e.Pool {
+		if strip := len(b.find(byClass("cover"))[0].find(byClass("lime"))) == 1; strip != e.Pool || strings.Contains(text, e.Category().Strip+" community computers.") != e.Pool {
 			t.Errorf("%s: the strip is on its box: %v, want %v", e.Name, strip, e.Pool)
 		}
 		if strings.Contains(text, "Costs money") != e.Paid {
@@ -91,6 +91,29 @@ func TestMakersBoxes(t *testing.T) {
 			t.Errorf("%s: the card lacks the line or the site: %q", e.Name, text)
 		}
 	}
+}
+
+// TestCreationsComeFirst: the note on the strip and the empty box stand after every creation, so a shelf opens
+// with what somebody made.
+func TestCreationsComeFirst(t *testing.T) {
+	page := string(ShowcasePage(Shelf{Makers: []Entry{guest("moss", true), guest("plain", false)}, Add: Add{Takes: true}}))
+	shelf := parsePage(t, "showcase.html", page).find(func(n *node) bool { return n.attr["id"] == "play" })[0]
+	var got []string
+	for _, n := range shelf.find(byClass("slot")) {
+		got = append(got, n.attr["data-entry"])
+	}
+	want := append(entryNamesOf(Entries()), "moss", "plain", "", "")
+	if !slices.Equal(got, want) {
+		t.Errorf("the shelf holds %q, want %q", got, want)
+	}
+}
+
+func entryNamesOf(list []Entry) []string {
+	var names []string
+	for _, e := range list {
+		names = append(names, e.Name)
+	}
+	return names
 }
 
 // TestShelfOfOursStays: without entries of other makers the page is the one it was, the note included.
@@ -109,8 +132,8 @@ func TestShelfOfOursStays(t *testing.T) {
 // room for both.
 func TestShelfClaimsNoMoreThanItKnows(t *testing.T) {
 	page := squash(string(ShowcasePage(Shelf{Makers: []Entry{guest("plain", false)}, Add: Add{Takes: true}})))
-	for _, want := range []string{`<p class="kicker">Games and apps, many of them <br>played by computers people share</p>`,
-		`<meta name="description" content="Games, apps and stories, many of them made or played by community computers.">`,
+	for _, want := range []string{`<p class="kicker">Play, watch or read. Many have AI <br>that runs on computers people share</p>`,
+		`<meta name="description" content="Play, watch and read: games, apps, books and creative media. Community computers play in many of them, or helped to make them.">`,
 		"We add the strip once we see the calls."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
@@ -135,12 +158,12 @@ func TestShelfPages(t *testing.T) {
 		page, ours, first, last int
 		links                   []string
 	}{
-		{0, ours, 1, 48, []string{"/showcase?page=2#collection|48 more boxes"}},
-		{1, ours, 1, 48, []string{"/showcase?page=2#collection|48 more boxes"}},
-		{2, 0, 49, 96, []string{"/showcase#collection|Back", "/showcase?page=3#collection|4 more boxes"}},
+		{0, ours, 1, 48, []string{"/showcase?page=2#collection|48 more"}},
+		{1, ours, 1, 48, []string{"/showcase?page=2#collection|48 more"}},
+		{2, 0, 49, 96, []string{"/showcase#collection|Back", "/showcase?page=3#collection|4 more"}},
 		{3, 0, 97, 100, []string{"/showcase?page=2#collection|Back"}},
 		{99, 0, 97, 100, []string{"/showcase?page=2#collection|Back"}},
-		{-4, ours, 1, 48, []string{"/showcase?page=2#collection|48 more boxes"}},
+		{-4, ours, 1, 48, []string{"/showcase?page=2#collection|48 more"}},
 	} {
 		page := string(ShowcasePage(Shelf{Makers: list, Page: c.page}))
 		got := namesOf(onShelf(t, page))
@@ -162,10 +185,10 @@ func TestShelfPages(t *testing.T) {
 			}
 		}
 	}
-	if page := string(ShowcasePage(Shelf{Makers: guests(48)})); strings.Contains(page, "more boxes") {
+	if page := string(ShowcasePage(Shelf{Makers: guests(48)})); strings.Contains(page, "?page=") {
 		t.Error("a shelf that is full to the last place leads to an empty page")
 	}
-	if page := string(ShowcasePage(Shelf{Makers: guests(49)})); !strings.Contains(squash(page), "One more box") {
+	if page := string(ShowcasePage(Shelf{Makers: guests(49)})); !strings.Contains(squash(page), "One more</a>") {
 		t.Error("the 49th box has no link to it")
 	}
 }
@@ -268,7 +291,7 @@ func TestMakerEntryBody(t *testing.T) {
 	page := squash(string(EntryPage(EntryHead{Guest: true, Title: e.Title, Line: e.Line, URL: "https://x/showcase/moss", Image: "https://x/showcase/moss/preview.png?v=1", ImageW: 1200, ImageH: 630, Body: EntryBody(e)})))
 	for _, want := range []string{
 		"Game by <bdi>Ada</bdi>", "<bdi>The moss</bdi>", "<bdi>A line about it.</bdi>", `target="_blank" rel="noopener noreferrer nofollow"`,
-		"play.<wbr>moss.<wbr>example.<wbr>org", "another site", "How it was made", "One evening. Then a night.</p>", "<p>Two mornings.</p>", "Costs money", "Played by <br>community computers",
+		"play.<wbr>moss.<wbr>example.<wbr>org", "another site", "How it was made", "One evening. Then a night.</p>", "<p>Two mornings.</p>", "Costs money", "Play with <br>community computers",
 		"<h3>Where it opens</h3><p>It opens at play.", "It costs money, on its maker's own site.",
 		`href="mailto:sev@economyofwisdom.com?subject=Showcase%20entry%20moss"`, "belong to their maker",
 		`<meta name="twitter:card" content="summary_large_image">`, `<meta property="og:image" content="https://x/showcase/moss/preview.png?v=1">`,

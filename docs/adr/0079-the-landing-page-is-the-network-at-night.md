@@ -7,7 +7,9 @@ computers have faces. It amends ADR 0075 (the place of the Recent Activity windo
 and its number of lines), ADR 0066 (the page shows no game in a frame) and ADR 0077
 (the page has the showcase's look and its shelf). Amended by ADR 0082: the head of the
 document, the street, the menu and the taskbar come from the frame of all pages, and a
-window that fills the screen leaves the taskbar in sight.
+window that fills the screen leaves the taskbar in sight. Amended by ADR 0089: the menu has
+"Support Public AI" and "Message the Sysop", and folds up to 1200 px, and the steps for
+joining lead to the sysop too.
 
 ## Context
 

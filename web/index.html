@@ -27,7 +27,7 @@
         <li><a href="/leaderboard">Leaderboard</a></li>
         <li><a href="/hero">Heroes</a></li>
         <li><a href="/security">Security</a></li>
-        <li><a href="/donate">Support</a></li>
+        <li class="aid"><a href="/donate">Support Public AI</a><a href="/sysop" title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
       </ul>
     </nav>
   </div>
@@ -117,7 +117,7 @@
     <img class="chimney" src="/img/showcase/chimney.webp" width="88" height="120" alt="">
     <img class="tank" src="/img/showcase/tank.webp" width="112" height="168" alt="">
     <i class="v from-sign" aria-hidden="true"></i>
-    <h2 class="neon" id="games-title">Games and apps</h2>
+    <h2 class="neon" id="games-title">Showcase <span>Games, apps, books <br>and creative media</span></h2>
     <div class="mascots">
       <picture><source type="image/webp" srcset="/img/bunny.webp"><img src="/img/bunny.png" width="280" height="280" alt="Pixel bunny mascot"></picture>
       <picture><source type="image/webp" srcset="/img/bear.webp"><img src="/img/bear.png" width="280" height="280" alt="Pixel bear mascot"></picture>
@@ -132,7 +132,7 @@
   <section id="community-showcase" class="store" aria-labelledby="games-title"><div class="glowing">
     <div class="awning" aria-hidden="true"></div>
     <div class="win shopwin">
-      <div class="bar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><p>Take one off the shelf</p>
+      <div class="bar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><p>Pick one to play or watch</p>
         <span class="turn needs-js"><b id="shelf-at" aria-live="polite"></b><button type="button" class="btn" data-slide="-1" aria-label="The box before"><i></i></button><button type="button" class="btn" data-slide="1" aria-label="The next box"><i></i></button></span></div>
       <div class="sheet"><div class="shop" tabindex="0" role="region" aria-label="The shelf. On a phone it slides sideways.">
         <ul class="one">
@@ -143,10 +143,10 @@
       </div></div>
       <div class="till-bar">
         <div>
-          <p class="key"><i class="swatch" aria-hidden="true"></i><span>Lime strip: volunteers' computers do the thinking in this one.</span></p>
+          <p class="key"><i class="swatch" aria-hidden="true"></i><span>Lime strip: volunteers' computers think in this one, or helped to make it.</span></p>
           {{template "credits" .Credits}}
         </div>
-        <a class="btn lit" href="/showcase">See the whole Showcase</a>
+        <a class="btn lit" href="/showcase">See the whole Showcase <small>with books and creative media</small></a>
       </div>
     </div>
   </div></section>
@@ -415,6 +415,7 @@
               </div>
               <div class="walk"><button type="button" class="btn" id="start-again">Start again</button></div>
             </div>
+            <p class="need-help">Need help joining? <a href="/sysop#joining" target="_blank" rel="noopener">Message the Sysop</a> to reach our human team. This page stays open.</p>
           </div>
         </div>
         <div class="under">
@@ -463,7 +464,7 @@
             <form id="key-form" novalidate>
               <fieldset data-step="1">
                 <legend>Read the notice</legend>
-                <p id="notice" class="notice">Your prompts are processed on the producer's own computer, which can read them. Tool calls run on an Execution Node, whose operator can read and keep the arguments and results and can change the results. Do not send personal or confidential information. Use is subject to fair-use limits and may be logged as counts, never as text.</p>
+                <p id="notice" class="notice">{{template "key-notice"}}</p>
                 <div class="check">
                   <input type="checkbox" id="accept" aria-describedby="key-message notice">
                   <label for="accept">I accept this notice and the <a href="/security#community-rules">Community Rules</a></label>
@@ -550,7 +551,7 @@
       <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>Join the Community</p></div>
       <div class="in">
         <h2 id="join-title">There is room at the table</h2>
-        <p>Share a computer, put your game on the shelf, or help build the site on GitHub.</p>
+        <p>Share a computer, put your creation on the shelf, or help build the site on GitHub.</p>
         <div class="acts"><a class="btn lit" href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a><a class="btn" href="/leaderboard">Meet the players</a></div>
         <div class="proposal" id="compute-community-centre">
           <h3>The Compute Community Centre for the People</h3>

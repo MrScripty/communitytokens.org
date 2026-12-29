@@ -32,8 +32,9 @@ its first one for a window that somebody closed.
   page and the shelves, which the gateway writes for each request, use the same `Frame`.
   A page may name scripts that run ahead of its sheets, as the landing page does to take an invite
   out of the address (ADR 0086).
-- **The places are one list.** The head has eight of them, without the page one is on. The Start
-  menu has all thirteen, each with its picture, and marks the page.
+- **The places are one list.** The head has seven of them, without the page one is on, and
+  behind a groove the two for giving and for help (ADR 0089) on every page. Those two stay in sight
+  where the others fold. The Start menu has all fourteen, each with its picture, and marks the page.
 - **A window's own size waits.** A page may give a window a margin, a width or a height; the frame
   sets them aside while the window fills the screen.
 - **`frame.css` draws what pages share,** and each page adds one sheet of its own. A class in it
@@ -45,7 +46,7 @@ its first one for a window that somebody closed.
   them to the other rules: motion only for visitors who take it, and files from this site alone.
 - **Text is 16 px or more, and 20 px on a screen from 1920 px on.** The sheet sets the root once,
   and sizes are in rem. The Showcase keeps 16 px there for now.
-- **On a phone the Donate image leaves the head,** and Support in the Start menu leads there. The
+- **On a phone the Donate image leaves the head,** and Support Public AI in the Start menu leads there. The
   landing page still has the image in its head between 375 and 700 px.
 - **The operator's line stands in the footer.** The head has the name of the page in its place. The
   licences, the line on receipts, the credits for the map data and the Foundation's logo are on every

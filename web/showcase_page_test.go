@@ -53,7 +53,7 @@ func TestShowcaseBoxes(t *testing.T) {
 			strings.Join(strings.Fields(play.textContent()), " ") != e.Verb+" "+e.Title+", opens in a new tab" {
 			t.Errorf("%s: the button %q leads to %q", e.Name, play.textContent(), play.attr["href"])
 		}
-		if text := b.textContent(); !strings.Contains(text, e.Line) || !strings.Contains(text, e.Note) || strings.Contains(text, "Played by") != e.Pool {
+		if text := b.textContent(); !strings.Contains(text, e.Line) || !strings.Contains(text, e.Note) || strings.Contains(text, strings.Join(e.StripWords(), " ")) != e.Pool {
 			t.Errorf("%s: the box says %q", e.Name, text)
 		}
 		if img := b.find(byTag("img")); len(img) == 0 || img[0].attr["srcset"] != e.CoverSet() {
@@ -71,7 +71,7 @@ func TestShowcasePoolFirst(t *testing.T) {
 	page := string(showcasePage([]Entry{entry("one", false), entry("two", true), entry("three", false), entry("four", true)}, Add{}))
 	var got []string
 	for _, b := range parsePage(t, "showcase.html", page).find(func(n *node) bool { return n.is("slot") && n.attr["data-entry"] != "" }) {
-		got = append(got, fmt.Sprint(b.attr["data-entry"], " ", len(b.find(byClass("cover"))[0].find(byClass("lime"))), " ", strings.Contains(b.textContent(), "Played by")))
+		got = append(got, fmt.Sprint(b.attr["data-entry"], " ", len(b.find(byClass("cover"))[0].find(byClass("lime"))), " ", strings.Contains(b.textContent(), "Play with")))
 	}
 	if want := []string{"two 1 true", "four 1 true", "one 0 false", "three 0 false"}; !slices.Equal(got, want) {
 		t.Errorf("the shelf holds %q, want %q", got, want)
@@ -102,9 +102,9 @@ func TestShowcaseNewTabs(t *testing.T) {
 	}
 }
 
-// TestShowcaseTabs: four tabs filter the shelves, each a button that says whether it is chosen, and
-// the counts of the games and apps are those of the entries. The stories have no count before the
-// site has answered.
+// TestShowcaseTabs: five tabs filter the shelves, each a button that says whether it is chosen, and
+// the counts are those of the entries. The books and everything have no count before the site has told of
+// the stories, which stand with them; how many of the books are makers' waits beside the number.
 func TestShowcaseTabs(t *testing.T) {
 	root := parsePage(t, "showcase.html", served(t, "/showcase"))
 	var got []string
@@ -119,7 +119,7 @@ func TestShowcaseTabs(t *testing.T) {
 			games++
 		}
 	}
-	want := []string{"all|true|All", fmt.Sprintf("games|false|Games %d", games), fmt.Sprintf("apps|false|Apps %d", apps), "stories|false|Stories and guides"}
+	want := []string{"all|true|EverythingAll", fmt.Sprintf("games|false|Games %d", games), fmt.Sprintf("apps|false|Apps %d", apps), "books|false|Books", "media|false|Creative mediaMedia 0"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tabs %q, want %q", got, want)
 	}
@@ -142,7 +142,7 @@ func TestShowcasePromises(t *testing.T) {
 			t.Errorf("%s: the page says %q before the gateway has counted them", name, m)
 		}
 	}
-	for _, want := range []string{"Featured game.", "From the city, 27 December 2026", "Played by community computers", "Stories and guides",
+	for _, want := range []string{"Featured game.", "From the city, 27 December 2026", "Play with community computers", "Books, stories and guides",
 		"OpenStreetMap contributors", "Open Government Licence – Vancouver", "Contribute on GitHub"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the page lacks %q", want)

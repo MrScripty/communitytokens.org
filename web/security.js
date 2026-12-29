@@ -11,7 +11,7 @@
   fold();
   wide.addEventListener("change", fold);
 
-  const links = [...jump.querySelectorAll("a")];
+  const links = [...jump.querySelectorAll(".row")];
   const parts = links.map((a) => document.getElementById(a.hash.slice(1)));
   window.CTFrame.follow(() => {
     const now = window.CTFrame.front(parts) || parts[parts.length - 1];

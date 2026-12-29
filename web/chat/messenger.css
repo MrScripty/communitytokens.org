@@ -1878,6 +1878,11 @@ label,
 
 .foot {
   flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0 1.2rem;
   text-align: center;
   color: var(--paper);
   padding: 0.05rem 0.35rem;
@@ -1885,6 +1890,10 @@ label,
 
 .foot-details {
   margin: 0;
+}
+
+.foot-details[open] {
+  flex: 1 0 100%;
 }
 
 .foot-summary {
@@ -2131,7 +2140,12 @@ label,
     font-size: 0.9rem;
   }
 
-  .foot-summary {
+  .foot-summary,
+  .foot .human {
     font-size: 0.9rem;
+  }
+
+  .foot .human span {
+    display: none;
   }
 }

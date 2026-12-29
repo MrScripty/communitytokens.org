@@ -131,7 +131,7 @@ func TestShowcaseShelves(t *testing.T) {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
 			p.do("open /showcase", chromedp.Navigate(stub.origin+"/showcase"))
-			p.wait("the books", `document.fonts.status === "loaded" && document.querySelectorAll("#books .slot").length === 3`, 10*time.Second)
+			p.wait("the books", `document.fonts.status === "loaded" && document.querySelectorAll("#books [data-book]").length === 3`, 10*time.Second)
 			if got := shownBoxes(p); !slices.Equal(got, all) {
 				t.Errorf("the shelves hold %q, want %q", got, all)
 			}
@@ -146,7 +146,7 @@ func TestShowcaseShelves(t *testing.T) {
 				key               bool
 			}{
 				{"games", "6", "?show=games", games, false}, {"apps", "1", "?show=apps", apps, true},
-				{"stories", "3", "?show=stories", stories, false}, {"all", "10", "", all, true},
+				{"books", "3", "?show=books", stories, false}, {"media", "0", "?show=media", []string{}, false}, {"all", "10", "", all, true},
 			} {
 				button := `[data-show="` + c.tab + `"]`
 				if c.key {
@@ -165,18 +165,18 @@ func TestShowcaseShelves(t *testing.T) {
 				}
 			}
 			p.do("open the link to the games", chromedp.Navigate(stub.origin+"/showcase?show=games"))
-			p.wait("the counts", `document.querySelector('[data-show="stories"] span').textContent === "3"`, 10*time.Second)
+			p.wait("the counts", `document.querySelector('[data-show="books"] span').textContent === "3"`, 10*time.Second)
 			if got := shownBoxes(p); !slices.Equal(got, games) {
 				t.Errorf("?show=games opens with %q", got)
 			}
-			// The taskbar leads to the stories from a tab that hides them.
+			// The taskbar leads to the books from a tab that hides them.
 			p.click(`.task a[href="#stories"]`)
 			if got := shownBoxes(p); !slices.Equal(got, all) {
-				t.Errorf("after Stories in the taskbar the shelves hold %q", got)
+				t.Errorf("after Books in the taskbar the shelves hold %q", got)
 			}
 			// A tab that the page lacks shows everything.
 			p.do("open a link to a tab that is no tab", chromedp.Navigate(stub.origin+"/showcase?show=nope"))
-			p.wait("the counts", `document.querySelector('[data-show="stories"] span').textContent === "3"`, 10*time.Second)
+			p.wait("the counts", `document.querySelector('[data-show="books"] span').textContent === "3"`, 10*time.Second)
 			if got := shownBoxes(p); !slices.Equal(got, all) {
 				t.Errorf("?show=nope opens with %q", got)
 			}
@@ -206,12 +206,12 @@ func TestShowcaseStory(t *testing.T) {
 	stub := startShowcaseStub(t)
 	p := newTab(t, viewport{name: "showcase-story", width: 1280, height: 900, scale: 1})
 	p.do("open /showcase", chromedp.Navigate(stub.origin+"/showcase"))
-	p.wait("the books", `document.querySelectorAll("#books .slot").length === 3`, 10*time.Second)
+	p.wait("the books", `document.querySelectorAll("#books [data-book]").length === 3`, 10*time.Second)
 	bands := eval[[]string](p, "who made the books", `[...document.querySelectorAll("#books .cover .band")].map((b) => b.textContent.trim())`)
 	if want := []string{"Made by 3 computers", "Made by 1 computer", "Made by 2 computers"}; !slices.Equal(bands, want) {
 		t.Errorf("the books say %q, want %q", bands, want)
 	}
-	covers := eval[[]bool](p, "covers", `[...document.querySelectorAll("#books .slot")].map((s) => !s.querySelector("img").hidden && s.querySelector(".cloth").hidden)`)
+	covers := eval[[]bool](p, "covers", `[...document.querySelectorAll("#books [data-book]")].map((s) => !s.querySelector("img").hidden && s.querySelector(".cloth").hidden)`)
 	if want := []bool{true, false, false}; !slices.Equal(covers, want) {
 		t.Errorf("books with a cover of their own: %v, want %v", covers, want)
 	}
@@ -282,7 +282,7 @@ func TestShowcaseReadFails(t *testing.T) {
 	}
 	stub.broken.Store(false)
 	p.do("try once more", chromedp.KeyEvent("\r"))
-	p.wait("the books", `document.querySelectorAll("#books .slot").length === 3 && document.getElementById("books-note").hidden`, 10*time.Second)
+	p.wait("the books", `document.querySelectorAll("#books [data-book]").length === 3 && document.getElementById("books-note").hidden`, 10*time.Second)
 	settles(p, "the books aloud", spoken+` === "3 stories and guides are on the shelf."`)
 	if got := eval[string](p, "the focus", `document.activeElement.textContent`); got != "FieldGuide.exe" {
 		t.Errorf("after the books came the focus is on %q", got)

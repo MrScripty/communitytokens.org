@@ -286,6 +286,31 @@
   overflow-wrap: anywhere;
 }
 
+/* The links beside the main one, each with the name of the site that it opens */
+.extras {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem 1.2rem;
+}
+
+.extras li {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.extras .btn {
+  justify-self: start;
+  min-height: 2.75rem;
+}
+
+.extras .site {
+  font: 1.25rem/1.1 var(--term);
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+
 /* some of the cast stand along the top of the plate */
 .passers {
   position: absolute;
@@ -749,6 +774,15 @@
   clip-path: polygon(0 0, calc(100% - var(--depth)) 0, 100% 100%, var(--depth) 100%);
 }
 
+/* the pages of a book, and the ribs of a tape */
+.as-book .big-lid {
+  background: linear-gradient(var(--side-colour) 0 4px, transparent 4px calc(100% - 4px), var(--side-colour) 0), repeating-linear-gradient(#f6ecd2 0 3px, #cbb888 3px 5px);
+}
+
+.as-tape .big-lid {
+  background: repeating-linear-gradient(90deg, #34343f 0 12px, #1b1b23 12px 18px);
+}
+
 .big-spine {
   position: relative;
   margin-top: calc(-1 * var(--slant));
@@ -1116,6 +1150,18 @@ figure:only-child .reel {
 
 .more-boxes .tag .btn {
   padding: 4px 11px 6px;
+}
+
+/* "Vancouver" stands whole beside Watch, the widest of the buttons. */
+@media (max-width: 1439px) {
+  .more-boxes .tag h3 {
+    font-size: 1.125rem;
+  }
+
+  .more-boxes .tag h3 a {
+    display: inline-block;
+    min-height: 24px;
+  }
 }
 
 /* A name of 14 letters takes the whole width of its card, as on the narrower shelves, and Play stands under it. */

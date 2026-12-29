@@ -139,6 +139,7 @@ func (p *tab) untilFault(want string) {
 // typeEntry goes through the first two steps and stops at the key.
 func typeEntry(p *tab, title, cover string) {
 	p.t.Helper()
+	p.click(`label[for="add-game"]`)
 	p.fill("#add-link", "https://moss.example.org/play")
 	p.click("#add-next")
 	p.onStep(2)
@@ -182,13 +183,15 @@ func dimWords(p *tab) []string {
 	sheet := func(rules string) {
 		eval[bool](p, "a sheet of the test's own", `(() => { const s = new CSSStyleSheet(); s.replaceSync(`+jsString(rules)+`); document.adoptedStyleSheets = [s]; return true; })()`)
 	}
-	// The form scrolls away under the small box, which has words of its own, so each is listed without the other.
-	sheet(".add-side * { visibility: hidden !important; }")
+	// The form scrolls away under the small box and under the help, which have words of their own, so each is listed
+	// without the other.
+	sheet(".add-side *, .help-card * { visibility: hidden !important; }")
 	list := eval[[]words](p, "the words", wordsOnScreen)
-	side := eval[[]float64](p, "the box", `(() => { const s = document.querySelector("#add .add-side"), r = s.getBoundingClientRect(); return s.checkVisibility() ? [r.left, r.top, r.right, r.bottom + 6] : [0, 0, 0, 0]; })()`)
-	list = slices.DeleteFunc(list, func(w words) bool {
-		return w.X < side[2] && w.X+w.W > side[0] && w.Y < side[3] && w.Y+w.H > side[1]
-	})
+	for _, over := range eval[[][]float64](p, "the box and the help", `[["#add .add-side", 6], ["#add .help-card", 0]].map(([sel, more]) => { const s = document.querySelector(sel), r = s.getBoundingClientRect(); return s.checkVisibility() ? [r.left, r.top, r.right, r.bottom + more] : [0, 0, 0, 0]; })`) {
+		list = slices.DeleteFunc(list, func(w words) bool {
+			return w.X < over[2] && w.X+w.W > over[0] && w.Y < over[3] && w.Y+w.H > over[1]
+		})
+	}
 	sheet(".add-text * { visibility: hidden !important; }")
 	list = append(list, eval[[]words](p, "the words on the box", wordsOnScreen)...)
 	sheet("* { color: transparent !important; text-shadow: none !important; caret-color: transparent !important; }")
@@ -252,10 +255,10 @@ func TestAddYoursLooks(t *testing.T) {
 			}
 			p.wait("the page at the window that the link leads to", atAdd, 5*time.Second)
 			looks("empty")
+			p.click(`label[for="add-app"]`)
 			p.click("#add-next")
 			p.untilFault("add-link|true|Type a link that starts with https://|")
 			looks("no-link")
-			p.click(`label[for="add-app"]`)
 			p.fill("#add-link", "moss.example.org/play")
 			p.click("#add-next")
 			p.onStep(2)
@@ -344,6 +347,7 @@ func TestAddYoursSends(t *testing.T) {
 	s := startAdd(t)
 	p := newTab(t, viewport{name: "add-sends", width: 1440, height: 900, scale: 1})
 	openAdd(p, s)
+	p.click(`label[for="add-game"]`)
 	p.fill("#add-link", "moss.example.org/play?a=1")
 	p.click("#add-next")
 	p.onStep(2)
@@ -367,7 +371,7 @@ func TestAddYoursSends(t *testing.T) {
 	p.click("#add-next")
 	p.onStep(3)
 	p.click("#add-next")
-	p.untilFault("add-key|true|Type your key. It starts with ctk_|")
+	p.untilFault("add-key|true|Press Make me a key. Or type the key that you have: it starts with ctk_|")
 	p.typeInto("#add-key", makerKey)
 	p.click("#add-next")
 	p.untilFault("add-accept|true|Tick this to send it.|")
@@ -467,7 +471,7 @@ func TestAddYoursRefused(t *testing.T) {
 
 	s.gw.ShowcaseEntries = false
 	p.click("#add-next")
-	p.untilFault("add-next|null||This gateway takes no games or apps for the showcase: the hub's showcase is at https://communitytokens.org/showcase.")
+	p.untilFault("add-next|null||This gateway takes no entries for the showcase: the hub's showcase is at https://communitytokens.org/showcase.")
 	s.gw.ShowcaseEntries = true
 	p.fill("#add-key", "ctk_nobody")
 	p.click("#add-next")
@@ -515,13 +519,14 @@ func TestAddYoursRefused(t *testing.T) {
 	p.finish(s)
 }
 
-// TestAddYoursPicture: a file that is no picture, too heavy, damaged or too large is refused before
+// TestAddYoursPicture: a file that is no picture, damaged or huge is refused before
 // anything is sent, by what is in it. The next good one takes the fault away.
 func TestAddYoursPicture(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startAdd(t)
 	p := newTab(t, viewport{name: "add-picture", width: 768, height: 1024, scale: 1})
 	openAdd(p, s)
+	p.click(`label[for="add-game"]`)
 	p.fill("#add-link", "https://moss.example.org/play")
 	p.click("#add-next")
 	p.onStep(2)
@@ -531,10 +536,9 @@ func TestAddYoursPicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ file, want string }{
-		{textFile(t, "text.png", []byte("not a picture, whatever its name says")), "The picture must be a PNG or a JPEG."},
-		{textFile(t, "heavy.png", append(slices.Clone(raw), make([]byte, 2<<20)...)), "The picture is over 2 MB. Save a smaller one. A JPEG is often smaller."},
+		{textFile(t, "text.png", []byte("not a picture, whatever its name says")), "This file does not open as a picture. Choose a PNG or a JPEG."},
 		{textFile(t, "cut.png", raw[:40]), "The picture is damaged. Save it again as a PNG or a JPEG."},
-		{pictureFile(t, "large.png", 6001, 4001), "The picture has more than 24 megapixels. Save a smaller one."},
+		{textFile(t, "huge.png", append(slices.Clone(raw), make([]byte, 50<<20)...)), "The picture is over 50 MB. Save a smaller one."},
 	} {
 		p.choosePicture(c.file)
 		p.wait("the fault of "+filepath.Base(c.file), `document.getElementById("add-picture-bad").textContent === `+jsString(c.want)+` && document.getElementById("add-picture-bad").checkVisibility() &&
@@ -556,7 +560,7 @@ func TestAddYoursPicture(t *testing.T) {
 	p.fill("#add-line", "Moss.")
 	p.fill("#add-by", "Ada")
 	p.click("#add-next")
-	p.untilFault("add-picture|true|The picture must be a PNG or a JPEG.|")
+	p.untilFault("add-picture|true|This file does not open as a picture. Choose a PNG or a JPEG.|")
 	p.finish(s)
 }
 
@@ -588,7 +592,7 @@ func TestAddYoursAnswers(t *testing.T) {
 	p.click(`[data-do="change"]`)
 	p.onStep(1)
 	filled := eval[[]string](p, "the form", `["add-link", "add-name", "add-slug", "add-line", "add-by", "add-key"].map((id) => document.getElementById(id).value).concat(document.querySelector("#add-asked bdi").textContent, document.getElementById("add-title").textContent, String(document.getElementById("add-accept").checked))`)
-	if want := []string{"https://moss.example.org/play", "Moss Garden", "moss-garden", "Grow moss on a wet stone.", "Ada", makerKey, reason, "Change your entry", "false"}; !slices.Equal(filled, want) {
+	if want := []string{"https://moss.example.org/play", "Moss Garden", "moss-garden", "Grow moss on a wet stone.", "Ada", makerKey, reason, "Change what you sent", "false"}; !slices.Equal(filled, want) {
 		t.Errorf("the form opens with %q, want %q", filled, want)
 	}
 	p.snap("change", "")
@@ -619,7 +623,7 @@ func TestAddYoursAnswers(t *testing.T) {
 	p.onStep(1)
 	p.click("#add-sent")
 	p.wait("the answer", `document.querySelector("#yours-list .states b")?.textContent === "On the shelf"`, 10*time.Second)
-	if want := []string{"Moss Grove | On the shelf: We checked it, and its box is up. | Change it, Take it down, See its page"}; !slices.Equal(yoursList(p), want) {
+	if want := []string{"Moss Grove | On the shelf: We looked at it, and it is up. | Change it, Take it down, See its page"}; !slices.Equal(yoursList(p), want) {
 		t.Errorf("once approved the page says %q, want %q", yoursList(p), want)
 	}
 	if got := eval[string](p, "its page", `document.querySelector('[data-do="look"]').getAttribute("href")`); got != "/showcase/moss-grove" {
@@ -639,7 +643,7 @@ func TestAddYoursAnswers(t *testing.T) {
 	p.click("#add-accept")
 	p.click("#add-next")
 	p.wait("the thanks", `document.getElementById("yours-title").textContent === "Thank you, it is here"`, 20*time.Second)
-	if want := []string{"Moss Grove | Waiting: We have your change. The box on the shelf stays as it is until we approve it. | On the shelf: We checked it, and its box is up. | Change it, Take it down, See its page"}; !slices.Equal(yoursList(p), want) {
+	if want := []string{"Moss Grove | Waiting: We have your change. What is on the shelf stays as it is until we approve it. | On the shelf: We looked at it, and it is up. | Change it, Take it down, See its page"}; !slices.Equal(yoursList(p), want) {
 		t.Errorf("with a change on its way the page says %q, want %q", yoursList(p), want)
 	}
 
@@ -730,6 +734,7 @@ func TestAddYoursWindow(t *testing.T) {
 	if !eval[bool](p, "back", `document.getElementById("add-form").checkVisibility() && document.querySelector(".awning.amber").checkVisibility()`) {
 		t.Error("a link to the window does not bring it back")
 	}
+	p.click(`label[for="add-game"]`)
 	p.fill("#add-link", "https://moss.example.org/")
 	p.click("#add-next")
 	p.onStep(2)
@@ -764,7 +769,7 @@ func TestAddYoursWindow(t *testing.T) {
 }
 
 // TestAddYoursByKeyboard: the whole form goes with the keyboard alone. Each step starts at its name, the
-// arrows choose between a game and an app, Enter goes on, and Tab meets the fields in the order they stand.
+// arrows choose the category, Enter goes on, and Tab meets the fields in the order they stand.
 func TestAddYoursByKeyboard(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startAdd(t)
@@ -778,6 +783,8 @@ func TestAddYoursByKeyboard(t *testing.T) {
 			t.Fatalf("the focus is on %q, want %q", got, id)
 		}
 	}
+	keys("\t")
+	on("help-open")
 	keys("\t")
 	on("add-game")
 	keys(kb.ArrowDown)
@@ -798,7 +805,7 @@ func TestAddYoursByKeyboard(t *testing.T) {
 	keys("Moss Garden\tGrow moss.\t")
 	p.choosePicture(pictureFile(t, "moss.png", 720, 960))
 	p.wait("the picture", `document.querySelector("#add-box canvas").checkVisibility()`, 5*time.Second)
-	p.wait("the news of it", `document.getElementById("announce").textContent === "The picture is on the box."`, 5*time.Second)
+	p.wait("the news of it", `document.getElementById("announce").textContent === "The picture is in its place."`, 5*time.Second)
 	eval[bool](p, "back to the picture", `(document.getElementById("add-picture").focus(), true)`)
 	keys("\tAda")
 	p.enter() // to the next field, and from a tick to the next step
@@ -808,7 +815,7 @@ func TestAddYoursByKeyboard(t *testing.T) {
 	keys("\r")
 	p.onStep(3)
 	keys("\t" + makerKey + "\t")
-	on("Get a key, opens in a new tab")
+	on("add-first-open")
 	keys("\t ")
 	on("add-accept")
 	keys("\r") // in a tick, too, Enter sends
@@ -829,6 +836,7 @@ func TestAddYoursOddWords(t *testing.T) {
 		p, key := newTab(t, vp), "ctk_of_"+vp.name
 		addKey(t, s, key)
 		openAdd(p, s)
+		p.click(`label[for="add-game"]`)
 		p.fill("#add-link", "https://moss.example.org/")
 		p.click("#add-next")
 		p.onStep(2)

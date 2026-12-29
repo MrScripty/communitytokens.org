@@ -102,7 +102,14 @@ func TestFrame(t *testing.T) {
 			t.Errorf("%s has no header.window, where presence.js puts an owner's status", file)
 		}
 		here := page.find(func(n *node) bool { return n.attr["aria-current"] == "page" })
-		if want := map[bool]int{true: 0, false: 1}[file == "entry.html"]; len(here) != want { // the menu has no line for one entry
+		want := 1
+		switch file {
+		case "entry.html":
+			want = 0 // the menu has no line for one entry
+		case "donate.html", "sysop.html":
+			want = 2 // the head keeps the two for giving and for help on every page
+		}
+		if len(here) != want {
 			t.Errorf("%s marks %d links as this page, want %d", file, len(here), want)
 		}
 		tasks := page.find(func(n *node) bool { return n.tag == "nav" && n.is("task") })
@@ -142,9 +149,9 @@ func TestFramePlaces(t *testing.T) {
 		return strings.Join(out, ", ")
 	}
 	for path, want := range map[string]string{
-		"/security":  "Dashboard, Messenger, Showcase, Badges, Leaderboard, Heroes, Share your computer, Support",
-		"/dashboard": "Messenger, Showcase, Badges, Leaderboard, Heroes, Share your computer, Support",
-		"/showcase/": "Dashboard, Messenger, Badges, Leaderboard, Heroes, Share your computer, Support",
+		"/security":  "Dashboard, Messenger, Showcase, Badges, Leaderboard, Heroes, Share your computer",
+		"/dashboard": "Messenger, Showcase, Badges, Leaderboard, Heroes, Share your computer",
+		"/showcase/": "Dashboard, Messenger, Badges, Leaderboard, Heroes, Share your computer",
 		"/donate":    "Dashboard, Messenger, Showcase, Badges, Leaderboard, Heroes, Share your computer",
 	} {
 		if got := names(Frame{Path: path}.HeadPlaces()); got != want {
@@ -152,7 +159,7 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	all := Frame{}.MenuPlaces()
-	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Security, Support"; got != want {
+	if got, want := names(all), "Home, How it works, Share your computer, Get an API key, Dashboard, Messenger, Showcase, BrowserNode.exe, Badges, Leaderboard, Heroes, Security, Support Public AI, Message the Sysop"; got != want {
 		t.Errorf("the menu has %s, want %s", got, want)
 	}
 	for _, p := range all {
@@ -164,7 +171,7 @@ func TestFramePlaces(t *testing.T) {
 		}
 	}
 	short := Frame{ShortMenu: true}.MenuPlaces()
-	if len(short) != 11 || short[3].Name != "Dashboard" || short[0].Picture != "" || short[3].Line {
+	if len(short) != 12 || short[11].Second == "" || short[3].Name != "Dashboard" || short[0].Picture != "" || short[3].Line {
 		t.Errorf("the short menu is %+v", short)
 	}
 	for path, want := range map[string]string{"/security": "/", "/showcase": "/", "/showcase/": "/showcase", "/": "/"} {

@@ -36,7 +36,7 @@ type Frame struct {
 	OwnHead  bool     // the page's file holds its head, with the skip link and #announce
 	Partners bool     // the footer names the partners (ADR 0027), as the landing page does
 
-	// ShortMenu keeps the Start menu as it was before the frame: its eleven lines of words. The Showcase and
+	// ShortMenu keeps the Start menu as it was before the frame: its twelve lines of words. The Showcase and
 	// the landing page have it until every page stands in the frame.
 	ShortMenu bool
 
@@ -68,6 +68,7 @@ func (p Part) Href() string {
 // place is a line of the Start menu.
 type place struct {
 	Name, Address string
+	Second        string // a line under the name, for a word that few people know
 	Picture       string
 	Line          bool // a line stands above it
 	since         bool // it came with the frame, so a ShortMenu lacks it
@@ -86,11 +87,13 @@ var places = []place{
 	{Name: "Leaderboard", Address: "/leaderboard", Picture: "/img/icons/laurel-24.png"},
 	{Name: "Heroes", Address: "/hero", Picture: "/img/icons/people-star-24.png"},
 	{Name: "Security", Address: "/security", Picture: "/img/icons/tools-24.png", Line: true},
-	{Name: "Support", Address: "/donate", Picture: "/img/icons/seedling-24.png"},
+	{Name: "Support Public AI", Address: "/donate", Picture: "/img/icons/seedling-24.png"},
+	{Name: "Message the Sysop", Second: "Contact our human team", Address: "/sysop", Picture: "/img/showcase/icon-letter.svg"},
 }
 
-// inHead are the places that the head has room for, in its order.
-var inHead = []string{"Dashboard", "Messenger", "Showcase", "Badges", "Leaderboard", "Heroes", "Share your computer", "Support"}
+// inHead are the places that the head has room for, in its order. Those for giving and for help stand behind them
+// on every page (frame.html).
+var inHead = []string{"Dashboard", "Messenger", "Showcase", "Badges", "Leaderboard", "Heroes", "Share your computer"}
 
 // MenuPlaces are the lines of the Start menu.
 func (f Frame) MenuPlaces() []place {
@@ -100,7 +103,7 @@ func (f Frame) MenuPlaces() []place {
 	var short []place
 	for _, p := range places {
 		if !p.since {
-			short = append(short, place{Name: p.Name, Address: p.Address})
+			short = append(short, place{Name: p.Name, Second: p.Second, Address: p.Address})
 		}
 	}
 	return short
@@ -131,7 +134,9 @@ func (f Frame) BodyClass() string {
 }
 
 // frames is a fresh set of the templates in frame.html. A set takes no further template once it has written.
-func frames() *template.Template { return template.Must(template.New("frame").Parse(frameSource)) }
+func frames() *template.Template {
+	return template.Must(template.New("frame").Funcs(template.FuncMap{"inbox": func() string { return Inbox }}).Parse(frameSource))
+}
 
 var framePage = frames()
 

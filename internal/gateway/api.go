@@ -77,7 +77,7 @@ type Gateway struct {
 	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404
 	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
 
-	// ShowcaseEntries says that this gateway takes the games and apps that makers send for the
+	// ShowcaseEntries says that this gateway takes the entries that makers send for the
 	// showcase (entries.go). Without it the gateway refuses them and lists none.
 	ShowcaseEntries bool
 

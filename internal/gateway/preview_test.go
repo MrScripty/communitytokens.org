@@ -83,7 +83,7 @@ func TestBoxPreview(t *testing.T) {
 	if at := metaOf(t, page, "og:image"); !strings.HasPrefix(at, "https://communitytokens.org"+messenger.Picture+"?v=") {
 		t.Errorf("the picture is at %q", at)
 	}
-	if line := metaOf(t, page, "og:description"); !strings.HasPrefix(line, "sevslaptop is a computer") || line == messenger.Line {
+	if line := metaOf(t, page, "og:description"); line != "Chat with its AI model in your browser. Somebody in the community shares sevslaptop." || line == messenger.Line {
 		t.Errorf("og:description is %q", line)
 	}
 	r = httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)

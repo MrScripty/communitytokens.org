@@ -47,8 +47,8 @@ func TestHomeTaskbar(t *testing.T) {
 		vp     viewport
 		labels []string
 	}{
-		{viewport{name: "taskbar-1440x900", width: 1440, height: 900, scale: 1}, []string{"Network", "Games", "Heroes", "How it works", "Share your computer", "Get an API key"}},
-		{viewport{name: "taskbar-390x844", width: 390, height: 844, scale: 2, mobile: true}, []string{"Network", "Games", "Share", "Key"}},
+		{viewport{name: "taskbar-1440x900", width: 1440, height: 900, scale: 1}, []string{"Network", "Showcase", "Heroes", "How it works", "Share your computer", "Get an API key"}},
+		{viewport{name: "taskbar-390x844", width: 390, height: 844, scale: 2, mobile: true}, []string{"Network", "Showcase", "Share", "Key"}},
 	} {
 		t.Run(c.vp.name, func(t *testing.T) {
 			p := newTab(t, c.vp)

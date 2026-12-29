@@ -7,7 +7,7 @@
 "use strict";
 
 (function () {
-  const { $, num, call, announce, setText } = window.CT;
+  const { $, num, call, announce, setText, setSecret, forgetSecret, revealSecret } = window.CT;
   const form = $("add-form");
   const yours = $("yours");
   const ENTRIES = "/api/showcase/entries";
@@ -22,22 +22,25 @@
   const next = $("add-next");
   const back = $("add-back");
   const sets = [...form.querySelectorAll("fieldset")];
+  const kinds = [...form.querySelectorAll('[name="kind"]')];
   const front = $("add-box").querySelector(".cover");
   const canvas = front.querySelector("canvas");
 
   // ---- Fields and their faults ----
 
   // One field for each word that the gateway's refusals start with: its step, its element, and what the
-  // form calls it in a sentence.
+  // form calls it in a sentence. The words fit every category.
   const FIELDS = {
-    kind: { step: 1, el: $("add-game"), bad: $("add-link-bad"), called: "The kind" },
+    kind: { step: 1, el: kinds[0], wrong: $("add-kinds"), bad: $("add-kind-bad"), called: "The category" },
     address: { step: 1, el: $("add-link"), bad: $("add-link-bad"), called: "The link" },
     title: { step: 2, el: $("add-name"), bad: $("add-name-bad"), called: "The title" },
     name: { step: 2, el: $("add-slug"), bad: $("add-slug-bad"), called: "The name in the address" },
     line: { step: 2, el: $("add-line"), bad: $("add-line-bad"), called: "This line" },
     cover: { step: 2, el: $("add-picture"), bad: $("add-picture-bad"), called: "The picture" },
-    by: { step: 2, el: $("add-by"), bad: $("add-by-bad"), called: "The name of who made it" },
+    by: { step: 2, el: $("add-by"), bad: $("add-by-bad"), called: "This name" },
     made: { step: 2, el: $("add-made"), bad: $("add-made-bad"), called: "This text" },
+    trailer: { step: 2, el: $("add-trailer"), bad: $("add-trailer-bad"), called: "This link" },
+    shop: { step: 2, el: $("add-shop"), bad: $("add-shop-bad"), called: "This link" },
     key: { step: 3, el: $("add-key"), bad: $("add-key-bad"), called: "The key" },
     accept: { step: 3, el: $("add-accept"), bad: $("add-accept-bad"), called: "The tick" },
   };
@@ -46,6 +49,9 @@
   const NEED_KEY = "Type your key. It starts with ctk_";
 
   const value = (field) => FIELDS[field].el.value.trim();
+  // chosen is the button of the category, or null before the maker chose one. Its data has the words for it.
+  const chosen = () => kinds.find((k) => k.checked) || null;
+  const LINKS = ["trailer", "shop"]; // two more links, which some categories have
   const most = (field) => Number(FIELDS[field].el.dataset.most);
   // length counts a text as the gateway does: in characters, with one space for each run of them.
   const length = (text) => [...text.trim().replace(/\s+/g, " ")].length;
@@ -61,7 +67,7 @@
     }
   }
 
-  const fault = (field, words) => mark(FIELDS[field].el, FIELDS[field].bad, words);
+  const fault = (field, words) => mark(FIELDS[field].wrong || FIELDS[field].el, FIELDS[field].bad, words);
 
   // siteOf is the name of the site that a link opens, or "" when it names none that the public can reach.
   const siteOf = (link) => (link.match(/^https:\/\/([^\s/?#]+\.[^\s/?#.]+)(?=[/?#]|$)/i) || ["", ""])[1].toLowerCase();
@@ -71,13 +77,22 @@
     const text = field === "accept" || field === "cover" || field === "kind" ? "" : value(field);
     const long = most(field) && length(text) > most(field);
     if (long) {
-      return FIELDS[field].called + " must be " + num(most(field)) + " characters or fewer. This has " + num(length(text)) + ".";
+      const shorter = (field === "address" || LINKS.includes(field)) && text.includes("?") ? " A link often works without the ? and what follows it." : "";
+      return FIELDS[field].called + " must be " + num(most(field)) + " characters or fewer. This has " + num(length(text)) + "." + shorter;
     }
     const seen = /[\p{L}\p{N}\p{P}\p{S}]/u.test(text);
     switch (field) {
+      case "kind":
+        return chosen() ? "" : "Choose what you made.";
+      case "trailer":
+      case "shop":
+        if (!text || $("add-" + field + "-field").hidden) {
+          return "";
+        }
+        // falls through
       case "address":
         if (/[^!-~]/.test(text)) { // a browser copies other letters, and spaces, in a form of ASCII signs
-          return "Open your site and copy the link from the address bar.";
+          return "Open the page and copy the link from the address bar.";
         }
         if (!/^https:\/\//i.test(text)) {
           return FIELDS.address.el.dataset.need;
@@ -92,9 +107,9 @@
       case "cover":
         return picture ? "" : FIELDS.cover.bad.textContent || "Choose a picture for the front.";
       case "by":
-        return seen ? "" : "Say who made it.";
+        return seen ? "" : "Give a name.";
       case "key":
-        return KEY_RE.test(text) ? "" : NEED_KEY;
+        return KEY_RE.test(text) ? "" : text ? NEED_KEY : "Press Make me a key. Or type the key that you have: it starts with ctk_";
       case "accept":
         return FIELDS.accept.el.checked ? "" : "Tick this to send it.";
       default:
@@ -106,7 +121,7 @@
   function check(n) {
     let first = null;
     for (const [field, f] of Object.entries(FIELDS)) {
-      if (f.step === n && field !== "kind") {
+      if (f.step === n) {
         const words = faultOf(field);
         fault(field, words);
         first = first || (words ? f.el : null);
@@ -121,12 +136,15 @@
   // The key at the foot of a phone's keyboard says Next in the fields of the second step, so Enter leads to
   // the next field there. The button goes on to the next step, and so does Enter in the other two.
   form.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.isComposing && step === 2 && e.target.type === "text") {
+    if (e.key === "Enter" && !e.isComposing && step === 2 && ["text", "url"].includes(e.target.type)) {
       const fields = [...sets[1].querySelectorAll("input, textarea")].filter((f) => !f.closest(".field[hidden]"));
       e.preventDefault();
       fields[fields.indexOf(e.target) + 1].focus();
     }
   });
+
+  // The browser brings the line with the cursor into sight, and the rest of a tall field may stay under the box.
+  FIELDS.made.el.addEventListener("focus", () => FIELDS.made.el.scrollIntoView({ block: "nearest" }));
 
   // needsName reports whether the gateway can make no name for the address out of the title, such as
   // "Go" or one in Russian letters.
@@ -194,14 +212,25 @@
     });
   }
   form.addEventListener("input", paint);
-  // Somebody who types example.org/play means its https address.
-  FIELDS.address.el.addEventListener("change", () => {
-    const typed = value("address");
-    if (/^[^\s:/]+\.[^\s:]+$/.test(typed)) {
-      FIELDS.address.el.value = "https:" + "//" + typed;
-      paint();
-    }
-  });
+  // Somebody who types example.org/play, or the same with http, means its https address.
+  for (const field of ["address", ...LINKS]) {
+    FIELDS[field].el.addEventListener("change", () => {
+      const typed = value(field).replace(/^http:\/\//i, "");
+      if (/^[^\s:/]+\.[^\s:]+$/.test(typed)) {
+        FIELDS[field].el.value = "https:" + "//" + typed;
+        paint();
+      }
+    });
+  }
+  for (const k of kinds) {
+    k.addEventListener("change", () => {
+      fault("kind", "");
+      if (shown) { // another category may show more of the picture, or less
+        draw(shown);
+        setText($("add-picture-hint"), noteOn(shown) || HINT);
+      }
+    });
+  }
   FIELDS.name.el.addEventListener("change", () => {
     FIELDS.name.el.value = value("name").toLowerCase().replace(/[\s_]+/g, "-");
   });
@@ -231,12 +260,34 @@
     return (from > 0 ? "..." : "") + parts.slice(from).join(".");
   }
 
+  // speak gives the form the words of the chosen category. Before there is one it keeps those that fit all.
+  const PLAIN = Object.fromEntries([...form.querySelectorAll("[data-says]")].map((el) => [el.dataset.says, el.textContent]));
+  const WHERE = $("add-link-hint").textContent;
+  const BUTTONS = { play: "/img/showcase/icon-play-lime.svg", read: "/img/showcase/icon-read-lime.svg", look: "/img/showcase/icon-look-lime.svg" };
+
+  function speak() {
+    const words = chosen() ? chosen().dataset : {};
+    for (const el of form.querySelectorAll("[data-says]")) {
+      setText(el, words[el.dataset.says] || PLAIN[el.dataset.says]);
+    }
+    for (const field of LINKS) {
+      $("add-" + field + "-field").hidden = !words[field];
+    }
+    setText($("add-link-hint"), words.where || WHERE);
+    const box = $("add-box");
+    for (const object of ["book", "record", "tape", "frame"]) {
+      box.classList.toggle("as-" + object, words.object === object);
+    }
+    setText(front.querySelector(".blank span"), (words.yours || "Your creation") + " here");
+    setText(front.querySelector("[data-strip]"), words.strip || "Made with");
+    return words;
+  }
+
   function paint() {
     const tag = $("add-tag");
     const title = value("title");
-    const app = $("add-app").checked;
     const pool = $("add-pool").checked;
-    setText(front.querySelector(".blank span"), app ? "Your app here" : "Your game here");
+    const words = speak();
     setText($("add-box").querySelector(".spine b"), spine(title));
     setText(front.querySelector(".titled bdi"), title);
     front.querySelector(".blank").hidden = !!(title || picture);
@@ -247,9 +298,13 @@
     for (const strip of $("add-box").querySelectorAll(".lime, .halo")) {
       strip.hidden = !pool;
     }
-    setText(tag.querySelector(".nm bdi"), title || (app ? "Your app" : "Your game"));
+    setText(tag.querySelector(".nm bdi"), title || words.yours || "Your creation");
     setText(tag.querySelector(".ln bdi"), value("line") || "A few words about it.");
-    setText(tag.querySelector(".btn span"), app ? "Open" : "Play");
+    setText(tag.querySelector(".btn span"), words.verb || "Open");
+    const sign = tag.querySelector(".btn img");
+    if (sign.getAttribute("src") !== BUTTONS[words.sign || "play"]) {
+      sign.src = BUTTONS[words.sign || "play"];
+    }
     tag.querySelector(".btn").classList.toggle("off", !title || !!faultOf("address"));
     const site = faultOf("address") ? "" : siteOf(value("address"));
     setText(tag.querySelector(".site"), short(site));
@@ -268,20 +323,44 @@
   const MIB = 1 << 20;
 
   const SMALL = "This picture is smaller than the front, so a soft copy of it fills the rest. One of 720 by 960 pixels or more fills the front.";
+  const WHOLE = "All of it shows, and a soft copy of it fills the rest.";
   const HINT = $("add-picture-hint").textContent;
-  const isSmall = (img) => img.naturalWidth < canvas.width || img.naturalHeight < canvas.height;
+  let shown = null; // the picture on the front
 
-  // draw puts a picture on the front as the gateway cuts it: scaled down to fill the box and cut from the
-  // middle. A smaller one keeps its size, on its own middle enlarged over the front, soft and darker
-  // (coverGround in entry_cover.go).
+  // sizeOf is the size at which a picture stands on the front, as the gateway has it. It fills the front, and a
+  // smaller one keeps its size. With a category that shows all of a picture, it is scaled down until all of it
+  // stands there, unless it is almost of the front's shape (wholeSize in entry_cover.go).
+  function sizeOf(img) {
+    const [W, H] = [canvas.width, canvas.height];
+    const [w, h] = [img.naturalWidth, img.naturalHeight];
+    const large = w >= W && h >= H;
+    const [wide, tall] = [w * H, h * W];
+    let scale = large ? Math.max(W / w, H / h) : 1;
+    if (chosen() && chosen().dataset.whole && !(large && 30 * Math.abs(wide - tall) <= Math.max(wide, tall))) {
+      scale = Math.min(1, W / w, H / h);
+    }
+    return [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
+  }
+
+  // noteOn is what the maker reads about a picture that leaves a part of the front free, or "".
+  function noteOn(img) {
+    const [w, h] = sizeOf(img);
+    if (w >= canvas.width && h >= canvas.height) {
+      return "";
+    }
+    return w < img.naturalWidth ? WHOLE : SMALL;
+  }
+
+  // draw puts a picture on the front as the gateway does. Where it leaves a part free, its own middle stands
+  // behind it, enlarged over the front, soft and darker (coverGround in entry_cover.go).
   function draw(img) {
     const [W, H] = [canvas.width, canvas.height];
     const [w, h] = [img.naturalWidth, img.naturalHeight];
-    const scale = isSmall(img) ? 1 : Math.max(W / w, H / h);
+    const [wide, tall] = sizeOf(img);
     const pen = canvas.getContext("2d");
     pen.imageSmoothingQuality = "high";
-    if (isSmall(img)) {
-      const [seenW, seenH] = [Math.min(w, W), Math.min(h, H)];
+    if (wide < W || tall < H) {
+      const [seenW, seenH] = [Math.min(w, W * w / wide), Math.min(h, H * h / tall)];
       const [cutW, cutH] = [Math.min(seenW, Math.max(1, seenH * W / H)), Math.min(seenH, Math.max(1, seenW * H / W))];
       const few = document.createElement("canvas");
       [few.width, few.height] = [9, 12];
@@ -295,8 +374,32 @@
       pen.fillRect(0, 0, W, H);
     }
     pen.fillStyle = "#000080"; // under the clear parts of a picture
-    pen.fillRect((W - w * scale) / 2, (H - h * scale) / 2, w * scale, h * scale);
-    pen.drawImage(img, (W - w * scale) / 2, (H - h * scale) / 2, w * scale, h * scale);
+    pen.fillRect((W - wide) / 2, (H - tall) / 2, wide, tall);
+    pen.drawImage(img, (W - wide) / 2, (H - tall) / 2, wide, tall);
+  }
+
+  // lighter is a picture as a JPEG that the gateway takes, in base64: large enough for the front at twice its
+  // size, or at its size where that is too heavy. It is "" when none is light enough.
+  function lighter(img) {
+    const { bytes, pixels } = FIELDS.cover.el.dataset;
+    const fit = Math.min(1, Math.max(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight));
+    for (const [scale, quality] of [[Math.min(1, 2 * fit), 0.9], [fit, 0.9], [fit, 0.6], [fit, 0.3]]) {
+      const copy = document.createElement("canvas");
+      [copy.width, copy.height] = [img.naturalWidth, img.naturalHeight].map((side) => Math.max(1, Math.round(side * scale)));
+      if (copy.width * copy.height > Number(pixels)) {
+        continue;
+      }
+      const pen = copy.getContext("2d");
+      pen.imageSmoothingQuality = "high";
+      pen.fillStyle = "#000080";
+      pen.fillRect(0, 0, copy.width, copy.height);
+      pen.drawImage(img, 0, 0, copy.width, copy.height);
+      const [type, code] = copy.toDataURL("image/jpeg", quality).split(",");
+      if (type.startsWith("data:image/jpeg") && code.length * 0.75 <= Number(bytes)) {
+        return code;
+      }
+    }
+    return "";
   }
 
   const dataOf = (file) => new Promise((done, fail) => {
@@ -306,14 +409,17 @@
     r.readAsDataURL(file);
   });
 
-  // read looks at a chosen file as the gateway will. It returns the picture in base64, or throws what is
-  // wrong with it, for the maker. A file is judged by how it begins, since its name can say anything.
+  const HUGE = 50; // the most MB of a file that this page opens, so that a phone does not run out of memory
+
+  // read opens a chosen file. It returns the picture and what to send of it in base64: the file itself where the
+  // gateway takes it, and a lighter copy of one that is too heavy, too large or of another type. Otherwise it
+  // throws what is wrong, for the maker. A file is judged by how it begins, since its name can say anything.
   async function read(file) {
     const { bytes, pixels } = FIELDS.cover.el.dataset;
     let head = "";
     let data = "";
-    if (file.size > Number(bytes)) {
-      throw new Error("The picture is over " + Number(bytes) / MIB + " MB. Save a smaller one. A JPEG is often smaller.");
+    if (file.size > HUGE * MIB) {
+      throw new Error("The picture is over " + HUGE + " MB. Save a smaller one.");
     }
     try {
       head = [...new Uint8Array(await file.slice(0, 8).arrayBuffer())].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -322,21 +428,20 @@
       throw new Error("The picture could not be read. Choose it again.", { cause: e });
     }
     const type = head === "89504e470d0a1a0a" ? "png" : head.startsWith("ffd8ff") ? "jpeg" : "";
-    if (!type) {
-      throw new Error("The picture must be a PNG or a JPEG.");
-    }
     const code = data.slice(data.indexOf(",") + 1);
     const img = new Image();
-    img.src = "data:image/" + type + ";base64," + code;
+    img.src = type ? "data:image/" + type + ";base64," + code : data;
     try {
       await img.decode();
     } catch (e) {
-      throw new Error("The picture is damaged. Save it again as a PNG or a JPEG.", { cause: e });
+      throw new Error(type ? "The picture is damaged. Save it again as a PNG or a JPEG." : "This file does not open as a picture. Choose a PNG or a JPEG.", { cause: e });
     }
-    if (img.naturalWidth * img.naturalHeight > Number(pixels)) {
-      throw new Error("The picture has more than " + Number(pixels) / 1e6 + " megapixels. Save a smaller one.");
+    const fine = type && file.size <= Number(bytes) && img.naturalWidth * img.naturalHeight <= Number(pixels);
+    const sent = fine ? code : lighter(img);
+    if (!sent) {
+      throw new Error("The picture is too large for this page. Save a smaller one.");
     }
-    return { code: code, img: img };
+    return { code: sent, img: img };
   }
 
   async function choose(file) {
@@ -351,14 +456,15 @@
       return; // another one was chosen meanwhile
     }
     picture = got && got.code;
+    shown = got && got.img;
     if (got) {
       draw(got.img);
-      announce("The picture is on the box." + (isSmall(got.img) ? " " + SMALL : ""));
+      announce(("The picture is in its place. " + noteOn(got.img)).trim());
     } else if (words) {
       FIELDS.cover.el.value = "";
       announce(words);
     }
-    setText($("add-picture-hint"), got && isSmall(got.img) ? SMALL : HINT);
+    setText($("add-picture-hint"), (got && noteOn(got.img)) || HINT);
     fault("cover", words);
     paint();
   }
@@ -378,7 +484,7 @@
   function refused(r) {
     let field = "";
     let words = "";
-    const own = r.message.match(/^(kind|address|title|name|line|cover|by|made|accept)\b/);
+    const own = r.message.match(/^(kind|address|title|name|line|cover|by|made|trailer|shop|accept)\b/);
     if (badKey(r)) {
       [field, words] = ["key", ofKey(r)];
     } else if (own) {
@@ -421,11 +527,16 @@
 
   async function send() {
     const entry = {
-      kind: $("add-app").checked ? "app" : "game", address: value("address"), title: value("title"), line: value("line"), by: value("by"),
+      kind: chosen().value, address: value("address"), title: value("title"), line: value("line"), by: value("by"),
       made: value("made"), pool: $("add-pool").checked, paid: $("add-paid").checked, accept: $("add-accept").checked, cover: picture,
     };
     if (!$("add-slug-field").hidden) {
       entry.name = value("name");
+    }
+    for (const field of LINKS) {
+      if (!$("add-" + field + "-field").hidden) {
+        entry[field] = value(field);
+      }
     }
     key = value("key");
     next.focus({ preventScroll: true }); // the fields rest while the entry is on its way
@@ -451,13 +562,14 @@
     form.reset();
     changing = null;
     picture = null;
+    shown = null;
     for (const field of Object.keys(FIELDS)) {
       fault(field, "");
     }
     $("add-slug-field").hidden = true;
     $("add-asked").hidden = true;
     setText($("add-picture-hint"), HINT);
-    setText($("add-title"), "Add your game or app");
+    setText($("add-title"), "Showcase your creation");
     setText($("add-lede"), LEDE);
     turn(1, false);
   }
@@ -468,15 +580,15 @@
   function change(e, live, gone) {
     empty();
     changing = e;
-    $(e.kind === "app" ? "add-app" : "add-game").checked = true;
-    for (const [field, text] of [["address", e.address], ["title", e.title], ["line", e.line], ["by", e.by], ["made", e.made], ["name", e.name], ["key", key]]) {
+    (kinds.find((k) => k.value === e.kind) || kinds[kinds.length - 1]).checked = true; // a word this page has never heard is another project
+    for (const [field, text] of [["address", e.address], ["trailer", e.trailer || ""], ["shop", e.shop || ""], ["title", e.title], ["line", e.line], ["by", e.by], ["made", e.made], ["name", e.name], ["key", key]]) {
       FIELDS[field].el.value = text;
     }
     $("add-pool").checked = e.claims_pool;
     $("add-paid").checked = e.paid;
     $("add-slug-field").hidden = live; // an approved entry keeps its name
-    setText($("add-title"), gone ? "Send it again" : "Change your entry");
-    setText($("add-lede"), (live ? "The box on the shelf stays as it is until we approve the change. " : "") + "The form asks for the picture again.");
+    setText($("add-title"), gone ? "Send it again" : "Change what you sent");
+    setText($("add-lede"), (live ? "What is on the shelf stays as it is until we approve the change. " : "") + "The form asks for the picture again.");
     const answered = e.state === "ask" || e.state === "declined";
     setText($("add-asked").querySelector("b"), e.state === "declined" ? "Why we declined it" : "What to change");
     setText($("add-asked").querySelector("bdi"), answered ? e.reason : "");
@@ -493,7 +605,7 @@
     yours.hidden = !yes;
     $("add").querySelector(".add-side").classList.toggle("idle", yes);
     if (yes) {
-      const typed = changing || ["address", "title", "line", "by", "made"].some(value) || picture;
+      const typed = changing || ["address", "title", "line", "by", "made", ...LINKS].some(value) || picture;
       $("yours-back").hidden = !typed && !!key;
       $("yours-new").hidden = !key || (!!typed && !changing);
       setText($("yours-back"), changing ? "Back to the change" : "Back to the form");
@@ -529,7 +641,7 @@
   // SAYS is what each state means, by the class of its picture.
   const SAYS = {
     waiting: ["wait", "Waiting", () => "We have your link and will open it."],
-    live: ["up", "On the shelf", (e) => "We checked it, and its box is up." + (e.claims_pool && !e.pool ? " The lime strip comes once we have seen it call community computers." : "")],
+    live: ["up", "On the shelf", (e) => "We looked at it, and it is up." + (e.claims_pool && !e.pool ? " The lime strip comes once we have seen the calls." : "")],
     ask: ["fix", "To change", (e) => e.reason],
     declined: ["off", "Declined", (e) => e.reason],
     removed: ["off", "Taken down", () => "It is gone, and you can send it again."],
@@ -564,7 +676,7 @@
     li.className = picture;
     const parts = ["i", "b", "bdi", "small"].map((tag) => document.createElement(tag));
     parts[1].textContent = name;
-    parts[2].textContent = change && e.state === "waiting" ? "We have your change. The box on the shelf stays as it is until we approve it." : says(e);
+    parts[2].textContent = change && e.state === "waiting" ? "We have your change. What is on the shelf stays as it is until we approve it." : says(e);
     const [verb, at] = e.state === "waiting" ? ["Sent ", e.sent_at] : [{ live: "Since ", removed: "" }[e.state] ?? "Answered ", e.decided_at];
     parts[3].textContent = day(at) && verb + day(at);
     li.append(...parts);
@@ -647,9 +759,10 @@
       return;
     }
     const cards = byName(all).map(card);
-    let says = cards.length === 0 ? "This key has sent no game and no app that stands or waits." : "";
+    let says = cards.length === 0 ? "This key has sent nothing that stands or waits." : "";
     if (sent) {
-      says = "A person opens it and tries it before its box goes on the shelf. Come back here with the same key to see the answer. The form has a button for that, Sent one already?";
+      says = "A person looks at it before it goes on the shelf. To see our answer, come back here, press Sent one already? and give the same key.";
+      $("yours-new-key").append($("add-new")); // a key that was made here can still be saved
     } else if (gone !== undefined) {
       says = gone;
     }
@@ -698,8 +811,76 @@
     done();
   });
   $("yours-key").addEventListener("input", () => mark($("yours-key"), $("yours-key-bad"), ""));
+  // ---- A key for whoever has none ----
+
+  let own = ""; // the key that was made here
+
+  // forget takes it off the page.
+  function forget() {
+    own = "";
+    $("add-new").hidden = true;
+    forgetSecret("add-new-code");
+    $("add-first").after($("add-new"));
+    $("add-first").hidden = false;
+  }
+
+  // whyNoKey is what the gateway answered in place of a key, for somebody who has never had one.
+  function whyNoKey(r) {
+    if (r.status === 429) {
+      const at = new Date(r.data && r.data.retry_at);
+      const when = Number.isNaN(at.getTime()) ? "later" : "at " + at.toLocaleTimeString("en-CA", { hour: "numeric", minute: "2-digit" });
+      return "Your network has used its new keys for this hour. Try again " + when + ". What you typed stays here while this page is open.";
+    }
+    return r.status === 503 ? "New keys are paused now. A key that you have already still works." : sentence(r.message || "the answer has no key in it");
+  }
+
+  $("add-first-open").addEventListener("click", () => {
+    const open = $("add-first-in").hidden;
+    $("add-first-in").hidden = !open;
+    $("add-first-open").setAttribute("aria-expanded", String(open));
+  });
+  $("add-notice").addEventListener("input", () => mark($("add-notice"), $("add-notice-bad"), ""));
+  $("add-first-make").addEventListener("click", async () => {
+    if (busy) {
+      return;
+    }
+    if (!$("add-notice").checked) {
+      mark($("add-notice"), $("add-notice-bad"), "Tick this to get a key.");
+      $("add-notice").focus();
+      return;
+    }
+    mark($("add-notice"), $("add-notice-bad"), "");
+    const done = wait($("add-first-make"), "Making it");
+    const r = await call("POST", "/api/keys", { body: { accept: true, label: "Showcase" } });
+    done();
+    if (!r.ok || !r.data || !KEY_RE.test(r.data.key || "")) {
+      setText($("add-notice-bad"), whyNoKey(r));
+      $("add-notice-bad").hidden = false;
+      return;
+    }
+    own = r.data.key;
+    FIELDS.key.el.value = own;
+    fault("key", "");
+    setSecret("add-new-code", own);
+    $("add-first").hidden = true;
+    $("add-new").hidden = false;
+    $("add-new-says").focus({ preventScroll: true });
+    $("add-new").scrollIntoView({ block: "nearest" });
+  });
+  $("add-new-show").addEventListener("click", () => revealSecret("add-new-code", $("add-new-show").getAttribute("aria-pressed") !== "true"));
+  $("add-new-save").addEventListener("click", () => {
+    const text = "Your Community Tokens key\n\n" + own + "\n\nWith it you see our answer, change what you sent or take it down:\n" + window.location.origin + "/showcase#add\n\nKeep it to yourself. Whoever has it can do the same.\n";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    link.download = "community-tokens-key.txt";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    announce("The file with your key is among your downloads.");
+  });
+
   $("yours-other").addEventListener("click", () => {
     FIELDS.key.el.value = "";
+    forget();
     askKey("");
     $("yours-key").focus();
   });
@@ -715,6 +896,7 @@
   // The key goes with the page, also when the browser keeps the page for the Back button.
   window.addEventListener("pagehide", () => {
     FIELDS.key.el.value = "";
+    forget();
     askKey("");
   });
 

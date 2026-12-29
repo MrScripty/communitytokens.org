@@ -79,6 +79,12 @@ var sitePages = []sitePage{
 		scripts: "common.js presence.js frame.js security.js window-buttons.js",
 		windows: 2,
 	},
+	{
+		file:    "sysop.html",
+		path:    "/sysop",
+		scripts: "common.js presence.js frame.js letter.js sysop.js window-buttons.js",
+		windows: 1,
+	},
 }
 
 // pages are the files of all pages.
@@ -178,7 +184,7 @@ func siteScripts() []string {
 			}
 		}
 	}
-	return append(out, "showcase-add.js") // showcase.js loads it when somebody comes near the form
+	return append(out, "showcase-add.js", "showcase-help.js") // showcase.js loads them when somebody comes near the form
 }
 
 // TestSitePages: the tests know every page of the site, and each table entry is a page.

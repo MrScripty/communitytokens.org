@@ -433,8 +433,9 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 	for {
 		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
 			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
-		// A page that has just loaded can drop the context the poll started in; poll again.
-		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+		// A page that has just loaded can drop the context the poll started in, before it or during it; poll again.
+		dropped := err != nil && (strings.Contains(err.Error(), "Cannot find context") || strings.Contains(err.Error(), "Inspected target navigated"))
+		if !dropped || time.Now().After(deadline) {
 			break
 		}
 		pause(p.t.Context(), 100*time.Millisecond)
@@ -1544,7 +1545,7 @@ func checkPage(t *testing.T, p *tab) {
 	font, least := "Pixelify Sans normal", 20.0
 	if run(p, "the page's look", chromedp.Evaluate[bool](atNight)) {
 		font = "Pixelify CT normal"
-		if run(p, "the showcase", chromedp.Evaluate[bool](`location.pathname.startsWith("/showcase")`)) {
+		if run(p, "the showcase", chromedp.Evaluate[bool](`/^\/(showcase|sysop)/.test(location.pathname)`)) {
 			least = 16
 		}
 	}

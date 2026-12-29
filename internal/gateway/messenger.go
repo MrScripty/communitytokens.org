@@ -85,7 +85,7 @@ func (g *Gateway) boxPreview(name string) web.Preview {
 	p, _ := web.PreviewOf("/messenger")
 	p.Address = g.boxURL(name) + "/"
 	p.Title = "Ask " + name + " a question"
-	p.Line = name + " is a computer that somebody in the community shares. Chat with its AI model in your browser."
+	p.Line = "Chat with its AI model in your browser. Somebody in the community shares " + name + "."
 	return p
 }
 

@@ -157,22 +157,3 @@ func TestSiteInfoFallback(t *testing.T) {
 		t.Error("common.js should point header a.donate-head directly to Stripe when donate_url is set")
 	}
 }
-
-// TestNavSupportLink verifies every page's navigation bar links to /donate ("Support").
-func TestNavSupportLink(t *testing.T) {
-	for page, want := range map[string]string{
-		"index.html":       `<li><a href="/donate">Support</a></li>`,
-		"dashboard.html":   `<li><a class="button" href="/donate">Support</a></li>`,
-		"badges.html":      `<li><a href="/donate">Support</a></li>`,
-		"leaderboard.html": `<li><a href="/donate">Support</a></li>`,
-		"showcase.html":    `<li><a href="/donate">Support</a></li>`,
-		"hero.html":        `<li><a href="/donate">Support</a></li>`,
-		"security.html":    `<li><a href="/donate">Support</a></li>`,
-		"entry.html":       `<li><a href="/donate">Support</a></li>`,
-		"donate.html":      `<li><a href="/donate" aria-current="page">Support</a></li>`,
-	} {
-		if !strings.Contains(read(t, page), want) {
-			t.Errorf("%s lacks Support nav link %q", page, want)
-		}
-	}
-}
