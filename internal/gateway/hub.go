@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -357,6 +358,22 @@ func (h *Hub) setCard(ctx context.Context, box string, c *proto.Card, opening bo
 	h.checkBox(ctx, box) // the card may report a GPU
 }
 
+// computerIDRE is the form of the id that ct-agent sends of its computer (proto.Frame.ComputerID).
+var computerIDRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// setComputer keeps the id that the hello opening a connection to box gave of its computer, for the
+// stats alone (computers). An agent that sends none, as an older one does, leaves the box with none.
+// An id in another form counts as none: it may be the computer's own machine id, which is not to be
+// stored.
+func (h *Hub) setComputer(ctx context.Context, box store.Box, id string) {
+	if !computerIDRE.MatchString(id) {
+		id = ""
+	}
+	if err := h.st.SetBoxComputer(ctx, box.Name, box.TokenHash, id); err != nil {
+		log.Printf("box %s: saving its computer: %v", box.Name, err)
+	}
+}
+
 // setLoaded keeps the models a "loaded" frame from ac names that are on the box's card, as the
 // box's loaded models. A frame from a connection the box no longer uses counts for nothing. The
 // hub's lock is held for a read and a store alone: the names are matched outside it, against a set
@@ -561,6 +578,7 @@ func (h *Hub) ServeAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.setCard(ctx, box.Name, hello.Card, true)
+	h.setComputer(ctx, box, hello.ComputerID)
 	welcome := proto.Frame{T: "welcome", Header: map[string]string{"box": box.Name}}
 	if notice != nil {
 		welcome.Notice = notice

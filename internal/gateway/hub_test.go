@@ -248,6 +248,12 @@ func (e *env) connect(box, token string, answerPings bool, models ...proto.Model
 // connectCard is connect with a whole card in the hello.
 func (e *env) connectCard(box, token string, answerPings bool, card *proto.Card) *fakeAgent {
 	e.t.Helper()
+	return e.connectHello(box, token, answerPings, proto.Frame{T: "hello", Card: card})
+}
+
+// connectHello is connect with the whole hello frame.
+func (e *env) connectHello(box, token string, answerPings bool, hello proto.Frame) *fakeAgent {
+	e.t.Helper()
 	ws, _, err := e.dialAgent(token)
 	if err != nil {
 		e.t.Fatal(err)
@@ -258,7 +264,7 @@ func (e *env) connectCard(box, token string, answerPings bool, card *proto.Card)
 		cancels: make(chan uint64, 64), pings: make(chan struct{}, 64), done: make(chan struct{}), answerPings: answerPings}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := a.c.Send(ctx, proto.Frame{T: "hello", Card: card}); err != nil {
+	if err := a.c.Send(ctx, hello); err != nil {
 		e.t.Fatal(err)
 	}
 	w, err := a.c.Recv(ctx)

@@ -22,7 +22,7 @@ Sev set the rule on 28 December 2026: every gateway is reached by its DNS name, 
 1. **DNS names everywhere, zero gateway IPs in code or settings.**
    - `deploy/target.sh`, `deploy/deploy.sh`, and `deploy/admin.sh` connect to `SSH_USER@SSH_HOST` (validated as a DNS hostname, with `-o CheckHostIP=no` and optional `SSH_PORT`) and pin host keys under the gateway's DNS name.
    - Non-AWS hosts live in `deploy/targets/` (`hub.env` or `NAME.env`, plus optional `.backup.env`, `.alert.env`, and `known_hosts`) with zero AWS IDs required. Existing `deploy/aws/` files drop `ELASTIC_IP` in favour of `SSH_HOST`, and `deploy/aws/create-infra.sh` pins keys by DNS name.
-   - `ct-agent` (`checkServer`) and `deploy/install.sh` require a DNS hostname for `https://` gateway URLs, loopback aside, refusing IPv4, IPv6, and numeric IP literals. `ct-agent` bumps from `0.1.30` to `0.1.31`.
+   - `ct-agent` (`checkServer`) and `deploy/install.sh` require a DNS hostname for `https://` gateway URLs, loopback aside, refusing IPv4, IPv6, and numeric IP literals. `ct-agent` bumps from `0.1.34` to `0.1.35`.
    - `TestNoHardcodedGatewayIPs` scans `cmd/`, `internal/`, `web/`, `deploy/`, and `scripts/` on every test run and fails on any public IP address.
 2. **Both `linux/arm64` and `linux/amd64` gateway builds.**
    - `scripts/build.sh` builds `ct-gateway-linux-arm64` and `ct-gateway-linux-amd64` reproducibly and lists both in `SHA256SUMS`.
