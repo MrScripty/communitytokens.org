@@ -1,39 +1,3 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · Community Tokens Showcase</title>
-<meta name="description" content="{{.Line}}">
-{{.Tags}}{{template "icons"}}
-<link rel="stylesheet" href="/showcase.css">
-<link rel="stylesheet" href="/entry.css">
-<link rel="stylesheet" href="/entries.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/showcase-shared.js" defer></script>
-<script src="/entry.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body class="entry">
-{{template "top" "/showcase"}}
-<main id="main">
-{{.Body}}
-</main>
-{{template "street" ""}}
-<nav class="task" aria-label="This page">
-  {{template "start"}}
-  <div class="parts">
-    <a class="btn" href="/showcase#collection"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Shelves</i><i class="brief">Shop</i></span></a>
-    <a class="btn" href="#top"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><span><bdi class="long">{{.Title}}</bdi><i class="brief">Play</i></span></a>
-    {{if not .Guest}}<a class="btn" href="#inside"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Who thinks</i><i class="brief">Cast</i></span></a>{{end}}
-    <a class="btn" href="#box"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">The box</i><i class="brief">Box</i></span></a>
-  </div>
-  {{template "tray"}}
-</nav>
-</body>
-</html>
-{{define "body"}}
 <article data-entry="{{.Name}}"{{if .Guest}} class="sent" data-side="{{.BoxSide}}"{{end}}>
 <section class="stage" id="top" aria-hidden="true">
   {{if .Guest}}<img class="backdrop" src="{{.SmallCover}}" width="360" height="480" alt="">{{end}}
@@ -57,8 +21,8 @@
         </div>
         <p class="say"><bdi>{{or .Say .Line}}</bdi></p>
         {{with .Warn}}<p class="warn">{{.}}</p>{{end}}
-        {{if and .Guest (or .Pool .Paid)}}<dl class="facts">{{if .Pool}}<div><dt>Played by</dt><dd>Community computers</dd></div>{{end}}{{if .Paid}}<div><dt>Price</dt><dd>Costs money</dd></div>{{end}}</dl>{{end}}
-        {{with .Facts}}<dl class="facts">{{range .}}<div><dt>{{.Name}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}
+        {{if and .Guest (or .Pool .Paid)}}<dl class="traits">{{if .Pool}}<div><dt>Played by</dt><dd>Community computers</dd></div>{{end}}{{if .Paid}}<div><dt>Price</dt><dd>Costs money</dd></div>{{end}}</dl>{{end}}
+        {{with .Facts}}<dl class="traits">{{range .}}<div><dt>{{.Name}}</dt><dd>{{.Text}}</dd></div>{{end}}</dl>{{end}}
       </div>
     </section>
   </div>
@@ -79,7 +43,7 @@
     <div class="casts">
       {{range .Cast}}<article class="win cast wide-{{.Wide}} n{{len .Figures}}">
         <div class="bar">{{with .Sign}}<i class="pc sign-{{.}} lit" aria-hidden="true"></i>{{end}}<h3>{{.Title}}<small>{{or .Chip .Note}}</small></h3></div>
-        <div class="floor">{{range .Figures}}<div class="who"><img class="pet" src="{{.Src}}" width="96" height="84" alt="" loading="lazy"><b>{{.Name}}</b><span>{{.Does}}</span></div>{{end}}</div>
+        <div class="planks">{{range .Figures}}<div class="who"><img class="pet" src="{{.Src}}" width="96" height="84" alt="" loading="lazy"><b>{{.Name}}</b><span>{{.Does}}</span></div>{{end}}</div>
       </article>
       {{end}}
       {{if .Steps}}<div class="win way">
@@ -137,4 +101,3 @@
   </section>
 </div>
 </article>
-{{end}}

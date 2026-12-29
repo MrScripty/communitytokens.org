@@ -380,7 +380,20 @@ window.CT = (function () {
   // is set. Without one, or when the settings do not load, the donation page shows its email line.
   // It also fills the key form's rate line with the limits the gateway enforces, and leaves the line
   // hidden when the settings do not load or lack them. It returns the settings, or null.
-  async function siteInfo() {
+  // The frame asks for them on every page, and some pages do too, so whoever asks gets the one answer. After a
+  // read that failed the next caller asks again.
+  let settings = null;
+  function siteInfo() {
+    settings = settings || readSiteInfo().then((s) => {
+      if (!s) {
+        settings = null;
+      }
+      return s;
+    });
+    return settings;
+  }
+
+  async function readSiteInfo() {
     const r = await call("GET", "/api/site");
     rateLine(r.ok && r.data ? r.data.rate_per_minute : undefined, r.ok && r.data ? r.data.rate_per_day : undefined);
     const link = r.ok && r.data && typeof r.data.donate_url === "string" ? r.data.donate_url : "";

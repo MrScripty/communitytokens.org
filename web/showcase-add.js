@@ -720,5 +720,5 @@
 
   paint();
   form.hidden = false;
-  window.CTShowcase.rest([$("add").querySelector(".add-side")]);
+  window.CTFrame.rest([$("add").querySelector(".add-side")]);
 })();

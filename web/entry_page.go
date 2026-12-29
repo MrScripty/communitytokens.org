@@ -28,11 +28,31 @@ func (h EntryHead) Tags() template.HTML {
 }
 
 // EntryPage is the whole page under that head. It stands complete without a script.
-func EntryPage(h EntryHead) []byte { return fill("entry", h) }
+func EntryPage(h EntryHead) []byte {
+	parts := []Part{
+		{To: "/showcase#collection", Name: "Shelves", Brief: "Shop", Icon: "/img/showcase/icon-all.svg"},
+		{To: "top", Name: h.Title, Typed: true, Brief: "Play", Icon: "/img/showcase/icon-game.svg"},
+	}
+	if !h.Guest {
+		parts = append(parts, Part{To: "inside", Name: "Who thinks", Brief: "Cast", Icon: "/img/showcase/icon-app.svg"})
+	}
+	return Frame{
+		Path:      "/showcase/",
+		Title:     h.Title + " · Community Tokens Showcase",
+		Line:      h.Line,
+		Name:      "Showcase",
+		Tags:      h.Tags(),
+		Sheets:    []string{"/showcase.css", "/entry.css", "/entries.css"},
+		Scripts:   []string{"/entry.js"},
+		Class:     "entry",
+		Parts:     append(parts, Part{To: "box", Name: "The box", Brief: "Box", Icon: "/img/showcase/icon-story.svg"}),
+		ShortMenu: true,
+	}.written([]byte("<main id=\"main\">\n" + string(h.Body) + "\n</main>"))
+}
 
 // EntryBody is what the page tells of one of our entries, with the way to the next ones on the shelf.
 func EntryBody(e Entry) template.HTML {
-	return template.HTML(fill("body", entryBody{e})) //nolint:gosec // html/template wrote and escaped it
+	return template.HTML(fill("entry", entryBody{e})) //nolint:gosec // html/template wrote and escaped it
 }
 
 // Head is the entry's page as a gateway at site, such as https://communitytokens.org, serves it.

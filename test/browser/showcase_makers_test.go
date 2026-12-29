@@ -357,7 +357,7 @@ func TestMakersFullShelf(t *testing.T) {
 	eval[bool](p, "to the link", `(document.querySelector(".turn").scrollIntoView({ block: "center", behavior: "instant" }), true)`)
 	p.snap("apps-and-the-link", "")
 	p.click(".turn")
-	p.wait("the second page", `location.search === "?page=2&show=apps" && !!window.CTShowcase && document.querySelectorAll(".slot.guest").length === 48`, 10*time.Second)
+	p.wait("the second page", `location.search === "?page=2&show=apps" && !!window.CTFrame && document.querySelectorAll(".slot.guest").length === 48`, 10*time.Second)
 	if n := eval[int](p, "the apps", shown); n != 5 {
 		t.Errorf("Apps on the second page shows %d boxes, want 5", n)
 	}

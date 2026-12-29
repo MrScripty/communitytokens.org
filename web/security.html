@@ -1,207 +1,122 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Security &amp; Privacy FAQ · Community Tokens</title>
-<meta name="description" content="Plain-language answers on how CommunityTokens.org handles compute sharing, safety controls, prompt privacy, resource limits and stewardship.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/security.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the FAQ</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
-
-<div class="page">
-
-<header class="window site-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <h1 class="wordmark">Security &amp; Privacy</h1>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<main id="main">
+<section class="floor gate" aria-labelledby="gate-sign">
+  <div class="desk">
+    <div class="lintel">
+      <h1 class="neon" id="gate-sign">Security &amp; Privacy</h1>
+      <span class="hung" aria-hidden="true"><img class="barred" src="/img/papers/bars.webp" width="60" height="54" alt=""><i class="lantern"></i><img class="barred" src="/img/papers/bars.webp" width="60" height="54" alt=""></span>
+      <img class="pet knight" src="/img/showcase/cast-knight.webp" width="96" height="84" alt="">
+      <img class="pet late gatekeeper" src="/img/showcase/cast-door.webp" width="96" height="84" alt="">
     </div>
-    <a class="donate-head" href="/donate" aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
-        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
-      </picture>
-    </a>
-    <nav class="menubar-wrap" aria-label="Pages">
-      <ul class="menubar">
-        <li><a href="/">Home</a></li>
-        <li><a href="/#share-your-computer">Compute provider</a></li>
-        <li><a href="/#get-an-api-key">AI user</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="/messenger">Messenger</a></li>
-        <li><a href="/showcase">Showcase</a></li>
-        <li><a href="/badges">Badges</a></li>
-        <li><a href="/leaderboard">Leaderboard</a></li>
-        <li><a href="/hero">Heroes</a></li>
-        <li><a href="/security" aria-current="page">Security</a></li>
-        <li><a href="/donate">Support</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+    <div class="lanterns" aria-hidden="true"><i class="lantern"></i><i class="lantern"></i><i class="lantern"></i><i class="lantern"></i><i class="lantern"></i><i class="lantern"></i></div>
 
-<main id="main" class="page-main">
-
-<section id="security-faq" class="window" aria-labelledby="security-faq-title">
-  <div class="titlebar">
-    <h2 id="security-faq-title">SecurityFAQ.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize SecurityFAQ.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize SecurityFAQ.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close SecurityFAQ.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body faq-body">
-    <p class="lede">Plain-language answers on how CommunityTokens.org protects people who share computers and people who use them, grounded in what the code does today.</p>
-
-    <nav class="panel faq-toc" aria-label="Questions">
-      <p class="label">Jump to a section</p>
-      <ol class="faq-toc-list">
-        <li><a href="#community-rules">Community Rules &amp; Acceptable Use</a></li>
-        <li><a href="#q-access">Can strangers access my files or computer if I share compute?</a></li>
-        <li><a href="#q-abuse">What happens if someone sends an inappropriate or abusive prompt?</a></li>
-        <li><a href="#q-prompts">Are my prompts logged or stored?</a></li>
-        <li><a href="#q-resources">How much power, bandwidth, or GPU does it use, and can I stop anytime?</a></li>
-        <li><a href="#q-governance">Who runs CommunityTokens.org?</a></li>
-      </ol>
-    </nav>
-
-    <article id="community-rules" class="panel faq-item" aria-labelledby="community-rules-title">
-      <h3 id="community-rules-title">Community Rules &amp; Acceptable Use</h3>
-      <p>CommunityTokens.org is a shared commons run on volunteers' computers. Using the site, API, agent, or an Execution Node (a computer that runs community tools) means following five plain rules. They cover calls to models, shared browser tabs, and community tools, and the people who run boxes and Execution Nodes:</p>
-      <ul class="faq-list">
-        <li><strong>Test locally, away from live volunteers:</strong> the stack is open source under AGPL-3.0, so run your own local <code>ct-gateway</code> for security testing, fuzzing, or exploit research. Running automated scanners, exploit frameworks, or stress tests against live Community Tokens gateways or volunteers' computers requires prior written authorization from the Economy of Wisdom Foundation.</li>
-        <li><strong>Report vulnerabilities privately:</strong> disclose security findings privately through GitHub Security Advisories or <code>sev@economyofwisdom.com</code> rather than testing exploits in public.</li>
-        <li><strong>Your activity is your responsibility:</strong> every user and compute provider is responsible for what they send, run, and publish. Keep illegal activity, malware, Not Safe For Community (NSFC) abuse, and rate-limit evasion off the network. NSFC abuse includes:
-          <ul class="faq-list">
-            <li>child sexual abuse material, and any other exploitation of people</li>
-            <li>scanning, attacking, or breaking into other people's computers, sites or networks</li>
-            <li>denial of service attacks and abusive scraping</li>
-            <li>collecting other people's passwords, keys or sign-in details</li>
-            <li>publishing someone's private details, such as a home address, without their consent</li>
-          </ul>
-        </li>
-        <li><strong>Shared compute, provided as-is:</strong> volunteer hardware carries zero warranty and may disconnect at any time. Keep personal, medical, financial, or confidential data off the network.</li>
-        <li><strong>Community stewardship and moderation:</strong> stewards and active compute providers (through peer vouching today, plus planned community safety flags and voting in issue <code>#381</code>) may pause or remove keys and boxes that put volunteers or the network at risk. Stewards may do the same with Execution Nodes.</li>
-      </ul>
-    </article>
-
-    <article id="q-access" class="panel faq-item" aria-labelledby="q-access-title">
-      <h3 id="q-access-title">1. Can strangers access my files or computer if I share compute?</h3>
-      <p><code>ct-agent</code> opens zero listening ports on your computer. It opens one outbound-only WebSocket connection to the gateway, and incoming chat or model requests arrive back down that connection.</p>
-      <p>On your computer, <code>ct-agent</code> sends engine calls to loopback only (<code>127.0.0.1</code>), with proxies and redirects turned off. Strangers cannot browse files, run shell commands, or reach other programs on your computer through <code>ct-agent</code>.</p>
-      <p>The <code>--allow-tools</code> flag is off by default. Until you opt in, <code>ct-agent</code> refuses incoming request tool-calling fields (<code>tools</code>, <code>tool_choice</code>, <code>functions</code>, <code>function_call</code>, <code>integrations</code>, and <code>mcp_servers</code>).</p>
-      <p class="note">Check your engine wrapper as well. As <strong>ADR 0012</strong> notes, <code>--allow-tools</code> controls request tool-calling fields, and <code>ct-agent</code> cannot see tools wired inside an engine wrapper (such as an MCP-enabled engine or agentic server). Keep server-side MCP and local tool execution turned off on the engine you share.</p>
-    </article>
-
-    <article id="q-abuse" class="panel faq-item" aria-labelledby="q-abuse-title">
-      <h3 id="q-abuse-title">2. What happens if someone sends an inappropriate or abusive prompt?</h3>
-      <p>Your local model applies its own built-in boundaries and safety tuning when answering prompts.</p>
-      <p>You can restrict who may call your box with <code>--vouched-only</code>. With that flag on, the gateway accepts calls only from keys vouched by the steward or community boxes (and box owners), turning away anonymous keys.</p>
-      <p>Producers stay in direct control: press <code>Ctrl-C</code> to stop serving immediately, bound concurrent calls with <code>--slots</code>, or run with <code>--vouched-only</code>.</p>
-      <p>The gateway operator can also intervene: <code>box-off</code> pauses a box temporarily, <code>disable-key</code> revokes an abusive consumer key, and <code>disable-box</code> permanently disables a box. A box card leaves the site when the operator disables it or releases the name, or when its producer runs <code>ct-agent leave</code>.</p>
-      <p>Not Safe For Community (NSFC) checks run on calls to community tools, before a call reaches an Execution Node. They are fixed rules on the form of a call's arguments, such as hidden characters and deep nesting, and they hold no list of subjects. Three refusals by these checks within an hour pause a key's community tool calls for 24 hours.</p>
-      <p>The gateway does not judge the text of prompts to models or shared browser tabs. It reads a call to check limits and pass it on. The <a href="#community-rules">Community Rules</a> cover what people send, and the gateway operator can revoke a key that breaks them.</p>
-    </article>
-
-    <article id="q-prompts" class="panel faq-item" aria-labelledby="q-prompts-title">
-      <h3 id="q-prompts-title">3. Are my prompts logged or stored?</h3>
-      <p class="notice">The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The producer's computer can read your prompt.</p>
-      <p><strong>ADR 0029 (Proposed)</strong> describes content-blind routing for the gateway: default inference requests route on keys, vouching, slots, capabilities, and box health, keeping prompt and answer text out of gateway storage and logs. Avoid sending personal, medical, financial, or confidential information.</p>
-      <p><strong>What the public ledger records:</strong> each served call writes the box name, model, time, status, counts and timings (prompt tokens, completion tokens, time to first token, duration, and media units when applicable), and the key's 6-character public label. Prompts and answers stay out of the ledger.</p>
-      <p><strong>Three features hold shared text on the gateway, and one runs beside it:</strong></p>
-      <ul class="faq-list">
-        <li><strong>Published Showcase HTML:</strong> builds published to <a href="/showcase">/showcase</a> are stored in the gateway database so visitors can view them in a script-free sandbox. Pictures, video and sound in a build are part of its page: the sandbox blocks loading them from any address.</li>
-        <li><strong>Games and apps that makers send:</strong> when you send one to the <a href="/showcase">showcase</a>, the gateway keeps what you typed, a picture drawn from yours, the id of your key, and the network address that you sent it from while it waits. The steward sees the entry before anyone else. Once it is approved, everyone can see the words, the picture and the name of who made it. When a version is declined, replaced or taken down, its picture goes at once and its text 30 days later. One that we send back to you stays, with its picture, until you change it or take it down, or we decline it. The entry's name, its state and the times of sending and deciding stay with the id of your key, so nobody else can take the name. Copies in our backups last up to 407 days. The form asks for no email address and forgets your key when you leave the page. The gateway never opens your link: Play opens the maker's own site, in a new tab.</li>
-        <li><strong>Box Fighters:</strong> the game on the showcase is an app of ours at <a href="https://fighters.app.communitytokens.org/" target="_blank" rel="noopener noreferrer">fighters.app.communitytokens.org</a>. It loads when you press Play here, in a frame that cannot read this site. Its server counts calls for daily limits under a scrambled form of your network address, which changes daily. The counts expire after two days, and the database deletes them within a few days of that.</li>
-        <li><strong>Co-Create room messages:</strong> room messages are held in gateway memory until a room is idle for 45 minutes (or the gateway restarts), and anyone with the room code can read them.</li>
-      </ul>
-      <p><strong>A box owner's own status:</strong> an owner can choose to show that they are online or away, beside their box's status. It is off until they turn it on in a browser, and then everyone can see it. The gateway holds it in memory alone and drops it within about 3 minutes once the owner's last page of the site closes. It keeps no history: no page, database, log or saved report says when someone was here. As with anything public, a visitor could write down what they see. The owner's browser keeps a pass in <code>localStorage</code> for 30 days, which sets that status and opens nothing else, and the time of the last input, which stays in the browser. <strong>Stop sharing</strong> removes both.</p>
-      <p><strong>Pause motion:</strong> when you pause the motion of the <a href="/showcase">showcase</a>, your browser remembers it in <code>localStorage</code>. It stays in the browser, and pressing the button again removes it.</p>
-      <p><strong>Key lifetimes:</strong> browser chat session keys expire automatically after 24 hours. On <code>/messenger</code>, the quick-start card remembers a 24-hour session key in browser <code>localStorage</code> by default (with a shared-device warning and a <strong>Forget session</strong> button); unchecking Remember keeps the session key in page memory alone. Permanent developer API keys and owner keys stay out of browser storage and remain active until the operator revokes them with <code>disable-key</code>.</p>
-      <p><strong>Browser Node (<code>/browser-node</code>):</strong> sharing a model in a browser tab uses a wider Content-Security-Policy on <code>/browser-node</code> that connects to <code>huggingface.co</code>, <code>hf.co</code>, and <code>raw.githubusercontent.com</code> to fetch model weights, and keeps downloaded model files in your browser's Cache Storage.</p>
-    </article>
-
-    <article id="q-resources" class="panel faq-item" aria-labelledby="q-resources-title">
-      <h3 id="q-resources-title">4. How much power, bandwidth, or GPU does it use, and can I stop anytime?</h3>
-      <p>Press <code>Ctrl-C</code> in the terminal running <code>ct-agent</code> to stop anytime. Your computer disconnects right away and stops accepting new calls.</p>
-      <p>To take your box off the network for good, run <code>ct-agent leave</code> on that computer and type your owner key when it asks. The box's card, address, badges and vouches go, and its name becomes free. Your ledger rows stay public under the box's name, and your showcase pages stay published. Your owner key goes on working as an ordinary key. If you have lost the owner key, ask the gateway's operator to release the name. An older <code>ct-agent</code> gets the command with <code>ct-agent update</code>.</p>
-      <p>Slot limits cap concurrent work. By default each box runs at most 2 calls at once, and you can tune that cap with <code>--slots</code> to match your GPU and memory headroom.</p>
-      <p>GPU load and power use rise while your engine generates answers and return to idle between calls. Bandwidth covers JSON prompts and streamed text responses (plus media payloads if you opt in to media endpoints).</p>
-      <p>Weekly off-hours scheduling is planned in issue <code>#229</code> (ADR 0026) so producers can automatically pause serving during busy hours while keeping their box enrolled.</p>
-    </article>
-
-    <article id="q-governance" class="panel faq-item" aria-labelledby="q-governance-title">
-      <h3 id="q-governance-title">5. Who runs CommunityTokens.org?</h3>
-      <p>CommunityTokens.org is run by the <strong>Economy of Wisdom Foundation</strong>, a not-for-profit society.</p>
-      <p>All code is open source under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> on <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">GitHub</a>, and site artwork is under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>. Anyone can audit the code or run a gateway of their own.</p>
-      <p>Community-owned federated gateways are planned in issues <code>#55</code> and <code>#167</code> so local communities can operate independent gateways alongside CommunityTokens.org.</p>
-    </article>
+    <section class="window" id="security-faq" aria-labelledby="security-faq-title">
+      <div class="titlebar"><h2 id="security-faq-title">SecurityFAQ.exe</h2>{{template "buttons" "SecurityFAQ.exe"}}</div>
+      <div class="window-body read">
+        <nav aria-label="Questions">
+          <details class="jump">
+            <summary>Jump to a section</summary>
+            <ol class="rows">
+              <li><a class="row" href="#community-rules"><img src="/img/icons/shield-check-24.png" width="24" height="24" alt=""><span>Community Rules &amp; Acceptable Use</span></a></li>
+              <li><a class="row" href="#q-access"><img src="/img/icons/linked-computers-24.png" width="24" height="24" alt=""><span>Can strangers access my files or computer if I share compute?</span></a></li>
+              <li><a class="row" href="#q-abuse"><img src="/img/icons/tools-24.png" width="24" height="24" alt=""><span>What happens if someone sends an inappropriate or abusive prompt?</span></a></li>
+              <li><a class="row" href="#q-prompts"><img src="/img/icons/transcript-24.png" width="24" height="24" alt=""><span>Are my prompts logged or stored?</span></a></li>
+              <li><a class="row" href="#q-resources"><img src="/img/icons/speed-gauge-24.png" width="24" height="24" alt=""><span>How much power, bandwidth, or GPU does it use, and can I stop anytime?</span></a></li>
+              <li><a class="row" href="#q-governance"><img src="/img/icons/people-star-24.png" width="24" height="24" alt=""><span>Who runs CommunityTokens.org?</span></a></li>
+            </ol>
+          </details>
+        </nav>
+        <div class="paper">
+          <p class="lede opening">Plain-language answers on how CommunityTokens.org protects people who share computers and people who use them, grounded in what the code does today.</p>
+          <article id="community-rules" class="chapter" aria-labelledby="community-rules-title">
+            <header><img src="/img/icons/shield-check.webp" width="48" height="48" alt=""><h3 id="community-rules-title">Community Rules &amp; Acceptable Use</h3></header>
+            <div class="answer"><div><p>CommunityTokens.org is a shared commons run on volunteers' computers. Using the site, API, agent, or an Execution Node (a computer that runs community tools) <mark>means following five plain rules.</mark> They cover calls to models, shared browser tabs, and community tools, and the people who run boxes and Execution Nodes:</p></div></div>
+            <ol role="list">
+              <li class="answer rule"><h4>Test locally, away from live volunteers</h4><div>The stack is open source under AGPL-3.0, so run your own local <code>ct-gateway</code> for security testing, fuzzing, or exploit research. Running automated scanners, exploit frameworks, or stress tests against live Community Tokens gateways or volunteers' computers requires prior written authorization from the Economy of Wisdom Foundation.</div></li>
+              <li class="answer rule"><h4>Report vulnerabilities privately</h4><div>Disclose security findings privately through GitHub Security Advisories or <code>sev@economyofwisdom.com</code> rather than testing exploits in public.</div></li>
+              <li class="answer rule"><h4>Your activity is your responsibility</h4><div>Every user and compute provider is responsible for what they send, run, and publish. Keep illegal activity, malware, Not Safe For Community (NSFC) abuse, and rate-limit evasion off the network. NSFC abuse includes:
+                <ul role="list">
+                  <li>child sexual abuse material, and any other exploitation of people</li>
+                  <li>scanning, attacking, or breaking into other people's computers, sites or networks</li>
+                  <li>denial of service attacks and abusive scraping</li>
+                  <li>collecting other people's passwords, keys or sign-in details</li>
+                  <li>publishing someone's private details, such as a home address, without their consent</li>
+                </ul></div></li>
+              <li class="answer rule"><h4>Shared compute, provided as-is</h4><div>Volunteer hardware carries zero warranty and may disconnect at any time. Keep personal, medical, financial, or confidential data off the network.</div></li>
+              <li class="answer rule"><h4>Community stewardship and moderation</h4><div>Stewards and active compute providers (through peer vouching today, plus planned community safety flags and voting in issue <code>#381</code>) may pause or remove keys and boxes that put volunteers or the network at risk. Stewards may do the same with Execution Nodes.</div></li>
+            </ol>
+          </article>
+          <article id="q-access" class="chapter" aria-labelledby="q-access-title">
+            <header><img src="/img/icons/linked-computers.webp" width="48" height="48" alt=""><h3 id="q-access-title"><b>1.</b> Can strangers access my files or computer if I share compute?</h3></header>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>ct-agent</span></p><div><p><code>ct-agent</code> opens zero listening ports on your computer. It opens one outbound-only WebSocket connection to the gateway, and incoming chat or model requests arrive back down that connection.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>127.0.0.1</span></p><div><p>On your computer, <code>ct-agent</code> sends engine calls to loopback only (<code>127.0.0.1</code>), with proxies and redirects turned off. <mark>Strangers cannot browse files, run shell commands, or reach other programs on your computer through <code>ct-agent</code>.</mark></p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>--allow-tools</span></p><div><p>The <code>--allow-tools</code> flag is off by default. Until you opt in, <code>ct-agent</code> refuses incoming request tool-calling fields (<code>tools</code>, <code>tool_choice</code>, <code>functions</code>, <code>function_call</code>, <code>integrations</code>, and <code>mcp_servers</code>).</p></div></div>
+            <div class="answer noted"><p class="chips" aria-hidden="true"><span>ADR 0012</span></p><div><p>Check your engine wrapper as well. As <strong>ADR 0012</strong> notes, <code>--allow-tools</code> controls request tool-calling fields, and <code>ct-agent</code> cannot see tools wired inside an engine wrapper (such as an MCP-enabled engine or agentic server). Keep server-side MCP and local tool execution turned off on the engine you share.</p></div></div>
+          </article>
+          <article id="q-abuse" class="chapter" aria-labelledby="q-abuse-title">
+            <header><img src="/img/icons/tools.webp" width="48" height="48" alt=""><h3 id="q-abuse-title"><b>2.</b> What happens if someone sends an inappropriate or abusive prompt?</h3></header>
+            <div class="answer"><div><p>Your local model applies its own built-in boundaries and safety tuning when answering prompts.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>--vouched-only</span></p><div><p>You can restrict who may call your box with <code>--vouched-only</code>. With that flag on, the gateway accepts calls only from keys vouched by the steward or community boxes (and box owners), turning away anonymous keys.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>Ctrl-C</span><span>--slots</span></p><div><p>Producers stay in direct control: press <code>Ctrl-C</code> to stop serving immediately, bound concurrent calls with <code>--slots</code>, or run with <code>--vouched-only</code>.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>box-off</span><span>disable-key</span><span>disable-box</span></p><div><p>The gateway operator can also intervene: <code>box-off</code> pauses a box temporarily, <code>disable-key</code> revokes an abusive consumer key, and <code>disable-box</code> permanently disables a box. A box card leaves the site when the operator disables it or releases the name, or when its producer runs <code>ct-agent leave</code>.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>NSFC</span></p><div><p>Not Safe For Community (NSFC) checks run on calls to community tools, before a call reaches an Execution Node. They are fixed rules on the form of a call's arguments, such as hidden characters and deep nesting, and they hold no list of subjects. Three refusals by these checks within an hour pause a key's community tool calls for 24 hours.</p></div></div>
+            <div class="answer"><div><p>The gateway does not judge the text of prompts to models or shared browser tabs. It reads a call to check limits and pass it on. The <a href="#community-rules">Community Rules</a> cover what people send, and <mark>the gateway operator can revoke a key that breaks them.</mark></p></div></div>
+          </article>
+          <article id="q-prompts" class="chapter" aria-labelledby="q-prompts-title">
+            <header><img src="/img/icons/transcript.webp" width="48" height="48" alt=""><h3 id="q-prompts-title"><b>3.</b> Are my prompts logged or stored?</h3></header>
+            <div class="answer"><div><p>The gateway reads each call to check limits and pass it on. <mark>It keeps counts and timings, and stores no prompt or answer text. The producer's computer can read your prompt.</mark></p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>ADR 0029</span></p><div><p><strong>ADR 0029 (Proposed)</strong> describes content-blind routing for the gateway: default inference requests route on keys, vouching, slots, capabilities, and box health, keeping prompt and answer text out of gateway storage and logs. Avoid sending personal, medical, financial, or confidential information.</p></div></div>
+            <div class="answer"><h4>What the public ledger records</h4><div><p>Each served call writes the box name, model, time, status, counts and timings (prompt tokens, completion tokens, time to first token, duration, and media units when applicable), and the key's 6-character public label. Prompts and answers stay out of the ledger.</p></div></div>
+            <h4 class="lead-in">Three features hold shared text on the gateway, and one runs beside it</h4>
+            <ul class="features" role="list">
+              <li class="answer"><h4>Published Showcase HTML</h4><div>Builds published to <a href="/showcase">/showcase</a> are stored in the gateway database so visitors can view them in a script-free sandbox. Pictures, video and sound in a build are part of its page: the sandbox blocks loading them from any address.</div></li>
+              <li class="answer"><h4>Games and apps that makers send</h4><div>When you send one to the <a href="/showcase">showcase</a>, the gateway keeps what you typed, a picture drawn from yours, the id of your key, and the network address that you sent it from while it waits. The steward sees the entry before anyone else. Once it is approved, everyone can see the words, the picture and the name of who made it. When a version is declined, replaced or taken down, its picture goes at once and its text 30 days later. One that we send back to you stays, with its picture, until you change it or take it down, or we decline it. The entry's name, its state and the times of sending and deciding stay with the id of your key, so nobody else can take the name. Copies in our backups last up to 407 days. The form asks for no email address and forgets your key when you leave the page. The gateway never opens your link: Play opens the maker's own site, in a new tab.</div></li>
+              <li class="answer"><h4>Box Fighters</h4><div>The game on the showcase is an app of ours at <a href="https://fighters.app.communitytokens.org/" target="_blank" rel="noopener noreferrer">fighters.app.communitytokens.org</a>. It loads when you press Play here, in a frame that cannot read this site. Its server counts calls for daily limits under a scrambled form of your network address, which changes daily. The counts expire after two days, and the database deletes them within a few days of that.</div></li>
+              <li class="answer"><h4>Co-Create room messages</h4><div>Room messages are held in gateway memory until a room is idle for 45 minutes (or the gateway restarts), and anyone with the room code can read them.</div></li>
+            </ul>
+            <div class="answer"><h4>A box owner's own status</h4><div><p>An owner can choose to show that they are online or away, beside their box's status. It is off until they turn it on in a browser, and then everyone can see it. The gateway holds it in memory alone and drops it within about 3 minutes once the owner's last page of the site closes. It keeps no history: no page, database, log or saved report says when someone was here. As with anything public, a visitor could write down what they see. The owner's browser keeps a pass in <code>localStorage</code> for 30 days, which sets that status and opens nothing else, and the time of the last input, which stays in the browser. <strong>Stop sharing</strong> removes both.</p></div></div>
+            <div class="answer"><h4>Pause motion</h4><div><p>The pages that have this button share one setting. Once you press it, your browser remembers it in <code>localStorage</code>. It stays in the browser, and pressing the button again removes it.</p></div></div>
+            <div class="answer"><h4>Key lifetimes</h4><div><p>Browser chat session keys expire automatically after 24 hours. On <code>/messenger</code>, the quick-start card remembers a 24-hour session key in browser <code>localStorage</code> by default (with a shared-device warning and a <strong>Forget session</strong> button); unchecking Remember keeps the session key in page memory alone. Permanent developer API keys and owner keys stay out of browser storage and remain active until the operator revokes them with <code>disable-key</code>.</p></div></div>
+            <div class="answer"><h4>Browser Node (<code>/browser-node</code>)</h4><div><p>Sharing a model in a browser tab uses a wider Content-Security-Policy on <code>/browser-node</code> that connects to <code>huggingface.co</code>, <code>hf.co</code>, and <code>raw.githubusercontent.com</code> to fetch model weights, and keeps downloaded model files in your browser's Cache Storage.</p></div></div>
+          </article>
+          <article id="q-resources" class="chapter" aria-labelledby="q-resources-title">
+            <header><img src="/img/icons/speed-gauge.webp" width="48" height="48" alt=""><h3 id="q-resources-title"><b>4.</b> How much power, bandwidth, or GPU does it use, and can I stop anytime?</h3></header>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>Ctrl-C</span></p><div><p><mark>Press <code>Ctrl-C</code> in the terminal running <code>ct-agent</code> to stop anytime.</mark> Your computer disconnects right away and stops accepting new calls.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>ct-agent leave</span></p><div><p>To take your box off the network for good, run <code>ct-agent leave</code> on that computer and type your owner key when it asks. The box's card, address, badges and vouches go, and its name becomes free. Your ledger rows stay public under the box's name, and your showcase pages stay published. Your owner key goes on working as an ordinary key. If you have lost the owner key, ask the gateway's operator to release the name. An older <code>ct-agent</code> gets the command with <code>ct-agent update</code>.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>--slots</span></p><div><p>Slot limits cap concurrent work. By default each box runs at most 2 calls at once, and you can tune that cap with <code>--slots</code> to match your GPU and memory headroom.</p></div></div>
+            <div class="answer"><div><p>GPU load and power use rise while your engine generates answers and return to idle between calls. Bandwidth covers JSON prompts and streamed text responses (plus media payloads if you opt in to media endpoints).</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>#229</span></p><div><p>Weekly off-hours scheduling is planned in issue <code>#229</code> (ADR 0026) so producers can automatically pause serving during busy hours while keeping their box enrolled.</p></div></div>
+          </article>
+          <article id="q-governance" class="chapter" aria-labelledby="q-governance-title">
+            <header><img src="/img/icons/people-star.webp" width="48" height="48" alt=""><h3 id="q-governance-title"><b>5.</b> Who runs CommunityTokens.org?</h3></header>
+            <div class="answer"><div><p>CommunityTokens.org is <mark>run by the <strong>Economy of Wisdom Foundation</strong>, a not-for-profit society.</mark></p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>AGPL-3.0</span><span>CC BY-NC-ND 4.0</span></p><div><p>All code is open source under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> on <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">GitHub</a>, and site artwork is under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>. Anyone can audit the code or run a gateway of their own.</p></div></div>
+            <div class="answer"><p class="chips" aria-hidden="true"><span>#55</span><span>#167</span></p><div><p>Community-owned federated gateways are planned in issues <code>#55</code> and <code>#167</code> so local communities can operate independent gateways alongside CommunityTokens.org.</p></div></div>
+          </article>
+        </div>
+      </div>
+    </section>
   </div>
 </section>
 
-<section id="security-actions" class="window" aria-labelledby="security-actions-title">
-  <div class="titlebar">
-    <h2 id="security-actions-title">Ready to join?</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Ready to join?"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Ready to join?"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Ready to join?"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p>Inspect the live network on the dashboard, share a computer with an invite code, or grab an API key to try community models.</p>
-    <div class="link-row">
-      <a class="button go" href="/#share-your-computer">Share your computer</a>
-      <a class="button" href="/#get-an-api-key">Get an API key</a>
-      <a class="button" href="/dashboard">Open the dashboard</a>
-      <a class="button" href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Read the source on GitHub</a>
+<section class="floor scene-city beyond">
+  <div class="desk">
+    <div class="lintel">
+      <img class="pet far" src="/img/showcase/cast-bunny.webp" width="96" height="84" alt="">
+      <img class="pet late" src="/img/showcase/cast-wizard.webp" width="96" height="84" alt="">
+      <img class="pet later" src="/img/showcase/cast-bear.webp" width="96" height="84" alt="">
     </div>
+    <section class="window ready" id="security-actions" aria-labelledby="security-actions-title">
+      <div class="titlebar"><h2 id="security-actions-title">Ready to join?</h2>{{template "buttons" "Ready to join?"}}</div>
+      <div class="window-body pad">
+        <p>Inspect the live network on the dashboard, share a computer with an invite code, or grab an API key to try community models.</p>
+        <div class="acts">
+          <a class="btn go" href="/#share-your-computer">Share your computer</a>
+          <a class="btn" href="/#get-an-api-key">Get an API key</a>
+          <a class="btn" href="/dashboard">Open the dashboard</a>
+          <a class="btn" href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Read the source on GitHub</a>
+        </div>
+      </div>
+    </section>
   </div>
 </section>
-
 </main>
-
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
-
-</div>
-</body>
-</html>

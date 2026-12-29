@@ -239,7 +239,7 @@ func TestHomeTaskbarHasRoom(t *testing.T) {
 	for _, width := range []int64{1000, 1241, 1366, 1440, 1512, 1600, 1680, 1728, 1760, 1919, 1920, 2199, 2200, 2560} {
 		p.do("the width", chromedp.EmulateViewport(width, 900))
 		if cut := eval[[]string](p, "labels cut short", `(() => {
-			CTShowcase.awake(1024);
+			CTFrame.awake(1024);
 			document.querySelector("#clock").textContent = "12:09 p.m.";
 			return `+taskCuts+`;
 		})()`); len(cut) > 0 {

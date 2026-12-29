@@ -20,7 +20,7 @@ func ourStorage(js string) []string {
 // TestPresenceOnEveryPage (#436, ADR 0070): an owner's status is renewed from whichever page of the
 // site is open, so each one loads presence.js, the messenger from its own folder.
 func TestPresenceOnEveryPage(t *testing.T) {
-	for _, page := range append([]string{"browser-node.html"}, pages...) {
+	for _, page := range pages {
 		if !strings.Contains(read(t, page), `<script src="/presence.js" defer></script>`) {
 			t.Errorf("%s does not load presence.js", page)
 		}
@@ -32,7 +32,7 @@ func TestPresenceOnEveryPage(t *testing.T) {
 
 // TestPresenceStorage: presence.js is the one script of the site's pages that keeps a secret in the
 // browser, in localStorage and through one pair of helpers: the pass and the time of the last input.
-// (showcase-shared.js keeps whether motion is paused: TestShowcaseRemembersPause.) The owner key goes in one Authorization header and is kept nowhere.
+// (frame.js keeps whether motion is paused: TestShowcaseRemembersPause.) The owner key goes in one Authorization header and is kept nowhere.
 func TestPresenceStorage(t *testing.T) {
 	js := read(t, "presence.js")
 	got := ourStorage(js)

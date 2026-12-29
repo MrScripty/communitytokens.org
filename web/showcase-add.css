@@ -23,9 +23,9 @@ html:not(.js) .add noscript {
   display: contents;
 }
 
-/* Maximized it fills the screen, over the street and the taskbar of the page. */
+/* Maximized it fills the screen above the taskbar. */
 .facade:has(.add.is-max) {
-  z-index: 50;
+  z-index: 39;
 }
 
 .awning + .add.is-max {

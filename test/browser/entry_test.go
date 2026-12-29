@@ -76,7 +76,7 @@ func showcasePaths() []string {
 const pageFaults = `(() => {
 	const out = [], wide = document.documentElement.scrollWidth;
 	if (wide > innerWidth) out.push("the page is " + wide + " px wide on a screen of " + innerWidth);
-	const shown = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest(".visually-hidden, .skip");
+	const shown = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest(".visually-hidden, .skip") && getComputedStyle(el).clipPath !== "inset(50%)";
 	const name = (el) => el.tagName.toLowerCase() + (el.className ? "." + String(el.className).replaceAll(" ", ".") : "") + " " + JSON.stringify(el.textContent.trim().replace(/\s+/g, " ").slice(0, 40));
 	const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 	while (w.nextNode()) {
@@ -92,7 +92,7 @@ const pageFaults = `(() => {
 			for (let a = el; a && a !== document.body; a = a.parentElement) {
 				const s = getComputedStyle(a), b = a.getBoundingClientRect();
 				clamped ||= s.webkitLineClamp !== "none"; // a long summary ends in an ellipsis
-				if (s.textOverflow === "ellipsis" && el.closest("bdi")) { fault = "-"; break; } // so does a long title in the taskbar
+				if (s.textOverflow === "ellipsis" && el.closest("bdi, .reopen")) { fault = "-"; break; } // so does a long title in the taskbar
 				if (s.position === "fixed" || s.overflowX === "auto") { fault ||= "-"; break; } // the books' row scrolls by itself
 				if ((s.overflowX === "hidden" || s.overflowX === "clip") && (r.left < b.left - 1 || r.right > b.right + 1)) fault = " is cut by its frame";
 				if (!clamped && (s.overflowY === "hidden" || s.overflowY === "clip") && (r.top > b.bottom - 2 || r.bottom < b.top + 2)) fault = " is cut by its frame";
@@ -119,7 +119,7 @@ const pageFaults = `(() => {
 	// Figures that stand in more than one row have the ground of their game under each of them, or a plain floor.
 	for (const c of document.querySelectorAll(".cast")) {
 		const rows = new Set([...c.querySelectorAll(".who")].map((w) => Math.round(w.getBoundingClientRect().top))).size;
-		const grounds = getComputedStyle(c.querySelector(".floor")).backgroundImage.split("url(").length - 1;
+		const grounds = getComputedStyle(c.querySelector(".planks")).backgroundImage.split("url(").length - 1;
 		if (rows > 1 && grounds > 0 && grounds !== rows) out.push(name(c) + " has " + rows + " rows of figures on " + grounds + " ground");
 	}
 	return out;
@@ -205,7 +205,7 @@ const wordsOnScreen = `(() => {
 	const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 	while (w.nextNode()) {
 		const n = w.currentNode, el = n.parentElement;
-		if (!n.data.trim() || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest(".visually-hidden, .skip, .spine, .big-spine, svg")) continue;
+		if (!n.data.trim() || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || getComputedStyle(el).clipPath === "inset(50%)" || el.closest(".visually-hidden, .skip, .spine, .big-spine, svg")) continue;
 		const c = getComputedStyle(el).color.match(/[\d.]+/g).map(Number), range = document.createRange();
 		range.selectNodeContents(n);
 		for (const r of range.getClientRects()) {
@@ -248,8 +248,8 @@ func dim(w words, ground image.Image) float64 {
 	return float64(low) / float64(max(all, 1))
 }
 
-// TestShowcasePagesReadable: every line of text stands out at 4.5 to 1 from the pixels behind it, on the
-// landing page too. The pages set words on pictures, so the test takes the letters away and looks at what is
+// TestShowcasePagesReadable: every line of text stands out at 4.5 to 1 from the pixels behind it, on every
+// page in the frame. The pages set words on pictures, so the test takes the letters away and looks at what is
 // under them.
 func TestShowcasePagesReadable(t *testing.T) {
 	skipWithoutBrowser(t)
@@ -260,12 +260,13 @@ func TestShowcasePagesReadable(t *testing.T) {
 	} {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
-			for _, path := range append([]string{"/"}, showcasePaths()...) {
+			for _, path := range slices.Concat([]string{"/"}, showcasePaths(), framedPages(t, s)) {
 				openShowcase(p, s.origin+path)
 				faults, lines := map[string]float64{}, 0
 				for y := int64(0); ; y += vp.height / 2 {
 					eval[bool](p, "scroll", fmt.Sprintf(`(document.adoptedStyleSheets = [], scrollTo({ top: %d, behavior: "instant" }), true)`, y))
 					p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.left > innerWidth || !r.width || i.complete; })`, 10*time.Second)
+					p.do("what follows the scroll", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise))
 					list := eval[[]words](p, "the words", wordsOnScreen)
 					eval[bool](p, "take the letters away", `(() => { const s = new CSSStyleSheet(); s.replaceSync("* { color: transparent !important; text-shadow: none !important; }"); document.adoptedStyleSheets = [s]; return true; })()`)
 					ground, err := png.Decode(bytes.NewReader(run(p, "the ground", chromedp.CaptureScreenshot())))
@@ -308,7 +309,7 @@ func TestShowcaseWeight(t *testing.T) {
 		{viewport{name: "weight-390", width: 390, height: 844, scale: 3, mobile: true}, 700_000},
 	} {
 		t.Run(c.vp.name, func(t *testing.T) {
-			for _, path := range showcasePaths() {
+			for _, path := range append(showcasePaths(), framedPages(t, s)...) {
 				p := newTab(t, c.vp) // a Chrome of its own, so its cache is empty
 				var mu sync.Mutex
 				sum, at, sizes := 0.0, map[network.RequestID]string{}, map[string]float64{}
@@ -332,7 +333,7 @@ func TestShowcaseWeight(t *testing.T) {
 				if sum > c.limit {
 					t.Errorf("%s weighs %.0f KB, over %.0f: %v", path, sum/1000, c.limit/1000, sizes)
 				}
-				if sizes[s.origin+"/showcase.css"] < 10_000 {
+				if sizes[s.origin+"/frame.css"] < 10_000 {
 					t.Errorf("%s: the test did not count the style sheet: %v", path, sizes)
 				}
 				mu.Unlock()
@@ -425,6 +426,15 @@ func entryNames() []string {
 	return names
 }
 
+// scriptsOff opens the tab's next pages as a browser without scripts does.
+func scriptsOff(p *tab) {
+	p.t.Helper()
+	p.do("scripts off", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true})
+		return err
+	}))
+}
+
 // TestEntryWithoutScripts: with scripts off, or the site's own API down, the boxes, their titles and the
 // ways to play are on the page, the menu opens, and a page shows its world at another time of day. What
 // needs a script is absent.
@@ -432,10 +442,7 @@ func TestEntryWithoutScripts(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startShelves(t)
 	p := newTab(t, viewport{name: "no-scripts", width: 1280, height: 900, scale: 1})
-	p.do("scripts off", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-		_, err := cdp.Call(ctx, tg, emulation.SetScriptExecutionDisabled, emulation.SetScriptExecutionDisabledParams{Value: true})
-		return err
-	}))
+	scriptsOff(p)
 	p.do("open /showcase", chromedp.Navigate(s.origin+"/showcase"))
 	settles(p, "the first covers", `document.querySelector("#play .cover img").naturalWidth > 0`)
 	if eval[bool](p, "a script ran", `document.documentElement.classList.contains("js")`) {
@@ -515,7 +522,7 @@ func TestShowcaseWhileSharing(t *testing.T) {
 			p.typeInto("#own-key", key)
 			p.click("#own-share")
 			p.wait("sharing", `document.querySelector(".presence-bar") !== null`, 10*time.Second)
-			for _, path := range []string{"/showcase", "/showcase/box-fighters"} {
+			for _, path := range append([]string{"/showcase", "/showcase/box-fighters"}, framedPages(t, s)...) {
 				openShowcase(p, s.origin+path)
 				p.wait("the bar", `document.querySelector("header.window > .presence-bar .presence-text").textContent === "Everyone can see that you are online, as the owner of alice."`, 10*time.Second)
 				for _, f := range eval[[]string](p, "faults", pageFaults) {

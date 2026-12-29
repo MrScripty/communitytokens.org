@@ -143,7 +143,7 @@ func TestCommunityRules(t *testing.T) {
 	if rules == "" {
 		t.Fatal("security.html lacks the Community Rules")
 	}
-	if n := strings.Count(rules, "<li><strong>"); n != 5 || !strings.Contains(rules, "five plain rules") {
+	if n := strings.Count(rules, `<li class="answer rule"><h4>`); n != 5 || !strings.Contains(rules, "five plain rules") {
 		t.Errorf("the Community Rules hold %d rules, want five and the words that say so", n)
 	}
 	text := strings.ToLower(visible(rules))
@@ -191,27 +191,26 @@ func TestNoPromiseOfPromptChecks(t *testing.T) {
 		}
 	}
 	promise := regexp.MustCompile(`(?i)#173\b|checks (across|on|of) (general |all |your )?prompts|(screens?|filters?|moderates?) (general |all |your )?prompts`)
-	seen := 0
+	texts := allPages(t)
 	for _, dir := range []fs.FS{files, chatFiles} {
 		err := fs.WalkDir(dir, ".", func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || strings.HasPrefix(p, "vendor/") || !strings.HasSuffix(p, ".html") && !strings.HasSuffix(p, ".js") {
 				return err
 			}
 			b, err := fs.ReadFile(dir, p)
-			if err != nil {
-				return err
-			}
-			seen++
-			if m := promise.Find(b); m != nil {
-				t.Errorf("%s promises checks on prompt text: %q", p, m)
-			}
-			return nil
+			texts[p] = string(b)
+			return err
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if seen < len(pages) {
-		t.Errorf("read %d pages and scripts, fewer than the %d pages", seen, len(pages))
+	for name, text := range texts {
+		if m := promise.FindString(text); m != "" {
+			t.Errorf("%s promises checks on prompt text: %q", name, m)
+		}
+	}
+	if len(texts) < 2*len(pages) {
+		t.Errorf("read %d pages and scripts for %d pages", len(texts), len(pages))
 	}
 }

@@ -224,8 +224,8 @@
     say(list.length === 0 ? "This shelf is empty." : "", false);
     const books = list.map(book);
     $("books").replaceChildren(...books);
-    window.CTShowcase.lean(books);
-    window.CTShowcase.rest(books);
+    window.CTFrame.lean(books);
+    window.CTFrame.rest(books);
     for (const [tab, n] of [["stories", list.length], ["all", list.length + entries]]) {
       setText(document.querySelector('[data-show="' + tab + '"] span'), num(n));
     }

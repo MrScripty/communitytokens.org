@@ -15,10 +15,13 @@ const homeRow = 4
 // HomePage is the landing page at /: our own entries in shelf order, the newest of other makers behind
 // them, and the empty box where s knows of a form. Where a few boxes would begin a row that they do not fill,
 // the last of ours make room for them. It has one shelf, so s.Page counts for nothing.
-func HomePage(s Shelf) []byte { return tagged(homePage(s), PreviewTags("/", s.Site)) }
+func HomePage(s Shelf) []byte { return homeFrame.writtenAt(s.Site, homeBody(s)) }
 
 // homePage is HomePage without the tags of its preview, which Handler writes for each request.
-func homePage(s Shelf) []byte {
+func homePage(s Shelf) []byte { return homeFrame.written(homeBody(s)) }
+
+// homeBody is what the landing page has in the frame.
+func homeBody(s Shelf) []byte {
 	d := homeShelves{Entries: Entries(), Makers: s.Makers[:min(homeMakers, len(s.Makers))], Add: s.Add}
 	all := len(d.Entries) + len(d.Makers)
 	if d.Add.Form() != "" {
@@ -29,6 +32,28 @@ func homePage(s Shelf) []byte {
 	}
 	d.Credits = creditsOf(slices.Concat(d.Entries, d.Makers))
 	return fill("home", d)
+}
+
+// homeFrame is what the landing page says about itself. A closed window comes back from its place in the
+// taskbar, and Recent Activity from a small button there.
+var homeFrame = Frame{
+	Path:    "/",
+	Title:   "Community Tokens",
+	Line:    "Producers share a computer that serves a local model. Consumers get a key and call it. A public ledger counts the calls a box answered.",
+	Sheets:  []string{"/network-map.css", "/showcase.css", "/entries.css", "/home.css"},
+	Scripts: []string{"/network-map.js", "/app.js", "/home.js"},
+	Parts: []Part{
+		{To: "network-window", Name: "Network", Window: true, Icon: "/img/showcase/mac-on.svg", H: 16},
+		{To: "games-title", Name: "Games and apps", Brief: "Games", Icon: "/img/showcase/icon-all.svg"},
+		{To: "how-it-works", Name: "How it works", Brief: "How", Window: true, Class: "how-part", Icon: "/img/showcase/icon-story.svg"},
+		{To: "share-your-computer", Name: "Share your computer", Brief: "Share", Icon: "/img/showcase/pc-on.svg", W: 26},
+		{To: "get-an-api-key", Name: "Get an API key", Brief: "Key", Icon: "/img/showcase/icon-app.svg"},
+		{To: "home-activity", Name: "Recent Activity", Beside: "network-window", Icon: "/img/showcase/icon-activity.svg"},
+	},
+	Walkers:   []string{"raccoon", "robot", "frog"},
+	OwnHead:   true,
+	Partners:  true,
+	ShortMenu: true,
 }
 
 // homeShelves is what the landing page is written from.

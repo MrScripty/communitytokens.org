@@ -8,15 +8,11 @@ import (
 	"net/http/httptest"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
-)
-
-var (
-	pages   = []string{"index.html", "dashboard.html", "badges.html", "donate.html", "leaderboard.html", "showcase.html", "hero.html", "security.html", "entry.html"}
-	scripts = []string{"common.js", "app.js", "dashboard.js", "network-map.js", "badges.js", "donate.js", "leaderboard.js", "showcase.js", "showcase-city.js", "showcase-lights.js", "showcase-add.js", "entry.js", "hero.js", "home.js", "security.js", "window-buttons.js"}
 )
 
 // TestHandler: the pages and their files are served by name with their types; nothing else is.
@@ -106,24 +102,6 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-// read is a file of the site, and for its templates the page written with them.
-func read(t *testing.T, name string) string {
-	t.Helper()
-	switch name {
-	case "index.html":
-		return served(t, "/")
-	case "entry.html":
-		return boxFightersPage(t)
-	case "showcase.html":
-		return served(t, "/showcase")
-	}
-	b, err := fs.ReadFile(files, name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
 // links are the only addresses on another site a page may carry: anchors a reader follows. The
 // browser loads nothing from them (a <link rel="license"> is not fetched).
 var links = map[string]bool{
@@ -152,19 +130,8 @@ var links = map[string]bool{
 // memory (rulings T6-1, T6-2). The dashboard's scripts run in the head, so it can take a key from
 // the address before the first paint.
 func TestPageKeepsToCSP(t *testing.T) {
-	wantScripts := map[string][]string{
-		"index.html":       {`<script src="/common.js" defer>`, `<script src="/network-map.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/app.js" defer>`, `<script src="/home.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"dashboard.html":   {`<script src="/common.js">`, `<script src="/network-map.js">`, `<script src="/dashboard.js">`, `<script src="/presence.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"badges.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/badges.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"donate.html":      {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/donate.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"leaderboard.html": {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/leaderboard.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"showcase.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/showcase.js" defer>`, `<script src="/showcase-lights.js" defer>`, `<script src="/showcase-city.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"hero.html":        {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/hero.js" defer>`, `<script src="/own-box.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"security.html":    {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/security.js" defer>`, `<script src="/window-buttons.js" defer>`},
-		"entry.html":       {`<script src="/common.js" defer>`, `<script src="/presence.js" defer>`, `<script src="/showcase-shared.js" defer>`, `<script src="/entry.js" defer>`, `<script src="/window-buttons.js" defer>`},
-	}
-	for _, page := range pages {
-		html := read(t, page)
+	for _, p := range sitePages {
+		page, html := p.file, read(t, p.file)
 		for _, re := range []string{`<style`, `\sstyle\s*=`, `\son[a-z]+\s*=`, `javascript:`} {
 			if m := regexp.MustCompile(`(?i)` + re).FindString(html); m != "" {
 				t.Errorf("%s has %q", page, m)
@@ -174,17 +141,19 @@ func TestPageKeepsToCSP(t *testing.T) {
 			t.Errorf("%s has an inline script", page)
 		}
 		got := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
-		if strings.Join(got, " ") != strings.Join(wantScripts[page], " ") {
-			t.Errorf("%s scripts %q, want %q", page, got, wantScripts[page])
+		if want := p.tags(); !slices.Equal(got, want) {
+			t.Errorf("%s scripts %q, want %q", page, got, want)
 		}
 	}
-	// showcase-shared.js remembers the pause of motion, and TestShowcaseRemembersPause holds it to that.
-	for _, name := range append([]string{"showcase-shared.js"}, scripts...) {
+	for _, name := range siteScripts() {
+		if name == "presence.js" || name == "browser-node.js" { // TestPresenceStorage; it fetches models, and TestBrowserNodeModelCatalog reads it
+			continue
+		}
 		js := read(t, name)
 		for _, bad := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
 			"setAttribute(\"style\"", "setAttribute('style'", ".style.", "cssText", "localStorage", "sessionStorage",
 			"document.cookie", "http://", "https://", "indexedDB"} {
-			if name == "showcase-shared.js" && bad == "localStorage" {
+			if name == "frame.js" && bad == "localStorage" { // it remembers the pause of motion: TestShowcaseRemembersPause
 				continue
 			}
 			if strings.Contains(js, bad) {
@@ -261,7 +230,7 @@ func TestAssetsEmbedded(t *testing.T) {
 		refs = append(refs, m[1]) // the window for makers, on a gateway that takes entries
 	}
 	sheets := read(t, "style.css") + served(t, "/entries.css")
-	for _, name := range showcaseSheets {
+	for _, name := range lookSheets() {
 		sheets += read(t, name)
 	}
 	for _, m := range regexp.MustCompile(`url\("?(/[^")]*)"?\)`).FindAllStringSubmatch(sheets, -1) {
@@ -272,7 +241,7 @@ func TestAssetsEmbedded(t *testing.T) {
 			refs = append(refs, m[1]+"-"+w+".webp")
 		}
 	}
-	for _, name := range scripts {
+	for _, name := range siteScripts() {
 		for _, m := range regexp.MustCompile(`"(/(?:img|fonts)/[^"]+)"`).FindAllStringSubmatch(read(t, name), -1) {
 			refs = append(refs, m[1])
 		}
@@ -467,7 +436,7 @@ func TestKeyHandOff(t *testing.T) {
 		t.Errorf("index.html lacks %q", want)
 	}
 	files := map[string]string{"index.html": read(t, "index.html"), "chat/messenger.js": readChat(t, "messenger.js")}
-	for _, name := range scripts {
+	for _, name := range siteScripts() {
 		files[name] = read(t, name)
 	}
 	for name, s := range files {
@@ -827,6 +796,11 @@ func TestContrastFormula(t *testing.T) {
 
 func squash(s string) string { return regexp.MustCompile(`\s+`).ReplaceAllString(s, " ") }
 
+// withoutPreview is a page without the tags that Handler adds for its preview.
+func withoutPreview(html string) string {
+	return regexp.MustCompile(`(?m)^<meta (property="og:|name="twitter:)[^>]*>\n`).ReplaceAllString(html, "")
+}
+
 // visible is a page's text with the tags taken out, for the spelling and wording checks.
 func visible(html string) string {
 	html = regexp.MustCompile(`(?is)<(script|template)\b.*?</(script|template)>`).ReplaceAllString(html, " ")
@@ -837,25 +811,9 @@ func visible(html string) string {
 // rules on every file.
 func TestPageCopy(t *testing.T) {
 	html, dash := squash(read(t, "index.html")), squash(read(t, "dashboard.html"))
-	flat := []string{ // the pages with the flat windows of style.css name the operator in the head too
-		"Community Tokens, an initiative under the Economy of Wisdom Foundation",
-		"An initiative under the Economy of Wisdom Foundation · <a href=\"https://github.com/economyofwisdom/communitytokens.org\" target=\"_blank\" rel=\"noopener noreferrer\">Contribute on GitHub</a>",
-		`<link rel="stylesheet" href="/style.css">`,
-	}
-	shared := []string{
-		`lang="en-CA"`,
-		`© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>`,
-		`<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">`,
-		`<p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · ` +
-			"The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.",
-		`<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">`,
-		`<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">`,
-		`alt="Economy of Wisdom Foundation logo"`,
-		">CommunityTokens.org<",
-	}
-	for _, want := range append([]string{
+	for _, want := range []string{
 		"<title>Community Tokens</title>",
-		`<link rel="stylesheet" href="/network-map.css"> <link rel="stylesheet" href="/showcase.css"> <link rel="stylesheet" href="/entries.css"> <link rel="stylesheet" href="/home.css">`,
+		`<link rel="stylesheet" href="/frame.css"> <link rel="stylesheet" href="/network-map.css"> <link rel="stylesheet" href="/showcase.css"> <link rel="stylesheet" href="/entries.css"> <link rel="stylesheet" href="/home.css">`,
 		"<span>Community Compute.</span> <span>Community Access.</span><br> <span>Community Empowerment.</span>",
 		"By the People. For the People.",
 		"<h1>AI that runs on computers people share</h1>", "<p>Ask a question. A volunteer's computer answers.</p>",
@@ -908,7 +866,7 @@ func TestPageCopy(t *testing.T) {
 		`id="update-command"`,
 		`id="update-cli"`,
 		`~/.communitytokens/bin/ct-agent update`,
-	}, shared...) {
+	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("index.html lacks %q", want)
 		}
@@ -942,7 +900,7 @@ func TestPageCopy(t *testing.T) {
 	if want := []string{"1999: The People Shared Music.", "2026: The People Share Compute.", "The Next Frontier: Community-Powered Intelligence."}; strings.Join(lines, "|") != strings.Join(want, "|") {
 		t.Errorf("ticker lines %q, want %q", lines, want)
 	}
-	for _, want := range append([]string{
+	for _, want := range []string{
 		"<title>Community Compute Dashboard</title>",
 		">Community Compute Dashboard<",
 		">Global Compute Network<", ">Community Stats<", ">Network Throughput<", ">Recent Activity<", ">Live Console<",
@@ -961,28 +919,28 @@ func TestPageCopy(t *testing.T) {
 		`<p class="lede">The ledger counts the calls a box answered. Refreshed every 5 seconds.`,
 		`<li><a class="button" href="/badges">Badges</a></li>`,
 		`<div class="wide" data-f="badges-fact" hidden><dt>Badges</dt><dd><ul class="badge-row" data-f="badges"></ul></dd></div>`,
-	}, append(flat, shared...)...) {
+	} {
 		if !strings.Contains(dash, want) {
 			t.Errorf("dashboard.html lacks %q", want)
 		}
 	}
 	// The badges page: the site's window style, the two windows its script fills, and the nav with
 	// this page marked.
-	for _, want := range append([]string{
+	for _, want := range []string{
 		"<title>Badges · Community Tokens</title>",
 		`<h1 class="wordmark">Badges</h1>`,
 		`<h2 id="badges-title">Badges</h2>`, `<h2 id="icons-title">Icon library</h2>`,
 		`<div id="badge-list" class="badge-list"></div>`, `<div id="icon-groups" class="icon-groups"></div>`,
 		`<li><a href="/badges" aria-current="page">Badges</a></li>`, `<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
-	}, append(flat, shared...)...) {
+	} {
 		if !strings.Contains(squash(read(t, "badges.html")), want) {
 			t.Errorf("badges.html lacks %q", want)
 		}
 	}
 	// The leaderboard: the head like the other pages', the two windows its script fills, the
 	// invitation, the notice, and the nav with this page marked.
-	for _, want := range append([]string{
+	for _, want := range []string{
 		"<title>Community Leaderboard · Community Tokens</title>",
 		`<h1 class="wordmark">Community Leaderboard</h1>`,
 		`<h2 id="hall-title">Community Leaderboard</h2>`, `<h2 id="contrib-title">Top Contributors</h2>`,
@@ -995,7 +953,7 @@ func TestPageCopy(t *testing.T) {
 		`<p id="lb-status" class="lb-status">`, `<ol id="hall-rows" class="lb-rows">`, `<ol id="contrib-rows" class="lb-rows">`,
 		`<li><a href="/leaderboard" aria-current="page">Leaderboard</a></li>`, `<li><a href="/badges">Badges</a></li>`,
 		`<li><a href="/dashboard">Dashboard</a></li>`,
-	}, append(flat, shared...)...) {
+	} {
 		if !strings.Contains(squash(read(t, "leaderboard.html")), want) {
 			t.Errorf("leaderboard.html lacks %q", want)
 		}
@@ -1009,9 +967,9 @@ func TestPageCopy(t *testing.T) {
 		}
 	}
 	// House rules on every file; the IP and accuracy ruling on what people read.
-	all := map[string]string{"style.css": read(t, "style.css"), "showcase-shared.js": read(t, "showcase-shared.js")}
-	for _, f := range append(append(append([]string{}, pages...), scripts...), showcaseSheets...) {
-		all[f] = read(t, f)
+	all := map[string]string{"style.css": read(t, "style.css"), "frame.html": frameSource}
+	for _, f := range slices.Concat(pages, siteScripts(), lookSheets()) {
+		all[f] = withoutPreview(read(t, f)) // a page in the frame is read as served, and TestPreviewWords reads those tags
 	}
 	for name, s := range all {
 		for _, fault := range fileFaults(s) {
@@ -1035,7 +993,7 @@ func TestPageCopy(t *testing.T) {
 // the pages' text and the strings the scripts write (ruling (h)).
 func TestSentenceOpeners(t *testing.T) {
 	files := map[string]string{"chat/messenger.html": readChat(t, "messenger.html"), "chat/messenger.js": readChat(t, "messenger.js")}
-	for _, f := range append(append([]string{"showcase-shared.js"}, pages...), scripts...) {
+	for _, f := range slices.Concat(pages, siteScripts()) {
 		files[f] = read(t, f)
 	}
 	opener := regexp.MustCompile(`(>|"|[.!?:] )\s*(No|Nothing|Never)\b[^<"\n]*`)

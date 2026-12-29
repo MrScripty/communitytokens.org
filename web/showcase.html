@@ -1,23 +1,3 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Showcase · Community Tokens</title>
-<meta name="description" content="Games, apps and stories, many of them made or played by community computers.">
-{{template "icons"}}
-<link rel="stylesheet" href="/showcase.css">
-<link rel="stylesheet" href="/entries.css">
-<script src="/common.js" defer></script>
-<script src="/presence.js" defer></script>
-<script src="/showcase-shared.js" defer></script>
-<script src="/showcase.js" defer></script>
-<script src="/showcase-lights.js" defer></script>
-<script src="/showcase-city.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-{{template "top" "/"}}
 <main id="main">
 <section class="hero" id="featured" aria-labelledby="featured-title">
   <div class="sky"></div>
@@ -161,18 +141,3 @@
     <p class="small">The preview runs in a script-free sandbox. Read the <a href="/security">Security &amp; Privacy FAQ</a> for details.</p>
   </div>
 </dialog>
-
-{{template "street" "/showcase"}}
-<nav class="task" aria-label="This page">
-  {{template "start"}}
-  <div class="parts">
-    <a class="btn" href="#featured"><img src="/img/showcase/icon-game.svg" width="20" height="20" alt=""><span><i class="long">Featured</i><i class="brief">City</i></span></a>
-    <a class="btn" href="#collection"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><span><i class="long">Games and apps</i><i class="brief">Games</i></span></a>
-    <a class="btn" href="#stories"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><span><i class="long">Stories</i><i class="brief">Books</i></span></a>
-    {{if .Add.Shown}}<a class="btn" href="#add"><img src="/img/showcase/icon-add.svg" width="20" height="20" alt=""><span><i class="long">Add yours</i><i class="brief">Add</i></span></a>
-    {{- else}}<a class="btn" href="#next"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><span><i class="long">Next door</i><i class="brief">Hall</i></span></a>{{end}}
-  </div>
-  {{template "tray"}}
-</nav>
-</body>
-</html>

@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// The landing page and the pages of the showcase are templates: the landing page, the shelves, the page of
-// one entry, and what they share. They stand apart from files, so the site serves the filled pages alone.
+// What stands in the frame (frame.go) on the landing page, on the shelves and on the page of one entry, and what
+// they share. These are templates and stand apart from files, so the site serves the filled pages alone.
 //
 //go:embed index.html
 var homeSource string
@@ -43,6 +43,7 @@ func parsePages() *template.Template {
 		"home":   homeStanding,
 		"last":   func(i int, list []string) bool { return i == len(list)-1 },
 	})
+	template.Must(t.Parse(frameSource))
 	template.Must(t.Parse(showcaseParts))
 	template.Must(t.Parse(addSource))
 	template.Must(t.New("home").Parse(homeSource))
@@ -137,14 +138,37 @@ func ShowcasePage(s Shelf) []byte {
 		d.Entries = ours
 	}
 	d.count(ours, all)
-	return tagged(fill("showcase", d), PreviewTags("/showcase", s.Site))
+	return d.frame().writtenAt(s.Site, fill("showcase", d))
 }
 
 // showcasePage is the page with the boxes of list alone.
 func showcasePage(list []Entry, add Add) []byte {
 	d := shelves{Entries: poolFirst(list), Page: 1, Add: add}
 	d.count(list)
-	return fill("showcase", d)
+	return d.frame().written(fill("showcase", d))
+}
+
+// frame is what /showcase says about itself. Its last part is the window for makers, where there is one.
+func (d *shelves) frame() Frame {
+	last := Part{To: "next", Name: "Next door", Brief: "Hall", Icon: "/img/showcase/icon-app.svg"}
+	if d.Add.Shown() {
+		last = Part{To: "add", Name: "Add yours", Brief: "Add", Icon: "/img/showcase/icon-add.svg"}
+	}
+	return Frame{
+		Path:    "/showcase",
+		Title:   "Showcase · Community Tokens",
+		Line:    "Games, apps and stories, many of them made or played by community computers.",
+		Name:    "Showcase",
+		Sheets:  []string{"/showcase.css", "/entries.css"},
+		Scripts: []string{"/showcase.js", "/showcase-lights.js", "/showcase-city.js"},
+		Parts: []Part{
+			{To: "featured", Name: "Featured", Brief: "City", Icon: "/img/showcase/icon-game.svg"},
+			{To: "collection", Name: "Games and apps", Brief: "Games", Icon: "/img/showcase/icon-all.svg"},
+			{To: "stories", Name: "Stories", Brief: "Books", Icon: "/img/showcase/icon-story.svg"},
+			last,
+		},
+		ShortMenu: true,
+	}
 }
 
 // shelves is what the page of the shelves is written from. Games and Apps count the boxes of all its

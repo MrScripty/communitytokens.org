@@ -1,5 +1,26 @@
-// Security and Privacy FAQ page: load site settings so the header Donate link and footer line
-// follow the gateway's donate_url setting.
+// The questions beside the paper: they stand open where they have a column of their own, and the one that
+// somebody reads is marked. Everything on the page is there without a script.
 "use strict";
 
-CT.siteInfo();
+(function () {
+  const jump = document.querySelector(".jump");
+  const wide = window.matchMedia("(min-width: 961px)");
+  const fold = () => {
+    jump.open = wide.matches;
+  };
+  fold();
+  wide.addEventListener("change", fold);
+
+  const links = [...jump.querySelectorAll("a")];
+  const parts = links.map((a) => document.getElementById(a.hash.slice(1)));
+  window.CTFrame.follow(() => {
+    const now = window.CTFrame.front(parts) || parts[parts.length - 1];
+    links.forEach((a, i) => {
+      if (parts[i] === now) {
+        a.setAttribute("aria-current", "true");
+      } else {
+        a.removeAttribute("aria-current");
+      }
+    });
+  });
+})();

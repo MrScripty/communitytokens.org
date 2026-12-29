@@ -70,20 +70,10 @@ func pageAt(t *testing.T, h http.Handler, path, site string) string {
 // previews and carries its tags under the address of the gateway that serves it. A page added without
 // an entry in the table fails here.
 func TestEveryPageHasAPreview(t *testing.T) {
-	var paths []string
-	err := fs.WalkDir(files, ".", func(name string, _ fs.DirEntry, err error) error {
-		if strings.HasSuffix(name, ".html") {
-			paths = append(paths, pagePath(name))
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) < 7 {
+	paths := append(pagePaths(), "/messenger") // it has a handler of its own
+	if len(paths) < 10 {
 		t.Fatalf("the site has %d pages: %v", len(paths), paths)
 	}
-	paths = append(paths, "/", "/showcase", "/messenger") // templates, and the messenger's own handler
 	for _, path := range paths {
 		h := Handler()
 		if path == "/messenger" {

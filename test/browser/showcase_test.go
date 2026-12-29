@@ -310,10 +310,10 @@ func TestShowcaseHouse(t *testing.T) {
 	}
 	p.do("press Escape", chromedp.KeyEvent("\x1b"))
 	p.click("#house .tb-close")
-	if !eval[bool](p, "closed", `document.getElementById("house").hidden && document.querySelectorAll(".taskbar button").length === 1`) {
+	if !eval[bool](p, "closed", `document.getElementById("house").hidden && document.querySelectorAll(".task .reopen").length === 1`) {
 		t.Error("the closed window left no button")
 	}
-	p.click(".taskbar button")
+	p.click(".task .reopen")
 	if !eval[bool](p, "open again", `!document.getElementById("house").hidden && !!document.querySelector(".rooms").offsetParent`) {
 		t.Error("the window did not come back")
 	}

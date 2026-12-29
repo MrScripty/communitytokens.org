@@ -1,6 +1,6 @@
 // Package web is the communitytokens.org landing page, dashboard, badges page, leaderboard and donation page,
-// embedded in the gateway: index.html, a template that HomePage fills, dashboard.html, badges.html, leaderboard.html,
-// donate.html, their scripts and style sheets, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
+// embedded in the gateway: the frame that every page is to stand in (frame.go, frame.html, frame.css, frame.js;
+// ADR 0082), what each page has in it, their scripts and style sheets, the pixel art, the icon library in img/icons with its manifest icons.json, the 88×31
 // badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0027),
 // the pictures that a shared link shows in img/preview (preview.go, ADR 0080),
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
@@ -26,7 +26,40 @@ import (
 	"time"
 )
 
-//go:embed dashboard.html badges.html donate.html leaderboard.html hero.html browser-node.html security.html common.js app.js dashboard.js badges.js donate.js leaderboard.js showcase-shared.js showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js hero.js home.js network-map.js own-box.js presence.js browser-node.js browser-node-worker.js security.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt window-buttons.js network-map.css style.css showcase.css showcase-add.css entry.css home.css fonts/*.ttf fonts/*.txt img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
+// files are served as they are, each at its own path. Every page has a line of its own here, with its script and
+// its sheet, so work on two pages meets in no line. A page in the frame (frame.go) leaves its .html out: it is a
+// template, and the site serves the written page alone.
+//
+//go:embed common.js presence.js frame.js window-buttons.js frame.css style.css fonts/*.ttf fonts/*.txt
+//go:embed img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
+
+// The landing page and its map.
+//go:embed app.js home.js home.css network-map.js network-map.css
+
+// The Showcase, the form for makers and the page of one entry.
+//go:embed showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js showcase.css showcase-add.css entry.css
+
+// The dashboard.
+//go:embed dashboard.html dashboard.js
+
+// The badges.
+//go:embed badges.html badges.js
+
+// The leaderboard.
+//go:embed leaderboard.html leaderboard.js
+
+// The heroes.
+//go:embed hero.html hero.js own-box.js
+
+// BrowserNode.exe.
+//go:embed browser-node.html browser-node.js browser-node-worker.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt
+
+// Support.
+//go:embed donate.html donate.js
+
+// Security.
+//go:embed security.js security.css img/papers/stone.webp img/papers/bars.webp img/papers/lantern.webp
+
 var files embed.FS
 
 var heroBoxPathRE = regexp.MustCompile(`^/hero/([a-z0-9]([a-z0-9-]*[a-z0-9])?)$`)
@@ -138,6 +171,9 @@ func Handler() http.Handler {
 	}
 	pages["/"] = newFile(homePage(Shelf{}), types[".html"])
 	pages["/showcase"] = newFile(showcasePage(Entries(), Add{}), types[".html"])
+	for _, p := range standingPages {
+		pages[p.Path] = newFile(p.page(), types[".html"])
+	}
 	byPath["/entries.css"] = newFile(entrySheet(), types[".css"]).pack()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Path

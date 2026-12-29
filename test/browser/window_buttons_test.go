@@ -49,9 +49,11 @@ const jsWB = `const WB = {
 	face: (name, kind) => WB.btn(name, kind).firstElementChild,
 	bar: () => document.querySelector(".taskbar"),
 	shown: (el) => !!el && el.getClientRects().length > 0,
-	// The landing page keeps a place for each window in its own taskbar, and there the closed ones come back from.
-	own: () => !!document.querySelector("nav.task [data-window]"),
+	// A page in the frame has a taskbar of its own, where the closed windows come back from: from a place that the
+	// page keeps for them, or from a button that is there as long as they are closed.
+	own: () => !!document.querySelector("nav.task"),
 	place: (id) => { const b = document.querySelector('nav.task [data-window="' + id + '"]');
+		if (!b) return document.querySelector('nav.task .reopen[title="' + WB.name(document.getElementById(id)) + '"]');
 		return WB.shown(b) || !b.dataset.beside ? b : document.querySelector('nav.task a[href="#' + b.dataset.beside + '"]'); },
 	task: (name) => WB.own() ? WB.place(WB.win(name).id) : [...(WB.bar() ? WB.bar().querySelectorAll("button") : [])].find((b) => b.textContent.trim() === name),
 	tasks: () => WB.own() ? WB.all().filter((w) => !WB.shown(w) && WB.shown(WB.place(w.id))).map(WB.name) : WB.shown(WB.bar()) ? [...WB.bar().querySelectorAll("button")].map((b) => b.textContent.trim()) : [],
@@ -61,7 +63,8 @@ const jsWB = `const WB = {
 		if (!w) return "missing";
 		if (!WB.shown(w)) return "closed";
 		const r = w.getBoundingClientRect();
-		const bottom = WB.shown(WB.bar()) ? WB.bar().getBoundingClientRect().top : innerHeight;
+		const bar = WB.own() ? document.querySelector("nav.task") : WB.bar();
+		const bottom = WB.shown(bar) ? bar.getBoundingClientRect().top : innerHeight;
 		if (getComputedStyle(w).position === "fixed" && Math.abs(r.left) < 0.5 && Math.abs(r.top) < 0.5 &&
 			Math.abs(r.width - innerWidth) < 0.5 && Math.abs(r.bottom - bottom) < 0.5) return "max";
 		if (!WB.shown(WB.body(w))) return "min";
@@ -489,7 +492,7 @@ func (w *wbPage) maximizeWalk(name string, scrolls bool) {
 	}
 	w.expectFocus("button:Restore " + name)
 	w.expect("controls behind the window that are in reach", `[...document.querySelectorAll("a[href], button, input, select, textarea, [tabindex]")]
-		.filter((el) => !WB.win(`+n+`).contains(el) && !el.closest(".taskbar") && !el.closest("[inert]") && WB.shown(el))
+		.filter((el) => !WB.win(`+n+`).contains(el) && !el.closest(".taskbar, nav.task, #menu") && !el.closest("[inert]") && WB.shown(el))
 		.map((el) => el.outerHTML.slice(0, 60))`, "[]")
 	// The wheel scrolls the window's body; the page behind it stays where it was.
 	scrollable := w.get("body scrolls", `(() => { const b = WB.body(WB.win(`+n+`)); return String(b.scrollHeight > b.clientHeight + 1); })()`)
@@ -788,15 +791,16 @@ func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 		return at.length > 0 && Math.abs(g.left + g.width / 2 - m.left - m.width / 2) < 3 && at.every((r) => r.left >= m.left && r.right <= m.right && r.bottom <= m.bottom) &&
 			Math.max(...at.map((r) => r.right)) - Math.min(...at.map((r) => r.left)) > m.width / 2; })()`
 	w.wait("the map at the size of the screen", spread, 3*time.Second)
-	const onTop = `[4, innerHeight / 2, innerHeight - 4].every((y) => document.elementFromPoint(innerWidth / 2, y).closest(".window.is-max"))`
-	w.expect("the maximized map over the head and the taskbar", `String(`+onTop+`)`, "true")
+	const onTop = `(() => { const foot = document.querySelector("nav.task").getBoundingClientRect().top, at = (y) => document.elementFromPoint(innerWidth / 2, y);
+		return [4, innerHeight / 2, foot - 4].every((y) => at(y).closest(".window.is-max")) && !!at(foot + 6).closest("nav.task"); })()`
+	w.expect("the maximized map over the head and down to the taskbar", `String(`+onTop+`)`, "true")
 	p.snap("art-maximized", "")
 	w.do("a link to elsewhere on the page", chromedp.Evaluate[chromedp.Void](`void document.querySelector('.menubar a[href="#how-it-works"]').click()`))
 	w.waitState(art, "normal")
 	w.wait("the map at its own size", spread, 3*time.Second)
 	w.click("maximize "+how, btn(how, "max"))
 	w.waitState(how, "max")
-	w.expect("How it works over the head and the taskbar", `String(`+onTop+`)`, "true")
+	w.expect("How it works over the head and down to the taskbar", `String(`+onTop+`)`, "true")
 	w.key("Escape", kb.Escape)
 	w.waitState(how, "normal")
 	w.click("minimize "+how, btn(how, "min"))
