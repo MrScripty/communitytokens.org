@@ -2,8 +2,11 @@ package web
 
 import (
 	"html"
+	"io/fs"
 	"os"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -56,23 +59,20 @@ func TestSysopPage(t *testing.T) {
 	}
 }
 
-// TestInbox: the address of the human team is one constant. The page and the form's help carry it, and
-// their files name no address of their own. Without scripts the address stands there with a mail link.
+// TestInbox: the address of the human team is one constant, and so is the one for the Showcase, which the
+// form's help carries. The files of the templates name no address of their own. Without scripts the address
+// stands on the page with a mail link.
 func TestInbox(t *testing.T) {
 	if !regexp.MustCompile(`^[a-z0-9.+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$`).MatchString(Inbox) {
 		t.Fatalf("Inbox is %q, which is no address that a mail link can carry as it stands", Inbox)
 	}
-	for _, name := range []string{"sysop.html", "sysop.js", "letter.js", "showcase-help.js", "showcase-add.html"} {
+	for _, name := range []string{"index.html", "entry.html", "sysop.html", "sysop.js", "letter.js", "showcase-help.js", "showcase-add.html"} {
 		b, err := os.ReadFile(name) //nolint:gosec // G304: the names stand in the line above
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := string(b)
-		if name == "showcase-add.html" { // the rest of the form has a mail link from before
-			s = helpBlock(t, s)
-		}
-		if m := regexp.MustCompile(`[\w.+-]+@[\w-]+\.\w+`).FindString(s); m != "" {
-			t.Errorf("%s names %q, where the constant Inbox belongs", name, m)
+		if m := regexp.MustCompile(`[\w.+-]+@[\w-]+\.(?:com|org)\b`).FindString(string(b)); m != "" {
+			t.Errorf("%s names %q, where a constant of web/sysop.go belongs", name, m)
 		}
 	}
 	page := html.UnescapeString(squash(read(t, "sysop.html")))
@@ -82,8 +82,66 @@ func TestInbox(t *testing.T) {
 	if got := withoutScripts(read(t, "sysop.html")); !strings.Contains(got, Inbox) {
 		t.Error("sysop.html does not show the address as text")
 	}
-	if !strings.Contains(html.UnescapeString(helpBlock(t, addPage(Add{Takes: true}))), `data-to="`+Inbox+`"`) {
+	if !strings.Contains(html.UnescapeString(helpBlock(t, addPage(Add{Takes: true}))), `data-to="showcase@communitytokens.org"`) {
 		t.Error("the form's help does not know the address")
+	}
+}
+
+// TestRoleAddresses: each page names the address of its own subject and no other of ours (ADR 0091).
+func TestRoleAddresses(t *testing.T) {
+	ours := regexp.MustCompile(`[\w.+-]+@(?:communitytokens|economyofwisdom)\.\w+`)
+	want := map[string][]string{
+		"index.html":    {"compute@communitytokens.org"},
+		"donate.html":   {"compute@communitytokens.org", "donations@communitytokens.org"},
+		"entry.html":    {"showcase@communitytokens.org"},
+		"security.html": {"security@communitytokens.org", "sysop@communitytokens.org"},
+		"sysop.html":    {"sysop@communitytokens.org"},
+	}
+	check := func(name, page string, want []string) {
+		t.Helper()
+		got := ours.FindAllString(html.UnescapeString(page), -1)
+		slices.Sort(got)
+		if got = slices.Compact(got); !slices.Equal(got, want) {
+			t.Errorf("%s names %q, want %q", name, got, want)
+		}
+	}
+	for _, page := range pages {
+		check(page, read(t, page), want[page])
+	}
+	check("the form for makers", addPage(Add{Takes: true}), []string{"showcase@communitytokens.org"})
+	if got := visible(read(t, "security.html")); !strings.Contains(got, "through GitHub Security Advisories or security@communitytokens.org") {
+		t.Error("security.html does not say where a report of a vulnerability goes")
+	}
+}
+
+// TestNoPersonalAddress: the site's own files hold no address at economyofwisdom.com, where the team's
+// personal mail lives.
+func TestNoPersonalAddress(t *testing.T) {
+	seen := 0
+	err := fs.WalkDir(os.DirFS("."), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasSuffix(name, "_test.go") {
+			return err
+		}
+		switch path.Ext(name) {
+		case ".html", ".js", ".css", ".json", ".go", ".svg", ".txt", ".md":
+		default:
+			return nil
+		}
+		b, err := os.ReadFile(name) //nolint:gosec // G304: the names come from walking this folder
+		if err != nil {
+			return err
+		}
+		seen++
+		if strings.Contains(strings.ToLower(string(b)), "@economyofwisdom.com") {
+			t.Errorf("%s holds a personal address", name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen < 20 {
+		t.Errorf("only %d files were read", seen)
 	}
 }
 

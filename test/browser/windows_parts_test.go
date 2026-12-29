@@ -1,6 +1,6 @@
 package browser
 
-// The parts of the interface (ADR 0091) in headless Chrome, on every page in the frame: one bevel, one title
+// The parts of the interface (ADR 0094) in headless Chrome, on every page in the frame: one bevel, one title
 // bar, one grey, buttons that go down when pressed, and buttons that a thumb can press.
 //
 //	CT_BROWSER=1 go test -v -count=1 -run 'TestWindowsParts|TestButton' ./test/browser/

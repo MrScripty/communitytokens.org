@@ -11,7 +11,7 @@ The `main` branch and the latest deployed release of `ct-gateway` and `ct-agent`
 Please report security vulnerabilities privately rather than opening a public GitHub issue:
 
 - **Preferred:** Use GitHub's private vulnerability reporting (**Security** tab -> **Report a vulnerability**) on `economyofwisdom/communitytokens.org`.
-- **Email:** Send details to `sev@economyofwisdom.com` with the subject prefix `[SECURITY] communitytokens.org`.
+- **Email:** Send details to `security@communitytokens.org` with the subject prefix `[SECURITY] communitytokens.org`.
 
 Include as much of the following as you can:
 

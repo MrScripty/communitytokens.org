@@ -12,7 +12,7 @@ import (
 // cssRule finds the rules of a sheet: the selectors, and what stands between the braces.
 var cssRule = regexp.MustCompile(`(?s)([^{};]+)\{([^{}]*)\}`)
 
-// TestWindowsParts: the interface has one set of parts (ADR 0091), and frame.css draws it. Every title bar has
+// TestWindowsParts: the interface has one set of parts (ADR 0094), and frame.css draws it. Every title bar has
 // the picture of its window, which the window's button in the taskbar has too. A page's own sheet sizes a button, a window or a title bar, and leaves the bevel and
 // the blue to the frame. Lime light under a thing belongs to the boxes on the shelf.
 func TestWindowsParts(t *testing.T) {

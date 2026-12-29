@@ -7,7 +7,7 @@ import (
 )
 
 // TestDeskBars: every title bar of the desk begins with the picture of its window, as those of the site do (ADR
-// 0091), and the site has that picture.
+// 0094), and the site has that picture.
 func TestDeskBars(t *testing.T) {
 	bars := regexp.MustCompile(`class="titlebar">\s*(<[^>]*>)`).FindAllStringSubmatch(deskSource, -1)
 	picture := regexp.MustCompile(`^<img src="/([^"]+)" width="\d+" height="\d+" alt="">$`)

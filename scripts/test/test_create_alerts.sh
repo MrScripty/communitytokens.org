@@ -58,6 +58,15 @@ def changed():
     path.write_text(json.dumps(acct))
 
 
+def typed(name):
+    """The value of an option that the script hands over on standard input."""
+    assert opts[name] == "file:///dev/stdin", opts
+    return sys.stdin.read()
+
+
+if opts.get("cli-input-json") == "file:///dev/stdin":  # AWS CLI v2 opens that file twice, and finds a pipe empty then
+    print("Error parsing parameter 'cli-input-json': Invalid JSON received.", file=sys.stderr)
+    sys.exit(252)
 if fault == "offline":
     print("Could not connect to the endpoint URL", file=sys.stderr)
     sys.exit(255)
@@ -94,21 +103,17 @@ elif call == "sns get-subscription-attributes":
     s = next(s for t in acct["topics"].values() for s in t if s["Arn"] == opts["subscription-arn"])
     print(s["Signed"])
 elif call == "sns confirm-subscription":
-    assert opts == {"cli-input-json": "file:///dev/stdin"}, opts
-    said = json.load(sys.stdin)
-    if said["Token"] != "confirmme":
+    if typed("token") != "confirmme":
         stop("(InvalidParameter) when calling the ConfirmSubscription operation: Invalid token")
-    assert said["AuthenticateOnUnsubscribe"] == "true", said
-    s = acct["topics"][said["TopicArn"]][0]
-    s["Arn"], s["Signed"] = said["TopicArn"] + ":0123", "true"
+    assert opts["authenticate-on-unsubscribe"] == "true", opts
+    s = acct["topics"][opts["topic-arn"]][0]
+    s["Arn"], s["Signed"] = opts["topic-arn"] + ":0123", "true"
     changed()
     print(json.dumps({"SubscriptionArn": s["Arn"]}))
 elif call == "sns subscribe":
-    assert opts == {"cli-input-json": "file:///dev/stdin"}, opts
-    s = json.load(sys.stdin)
-    acct["topics"][s["TopicArn"]].append({"Protocol": s["Protocol"], "Arn": "PendingConfirmation", "Endpoint": s["Endpoint"]})
+    acct["topics"][opts["topic-arn"]].append({"Protocol": opts["protocol"], "Arn": "PendingConfirmation", "Endpoint": typed("notification-endpoint")})
     changed()
-    print(json.dumps(s))
+    print(json.dumps({"SubscriptionArn": "pending confirmation"}))
 else:
     print(f"stub aws: unexpected call: {args}", file=sys.stderr)
     sys.exit(2)

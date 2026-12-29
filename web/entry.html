@@ -98,7 +98,7 @@
     <div class="desk"><ul class="shelf">
       {{range .Others}}{{template "slot" (more .)}}{{end}}
     </ul></div>
-    <p class="report">Is something here against the <a href="/security#community-rules">Community Rules</a>? <a href="mailto:sev@economyofwisdom.com?subject=Showcase%20entry%20{{.Name}}">Report it by email</a>.</p>
+    <p class="report">Is something here against the <a href="/security#community-rules">Community Rules</a>? <a href="mailto:{{showcaseInbox}}?subject=Showcase%20entry%20{{.Name}}">Report it by email</a>.</p>
   </section>
 </div>
 </article>

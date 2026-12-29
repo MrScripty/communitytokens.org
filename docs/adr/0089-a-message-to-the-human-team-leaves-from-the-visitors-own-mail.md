@@ -4,6 +4,8 @@
 
 Proposed. It amends ADR 0079 (the menu of the landing page and where it folds) and
 ADR 0078 (the form for makers has help beside it).
+Amended by ADR 0091: each subject has an address of its own, and the help of the form writes to the
+Showcase's.
 
 ## Context
 

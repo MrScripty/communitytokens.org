@@ -135,7 +135,11 @@ func (f Frame) BodyClass() string {
 
 // frames is a fresh set of the templates in frame.html. A set takes no further template once it has written.
 func frames() *template.Template {
-	return template.Must(template.New("frame").Funcs(template.FuncMap{"inbox": func() string { return Inbox }}).Parse(frameSource))
+	return template.Must(template.New("frame").Funcs(template.FuncMap{
+		"inbox":         func() string { return Inbox },
+		"computeInbox":  func() string { return ComputeInbox },
+		"showcaseInbox": func() string { return ShowcaseInbox },
+	}).Parse(frameSource))
 }
 
 var framePage = frames()

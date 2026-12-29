@@ -1264,7 +1264,7 @@ func TestNetworkMapControls(t *testing.T) {
 					};
 					let under = el.parentElement;
 					while (getComputedStyle(under).backgroundColor === "rgba(0, 0, 0, 0)") under = under.parentElement;
-					const ring = s.boxShadow.match(/^(rgb\([^)]*\)) 0px 0px 0px (\d+)px/); // a button has its focus in a ring around it (ADR 0091)
+					const ring = s.boxShadow.match(/^(rgb\([^)]*\)) 0px 0px 0px (\d+)px/); // a button has its focus in a ring around it (ADR 0094)
 					const drawn = s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 ? s.outlineColor : ring && ring[2] >= 2 ? ring[1] : "";
 					const [lo, hi] = [light(drawn || "0, 0, 0"), light(getComputedStyle(under).backgroundColor)].sort((a, b) => a - b);
 					return { ID: el.id, W: r.width, H: r.height, Contrast: drawn ? (hi + 0.05) / (lo + 0.05) : 0,

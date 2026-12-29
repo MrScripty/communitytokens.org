@@ -475,7 +475,7 @@ func TestControlRoomCards(t *testing.T) {
 }
 
 // TestControlRoomOneGreen: with many computers and two browser tabs that answer, each window shows one green
-// button at the most (ADR 0091): Chat on the card in view.
+// button at the most (ADR 0094): Chat on the card in view.
 func TestControlRoomOneGreen(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startControlRoom(t)

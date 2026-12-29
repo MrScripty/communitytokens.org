@@ -306,7 +306,7 @@ func TestMakerEntryBody(t *testing.T) {
 		"Game by <bdi>Ada</bdi>", "<bdi>The moss</bdi>", "<bdi>A line about it.</bdi>", `target="_blank" rel="noopener noreferrer nofollow"`,
 		"play.<wbr>moss.<wbr>example.<wbr>org", "another site", "How it was made", "One evening. Then a night.</p>", "<p>Two mornings.</p>", "Costs money", "Play with <br>community computers",
 		"<h3>Where it opens</h3><p>It opens at play.", "It costs money, on its maker's own site.",
-		`href="mailto:sev@economyofwisdom.com?subject=Showcase%20entry%20moss"`, "belong to their maker",
+		`href="mailto:showcase@communitytokens.org?subject=Showcase%20entry%20moss"`, "belong to their maker",
 		`<meta name="twitter:card" content="summary_large_image">`, `<meta property="og:image" content="https://x/showcase/moss/preview.png?v=1">`,
 	} {
 		if !strings.Contains(page, want) {
