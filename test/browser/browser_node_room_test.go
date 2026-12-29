@@ -82,7 +82,7 @@ func TestBrowserNodePicksForTheCPU(t *testing.T) {
 	openShowcase(p.tab, s.origin+"/browser-node")
 	p.contains("#cap-webgpu", "Unavailable in this browser")
 	p.want("the choice", chosenModel, "stories15M-wasm")
-	p.contains("#bn-load-note", "WebGPU is unavailable here, so a small model for the CPU is chosen.")
+	p.contains("#bn-load-note", "WebGPU is unavailable here, so a small model for the CPU is chosen. The first load downloads ~61 MB.")
 	if !eval[bool](p.tab, "the choice in sight", `(() => { const l = document.querySelector(".models").getBoundingClientRect(), r = document.querySelector(".row:has(:checked)").getBoundingClientRect(); return r.top >= l.top && r.bottom <= l.bottom; })()`) {
 		t.Error("the list does not show the model that is chosen")
 	}
@@ -90,6 +90,7 @@ func TestBrowserNodePicksForTheCPU(t *testing.T) {
 		t.Errorf("the choice scrolled the page by %.0f px", y)
 	}
 	p.startLoad(webLLMModel)
+	p.contains("#bn-load-note", "The first load downloads "+eval[string](p.tab, "what the row says", `document.querySelector(".row:has(:checked) .first").textContent`)+". The model comes from Hugging Face")
 	p.contains("#bn-load-status", "WebGPU is unavailable in this browser.")
 	p.want("the error colour", `document.getElementById("bn-load-status").classList.contains("error")`, "true")
 }

@@ -21,31 +21,32 @@
             <noscript><p class="bad">BrowserNode.exe needs JavaScript.</p></noscript>
             <fieldset class="field" id="bn-model">
               <legend class="label">Model</legend>
+              <!-- What each one downloads was asked for at the addresses that the page uses: browser_node_test.go has the bytes. -->
               <div class="rows models">
                 <h4 id="bn-fast">Phone &amp; fast WebGPU (376 MB - 2.5 GB VRAM)</h4>
                 <ul role="group" aria-labelledby="bn-fast">
-                  <li><label class="row"><input type="radio" name="bn-model" value="SmolLM2-360M-Instruct-q4f16_1-MLC" checked> <b>SmolLM2 360M Instruct</b> <small>WebGPU + WASM · ~376 MB VRAM · fastest</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 0.5B Instruct</b> <small>WebGPU + WASM · ~945 MB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 1.5B Instruct</b> <small>WebGPU + WASM · ~1.6 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="SmolLM2-1.7B-Instruct-q4f16_1-MLC"> <b>SmolLM2 1.7B Instruct</b> <small>WebGPU + WASM · ~1.8 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-3B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 3B Instruct</b> <small>WebGPU + WASM · ~2.5 GB VRAM</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="SmolLM2-360M-Instruct-q4f16_1-MLC" checked> <b>SmolLM2 360M Instruct</b> <small>WebGPU + WASM · ~376 MB VRAM · <span class="first">~215 MB</span> to download · fastest</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 0.5B Instruct</b> <small>WebGPU + WASM · ~945 MB VRAM · <span class="first">~293 MB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 1.5B Instruct</b> <small>WebGPU + WASM · ~1.6 GB VRAM · <span class="first">~884 MB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="SmolLM2-1.7B-Instruct-q4f16_1-MLC"> <b>SmolLM2 1.7B Instruct</b> <small>WebGPU + WASM · ~1.8 GB VRAM · <span class="first">~974 MB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-3B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 3B Instruct</b> <small>WebGPU + WASM · ~2.5 GB VRAM · <span class="first">~1.8 GB</span> to download</small></label></li>
                 </ul>
                 <h4 id="bn-large">Laptop &amp; Desktop WebGPU (3.4 - 6.4 GB VRAM)</h4>
                 <ul role="group" aria-labelledby="bn-large">
-                  <li><label class="row"><input type="radio" name="bn-model" value="gemma-4-E2B-it-q4f16_1-MLC"> <b>Gemma 4 E2B Instruct</b> <small>WebGPU + WASM · ~3.4 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3.5-4B-q4f16_1-MLC"> <b>Qwen 3.5 4B</b> <small>WebGPU + WASM · ~3.9 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Mistral-7B-Instruct-v0.3-q4f16_1-MLC"> <b>Mistral 7B Instruct v0.3</b> <small>WebGPU + WASM · ~4.6 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Llama-3.1-8B-Instruct-q4f16_1-MLC"> <b>Llama 3.1 8B Instruct</b> <small>WebGPU + WASM · ~5.0 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="DeepSeek-R1-Distill-Llama-8B-q4f16_1-MLC"> <b>DeepSeek-R1 Distill Llama 8B</b> <small>WebGPU + WASM · ~5.0 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-7B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 7B Instruct</b> <small>WebGPU + WASM · ~5.1 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 Coder 7B Instruct</b> <small>WebGPU + WASM · ~5.1 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3-8B-q4f16_1-MLC"> <b>Qwen 3 8B</b> <small>WebGPU + WASM · ~5.7 GB VRAM</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3.5-9B-q4f16_1-MLC"> <b>Qwen 3.5 9B</b> <small>WebGPU + WASM · ~6.4 GB VRAM</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="gemma-4-E2B-it-q4f16_1-MLC"> <b>Gemma 4 E2B Instruct</b> <small>WebGPU + WASM · ~3.4 GB VRAM · <span class="first">~2.8 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3.5-4B-q4f16_1-MLC"> <b>Qwen 3.5 4B</b> <small>WebGPU + WASM · ~3.9 GB VRAM · <span class="first">~2.4 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Mistral-7B-Instruct-v0.3-q4f16_1-MLC"> <b>Mistral 7B Instruct v0.3</b> <small>WebGPU + WASM · ~4.6 GB VRAM · <span class="first">~4.1 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Llama-3.1-8B-Instruct-q4f16_1-MLC"> <b>Llama 3.1 8B Instruct</b> <small>WebGPU + WASM · ~5.0 GB VRAM · <span class="first">~4.5 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="DeepSeek-R1-Distill-Llama-8B-q4f16_1-MLC"> <b>DeepSeek-R1 Distill Llama 8B</b> <small>WebGPU + WASM · ~5.0 GB VRAM · <span class="first">~4.5 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-7B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 7B Instruct</b> <small>WebGPU + WASM · ~5.1 GB VRAM · <span class="first">~4.3 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 Coder 7B Instruct</b> <small>WebGPU + WASM · ~5.1 GB VRAM · <span class="first">~4.3 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3-8B-q4f16_1-MLC"> <b>Qwen 3 8B</b> <small>WebGPU + WASM · ~5.7 GB VRAM · <span class="first">~4.6 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3.5-9B-q4f16_1-MLC"> <b>Qwen 3.5 9B</b> <small>WebGPU + WASM · ~6.4 GB VRAM · <span class="first">~5.1 GB</span> to download</small></label></li>
                 </ul>
                 <h4 id="bn-small">Built-in &amp; CPU WebAssembly fallbacks</h4>
                 <ul role="group" aria-labelledby="bn-small">
                   <li><label class="row"><input type="radio" name="bn-model" value="browser-ai"> <b>Browser built-in on-device AI</b> <small>Chrome/Edge, which may download its model first</small></label></li>
-                  <li><label class="row"><input type="radio" name="bn-model" value="stories15M-wasm"> <b>TinyStories 15M CPU fallback</b> <small>WebAssembly only · 60 MB</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="stories15M-wasm"> <b>TinyStories 15M CPU fallback</b> <small>WebAssembly only · <span class="first">~61 MB</span> to download</small></label></li>
                   <li><label class="row"><input type="radio" name="bn-model" value="local-bin-wasm"> <b>Load local Llama2 .bin + tokenizer.bin from disk</b> <small>CPU WASM</small></label></li>
                 </ul>
               </div>
@@ -74,7 +75,7 @@
             <div class="says">
               <p id="bn-load-status" role="status"></p>
               <p id="bn-load-took"></p>
-              <p class="hint" id="bn-load-note">The model comes from Hugging Face, and this browser keeps it for the next time while it has room.</p>
+              <p class="hint" id="bn-load-note">The first load downloads ~215 MB. The model comes from Hugging Face, and this browser keeps it for the next time while it has room.</p>
             </div>
             <p class="hint best">Best in desktop Chrome, Edge or Brave (full WebGPU support for 3B to 9B models); phones and Safari work best with the 360M to 1.7B models or the CPU WebAssembly fallback.</p>
           </section>

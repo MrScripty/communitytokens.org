@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -54,5 +55,67 @@ func TestBrowserNodePageCopy(t *testing.T) {
 	}
 	if !strings.Contains(read(t, "browser-node-engine.js"), `from "/vendor/web-llm.js"`) {
 		t.Error("browser-node-engine.js does not fetch WebLLM")
+	}
+}
+
+// downloads are the bytes that a browser fetches the first time for each model of BrowserNode.exe, asked for on
+// 28 December 2026 at the addresses that the page uses. For WebLLM's models that is the sum of the parts in
+// tensor-cache.json, the tokenizer of the model at huggingface.co/mlc-ai, and the model's program (.wasm) in
+// v0_2_87/base of mlc-ai/binary-mlc-llm-libs. For TinyStories it is stories15M.bin and tokenizer.bin.
+var downloads = map[string]int64{
+	"SmolLM2-360M-Instruct-q4f16_1-MLC":        203_614_080 + 2_104_556 + 6_612_452,
+	"Qwen2.5-0.5B-Instruct-q4f16_1-MLC":        277_996_288 + 7_031_645 + 5_742_843,
+	"Qwen2.5-1.5B-Instruct-q4f16_1-MLC":        868_547_584 + 7_031_645 + 6_225_379,
+	"SmolLM2-1.7B-Instruct-q4f16_1-MLC":        962_793_472 + 2_104_556 + 6_662_445,
+	"Qwen2.5-3B-Instruct-q4f16_1-MLC":          1_736_187_904 + 7_031_645 + 6_440_745,
+	"gemma-4-E2B-it-q4f16_1-MLC":               2_797_577_798 + 32_169_626 + 12_053_022,
+	"Qwen3.5-4B-q4f16_1-MLC":                   2_367_117_312 + 12_807_982 + 7_671_593,
+	"Mistral-7B-Instruct-v0.3-q4f16_1-MLC":     4_077_395_968 + 1_961_548 + 6_265_600,
+	"Llama-3.1-8B-Instruct-q4f16_1-MLC":        4_517_404_672 + 9_084_449 + 7_106_226,
+	"DeepSeek-R1-Distill-Llama-8B-q4f16_1-MLC": 4_517_404_672 + 9_084_480 + 7_106_226,
+	"Qwen2.5-7B-Instruct-q4f16_1-MLC":          4_284_263_424 + 7_031_645 + 6_358_681,
+	"Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC":    4_284_263_424 + 7_031_645 + 6_358_681,
+	"Qwen3-8B-q4f16_1-MLC":                     4_607_731_712 + 11_422_654 + 6_875_765,
+	"Qwen3.5-9B-q4f16_1-MLC":                   5_038_040_064 + 12_807_982 + 7_693_529,
+	"stories15M-wasm":                          60_816_028 + 433_869,
+}
+
+// TestBrowserNodeDownloads: beside each model's memory stands what its first load downloads, before anybody
+// presses the button: a phone's plan pays for it. The library that runs WebLLM's models, which comes with the
+// first of them, counts too.
+func TestBrowserNodeDownloads(t *testing.T) {
+	library := int64(len(newFile([]byte(read(t, "vendor/web-llm.js")), types[".js"]).pack().packed()))
+	page := parsePage(t, "browser-node.html", read(t, "browser-node.html"))
+	for _, row := range page.find(byClass("row")) {
+		in := row.find(byTag("input"))
+		if len(in) != 1 || in[0].attr["name"] != "bn-model" {
+			continue
+		}
+		name := in[0].attr["value"]
+		first := row.find(byClass("first"))
+		n, known := downloads[name]
+		if !known {
+			if name != "browser-ai" && name != "local-bin-wasm" || len(first) != 0 {
+				t.Errorf("%s: nobody has measured its download, and the page gives %d figures", name, len(first))
+			}
+			continue
+		}
+		if strings.HasSuffix(name, "-MLC") {
+			n += library
+		}
+		want := fmt.Sprintf("~%.0f MB", float64(n)/1e6)
+		if n >= 1e9 {
+			want = fmt.Sprintf("~%.1f GB", float64(n)/1e9)
+		}
+		if len(first) != 1 || first[0].textContent() != want || !strings.Contains(squash(row.textContent()), want+" to download") {
+			t.Errorf("%s: its row reads %q, want %s to download", name, squash(row.textContent()), want)
+		}
+	}
+	if note := page.find(byID("bn-load-note"))[0].textContent(); !strings.HasPrefix(note, "The first load downloads ~215 MB.") {
+		t.Errorf("beside the button stands %q, want the download of the model that is chosen", note)
+	}
+	// tinyllamas has the weights alone. The tokenizer stands in the repository of llama2.c.
+	if !strings.Contains(read(t, "browser-node.js"), `tokURL: "https://raw.githubusercontent.com/karpathy/llama2.c/master/tokenizer.bin"`) {
+		t.Error("browser-node.js fetches the tokenizer of TinyStories from an address that does not have it")
 	}
 }

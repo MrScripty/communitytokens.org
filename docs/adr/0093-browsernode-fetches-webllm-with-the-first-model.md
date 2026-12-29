@@ -24,6 +24,11 @@ and 700 KB on a phone. `TestNoHTMLSinks` refuses `import()` in our scripts.
 - **The wait shows the engine's own figures.** What loads, how much of it and for how long stand in
   place of the list of models. The figures are WebLLM's reports, or the bytes that the page counts for
   the CPU's model, and a figure that nobody gives is a dash. One line afterwards says how long the load took.
+- **Each model says what its first load downloads,** beside the memory it takes and before the press,
+  since a phone's plan pays for it. The figures are sums of bytes, asked for on 28 December 2026 at the
+  addresses that the page uses: the parts in the model's `tensor-cache.json`, its tokenizer, its program and
+  our packed library. `web/browser_node_test.go` has them, and the test holds the page to them. The browser's
+  built-in model has no such figure, since the browser gives none.
 - **Without WebGPU the page chooses the model for the CPU,** so the first press works there too. It
   leaves a choice that somebody has made alone.
 - **A check of the browser has eight seconds.** A browser may take long to answer for its GPU or for
