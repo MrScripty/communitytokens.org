@@ -30,7 +30,7 @@ func (c *aheadClock) forward(d time.Duration) { c.by.Add(int64(d)) }
 func nextMail(t *testing.T, s *site) (subject, text string) {
 	t.Helper()
 	out := filepath.Join(s.gw.AlertDir, "out")
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); pause(t.Context(), 200*time.Millisecond) {
 		files, _ := filepath.Glob(filepath.Join(out, "*.mail"))
 		if len(files) == 0 {
 			continue
