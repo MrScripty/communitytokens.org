@@ -216,7 +216,7 @@ sequenceDiagram
 
 | # | Check | Refuses when | Line |
 |---|---|---|---|
-| 1 | Host address | `deploy/aws/infra.env`, read as text and left unexecuted, lacks a valid `ELASTIC_IP` or `SSH_USER` | `deploy/deploy.sh:78-92`, `deploy/deploy.sh:405` |
+| 1 | Host address | the target file (`deploy/targets/` or `deploy/aws/`), read as text and left unexecuted, lacks a DNS `SSH_HOST`, valid `SSH_PORT`, or valid `SSH_USER` | `deploy/target.sh`; `deploy/deploy.sh` |
 | 2 | Demo day | today in America/Vancouver is 2026-12-16 and `--demo-day-override` is absent; guard rule C9 denies the flag to agents | `deploy/deploy.sh:53`, `deploy/deploy.sh:94-101`, `deploy/deploy.sh:431`, `tools/cmd/guard/tables.go:274` |
 | 3 | Clean tree | `git status --porcelain` shows any change | `deploy/deploy.sh:263-264` |
 | 4 | On the gate's branch | after `git fetch --prune`, HEAD is on no branch the gate accepts, or origin cannot be reached. The gate reads the branch heads from `git ls-remote --heads origin`, and a local ref counts for nothing. The `deploy.sh` on `origin/main` holds the exact line `readonly RELEASE_GATE=origin-main` (`deploy/deploy.sh:56`), so only `origin/main` is accepted. The script still carries a fallback to `origin/build/demo` for a `main` whose `deploy.sh` lacks that line; `scripts/test/test_deploy_gate.sh` tests both cases | `deploy/deploy.sh:53-57`, `deploy/deploy.sh:169-203`, `deploy/deploy.sh:259-276` |
@@ -318,7 +318,7 @@ A row in `scripts/tools.lock` is the only way a tool binary reaches a gate (`scr
 | actionlint | 1.7.12 | `scripts/tools.lock` | same | `scripts/tools.lock:16-17` |
 | govulncheck | v1.10.0 | `tools/go.mod`, named by a go-module row in `scripts/tools.lock` | `go.sum`; built with `-mod=readonly` from the tools module | `scripts/tools.lock:18`, `tools/go.mod:17`, `scripts/tools.sh:111-121` |
 | Caddy, for one selftest | 2.11.9 | `scripts/tools.lock` | SHA-256; used only by `scripts/test/test_caddy_logs.sh` | `scripts/tools.lock:6-8`, `scripts/tools.lock:19-20` |
-| Caddy on the host | 2.11.9, linux-arm64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh:41-46`, `deploy/remote.sh:298-304` |
+| Caddy on the host | 2.11.9, linux-arm64 and linux-amd64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh` |
 | actions/checkout | v7.0.1 | both workflows, by 40-character SHA | the lint stage refuses an unpinned or third-party action, and the repository setting requires SHA pinning | `.github/workflows/ci.yml:56`, `check.sh:433-469`, `scripts/repo-settings.sh:44` |
 | actions/cache | v6.1.0 | both workflows, by SHA | same | `.github/workflows/ci.yml:82` |
 | actions/upload-artifact | v7.0.2 | `nightly.yml`, by SHA | same | `.github/workflows/nightly.yml:77` |

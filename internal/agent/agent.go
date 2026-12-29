@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.34"
+	Version  = "0.1.35"
 	Revision = "dev"
 )
 
@@ -450,17 +450,56 @@ func loopbackHost(h string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// checkServer accepts the gateway's address: https, or http to this computer for local runs. It
-// returns the address as scheme://host[:port].
+// numericIPLiteral reports whether h is a numeric IP address spelling (dotted decimal, octal,
+// hexadecimal, or single integer), which net.ParseIP misses in non-canonical forms.
+func numericIPLiteral(h string) bool {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	if h == "" {
+		return false
+	}
+	parts := strings.Split(h, ".")
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		if strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X") {
+			if len(p) == 2 {
+				return false
+			}
+			for _, r := range p[2:] {
+				if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+					return false
+				}
+			}
+			continue
+		}
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// checkServer accepts the gateway's address: https with a DNS name, or loopback (http or https)
+// for local runs. It returns the address as scheme://host[:port].
 func checkServer(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		(u.Path != "" && u.Path != "/") {
 		return "", fmt.Errorf("server %q must be an address such as %s", raw, DefaultServer)
 	}
+	host := u.Hostname()
+	loopback := loopbackHost(host)
 	switch {
 	case u.Scheme == "https":
-	case u.Scheme == "http" && loopbackHost(u.Hostname()):
+		if !loopback && numericIPLiteral(host) {
+			return "", fmt.Errorf("server %q must name a host by DNS, such as %s", raw, DefaultServer)
+		}
+	case u.Scheme == "http" && loopback:
 	default:
 		return "", fmt.Errorf("server %q must use https", raw)
 	}

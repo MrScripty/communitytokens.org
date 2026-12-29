@@ -54,9 +54,10 @@
 # a late rollback never undoes a later deploy. --status prints the host's state, the last nightly
 # copy in S3 with a warning past 36 hours, the lock and recent jobs; it and --follow work on any day.
 #
-# SSH is ubuntu@ELASTIC_IP with ~/.ssh/id_rsa (CT_SSH_KEY names another key), no agent or port
-# forwarding. The security group admits SSH only from the operator's address: when that has changed,
-# SSH fails and the script stops (docs/operations.md, "When SSH is out of reach").
+# SSH is SSH_USER@SSH_HOST (by DNS name, never by IP address) with ~/.ssh/id_rsa (CT_SSH_KEY names
+# another key), no agent or port forwarding. The firewall or security group admits SSH only from the
+# operator's address: when that has changed, SSH fails and the script stops (docs/operations.md,
+# "When SSH is out of reach").
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
@@ -66,6 +67,7 @@ readonly DEMO_DAY=2026-12-16
 readonly RELEASE_GATE=origin-main
 readonly INTERIM_BRANCH=build/demo
 readonly REPO=economyofwisdom/communitytokens.org
+readonly GATEWAYS="ct-gateway-linux-arm64 ct-gateway-linux-amd64"
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64
 	ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 readonly EXECS="ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64"
@@ -90,19 +92,33 @@ die() {
 source "${here}/target.sh"
 target=
 self=deploy/deploy.sh # this script with its --target, for the messages that say what to run
-load_infra() {        # load_infra NAME: the gateway to work on, "" for the hub
+load_infra() { # load_infra NAME: the gateway to work on, "" for the hub
 	load_target "$1" "${here}/aws"
 	need_server
-	target=${SSH_USER}@${ELASTIC_IP}
+	target=${SSH_USER}@${SSH_HOST}
 	if [[ -n "${target_name}" ]]; then self="${self} --target ${target_name}"; fi
 }
 
 # render_config: for a target, copy the files a host gets to a temporary folder with the target's
 # domain and name filled in, and upload those. The hub alone takes entries for the showcase and mails its
-# steward about them, so a target's unit loses both flags (ADR 0078, 0090). The hub's files are uploaded from the checkout.
+# steward about them, so a target's unit loses both flags (ADR 0078, 0090). When the hub uses
+# deploy/targets/hub.env with its own backup or alert file, stage those under aws/ names too.
 render_config() {
 	local out=${ctl}/config f line
-	if [[ -z "${target_name}" ]]; then return 0; fi
+	if [[ -z "${target_name}" ]]; then
+		if [[ "${target_backup}" = "${here}/aws/backup.env" && "${target_alert}" = "${here}/aws/alert.env" ]]; then
+			return 0
+		fi
+		mkdir -p "${out}/aws"
+		for f in remote.sh Caddyfile ct-gateway.service caddy.service ct-backup.sh ct-backup.service ct-backup.timer \
+			ct-alert.sh ct-alert.service ct-alert.timer; do
+			if [[ -f "${here}/${f}" ]]; then cp "${here}/${f}" "${out}/${f}"; fi
+		done
+		if [[ -f "${target_backup}" ]]; then cp "${target_backup}" "${out}/aws/backup.env"; fi
+		if [[ -f "${target_alert}" ]]; then cp "${target_alert}" "${out}/aws/alert.env"; fi
+		config=${out}
+		return 0
+	fi
 	mkdir -p "${out}/aws"
 	for f in caddy.service ct-beacon.service ct-backup.sh ct-backup.service ct-backup.timer; do
 		if [[ -f "${here}/${f}" ]]; then cp "${here}/${f}" "${out}/${f}"; fi
@@ -145,7 +161,8 @@ job_done=0
 init_ssh() {
 	ctl=$(mktemp -d "${TMPDIR:-/tmp}/ct-deploy.XXXXXX")
 	ssh_opts=(-i "${CT_SSH_KEY:-${HOME}/.ssh/id_rsa}" -o IdentitiesOnly=yes -o BatchMode=yes
-		-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${here}/aws/known_hosts"
+		-o StrictHostKeyChecking=yes -o CheckHostIP=no -o "Port=${SSH_PORT}"
+		-o "UserKnownHostsFile=${target_known_hosts}"
 		-o ForwardAgent=no -o ClearAllForwardings=yes
 		-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ControlMaster=auto
 		-o "ControlPath=${ctl}/ssh" -o ControlPersist=300)
@@ -186,7 +203,7 @@ connect() {
 		address=$(curl -fsS --max-time 5 https://checkip.amazonaws.com || echo unknown)
 		die "SSH to ${target} failed. This computer's public address is ${address}; the security group admits SSH only from the operator's address. An agent or a helper stops here, reports this, and leaves the security group as it is. Sev follows docs/operations.md, \"When SSH is out of reach\"."
 	fi
-	say "connected; host key matches deploy/aws/known_hosts"
+	say "connected; host key matches ${target_known_hosts#"${root}/"}"
 }
 
 valid_job_id() { [[ "$1" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z0-9]+$ ]]; }
@@ -314,7 +331,7 @@ local_checks() { # sets rev
 	ci_green "${commit}" ||
 		die "commit ${rev} has not passed CI: deploy a commit whose ci-status check runs all succeeded (definition of done, item 7)"
 
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do
+	for f in ${GATEWAYS} ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do
 		[[ -f "${dist}/${f}" ]] || die "dist/${f} is missing: run scripts/build.sh"
 	done
 	(cd "${dist}" && shasum -a 256 --check --quiet SHA256SUMS) || die "dist/ does not match dist/SHA256SUMS: run scripts/build.sh"
@@ -339,7 +356,7 @@ files=()
 upload_files() { # the files a deploy uploads, into files
 	local f
 	files=()
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
+	for f in ${GATEWAYS} ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
 	for f in remote.sh Caddyfile ct-gateway.service caddy.service; do files+=("${config}/${f}"); done
 	# The nightly copy to S3 (ADR 0061). A missing part leaves the deploy to go on, and the host warns.
 	for f in ct-backup.sh ct-backup.service ct-backup.timer aws/backup.env; do
@@ -522,7 +539,7 @@ main() {
 		if ! site_checks deploy; then
 			if ! host_rollback "${deployed}"; then
 				if [[ -z "${current}" ]]; then
-					say "a first deploy has no earlier release to go back to: check that ${DOMAIN} leads to ${ELASTIC_IP}, then deploy again"
+					say "a first deploy has no earlier release to go back to: check that ${DOMAIN} leads to ${SSH_HOST}, then deploy again"
 				else
 					say "the rollback failed (the reason is above): see ${self} --status"
 				fi
