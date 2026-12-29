@@ -133,8 +133,15 @@
     if (words.length > 0) {
       const about = texts.filter((t) => has(t.asked)); // what the question is about comes first
       found = about.concat(texts.filter((t) => !about.includes(t) && has(t.all)));
-      if (found.length === 0) { // each word alone, in the questions and the words that people have for them
-        found = texts.filter((t) => words.some((w) => t.asked.includes(" " + w)));
+      if (found.length === 0) { // each word alone, and a word that few questions share counts more
+        const marks = new Map(texts.map((t) => [t, 0]));
+        for (const w of words) {
+          const those = texts.filter((t) => t.asked.includes(" " + w));
+          for (const t of those) {
+            marks.set(t, marks.get(t) + 1 / those.length);
+          }
+        }
+        found = texts.filter((t) => marks.get(t) > 0).sort((a, b) => marks.get(b) - marks.get(a));
       }
     }
     rows.replaceChildren(...found.map((t) => {

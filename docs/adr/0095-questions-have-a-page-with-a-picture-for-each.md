@@ -22,15 +22,18 @@ book is open at a time.
   button to the full answer. `/security` keeps its five rules and five answers, with their details, and leads back.
 - **The site has one FAQ.** The page at `/security` is called Security & Privacy. Its window keeps the name
   SecurityFAQ.exe.
-- **Every answer is in the page the server sends.** Without a script all books lie open under each other. With one,
+- **Every answer is in the page the server sends.** Without a script all books lie open under each other, and the
+  search and the buttons that copy a link are out of sight. With one,
   the shut books are `hidden="until-found"`, so the browser's own search still opens them.
 - **Each question has an address,** such as `/faq#stop`, and a button that copies it. The link opens the book and the
   answer.
 - **The search knows the words that people use.** Each question carries a list of them, `data-words`, so "bill" finds
-  the one on electricity. It runs in the page, and what somebody types there goes nowhere.
+  the one on electricity. In a whole sentence the word that few questions share counts most. It runs in the page, and what
+  somebody types there goes nowhere.
 - **Each question has a picture that explains it:** a strip of 4 or 8 frames of 160 by 90 dots in lossless WebP,
   through which the style sheet steps. The first frame tells the idea, and whoever takes no motion sees that one. The 29
-  pictures weigh 78 KB. The scripts in `docs/art/faq/` draw them.
+  pictures weigh 78 KB. The scripts in `docs/art/faq/` draw them. A page may cut 14 of the 160 dots on each side, and the
+  drawings keep nothing there that matters.
 - **The page writes no figure that a gateway sets.** The limits of a key come from `/api/site`, and the address for programs
   gets the page's own host, since the same page stands on every gateway (ADR 0062).
 - **The source of each answer stands above it** in `web/faq.html`, in a comment that the site does not send. Whoever

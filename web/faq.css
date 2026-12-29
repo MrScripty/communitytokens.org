@@ -385,6 +385,15 @@
   font-size: 18px;
 }
 
+/* the sign is drawn, and a screen reader says by itself whether the drawer is open */
+.q .fold > summary::before {
+  content: "+" / "";
+}
+
+.q .fold[open] > summary::before {
+  content: "\2212" / "";
+}
+
 .q .fold > summary:hover {
   text-decoration: underline;
 }

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto/accessibility"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -96,6 +97,45 @@ func TestFAQLinks(t *testing.T) {
 	}
 }
 
+// TestFAQForEars: what a screen reader is told. Each drawer is named after its question, without the plus sign that is
+// drawn on it, and the search says how many answers it found, or that there are none.
+func TestFAQForEars(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	p := newTab(t, viewport{name: "faq-ears", width: 390, height: 844, scale: 1, mobile: true})
+	openShowcase(p, s.origin+"/faq")
+	names := func(role string) []string {
+		t.Helper()
+		tree, err := chromedp.Call(p.ctx, accessibility.GetFullAXTree, accessibility.GetFullAXTreeParams{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, n := range tree.Nodes {
+			if !n.Ignored && n.Role != nil && n.Name != nil && string(n.Role.Value) == jsString(role) {
+				out = append(out, strings.Trim(string(n.Name.Value), `"`))
+			}
+		}
+		return out
+	}
+	drawers := names("DisclosureTriangle")
+	if len(drawers) != 11 {
+		t.Errorf("the first book has %d drawers for a screen reader, want 11", len(drawers))
+	}
+	for _, name := range drawers {
+		if !strings.HasPrefix(name, "Tell me more") || !strings.HasSuffix(name, "?") {
+			t.Errorf("a drawer is called %q", name)
+		}
+	}
+	for _, c := range []struct{ word, says string }{{"price", "1 answer found."}, {"zebra", "We found none with that word. Try another."}} {
+		findsFor(p, c.word)
+		if got := eval[string](p, "the live region", `document.querySelector('#find [role="status"]').textContent`); got != c.says {
+			t.Errorf("looking for %q says %q, want %q", c.word, got, c.says)
+		}
+	}
+	p.finish(s)
+}
+
 // findsFor types what somebody looks for into the search and gives the questions that it finds.
 func findsFor(p *tab, text string) []string {
 	p.t.Helper()
@@ -113,6 +153,10 @@ func TestFAQFind(t *testing.T) {
 	for text, want := range map[string]string{
 		"bitcoin": "#coin", "is this a scam": "#coin", "my kids": "#children", "grandchildren": "#children", "bill": "#power", "Is it free?": "#free", "price": "#free",
 		"hacker": "#safe", "google": "#kept", "old laptop": "#can-mine", "uninstall": "#stop", "Pâssword": "#lost-key", "homework": "#trust", "curl": "#api", "no answer": "#slow", "embedding": "#model",
+		// whole sentences: the word that few questions share counts most
+		"Is it safe for my kids to use?": "#children", "who are you": "#who", "what is the cost of electricity": "#power", "is this app a virus": "#safe",
+		"is this legit": "#coin", "where are the servers": "#who", "is my chat private": "#private", "how do i turn it off": "#stop", "how much money can i make": "#get",
+		"how do i get an invite code": "#join", "make a picture": "#do", "is this chatgpt": "#what", "unlimited": "#limits", "will it hurt my computer": "#safe",
 	} {
 		if got := findsFor(p, text); len(got) == 0 || got[0] != want {
 			t.Errorf("%q finds %q, want %s first", text, got, want)
@@ -238,7 +282,7 @@ func TestFAQWithoutScripts(t *testing.T) {
 			if eval[bool](p, "the search", `document.getElementById("find").checkVisibility()`) {
 				t.Error("the search shows, and does nothing without a script")
 			}
-			if got := eval[[]string](p, "buttons that need a script", `[...document.querySelectorAll("button, input")].filter((b) => b.checkVisibility() && !b.hasAttribute("popovertarget")).map((b) => b.getAttribute("aria-label") || b.textContent.trim())`); len(got) > 0 {
+			if got := eval[[]string](p, "buttons that need a script", `[...document.querySelectorAll("button, input, .hash")].filter((b) => b.checkVisibility() && !b.hasAttribute("popovertarget")).map((b) => b.getAttribute("aria-label") || b.textContent.trim())`); len(got) > 0 {
 				t.Errorf("without scripts the page shows %q, which do nothing", got)
 			}
 			p.do("tell me more", chromedp.Click(chromedp.CSS("#power summary")))
