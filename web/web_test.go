@@ -804,6 +804,80 @@ func contrast(a, b string) float64 {
 	return (la + 0.05) / (lb + 0.05)
 }
 
+// TestSheetsContrast: in the sheets that the pages load, a rule that names both its ground and the colour of its words in
+// plain colours reaches WCAG AA, 4.5:1. The browser tests measure what the pages show, with the grounds that a rule
+// takes from elsewhere (TestShowcasePagesReadable).
+func TestSheetsContrast(t *testing.T) {
+	var sheets []string
+	for _, p := range sitePages {
+		for _, m := range regexp.MustCompile(`<link rel="stylesheet" href="/([a-z/_-]+\.css)"`).FindAllStringSubmatch(read(t, p.file), -1) {
+			sheets = append(sheets, m[1])
+		}
+	}
+	slices.Sort(sheets)
+	sheets = append(slices.Compact(sheets), "_/messenger.css")
+	if len(sheets) < 12 || !slices.Contains(sheets, "frame.css") {
+		t.Fatalf("the pages load %q", sheets)
+	}
+	comment, varOf := regexp.MustCompile(`(?s)/\*.*?\*/`), regexp.MustCompile(`^var\((--[a-z0-9-]+)\)$`)
+	named := map[string]string{"white": "#ffffff", "black": "#000000"}
+	pairs := 0
+	for _, name := range sheets {
+		css := ""
+		switch name {
+		case "entries.css":
+			css = served(t, "/entries.css")
+		case "_/messenger.css":
+			css = readChat(t, "messenger.css")
+		default:
+			css = read(t, name)
+		}
+		css = comment.ReplaceAllString(css, "")
+		vars := map[string]string{} // of the frame, and those of the sheet's own :root over them
+		for _, root := range regexp.MustCompile(`(?s):root\s*\{(.*?)\}`).FindAllStringSubmatch(comment.ReplaceAllString(read(t, "frame.css"), "")+css, -1) {
+			for _, m := range regexp.MustCompile(`(--[a-z0-9-]+):\s*(#[0-9a-fA-F]{3,6})\s*;`).FindAllStringSubmatch(root[1], -1) {
+				vars[m[1]] = m[2]
+			}
+		}
+		colour := func(v string) string {
+			v = strings.TrimSpace(v)
+			if m := varOf.FindStringSubmatch(v); m != nil {
+				v = vars[m[1]]
+			}
+			if c, ok := named[v]; ok {
+				v = c
+			}
+			if !regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`).MatchString(v) {
+				return ""
+			}
+			return v
+		}
+		for _, r := range regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(css, -1) {
+			decl := map[string]string{}
+			for d := range strings.SplitSeq(r[2], ";") {
+				if k, v, ok := strings.Cut(d, ":"); ok {
+					decl[strings.TrimSpace(k)] = v
+				}
+			}
+			ground := colour(decl["background-color"])
+			if ground == "" {
+				ground = colour(decl["background"])
+			}
+			words := colour(decl["color"])
+			if ground == "" || words == "" {
+				continue
+			}
+			if pairs++; contrast(words, ground) < 4.5 {
+				t.Errorf("%s: %s: %s on %s is %.2f:1, under 4.5:1", name, squash(strings.TrimSpace(r[1])), words, ground, contrast(words, ground))
+			}
+		}
+	}
+	if pairs < 100 {
+		t.Errorf("only %d pairs of colours checked", pairs)
+	}
+	t.Logf("%d pairs in %d sheets", pairs, len(sheets))
+}
+
 func TestContrastFormula(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
