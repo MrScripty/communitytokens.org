@@ -730,6 +730,21 @@ func TestControlRoomEmpty(t *testing.T) {
 	}
 }
 
+// TestControlRoomPeopleWords: People online keeps the words that its list gave, for as long as nobody shares.
+func TestControlRoomPeopleWords(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	p := newTab(t, viewport{name: "control-people", width: 1440, height: 900, scale: 1})
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	const words = `document.querySelector("#people-empty").textContent`
+	p.wait("the list", words+`.startsWith("The list is empty right now.")`, 15*time.Second)
+	eval[bool](p, "write down what else it says", `(window.said = [], new MutationObserver(() => window.said.push(`+words+`)).observe(document.querySelector("#people-empty"), { childList: true, characterData: true, subtree: true }), true)`)
+	pause(t.Context(), 3*time.Second) // the page looks at its figures once a second
+	if got := eval[[]string](p, "what else it said", `window.said`); len(got) > 0 {
+		t.Errorf("People online changes its words: %q", got)
+	}
+}
+
 // TestControlRoomWithoutScripts: with scripts off the page says why it has no figures, and its sign is no empty box.
 func TestControlRoomWithoutScripts(t *testing.T) {
 	skipWithoutBrowser(t)

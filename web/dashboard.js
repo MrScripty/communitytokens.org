@@ -88,7 +88,8 @@ function main(handed, takeKey) {
     }
     showHealth();
   }
-  const WAITING = new Map(["net-empty", "console-empty", "activity-empty", "load-empty", "top-empty", "people-empty"].map((id) => [$(id), $(id).textContent]));
+  // The windows that wait with words of their own. People online writes its words itself (renderPeople).
+  const WAITING = new Map(["net-empty", "console-empty", "activity-empty", "load-empty", "top-empty"].map((id) => [$(id), $(id).textContent]));
   function showHealth() {
     const now = performance.now();
     const answered = LIVE_POLLS.every((name) => name in lastOK);
