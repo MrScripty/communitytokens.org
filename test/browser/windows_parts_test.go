@@ -36,7 +36,7 @@ const partFaults = `((narrow) => {
 	}
 	for (const b of all(".btn")) {
 		const s = of(b), on = b.getAttribute("aria-current") === "true", green = s.backgroundColor === "rgb(57, 255, 20)";
-		if (on) want(b, "the edge of the part one is on is", edge(b), "none");
+		if (on) want(b, "the edge of the part one is on is", edge(b), b.closest(".task") ? "none" : "edge-raised-down"); // a stand of the FAQ is held down as a button is
 		else want(b, "the edge of a button is", edge(b), ...(green ? ["edge-go"] : ["edge-raised", "edge-thin"]));
 		if (b.matches(".go:not(.soft)") && !b.disabled) want(b, "the face of a green button is", s.backgroundColor, "rgb(57, 255, 20)");
 		if (!b.closest(".tag") && /57, 255, 20/.test(s.boxShadow)) out.push(name(b) + ": lime light under a button");

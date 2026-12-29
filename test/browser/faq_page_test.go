@@ -167,8 +167,8 @@ func TestFAQCopyLink(t *testing.T) {
 	p.finish(s)
 }
 
-// TestFAQWindows: a book that somebody closed comes back from its stand, from the taskbar and from a list, and one
-// that fills the screen lets go of it with Escape.
+// TestFAQWindows: a book that somebody closed comes back from its stand, from the taskbar and from a list, and
+// the window of each book fills the screen, rolls up, closes and returns as those of other pages do.
 func TestFAQWindows(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startSite(t)
@@ -182,12 +182,21 @@ func TestFAQWindows(t *testing.T) {
 		p.click(way)
 		p.wait("the book back by "+way, `document.getElementById("share").checkVisibility() && `+openBooks+` === "share"`, 3*time.Second)
 	}
-	w.click("Maximize", btn(name, "max"))
-	w.waitState(name, "max")
-	p.snap("filled", "")
-	w.key("Escape", kb.Escape)
-	w.waitState(name, "normal")
 	p.finish(s)
+	// TestFrameWindows sees the first book, and these are the others.
+	for _, vp := range []viewport{
+		{name: "faq-windows-1440", width: 1440, height: 900, scale: 1},
+		{name: "faq-windows-390", width: 390, height: 844, scale: 1, mobile: true},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			for _, book := range []string{"careful", "share", "makers", "code"} {
+				p.do("leave", chromedp.Navigate("about:blank"))
+				openShowcase(p, s.origin+"/faq#"+book)
+				frameWindows(p, "/faq#"+book)
+			}
+		})
+	}
 }
 
 // TestFAQLimitsHere: the page gives the limits that this gateway sets, and the address of this gateway.

@@ -288,7 +288,7 @@ func readable(p *tab, path string) {
 	faults, lines := map[string]float64{}, 0
 	for y := int64(0); ; y += p.vp.height / 2 {
 		eval[bool](p, "scroll", fmt.Sprintf(`(document.adoptedStyleSheets = [], scrollTo({ top: %d, behavior: "instant" }), true)`, y))
-		p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.left > innerWidth || !r.width || i.complete; })`, 10*time.Second)
+		p.wait("the pictures", `[...document.images].every((i) => { const r = i.getBoundingClientRect(); return r.bottom < 0 || r.top > innerHeight || r.left > innerWidth || !r.width || !i.checkVisibility() || i.complete; })`, 10*time.Second)
 		p.do("what follows the scroll", chromedp.Evaluate[chromedp.Void](`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`, chromedp.EvalAwaitPromise))
 		list := eval[[]words](p, "the words", wordsOnScreen)
 		eval[bool](p, "take the letters away", `(() => { const s = new CSSStyleSheet(); s.replaceSync("* { color: transparent !important; text-shadow: none !important; }"); document.adoptedStyleSheets = [s]; return true; })()`)
