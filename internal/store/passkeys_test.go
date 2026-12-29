@@ -29,6 +29,11 @@ func TestDeskCodes(t *testing.T) {
 		t.Errorf("after nine wrong codes: %v", err)
 	}
 
+	add("ends meanwhile") // between the first and the last step of a registration
+	if _, err := s.AddDeskPasskey(t.Context(), "ends meanwhile", DeskPasskey{CredentialID: []byte{3}, Credential: "{}", CreatedAt: deskNow}, deskNow.Add(10*time.Minute)); !errors.Is(err, ErrNoRows) {
+		t.Errorf("a code that ended before the last step: %v, want ErrNoRows", err)
+	}
+
 	add("one")
 	id, err := s.AddDeskPasskey(t.Context(), "one", DeskPasskey{CredentialID: []byte{1}, Credential: "{}", CreatedAt: deskNow}, deskNow)
 	must(t, err)

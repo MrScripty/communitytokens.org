@@ -634,9 +634,10 @@ and ask its maker to send it again.
 ## The steward's desk
 
 `https://steward.communitytokens.org` shows what waits, as visitors would see it, and
-decides on it: approve, ask for a change, decline, dress the box, put it in front,
-take it down, and undo any of these for 30 minutes (ADR 0090). A passkey opens it. The
-hub alone has it, since the hub alone takes entries.
+decides on it: approve, ask for a change, decline, or take it down. **Undo** takes any of
+these four back for 30 minutes (ADR 0090). It also dresses the box and puts it in front.
+Those two have no Undo: dress it again, or press **Stop it**. A passkey opens the desk.
+The hub alone has it, since the hub alone takes entries.
 
 ### Setting it up, once
 
@@ -706,8 +707,9 @@ waits after a day gets one reminder.
 - **Put it in front:** the entry stands first of the makers' boxes on the landing page
   and the Showcase, for 14 days unless you choose another time. Three may stand
   there at once. As the big box it takes the landing page's first place.
-- **Undo** lasts 30 minutes, and takes back the answer that the page shows. When another
-  device decided again since, the desk says so. **Forget it now** deletes a declined picture at once.
+- **Undo** lasts 30 minutes, and takes back the answer that the page shows. It ends sooner
+  when the maker sends another version. When another device decided again since, the desk
+  says so. **Forget it now** deletes a declined picture at once.
 
 The terminal has the same powers, and works without the desk:
 
