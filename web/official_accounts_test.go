@@ -24,7 +24,7 @@ func TestHomeFootSaysWhatATokenIs(t *testing.T) {
 		accounts = append(accounts, `<a href="`+a.url+`" target="_blank" rel="noopener noreferrer">`+a.name+`</a>`)
 	}
 	for _, want := range []string{
-		`<p>A token is a small piece of text, often part of a word, that a model reads or writes. There is nothing to buy.</p>`,
+		`<p>A token is a small piece of text, often part of a word, that a model reads or writes.</p>`,
 		`<p>Our official accounts: ` + strings.Join(accounts, " · ") + `</p>`,
 	} {
 		if !strings.Contains(foot, want) {
