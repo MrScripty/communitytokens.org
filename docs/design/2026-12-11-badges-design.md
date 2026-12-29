@@ -139,7 +139,7 @@ Added 23 December 2026 (#407). April designed the sheets, and Sev approved this 
 | cuda-runner | an NVIDIA GPU, and a counted call | the card: `gpu_vendor`; on a card from an older agent, a GPU named on Linux or Windows, where nvidia-smi was the one source | the first enrollment |
 | multi-gpu-operator | two or more GPUs, and a counted call | the card's count, read as the shared totals read it | the first enrollment |
 | memory-contributor | 64 GB of memory or more, and a counted call | the card's figure: 64, or 62 on Linux | the first enrollment |
-| seed-recruiter, network-weaver, growth-ambassador | 3, 10 and 15 activated referrals | `boxes.referred_by`, counted as Friend Bringer counts it | the invite link (13 December 2026) |
+| seed-recruiter, network-weaver, growth-ambassador | 3, 10 and 15 activated referrals | `boxes.referred_by`, counted as Friend Bringer counts it | the invite link (13 December 2026), and the invites that owners make (28 December 2026, ADR 0086) |
 
 - **Dates.** Each badge dates from the moment its rule was first met. A hardware badge needs two facts, so it dates from the later: the Confirm of the first enrollment whose card shows the hardware, or the first counted call. Hardware that arrived with a later card dates from the check that found it. The start sweep awards what the records already show.
 - **Memory.** The Linux kernel keeps some memory back and reports the rest, so a Linux computer with 64 GB fitted shows 62 or 63 GB on its card. It counts from 62; macOS and Windows count from 64.

@@ -1,8 +1,9 @@
 // YourBox.exe on a box's hero profile: the box's owner key opens PerformanceRanking.exe, the box's
-// own rank and figures, and HardwareProfiler.exe, its detected hardware and what suits it. The key
-// stays in its field, in this page's memory, and goes to the API in the Authorization header. Forget
-// key, closing both windows and leaving the page each clear the key and everything it opened. Every
-// value goes into the page via textContent, and a figure the API lacks shows a dash.
+// own rank and figures, and HardwareProfiler.exe, its detected hardware and what suits it. The same key
+// invites a friend. The key stays in its field, in this page's memory, and goes to the API in the
+// Authorization header. Forget key, closing both windows and leaving the page each clear the key and
+// everything it opened. Every value goes into the page via textContent, and a figure the API lacks
+// shows a dash.
 "use strict";
 
 (function () {
@@ -402,7 +403,13 @@
   function forget(message) {
     $("own-key").value = "";
     clear();
+    clearInvites();
     say($("own-result"), message);
+  }
+
+  // refusal is what a failed answer means to the owner of box.
+  function refusal(r, box) {
+    return REFUSALS[r.message] || (r.status === 403 ? "That key does not open this box. Enter the owner key of " + box + "." : r.message) || "The server refused it.";
   }
 
   async function open(box) {
@@ -426,8 +433,10 @@
     }
     if (!perf.ok || !perf.data) {
       clear();
-      say(result, perf.status === 403 && !REFUSALS[perf.message] ? "That key does not open this box. Enter the owner key of " + box + "." :
-        REFUSALS[perf.message] || perf.message || "The server refused it.", true);
+      if (perf.status === 401 || perf.status === 403) { // a server that is away takes no link off the page
+        clearInvites();
+      }
+      say(result, refusal(perf, box), true);
       field.focus();
       return;
     }
@@ -441,9 +450,306 @@
     say(result, "Open below. The gateway reads new calls every 15 seconds: press Open to see the latest.");
     put($("own-hw-window"), "open");
     put($("own-perf-window"), "open"); // last, so the focus rests on its title
+    const stay = toInvite;
+    toInvite = false;
+    if (stay) {
+      showInvite($("own-invite-title"));
+    }
+    inviteJob("", readInvites, stay ? makeButton : null);
   }
 
   let current = "";
+
+  // ---- Invite a friend (ADR 0086) ----
+
+  // The gateway gives an invite's link once, in the answer that made it. The page holds it in `made` and
+  // in its field, and it leaves with the key.
+  const INVITE_WORDS = "My computer answers people's questions on Community Tokens. Would yours like to join? This link lets one computer in:";
+  const LINK_GONE = "The link that stood here is used up or was taken back.";
+  let invites = null; // the gateway's latest list; null before the first
+  let made = null; // the invite whose link the page shows: {id, link}
+  let inviteTurn = 0; // the latest reading; an older one's answer is dropped, as is any after the key went
+  let inviteBusy = false; // a press is under way, and the buttons wait
+  let inviteRows = ""; // what the two lists show
+  let toInvite = false; // the owner came by Invite a friend, so Open leaves them there
+
+  // sentence writes the gateway's words as the page's own.
+  const sentence = (s) => (text(s) ? s.charAt(0).toUpperCase() + s.slice(1) + (/[.!?]$/.test(s) ? "" : ".") : "");
+
+  function minute(ts) {
+    const d = new Date(ts);
+    return isNaN(d) ? DASH : d.toLocaleString("en-CA", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+
+  const listOf = (v) => (Array.isArray(v) ? v : []);
+  const makeButton = () => $("own-invite-make");
+  const copyButton = () => $("own-invite-ready").querySelector(".copy");
+
+  function clearInvites() {
+    inviteTurn++;
+    inviteBusy = false;
+    invites = null;
+    made = null;
+    say($("own-invite-result"), "");
+    drawInvites();
+  }
+
+  // drawInvites shows what the gateway said last. When it takes no more invites, its own words stand in
+  // the button's place.
+  function drawInvites() {
+    const free = invites ? invites.can_make : 0;
+    const none = !!invites && !(free > 0);
+    const make = $("own-invite-make");
+    setText($("own-invite-line"), "Bring a friend's computer. Your link lets one computer in" +
+      (invites && isNum(invites.days) ? " and works for " + plural(invites.days, "day", "days") : "") + ".");
+    $("own-invite-ready").hidden = !made;
+    if ($("own-invite-link").textContent !== (made ? made.link : "")) {
+      setText($("own-invite-link"), made ? made.link : "");
+      setText(copyButton(), "Copy"); // Copied was said of the link before
+    }
+    $("own-invite-share").hidden = typeof navigator.share !== "function";
+    $("own-invite-none").hidden = !none;
+    setText($("own-invite-none"), none ? sentence(invites.message) || "This box can make no more invites for now." : "");
+    make.hidden = none;
+    make.parentElement.hidden = none;
+    make.disabled = inviteBusy;
+    setText(make, made ? "Make another link" : "Make an invite link");
+    setText($("own-invite-places"), invites && !none && isNum(invites.places) ? num(free) + " of " + plural(invites.places, "place", "places") + " free." : "");
+
+    const open = invites ? listOf(invites.open) : [];
+    const friends = invites ? listOf(invites.brought) : [];
+    const rows = JSON.stringify([open, friends, made && made.id]);
+    if (rows !== inviteRows) { // a reading that changed nothing leaves the focus and a selection alone
+      inviteRows = rows;
+      const at = document.activeElement && document.activeElement.dataset.invite;
+      $("own-invite-open").replaceChildren(...open.map(openRow).reverse()); // the newest first
+      $("own-invite-friends").replaceChildren(...friends.map(friendRow).reverse());
+      const back = at && [...$("own-invite-open").querySelectorAll("button")].find((b) => b.dataset.invite === at);
+      if (back) {
+        back.focus({ preventScroll: true });
+      }
+    }
+    $("own-invite-open-part").hidden = open.length === 0;
+    $("own-invite-friends-part").hidden = friends.length === 0;
+    for (const b of $("own-invite-open").querySelectorAll("button")) {
+      b.disabled = inviteBusy;
+    }
+  }
+
+  function openRow(i) {
+    const li = el("li");
+    const words = el("span", "", "Made " + minute(i.made_at) + ". Ends " + (day(i.ends_at) || DASH) + ".");
+    if (made && made.id === i.id) {
+      words.append(" ", el("strong", "", "This is the link above."));
+    }
+    const back = el("button", "", "Take back");
+    back.type = "button";
+    back.dataset.invite = i.id;
+    back.setAttribute("aria-label", "Take back the invite made " + minute(i.made_at));
+    li.append(words, " ", back);
+    return li;
+  }
+
+  // friendRow is a box that joined through the owner's. One that left is no link: its name may be
+  // another box's by now.
+  function friendRow(f) {
+    const li = el("li");
+    const name = el(f.left ? "span" : "a", "own-friend", text(f.box));
+    if (!f.left) {
+      name.href = "/hero/" + encodeURIComponent(text(f.box));
+    }
+    li.append(name, " ", el("span", "", "Joined " + (day(f.joined_at) || DASH) + ". " + (f.left ? "Has left the network since." :
+      f.first_call_at ? "First question answered " + (day(f.first_call_at) || DASH) + "." : "Waiting for its first question.")));
+    return li;
+  }
+
+  // asker sends requests about the invites of the box on the page, with the key as it stands now. Its
+  // answer is null once the key went or a later reading began.
+  function asker() {
+    const turn = ++inviteTurn;
+    const headers = { Authorization: "Bearer " + $("own-key").value.trim() };
+    const path = "/api/boxes/" + encodeURIComponent(current) + "/invites";
+    return async (method, id, body) => {
+      const r = await call(method, path + (id ? "/" + encodeURIComponent(id) : ""), { headers: headers, body: body });
+      return turn === inviteTurn ? r : null;
+    };
+  }
+
+  // came is the box that joined with the link on the page, or "" when the two readings leave it open:
+  // another invite may have been used or taken back between them.
+  function came(before, now) {
+    const left = listOf(before.open).filter((i) => !listOf(now.open).some((j) => j.id === i.id));
+    const joined = listOf(now.brought).filter((f) => f.with_invite && !listOf(before.brought).some((g) => g.box === f.box && g.joined_at === f.joined_at));
+    return left.length === 1 && joined.length === 1 ? text(joined[0].box) : "";
+  }
+
+  // Each job below returns what to say after it: {words, bad, refused}, or null when the key went
+  // meanwhile. bad marks an error, and refused a key that opens this box no more.
+  async function readInvites(ask) {
+    const r = await ask("GET");
+    if (!r) {
+      return null;
+    }
+    if (!r.ok || !r.data) {
+      const refused = r.status === 401 || r.status === 403;
+      if (refused) {
+        invites = null;
+        made = null;
+      }
+      return { words: sentence(refusal(r, current)), bad: true, refused: refused };
+    }
+    const before = invites;
+    invites = r.data;
+    if (made && !listOf(invites.open).some((i) => i.id === made.id)) {
+      made = null;
+      const who = came(before, invites);
+      return { words: who ? who + " joined with your link." : LINK_GONE };
+    }
+    return { words: "" };
+  }
+
+  async function makeInvite(ask) {
+    if (!invites) { // the list says whether this box may, so a refused key is refused once
+      const list = await readInvites(ask);
+      if (!list || list.bad || !(invites.can_make > 0)) {
+        return list;
+      }
+    }
+    const r = await ask("POST", "", {});
+    if (!r) {
+      return null;
+    }
+    const done = r.ok && !!r.data && !!text(r.data.link);
+    if (done) {
+      made = { id: r.data.id, link: r.data.link };
+      invites = Object.assign({}, invites, { can_make: r.data.can_make, open: (invites.open || []).concat({ id: r.data.id, made_at: r.data.made_at, ends_at: r.data.ends_at }) });
+    }
+    const list = await readInvites(ask); // after a refusal too: another tab may have taken the last place
+    if (!list || list.refused) {
+      return list;
+    }
+    if (done) {
+      return { words: made ? "Your link is ready." : LINK_GONE };
+    }
+    return !list.bad && !(invites.can_make > 0) ? list : { words: sentence(r.message) || "The server refused it.", bad: true };
+  }
+
+  async function takeBack(ask, id) {
+    const r = await ask("DELETE", id);
+    if (!r) {
+      return null;
+    }
+    const over = r.ok || r.status === 404; // 404: used, past its days, or taken back in another tab
+    if (over) {
+      invites = Object.assign({}, invites, { open: invites.open.filter((i) => i.id !== id) });
+      if (made && made.id === id) {
+        made = null;
+      }
+    }
+    const list = await readInvites(ask);
+    if (!list || list.refused) {
+      return list;
+    }
+    if (!over) {
+      return { words: sentence(r.message) || "The server refused it.", bad: true };
+    }
+    const words = r.ok ? "Taken back. That link lets nobody in now." : "That invite was no longer open.";
+    return { words: list.words && !list.bad ? words + " " + list.words : words }; // the link shown went meanwhile
+  }
+
+  // inviteJob runs one press. The button pressed waits meanwhile and drops the focus, which goes to next().
+  async function inviteJob(words, job, next) {
+    const field = $("own-key");
+    const result = $("own-invite-result");
+    if (inviteBusy) {
+      return;
+    }
+    if (!field.value.trim()) {
+      say(result, "Enter the owner key of " + current + " in the field above first.", true);
+      field.focus();
+      return;
+    }
+    const from = document.activeElement;
+    const ask = asker();
+    inviteBusy = true;
+    drawInvites();
+    say(result, words);
+    const end = await job(ask);
+    if (!end) {
+      return;
+    }
+    inviteBusy = false;
+    drawInvites();
+    say(result, end.words, end.bad);
+    if (next && (document.activeElement === document.body || document.activeElement === from)) {
+      const to = end.refused ? field : next();
+      const at = to.closest("[hidden]") ? $("own-invite-title") : to;
+      at.focus({ preventScroll: true });
+      (at === copyButton() ? result : at).scrollIntoView({ block: "nearest" }); // the link comes in above the button pressed
+    }
+  }
+
+  // Back in this tab, the lists follow what happened meanwhile: a friend who joined, or an invite made
+  // or taken back in another tab. A reading that fails keeps what is there.
+  document.addEventListener("visibilitychange", async () => {
+    if (document.hidden || !invites || inviteBusy) {
+      return;
+    }
+    const end = await readInvites(asker());
+    if (end && (!end.bad || end.refused)) {
+      drawInvites();
+      if (end.words) {
+        say($("own-invite-result"), end.words, end.bad);
+      }
+    }
+  });
+
+  function showInvite(focus) {
+    $("invite-a-friend").scrollIntoView({ block: "start" });
+    focus.focus({ preventScroll: true });
+  }
+
+  // inviteFriend takes the owner to the invite: to the key first, while its field is empty.
+  CT.inviteFriend = function () {
+    put($("own-window"), "open"); // it may be closed or rolled up
+    toInvite = true;
+    if ($("own-key").value.trim()) {
+      showInvite(makeButton().hidden ? $("own-invite-title") : makeButton());
+      return;
+    }
+    say($("own-result"), "Enter the owner key of " + current + ", then press Make an invite link.");
+    $("own-window").scrollIntoView({ block: "start" });
+    $("own-key").focus({ preventScroll: true });
+  };
+
+  $("own-invite-make").addEventListener("click", () => {
+    toInvite = false;
+    inviteJob("Making your link.", makeInvite, () => (made ? copyButton() : makeButton()));
+  });
+  $("own-invite-open").addEventListener("click", (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest("button[data-invite]") : null;
+    if (btn) {
+      inviteJob("Taking it back.", (ask) => takeBack(ask, btn.dataset.invite), makeButton);
+    }
+  });
+  $("own-invite-share").addEventListener("click", async () => {
+    if (!made) {
+      return;
+    }
+    try {
+      await navigator.share({ text: INVITE_WORDS + " " + made.link });
+    } catch (e) {
+      if (!e || e.name !== "AbortError") { // AbortError: the person closed the sheet
+        say($("own-invite-result"), "The share sheet did not open. Press Copy to take the link.", true);
+      }
+    }
+  });
+  // A change in the field is another key, so what the last one showed goes.
+  $("own-key").addEventListener("input", () => {
+    if (invites || inviteBusy) {
+      clearInvites();
+    }
+  });
 
   // ---- The owner's own status (presence.js, ADR 0070) ----
 

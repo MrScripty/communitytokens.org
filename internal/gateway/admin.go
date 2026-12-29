@@ -24,6 +24,18 @@ import (
 // AdminUsage lists the admin commands Sev runs on the server over SSH.
 const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   invite NOTE              make a producer invite and print it; NOTE says who it is for
+  owner-invites [PLACES [DAYS [BOXES]]]
+                           let each box have PLACES invites out at a time, 0 to 100 (default 3), a new one good for DAYS days, 1 to 365
+                           (default 30), and all owners' invites together bring BOXES boxes in 24 hours, 1 to 10000 (default 50);
+                           0 PLACES turns every owner's invite off at once, the open ones too; alone it shows the numbers
+  owner-invites --clear    return to the defaults
+  invites-off BOX          stop invites from one box; its open ones work until void-invites, and its owner's other boxes go on
+  invites-off BOX --branch stop invites from a box and every box below it in invite-tree, and end their open ones
+  invites-on BOX [--branch]
+                           let that box, or the branch, make invites again
+  void-invites BOX         end every open invite of one box
+  invite-tree [BOX]        who invited whom: each box under the one that brought it, with the day it joined, how, and its first call
+                           for another key, the boxes that left included; with BOX, from that box on
   pause-keys on|off        pause or resume consumer key issuance
   key-rate N               allow N consumer keys an hour from one address (default 5)
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
@@ -32,16 +44,20 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   rate-limit --clear       return to the default per-key rate limits (120/min and 2000/day)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
   donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
+  analytics-id G-XXXXXXXXXX  count the visits to this gateway's pages in Google Analytics, under the Measurement ID of its web stream
+  analytics-id off         count none and send Google nothing, as before the first ID
   gateway-name "TEXT"      name the gateway on the site: 1 to 40 letters, digits, spaces, hyphens and apostrophes (default: serve's --gateway-name, or Vancouver Community Gateway)
   gateway-name --clear     return to the default name
   gateway-place "PLACE" LAT LON  declare where the gateway is, for the dashboard's map: a text of 1 to 64 characters, then degrees north and degrees east
   gateway-place --clear    declare no place; the map then draws the gateway beside it
   disable-key ID           disable a key, by id or by the label the ledger shows
-  disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
+  disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden and its open invites end
   box-off NAME             switch a box off: its agent is dropped within 15 s and refused with 503 until box-on; its card shows offline and its ledger rows stay
   box-on NAME              switch a box back on: a running agent connects again at its next try, within 30 s
-  rotate-owner-key NAME    issue a new owner key for a box and disable the old one; badges, token and ledger stay
-  release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows and showcase pages stay
+  feature-off BOX          take a box off the front page from the next request on: the hero of the day, the windows and the lines; its card and its Hero Profile stay
+  feature-on BOX           show it there again, with its place in the queue for hero of the day
+  rotate-owner-key NAME    issue a new owner key for a box and disable the old one; badges, token and ledger stay, and its open invites end
+  release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows and showcase pages stay, and its open invites end
   award NAME BADGE [NOTE]  grant an admin badge (eow-founder, eow-member or community-builder), or restore one revoked
   revoke NAME BADGE        revoke a box's badge; the rules leave a revoked badge revoked
   badges NAME              list a box's badges, revoked ones marked
@@ -226,7 +242,7 @@ func GatewayInviteNote(ctx context.Context, st *store.Store, rest []string) (str
 
 // gatewayInviteRef is how the admin commands name an invite: the first 12 hex digits of its hash,
 // which tell nothing of the invite.
-func gatewayInviteRef(inv store.GatewayInvite) string { return inv.Code[:min(12, len(inv.Code))] }
+func gatewayInviteRef(inv store.GatewayInvite) string { return store.InviteRef(inv.Code) }
 
 // unusedGatewayInvites lists the invites that can still enroll a gateway, newest first.
 func unusedGatewayInvites(ctx context.Context, st *store.Store) ([]store.GatewayInvite, error) {
@@ -266,6 +282,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		if _, err := fmt.Fprintln(out, inv); err != nil {
 			return fmt.Errorf("the invite was stored, but writing it failed (%w): it is shown nowhere else, so make another", err)
 		}
+	case "owner-invites", "invites-off", "invites-on", "void-invites", "invite-tree":
+		return adminInvites(ctx, st, cmd, rest, out, now())
 	case "pause-keys":
 		a, err := arg()
 		if err != nil {
@@ -401,6 +419,20 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("donate link set to %s\n", a)
+	case "analytics-id":
+		if len(rest) != 1 {
+			return fmt.Errorf("%w\n%s", checkAnalyticsID(""), AdminUsage)
+		}
+		id, said := rest[0], "visits are counted under "+rest[0]+"\n"
+		if id == "off" {
+			id, said = "", "visits are no longer counted\n"
+		} else if err := checkAnalyticsID(id); err != nil {
+			return fmt.Errorf("%w\n%s", err, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingAnalyticsID, id); err != nil {
+			return err
+		}
+		return done("%s", said)
 	case "gateway-name":
 		a, err := arg()
 		if err != nil {
@@ -468,6 +500,12 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return switchBox(ctx, st, a, cmd == "box-off", done)
+	case "feature-off", "feature-on":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		return featureBox(ctx, st, a, cmd == "feature-off", done)
 	case "rotate-owner-key":
 		a, err := arg()
 		if err != nil {

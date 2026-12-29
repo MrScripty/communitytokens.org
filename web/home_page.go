@@ -22,7 +22,7 @@ func homePage(s Shelf) []byte { return homeFrame.written(homeBody(s)) }
 
 // homeBody is what the landing page has in the frame.
 func homeBody(s Shelf) []byte {
-	d := homeShelves{Entries: Entries(), Makers: s.Makers[:min(homeMakers, len(s.Makers))], Add: s.Add}
+	d := homeShelves{Entries: Entries(), Makers: s.Makers[:min(homeMakers, len(s.Makers))], Add: s.Add, Founding: s.Founding}
 	all := len(d.Entries) + len(d.Makers)
 	if d.Add.Form() != "" {
 		all++
@@ -40,11 +40,13 @@ var homeFrame = Frame{
 	Path:    "/",
 	Title:   "Community Tokens",
 	Line:    "Producers share a computer that serves a local model. Consumers get a key and call it. A public ledger counts the calls a box answered.",
-	Sheets:  []string{"/network-map.css", "/showcase.css", "/entries.css", "/home.css"},
-	Scripts: []string{"/network-map.js", "/app.js", "/home.js"},
+	Sheets:  []string{"/network-map.css", "/showcase.css", "/entries.css", "/home.css", "/home-heroes.css"},
+	First:   []string{"/invite-link.js"},
+	Scripts: []string{"/network-map.js", "/home-heroes.js", "/app.js", "/home.js"},
 	Parts: []Part{
 		{To: "network-window", Name: "Network", Window: true, Icon: "/img/showcase/mac-on.svg", H: 16},
 		{To: "games-title", Name: "Games and apps", Brief: "Games", Icon: "/img/showcase/icon-all.svg"},
+		{To: "the-heroes", Name: "Heroes", Class: "heroes-part", Icon: "/img/icons/people-star-24.png", W: 24, H: 24},
 		{To: "how-it-works", Name: "How it works", Brief: "How", Window: true, Class: "how-part", Icon: "/img/showcase/icon-story.svg"},
 		{To: "share-your-computer", Name: "Share your computer", Brief: "Share", Icon: "/img/showcase/pc-on.svg", W: 26},
 		{To: "get-an-api-key", Name: "Get an API key", Brief: "Key", Icon: "/img/showcase/icon-app.svg"},
@@ -61,6 +63,7 @@ type homeShelves struct {
 	Entries, Makers []Entry
 	Add             Add
 	Credits         credits
+	Founding        string // as Shelf has it
 }
 
 // homeStanding is an entry in its place on the landing page, where the first box is the largest. The card

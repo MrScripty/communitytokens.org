@@ -66,3 +66,22 @@ func TestRateWindow(t *testing.T) {
 		})
 	}
 }
+
+// TestRateWindowWait: a refused hit hears when the window has room again, by the cap that lasts longer.
+func TestRateWindowWait(t *testing.T) {
+	t.Parallel()
+	t0 := time.Unix(1_800_000_000, 0).UTC()
+	w := newRateWindow(24 * time.Hour)
+	for i, h := range []struct{ at, want time.Duration }{
+		{0, 0},
+		{10 * time.Second, 0},
+		{20 * time.Second, 40 * time.Second}, // two a minute: the first is a minute old then
+		{time.Minute, 0},
+		{time.Minute, 24*time.Hour - time.Minute}, // three a day
+		{24 * time.Hour, 0},
+	} {
+		if got := w.wait("a", t0.Add(h.at), 2, 3); got != h.want {
+			t.Errorf("hit %d: wait %v, want %v", i+1, got, h.want)
+		}
+	}
+}

@@ -50,7 +50,7 @@ const leaderboardFixture = `{
   {"rank": 4, "box": "mount-pleasant", "display_name": "Mount Pleasant Studio With A Long Name", "calls": 12, "tokens": 3400, "hours_online": 0.5},
   {"rank": 5, "box": "strathcona", "display_name": "Strathcona", "calls": 1, "tokens": 20, "hours_online": 0.0}
  ],
- "founding_count": 3, "slots": 7, "recruitment_open": true
+ "founding_count": 3, "slots": 7, "recruitment_open": true, "founding_until": "2026-12-31"
 }`
 
 // fakeSite serves the site's files with the gateway's CSP, and /api/leaderboard from the fixture.
@@ -190,7 +190,7 @@ func TestLeaderboardPage(t *testing.T) {
 			if shields != wantShields {
 				t.Errorf("the shields read %s, want %s", shields, wantShields)
 			}
-			if st := p.text("#lb-status"); st != "Founding players: 3 | Recruitment: OPEN" {
+			if st := p.text("#lb-status"); st != "Founding players: 3 | Join by 31 December 2026 to be one of them" {
 				t.Errorf("status line %q", st)
 			}
 
@@ -292,6 +292,52 @@ func TestLeaderboardPage(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLeaderboardAfterDeadline: until the deadline the status line names the last day to join as a
+// founding player, and the free places await one. After it, on a page that stayed open too, the line
+// welcomes new computers and the Hall of Fame holds the founding players alone: a place that can no
+// longer be won is not drawn. The invitation to share a computer stays. An answer without a day
+// promises none.
+func TestLeaderboardAfterDeadline(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	f := startFakeAPI(t)
+	set := func(open bool, until any, slots int, boxes ...string) {
+		founding := []any{}
+		for i, box := range boxes {
+			founding = append(founding, map[string]any{"rank": i + 1, "box": box, "display_name": "", "class": "Genesis Member", "badges": []any{}})
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.leaderboard = map[string]any{"founding": founding, "contributors": []any{}, "founding_count": len(boxes), "slots": slots,
+			"recruitment_open": open, "founding_until": until}
+	}
+	set(true, "2026-12-31", 7, "harbour", "kits")
+	p := newTab(t, viewport{name: "leaderboard-deadline", width: 1440, height: 900, scale: 1})
+	p.do("open /leaderboard", chromedp.Navigate(f.origin()+"/leaderboard"))
+	reads := func(status, names string, header bool) {
+		t.Helper()
+		want := fmt.Sprintf("%s / %s / %v / Insert compute to join", status, names, header)
+		p.wait("the hall reads "+want, `[document.getElementById("lb-status").textContent,
+			[...document.querySelectorAll("#hall-rows .lb-name")].map((e) => e.textContent).join(" "),
+			document.querySelector("#hall-window .lb-cols").getClientRects().length > 0,
+			document.querySelector(".lb-invite h3").textContent].join(" / ") === `+jsString(want), 15*time.Second)
+	}
+	reads("Founding players: 2 | Join by 31 December 2026 to be one of them", "harbour kits --- --- --- --- ---", true)
+
+	set(false, "2026-12-31", 2, "harbour", "kits")
+	reads("Founding players: 2 | New computers welcome", "harbour kits", true)
+	if text := p.text("#hall-window"); strings.Contains(text, "Awaiting") || strings.Contains(text, "CLOSED") {
+		t.Errorf("after the deadline the window says %q", text)
+	}
+
+	set(false, "2026-12-31", 0) // a gateway that started after the deadline has no founding players
+	reads("Founding players: 0 | New computers welcome", "", false)
+
+	set(true, nil, 7, "harbour")
+	reads("Founding players: 1 | New computers welcome", "harbour --- --- --- --- --- ---", true)
 }
 
 // TestLeaderboardKeepsRows: a refresh changes what changed and leaves the rest of the boards alone, so

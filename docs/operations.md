@@ -2,8 +2,8 @@
 
 How merges, gate changes, flaky tests, the change freeze, CI outages, a way
 back to SSH, switching a box off, a key that floods the boxes, the showcase
-queue, the nightly backups, adding a region, the receipt key and the catalog
-refresh work.
+queue, counting visits, the nightly backups, adding a region, the receipt key
+and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -252,6 +252,116 @@ the ledger rows, ct-agent stops at its next connect with "the operator has
 disabled NAME", and no command undoes it. `box-off` and `box-on` refuse a
 disabled box. The decision is ADR 0036.
 
+## Owners' invites
+
+The owner of a box makes invites with their owner key, at YourBox.exe on the
+box's Hero Profile, and the gateway keeps who invited whom (ADR 0086). A box
+that has answered a call for another key has three places. An open invite takes
+one, and so does the computer it brought until that one answers its first call
+for another key. An invite works once, for 30 days, and all of them together
+bring at most 50 boxes in 24 hours.
+
+Each gateway has its own boxes, invites and numbers. These commands work on the
+hub. For the other two, run them again with `--target frankfurt` and
+`--target singapore` after `deploy/admin.sh`.
+
+```
+deploy/admin.sh invite-tree
+deploy/admin.sh invite-tree BOX
+```
+
+Each box stands under the one that brought it, with the day it joined, "with an
+invite" or "with a link", the day of its first call for another key, and how
+many invites it has open. A box that left stays in the tree and says so. Look
+closer when many boxes come from one owner in a few days, and stay at "no call
+yet" or answer one call and go quiet: the badges count such boxes.
+
+**Stop one box.** The first command keeps that box from making more, and the
+second ends the ones that are open:
+
+```
+deploy/admin.sh invites-off BOX
+deploy/admin.sh void-invites BOX
+```
+
+The owner's other boxes go on, and so do the boxes this one brought. A box that
+leaves and joins again starts with its right given back.
+
+**Stop a farm.** Find its first box in the tree. This stops that box and every
+box below it, and ends their open invites, at once:
+
+```
+deploy/admin.sh invites-off BOX --branch
+```
+
+**Give the right back** to one box. Add `--branch` for all below it too:
+
+```
+deploy/admin.sh invites-on BOX
+```
+
+`disable-box`, `release-name` and `rotate-owner-key` end the box's open invites
+themselves. The open invites of a box whose owner key you disabled bring nobody.
+
+**Stop them all** on a gateway, at once. Write down the numbers that the first
+command shows. The open invites bring nobody while it is 0:
+
+```
+deploy/admin.sh owner-invites
+deploy/admin.sh owner-invites 0
+```
+
+**Let them go on** with the places you wrote down, here three. The open invites
+work again:
+
+```
+deploy/admin.sh owner-invites 3
+```
+
+`owner-invites 5 14 100` gives each box five places, new invites 14 days, and
+the gateway 100 boxes in 24 hours from all of them together. A number you leave
+out stays as it is, and the open invites keep their day.
+`deploy/admin.sh owner-invites --clear` sets all three back to 3, 30 and 50.
+Your own invites work whatever these say. Raise the third number ahead of an
+event where many people join: past it, an owner's invite answers "try this one
+again tomorrow".
+
+A computer that never answers a call for another key holds its inviter's place.
+Once such a box is dead, `release-name` frees its name and the place.
+
+## Take a box off the front page
+
+`GET /api/heroes` tells the front page which computer is the hero of the day and
+gives every enrolled computer a line. Owners are not asked first (ADR 0083). When
+one minds, or a name does not belong there, take the box off:
+
+```
+deploy/admin.sh feature-off BOX
+deploy/admin.sh feature-on BOX
+```
+
+- `feature-off BOX` applies from the next request on. The box leaves the hero of
+  the day, the windows and the lines. When it was the day's hero, the next in the
+  queue has the rest of the day. Its card, its Hero Profile, its badges and its
+  row on the leaderboard stay, and it goes on answering calls.
+- `feature-on BOX` shows it again, with its place in the queue. On the day it was
+  hero it is the hero again.
+- Each command prints what it did, or that the box is already in that state.
+- Each gateway has its own computers: for another city's, add `--target NAME`
+  before the command.
+
+A line can hold the title of a showcase page, in the words of whoever published it.
+When a title does not belong on the front page, disable the publisher's key
+(`disable-key ID`) or take back its vouch (`revoke-vouch key ID`). Its titles leave
+the lines within a minute, and the boxes they named stay. The page itself stays on
+the showcase.
+
+To see what the front page is told, read `https://communitytokens.org/api/heroes`:
+the day, its hero, and each computer's kind and line. The hero changes at
+midnight in Vancouver. A box that nobody may see at all is a case for
+`disable-box`, and one that should stop answering for a while is a case for
+`box-off`, which keeps its window.
+
 ## Take a box off for its producer
 
 A producer takes their own box off with `ct-agent leave`, which needs the
@@ -262,9 +372,9 @@ either asks the operator. Check that the box is theirs, then run:
 deploy/admin.sh release-name NAME
 ```
 
-Both do the same: the box, its badges, its vouches and its connection history
-go, and the name is free. The ledger rows stay public under the name, and the
-showcase pages stay published. The gateway drops the agent at once after a
+Both do the same: the box, its badges, its vouches, its connection history and
+its open invites go, and the name is free. The ledger rows stay public under the
+name, and the showcase pages stay published. The gateway drops the agent at once after a
 leave and within 15 s after `release-name`. It refuses a leave from a box that
 `disable-box` disabled. Its log says `left the network` for each box that
 leaves.
@@ -328,8 +438,10 @@ deploy/admin.sh disable-key LABEL
 - Someone disabled by mistake gets a new key on the site, once `pause-keys` is
   off. Vouches stay with the old key.
 - A box whose owner key is disabled stays online, and the vouches it gave stop
-  counting. `deploy/admin.sh rotate-owner-key NAME` prints a new owner key once,
-  and those vouches count again.
+  counting. The invites its owner has out bring nobody.
+  `deploy/admin.sh rotate-owner-key NAME` prints a new owner key once, and those
+  vouches count again. It ends the open invites for good, since whoever had the
+  old key may have made some.
 
 **Lower the limit for everyone**, when the flood comes from many keys. Write
 down the figures in force first:
@@ -498,6 +610,113 @@ Open each in a private window. Take down one that is gone, that became another
 site or that breaks the Community Rules. The strip has no command of its own to
 take it off: when a game stopped calling community computers, take the entry down
 and ask its maker to send it again.
+
+## Counting visits
+
+A gateway can have Google Analytics count the visits to its pages (ADR 0087).
+It counts nothing until its steward gives it a Measurement ID.
+
+### Making the property
+
+1. Sign in at `analytics.google.com` with the Google account that is to own the
+   figures.
+2. Open Admin, press Create, then Property. Name it, for instance "Community
+   Tokens", and pick the time zone.
+3. In the new property open Data streams, press Add stream, then Web. Give the
+   site's address, `https://communitytokens.org`, and a name.
+4. Turn Enhanced measurement off. It watches scrolls, clicks and searches in the
+   document that holds Google's script, and that document is empty.
+5. In Admin, Data collection, turn the collection of granular location and
+   device data off for the regions where the country is enough. With it on,
+   Google works out each visitor's city.
+6. In Admin, Data retention, choose 2 months. The other choice is 14.
+7. Copy the Measurement ID. It stands with the details of the stream and starts
+   with `G-`. It is no secret: every page that counts visits hands it to the
+   browser.
+
+Leave Google signals off, and link no Google Ads account. The pages turn both
+features off anyway.
+
+### Before switching it on
+
+The page on security and privacy says what Google hears and links to Google's own
+words, which its terms ask for. What a steward should know:
+
+- The count sets no cookie. It reads the screen size and sends the visitor's
+  network address to Google, from which Google works out country and city.
+- The figures leave the country of the gateway.
+- Google's terms take no name of a person. The name of a box, which its owner
+  chose, is in the address of its pages.
+
+Sev decided on 28 December 2026 to count on all three gateways.
+
+In Google Analytics accept the data processing terms: Admin, Account settings,
+Account details.
+
+### Switching it on and off
+
+```sh
+deploy/admin.sh analytics-id G-XXXXXXXXXX
+deploy/admin.sh analytics-id off
+```
+
+A change applies within 2 seconds, with no restart. A page that is open already
+goes on as it began, until it is closed or reloaded. Each gateway has a setting of its own:
+
+```sh
+deploy/admin.sh --target frankfurt analytics-id G-XXXXXXXXXX
+deploy/admin.sh --target singapore analytics-id G-XXXXXXXXXX
+```
+
+One ID can serve all three, and the reports then tell them apart by Hostname.
+A box's own address, `<box>.communitytokens.org`, shows there too.
+
+To check it, open the site in a browser without an ad blocker and without a
+do-not-track setting. The visit shows in Google Analytics under Reports,
+Realtime.
+
+### What the figures mean
+
+| Figure | What it is here |
+|---|---|
+| Views | Pages opened, by address. The page of a box and that of a game count under their public addresses. |
+| Users and sessions | Visits: the pages of the site that one tab opened, one after another. The two come out close to each other. |
+| Country and city | Worked out by Google from the visitor's network address. |
+| Device, browser and system | What the browser says of itself. |
+| Session source, medium and campaign | The site that led here, without its page, or `utm_source`, `utm_medium` and `utm_campaign` in the link. |
+| Event count, by event name | Steps on the way: `came_by_invite`, `share_opened`, `share_step_2` to `share_step_4`, `share_command_shown`, `share_command_ran`, `share_computer_confirmed`, `key_opened`, `key_made`, `chat_key_made`, `try_public_ai` and `game_opened`. A friend's invite link opens the share door by itself, so it counts `share_opened` too. |
+
+- **A user is a visit.** Somebody who comes back tomorrow, opens a second tab or
+  uses another browser counts again, so fewer people came than the report has
+  users. Its figures on returning users and retention mean nothing.
+- **Some visits are missing.** An ad blocker, a do-not-track setting or leaving
+  before the page has settled keeps a visit out.
+- **Engagement time, engaged sessions and bounce rate mean nothing.** Google's
+  script measures them in a hidden frame that never has the focus.
+- **Anybody can send false figures.** The Measurement ID stands in every page, so a
+  sudden jump may be somebody's script. The public ledger is the count to trust
+  for calls and boxes.
+- **Every page sends `first_visit` and `session_start`.** Read Users and Sessions,
+  and leave the counts of those two events alone.
+- **A link that you post can name its campaign:**
+  `https://communitytokens.org/?utm_source=linkedin&utm_medium=social&utm_campaign=launch`.
+  A word may have 40 letters, digits, spaces, dots, hyphens and underscores. One
+  that looks like a key or a code is dropped.
+
+### When Google changes its script
+
+Google's script writes its visitor number in a cookie, and sends nothing when it
+cannot. The frame gives it a notepad in memory instead (ADR 0087). When visits
+stop in Realtime, run Google's script of that day in the frame, against a server
+on this computer that plays Google:
+
+```sh
+curl -o /tmp/gtag.js 'https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX'
+CT_GTAG_JS=/tmp/gtag.js CT_BROWSER=1 go test -v -count=1 -run TestVisitsWithGooglesScript ./test/browser/
+```
+
+`test/browser/visits_hostile_test.go` holds the frame against a script that means
+harm.
 
 ## Tools and nodes
 
@@ -740,7 +959,9 @@ be newer than last night's.
      those boxes enroll again.
    - A key, box, node or plugin disabled since is enabled again, and a revoked
      vouch counts again. Repeat each with `deploy/admin.sh`.
-   - An invite used since can be used once more.
+   - An invite used since can be used once more, and an owner's invite that was
+     taken back or void since is open again. Repeat `invites-off` and
+     `void-invites` for a box you had stopped.
    - The receipt key is outside the copy. On a new server the gateway makes a
      new one, and each node's operator re-enrolls (see "The receipt key").
 7. Delete `ct-restore` on your computer, and `/var/lib/ct/replaced` once the

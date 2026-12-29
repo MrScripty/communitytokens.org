@@ -25,9 +25,9 @@ type Frame struct {
 	Sheets  []string // the style sheets after /frame.css
 	Scripts []string // the scripts between /frame.js and /window-buttons.js
 	Modules []string // those of them that import another file, after Scripts
-	First   []string // scripts that run at once, ahead of all others and before anything is drawn; /common.js may be one
+	First   []string // scripts that run at once, ahead of the sheets and all others; /common.js may be one
 
-	Parts    []Part   // the buttons of the taskbar, five at most
+	Parts    []Part   // the buttons of the taskbar, five at most; the landing page has a sixth, which a phone leaves out
 	Scene    string   // the wall behind the page: brick, shop or city, or none for walls of the page's own
 	Class    string   // of the body
 	Walkers  []string // three of the cast on the street: cast-<name>.webp in img/showcase

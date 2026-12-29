@@ -90,6 +90,11 @@ func TestSecurityPageCopy(t *testing.T) {
 		"One that we send back to you stays, with its picture, until you change it or take it down, or we decline it.",
 		"The entry's name, its state and the times of sending and deciding stay with the id of your key",
 		"up to 407 days",
+		// Q3: what the front page shows of a shared computer (ADR 0083)
+		"The front page shows every shared computer",
+		"its name and place as you typed them, the kind of computer, whether it is online, and what it did here",
+		"Those that have answered a call take turns as hero of the day.",
+		"To have yours left off, write to sev@economyofwisdom.com",
 		// Q4: scheduling #229
 		"#229",
 		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, federated gateways #55, #167
@@ -173,6 +178,31 @@ func TestCommunityRules(t *testing.T) {
 	}
 	if !strings.Contains(string(readme), "https://communitytokens.org/security#community-rules") {
 		t.Error("README.md lacks a link to the Community Rules")
+	}
+}
+
+// TestSecurityPageOnVisits: the page says who counts the visits, what Google hears, what stays here and how
+// to be left out (ADR 0087).
+func TestSecurityPageOnVisits(t *testing.T) {
+	text := visible(read(t, "security.html"))
+	for _, want := range []string{
+		"Counting visits", "Google Analytics", "the page's public address and title", "whether an invite link brought you",
+		"your network address, browser, system, language and screen size", "your country and city",
+		"Your keys, invites, questions, answers and whatever you type stay out of it",
+		"leaves no cookie", "cookies that it holds from Google's own sites", "2 or 14 months", "in the United States and elsewhere",
+		"Global Privacy Control or Do Not Track", "googletagmanager.com", "This gateway does so now.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("security.html lacks %q", want)
+		}
+	}
+	// Google's terms ask for this link, and the page says so of itself on a gateway that counts.
+	html := read(t, "security.html")
+	for _, want := range []string{`href="https://policies.google.com/technologies/partner-sites" target="_blank" rel="noopener noreferrer"`,
+		`<span id="visits-now" hidden>This gateway does so now.</span>`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("security.html lacks %s", want)
+		}
 	}
 }
 

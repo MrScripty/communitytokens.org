@@ -777,6 +777,12 @@ func TestHomeStepsWidths(t *testing.T) {
 			look("k2-key")
 			p.click(".door.open .last [data-back]")
 			look("k1-again")
+			p.open(s, "/?ref="+long+"#invite=cti_"+strings.Repeat("w", 52))
+			look("i1-model")
+			p.next()
+			look("i2-placed")
+			p.open(s, "/?ref="+long+"#invite=cti_w")
+			look("i1-broken")
 			p.finish(s)
 		})
 	}

@@ -30,6 +30,8 @@ its first one for a window that somebody closed.
   beside it. A page that stays the same hands both to `stand` in a file of its own, such as
   `web/security.go`, and the site's handler adds the tags of the preview (ADR 0080). The landing
   page and the shelves, which the gateway writes for each request, use the same `Frame`.
+  A page may name scripts that run ahead of its sheets, as the landing page does to take an invite
+  out of the address (ADR 0086).
 - **The places are one list.** The head has eight of them, without the page one is on. The Start
   menu has all thirteen, each with its picture, and marks the page.
 - **A window's own size waits.** A page may give a window a margin, a width or a height; the frame

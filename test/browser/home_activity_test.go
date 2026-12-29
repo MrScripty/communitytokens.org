@@ -693,7 +693,8 @@ func TestHomeActivityLayout(t *testing.T) {
 	}
 }
 
-// TestHomeActivityWidths: at every width the panel stays inside the page.
+// TestHomeActivityWidths: at every width the panel stays inside the page. The windows of the heroes slide on
+// a phone, inside their wall.
 func TestHomeActivityWidths(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startActivityAPI(t, busyEvents()...)
@@ -706,7 +707,7 @@ func TestHomeActivityWidths(t *testing.T) {
 		p.do("width "+strconv.FormatInt(w, 10), chromedp.EmulateViewport(w, 900))
 		pause(t.Context(), 100*time.Millisecond)
 		if got := eval[string](p, "the fit", `(() => {
-			const wide = [...document.querySelectorAll("main *")].filter((e) => !e.closest(".store, .night > :is(.sky, .lead), .mascots, .hall, .scene, .bulbs, .v, .h")).filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5 || e.getBoundingClientRect().left < 0);
+			const wide = [...document.querySelectorAll("main *")].filter((e) => !e.closest(".store, .night > :is(.sky, .lead), .mascots, .hall, .scene, .signal, .wall, .bulbs, .v, .h")).filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5 || e.getBoundingClientRect().left < 0);
 			return (document.documentElement.scrollWidth > innerWidth ? "sideways " : "") + wide.map((e) => e.tagName + "." + e.className).join(" ");
 		})()`); got != "" {
 			t.Errorf("at %d px: %s", w, got)

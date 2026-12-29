@@ -22,7 +22,7 @@ var sitePages = []sitePage{
 	{
 		file:    "index.html",
 		path:    "/",
-		scripts: "common.js presence.js frame.js network-map.js app.js home.js window-buttons.js",
+		scripts: "invite-link.js! common.js presence.js frame.js network-map.js home-heroes.js app.js home.js window-buttons.js",
 		windows: 3,
 	},
 	{

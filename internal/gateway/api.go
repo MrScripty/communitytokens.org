@@ -60,6 +60,7 @@ const (
 	settingGatewayPlace   = "gateway_place"         // the gateway's declared place as JSON, set by admin gateway-place (Gateway.gatewayPlaceNow)
 	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordSite) for the admin command to name
 	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
+	settingAnalyticsID    = "analytics_id"          // the Google Analytics Measurement ID, set by admin analytics-id (Gateway.analyticsIDNow)
 	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
@@ -92,6 +93,9 @@ type Gateway struct {
 	nameAt       time.Time  // when nameSet was read; zero before the first read
 	nameSet      string     // the gateway_name setting as the settings table gave it at nameAt
 	donateSet    string     // the donate_url setting as the settings table gave it at donateAt
+	visitsMu     sync.Mutex // held while the analytics_id setting is read, so one read serves every page in capTTL
+	visitsAt     time.Time  // when visitsID was read; zero before the first read
+	visitsID     string     // the Measurement ID that visits count under, "" for none (visits.go)
 	originsMu    sync.Mutex // held while the peers' addresses are read, so one read serves every dashboard in capTTL
 	originsAt    time.Time  // when origins was read; zero before the first read
 	origins      []string   // the peers the dashboard may read (peerOrigins)
@@ -112,6 +116,7 @@ type Gateway struct {
 	mux               *http.ServeMux
 	stats             statsCache
 	board             statsCache // the leaderboard, cached as the stats are
+	heroes            heroState  // what the lines of the front page's heroes rest on (heroes.go)
 	cardAggs          cardAggCache
 	banter            banterState        // ephemeral live mascot banter, in memory only
 	showcase          showcaseState      // ephemeral community-built portfolios, in memory only
@@ -122,6 +127,8 @@ type Gateway struct {
 	presenceRate      *rateWindow        // bounds turning that on and renewing it per box
 	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
 	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
+	inviteRate        *rateWindow        // bounds the invites that owners ask for, per owner key id and per client address, and the enrollments one starts
+	inviteReads       *rateWindow        // bounds the other requests about a box's invites, per owner key id
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
 	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
 	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
@@ -147,6 +154,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	g := &Gateway{
 		hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks(),
 		ownerReenroll:     newRateWindow(24 * time.Hour),
+		inviteRate:        newRateWindow(24 * time.Hour),
+		inviteReads:       newRateWindow(time.Minute),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
 		entryTries:        newRateWindow(time.Minute),
@@ -155,6 +164,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		presenceRate:      newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
+	h.pickHero = g.pickHero
 	p.speed = func(box, model string) float64 { return g.performance.book.Load().of(box, model, proto.CapChat).speed }
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
@@ -170,6 +180,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
 	m.HandleFunc("POST /api/boxes/{name}/leave", g.leaveNetwork)
+	m.HandleFunc("GET /api/boxes/{name}/invites", g.listInvites)
+	m.HandleFunc("POST /api/boxes/{name}/invites", g.makeInvite)
+	m.HandleFunc("DELETE /api/boxes/{name}/invites/{id}", g.takeBackInvite)
 	m.HandleFunc("POST /api/presence", g.startPresence)
 	m.HandleFunc("PUT /api/presence", g.renewPresence)
 	m.HandleFunc("DELETE /api/presence", g.stopPresence)
@@ -201,6 +214,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/stickers", g.stickerLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
+	m.HandleFunc("GET /api/heroes", g.serveHeroes)
 	m.HandleFunc("GET /api/vouches", g.getVouches)
 	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
 	m.HandleFunc("POST /api/vouches", g.addVouch)
@@ -218,6 +232,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /hero/{box}/preview.png", g.heroPreview)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
+	m.HandleFunc("GET /_/visit", g.visitFrame)
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
@@ -278,6 +293,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Referrer-Policy", "no-referrer")
 	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		w.Header().Set("Cache-Control", "no-store") // responses carry secrets shown once
+	} else {
+		r = g.counting(r)
 	}
 	g.mux.ServeHTTP(w, r)
 }
@@ -651,6 +668,9 @@ type cardView struct {
 	DisplayName string `json:"display_name"` // declared by the producer
 	Description string `json:"description"`  // declared by the producer
 	Status      string `json:"status"`       // the box's: online or offline
+	// EnrolledAt is when the box joined, as its row among the founding players has it. A box that
+	// enrolls again keeps it.
+	EnrolledAt time.Time `json:"enrolled_at"`
 	// OwnerStatus is what the box's owner shares of themselves now, online or away, and left out when
 	// they share nothing (ADR 0070). The MCP tools leave it out always.
 	OwnerStatus  string       `json:"owner_status,omitempty"`
@@ -1005,19 +1025,26 @@ func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cs)
 }
 
-// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
-// totals t, connection history cs and badge awards as; and from the hub, its status, its calls in
-// flight and waiting, and when it was last seen.
-func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []store.Award) cardView {
+// sentCard is the latest card b's agent sent, empty when it sent none or the stored one does not read.
+func sentCard(b store.Box) proto.Card {
 	var c proto.Card
 	if b.CardJSON != "" {
 		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
 			log.Printf("box %s: card: %v", b.Name, err)
 		}
 	}
+	return c
+}
+
+// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
+// totals t, connection history cs and badge awards as; and from the hub, its status, its calls in
+// flight and waiting, and when it was last seen.
+func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []store.Award) cardView {
+	c := sentCard(b)
 	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
 		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
+		EnrolledAt:  b.CreatedAt.UTC(),
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name}, Models: modelsOf(c.Models),

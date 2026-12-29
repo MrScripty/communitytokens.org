@@ -116,8 +116,9 @@ func TestFrame(t *testing.T) {
 			t.Errorf("%s shows an empty count of computers", file)
 		}
 		parts := tasks[0].find(byClass("parts"))[0].find(byTag("a"))
-		if len(parts) == 0 || len(parts) > 5 {
-			t.Errorf("%s has %d parts in its taskbar, want one to five", file, len(parts))
+		most := map[bool]int{true: 6, false: 5}[file == "index.html"] // a phone leaves out its Heroes: TestHomeTaskbar
+		if len(parts) == 0 || len(parts) > most {
+			t.Errorf("%s has %d parts in its taskbar, want one to %d", file, len(parts), most)
 		}
 		for _, a := range parts {
 			if id, ok := strings.CutPrefix(a.attr["href"], "#"); ok && !seen[id] {
@@ -189,7 +190,7 @@ func TestFrameParts(t *testing.T) {
 	html := squash(string(f.written([]byte(`<main id="main"><p>Mine</p></main>`))))
 	for _, want := range []string{
 		"<title>A &amp; B</title>", `<meta name="description" content="Say &#34;hi&#34;">`, `<b>&lt;b&gt;Name</b>`, `<body class="own scene-brick">`,
-		`<link rel="stylesheet" href="/frame.css"> <link rel="stylesheet" href="/a.css"> <script src="/first.js"></script> <script src="/common.js"></script> <script src="/presence.js" defer></script> <script src="/frame.js" defer></script> <script src="/a.js" defer></script> <script type="module" src="/m.js" defer></script> <script src="/window-buttons.js" defer></script>`,
+		`<script src="/first.js"></script> <script src="/common.js"></script> <link rel="stylesheet" href="/frame.css"> <link rel="stylesheet" href="/a.css"> <script src="/presence.js" defer></script> <script src="/frame.js" defer></script> <script src="/a.js" defer></script> <script type="module" src="/m.js" defer></script> <script src="/window-buttons.js" defer></script>`,
 		`<main id="main"><p>Mine</p></main>`, `<div class="house-foot" aria-hidden="true"></div>`, "cast-cat.webp", "cast-ghost.webp", "cast-slime.webp",
 		`<a class="btn" href="#one"><img src="/i.svg" width="20" height="20" alt=""><span><i class="long">The first</i><i class="brief">First</i></span></a>`,
 		`<a class="btn" href="/other"><img src="/i.svg" width="26" height="18" alt=""><span><bdi class="long">&lt;i&gt;typed</bdi><i class="brief">Other</i></span></a>`,

@@ -53,6 +53,7 @@ func TestHandler(t *testing.T) {
 		"/img/apple-touch-icon.png":            "image/png",
 		"/home.css":                            "text/css; charset=utf-8",
 		"/home.js":                             "text/javascript; charset=utf-8",
+		"/invite-link.js":                      "text/javascript; charset=utf-8",
 		"/img/hall.webp":                       "image/webp",
 		"/img/hall.png":                        "image/png",
 		"/img/icons/icons.json":                "application/json",
@@ -118,6 +119,7 @@ var links = map[string]bool{
 	"https://open-meteo.com/":                                true,
 	"https://economyofwisdom.org/compute-community-centre/":  true,
 	"https://github.com/economyofwisdom/communitytokens.org": true,
+	"https://policies.google.com/technologies/partner-sites": true, // Google's terms ask for it where Analytics counts (ADR 0087)
 	"https://www.gnu.org/licenses/agpl-3.0.en.html":          true,
 	"https://creativecommons.org/licenses/by-nc-nd/4.0/":     true,
 	"https://bc-ai.ca/":                                      true, // the partner the landing page's footer names (ADR 0027)
@@ -827,12 +829,12 @@ func TestPageCopy(t *testing.T) {
 		"<h3>A public ledger counts every answered call</h3> <p>A row holds the box, the model, the times, and how long the question and the answer were. It holds no prompt or answer text.</p>",
 		`<p>Compute provider</p>`, `<h2 id="share-title">Share your computer</h2>`,
 		"<p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>",
-		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", "<li>An invite code, which we send you</li>", ">Begin, 4 steps<",
+		"<li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>", `<li>An invite code, which we send you: write to <span class="mail">sev@economyofwisdom.com</span></li>`, ">Begin, 4 steps<",
 		`<p>AI user</p>`, `<h2 id="key-title">Get an API key</h2>`,
 		"<p>Call the community's computers from your own code. Any OpenAI-compatible client can use the key.</p>",
 		"<li>One notice to read and accept</li>", ">Begin, 2 steps<", `href="/messenger">Chat in the browser<`,
 		"Start one on the computer you want to share. Our command looks for it in any of these four:",
-		"<b>No invite code yet?</b> Write to us, and we send you one.",
+		`<b>No invite code yet?</b> Write to <span class="mail">sev@economyofwisdom.com</span>, and we send you one.`,
 		"An invite code works only on the gateway that made it.",
 		"Your box name and its saved owner key bring it back without a new invite code.",
 		"There is room at the table", "Share a computer, put your game on the shelf, or help build the site on GitHub.",
@@ -971,6 +973,9 @@ func TestPageCopy(t *testing.T) {
 	for _, f := range slices.Concat(pages, siteScripts(), lookSheets()) {
 		all[f] = withoutPreview(read(t, f)) // a page in the frame is read as served, and TestPreviewWords reads those tags
 	}
+	// The message that an owner sends to a friend opens with these words, as a sentence and as no name of a
+	// product: TestInviteButton.
+	all["own-box.js"] = strings.Replace(all["own-box.js"], "My computer answers people's questions", "", 1)
 	for name, s := range all {
 		for _, fault := range fileFaults(s) {
 			t.Errorf("%s has %s", name, fault)
@@ -1338,8 +1343,8 @@ func TestVouchFriction(t *testing.T) {
 	}
 }
 
-// TestProducerReferrals checks the referral banner and referred_by submission on the landing page
-// and the one-click Copy invite link buttons on both the dashboard cards and hero profiles.
+// TestProducerReferrals checks the referral banner and referred_by submission on the landing page.
+// TestInviteButton has the inviting owner's side.
 func TestProducerReferrals(t *testing.T) {
 	checks := []struct {
 		name, text, want string
@@ -1348,12 +1353,6 @@ func TestProducerReferrals(t *testing.T) {
 		{"app.js", read(t, "app.js"), `new URLSearchParams(location.search).get("ref")`},
 		{"app.js", read(t, "app.js"), `body.referred_by = referredBy;`},
 		{"app.js", read(t, "app.js"), `Friend Bringer badge.`},
-		{"dashboard.html", read(t, "dashboard.html"), `data-f="invite"`},
-		{"dashboard.html", read(t, "dashboard.html"), `>Copy invite link<`},
-		{"dashboard.js", read(t, "dashboard.js"), `location.origin + "/?ref=" + encodeURIComponent(name) + "#share-your-computer"`},
-		{"hero.html", read(t, "hero.html"), `id="hero-copy-invite"`},
-		{"hero.html", read(t, "hero.html"), `>Copy invite link<`},
-		{"hero.js", read(t, "hero.js"), `location.origin + "/?ref=" + encodeURIComponent(card.name) + "#share-your-computer"`},
 	}
 	for _, c := range checks {
 		if !strings.Contains(c.text, c.want) {

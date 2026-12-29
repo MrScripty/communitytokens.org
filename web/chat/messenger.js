@@ -505,6 +505,7 @@
           return false;
         }
         key = r.data.key;
+        document.dispatchEvent(new CustomEvent("ct-visit", { detail: "chat_key_made" })); // by name alone (visits.js)
         state.isSessionKey = true;
         if (remember && typeof r.data.expires_at === "string") {
           saveStoredSession(r.data.key, r.data.expires_at);

@@ -4,10 +4,10 @@
 // badges in img/badges that tools/cmd/badges composes, the partner logos in img/partners (ADR 0027),
 // the pictures that a shared link shows in img/preview (preview.go, ADR 0080),
 // the pictures of our own games and apps in img/showcase, which entries.json lists (entries.go), with
-// the shop that they stand in,
+// the shop that they stand in, the figures of the computers in img/figures (ADR 0083),
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
-// title-bar buttons, and presence.js, which says that a box's owner is here, are served here and by
-// the messenger (Chat).
+// title-bar buttons, presence.js, which says that a box's owner is here, and visits.js, which counts a
+// visit (visits.go), are served here and by the messenger (Chat).
 package web
 
 import (
@@ -30,11 +30,11 @@ import (
 // its sheet, so work on two pages meets in no line. A page in the frame (frame.go) leaves its .html out: it is a
 // template, and the site serves the written page alone.
 //
-//go:embed common.js presence.js frame.js window-buttons.js frame.css style.css fonts/*.ttf fonts/*.txt
-//go:embed img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
+//go:embed common.js presence.js visits.js frame.js window-buttons.js frame.css style.css fonts/*.ttf fonts/*.txt
+//go:embed img/*.png img/*.webp img/*.svg img/donate/*.png img/donate/*.webp img/partners/*.png img/partners/*.webp img/preview/*.png img/icons/* img/badges/*.png img/badges/art/*.png img/badges/art/*.webp img/figures/*.webp img/showcase/*.webp img/showcase/*.png img/showcase/*.svg
 
 // The landing page and its map.
-//go:embed app.js home.js home.css network-map.js network-map.css
+//go:embed invite-link.js app.js home.js home-heroes.js home.css home-heroes.css network-map.js network-map.css
 
 // The Showcase, the form for makers and the page of one entry.
 //go:embed showcase.js showcase-lights.js showcase-city.js showcase-add.js entry.js showcase.css showcase-add.css entry.css

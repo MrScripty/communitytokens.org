@@ -1,4 +1,5 @@
 {{define "invite-mail"}}mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request&amp;body=Name%3A%0D%0A%0D%0AComputer%20and%20memory%3A%0D%0A%0D%0AModel%20I%20plan%20to%20share%3A%0D%0A%0D%0ABox%20name%20I%20would%20like%3A%0D%0A{{end -}}
+{{define "founding"}}{{with .Founding}}<p class="founding">Computers that join by {{.}} are founding members.</p>{{end}}{{end -}}
 <a class="skip" href="#main">Skip to the page</a>
 <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 
@@ -152,6 +153,44 @@
 
   <div class="strung" aria-hidden="true"><div class="bulbs"></div><i class="v"></i></div>
 
+  <section id="the-heroes" class="heroes waits" aria-label="Heroes">
+    <i class="v" aria-hidden="true"></i>
+    <div class="desk">
+      <div id="hero-day" class="win today" hidden>
+        <div class="bar"><img src="/img/icons/people-star-24.png" width="24" height="24" alt="" loading="lazy"><h2>Hero of the day</h2><time class="dated"></time></div>
+        <div class="today-in">
+          <div class="signal" role="img">
+            <picture><source media="(max-width: 1279px)" srcset="/img/figures/signal-phone.webp"><img class="city" src="/img/figures/signal.webp" width="380" height="180" alt="" loading="lazy"></picture>
+            <img class="caped" width="1152" height="84" alt="" loading="lazy">
+            <img class="pet beside-it" width="768" height="84" alt="" loading="lazy" hidden>
+          </div>
+          <div class="praise">
+            <h3><bdi></bdi></h3>
+            <p class="where"></p>
+            <p class="deed"></p>
+            <div class="acts"><a class="btn go share" href="#share-your-computer">Share yours too</a><a class="btn meet" href="/hero">Meet this hero</a></div>
+          </div>
+        </div>
+        <div class="turns"><p>The day goes to whoever has waited longest. Calls and speed play no part.</p><p>Next hero at midnight, Vancouver time</p></div>
+      </div>
+      <h2 class="sign" id="awake-title">Who is awake now?</h2>
+      <p id="awake-now" class="awake-now needs-js">Waiting for the computers.</p>
+      <noscript><p class="awake-now">The windows need JavaScript.</p></noscript>
+      <div class="wall">
+        <svg class="cables" aria-hidden="true"></svg>
+        <ul id="windows" class="flats" aria-labelledby="awake-title">
+          <li class="on free"><a href="#share-your-computer"><span class="flat"><img class="interior" src="/img/figures/room-free.webp" width="138" height="108" alt="" loading="lazy"><b class="paper">Free</b><img class="pet" src="/img/showcase/cast-cat.webp" width="768" height="84" alt="" loading="lazy"></span><span class="sill"></span><span class="nameplate"><b>A free window</b> <small>Yours?</small></span></a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="plinth">
+      <div class="desk">
+        <p id="founding" class="genesis" hidden><img src="/img/badges/genesis-member@2x.png" width="176" height="62" alt="" loading="lazy"><span>Computers that join by <span class="nowrap">31 December</span> 2026 are founding members, and wear the Genesis Member badge.</span></p>
+        <p id="room-key" class="room-key" hidden>Look in at the windows: an easel stands for pictures, a television for videos, a record player for sound, and a bookshelf for 1,000 calls.</p>
+      </div>
+    </div>
+  </section>
+
   <section class="desk" aria-labelledby="how-title"><div class="glowing">
     <div class="window how" id="how-it-works">
       <div class="titlebar">
@@ -215,8 +254,9 @@
             <p>Let your own AI model answer for the community. One command sets it up, and Ctrl-C stops it.</p>
             <ul class="needs">
               <li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>
-              <li>An invite code, which we send you</li>
+              <li>An invite code, which we send you: write to <span class="mail">sev@economyofwisdom.com</span></li>
             </ul>
+            {{template "founding" .}}
             <noscript><p class="heeds">The four steps need JavaScript.</p></noscript>
             <p id="share-news" class="heeds" hidden></p>
             <div class="acts"><button type="button" class="btn go needs-js" data-open="share">Begin, 4 steps</button><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></div>
@@ -225,6 +265,9 @@
             <h2>Share your computer</h2>
             <p class="count" id="share-count">Step <b data-at>1</b> of 4</p>
             <p id="referral-note" class="note" hidden></p>
+            <p id="invite-lost" class="message" role="status"></p>
+            <p id="invite-there"></p>
+            {{template "founding" .}}
             <form id="enroll-form" novalidate>
 
               <fieldset data-step="1">
@@ -232,10 +275,10 @@
                 <p>Start one on the computer you want to share. Our command looks for it in any of these four:</p>
                 <ul class="engines"><li>Ollama</li><li>LM Studio</li><li>vLLM</li><li>llama.cpp<small>its llama-server</small></li></ul>
                 <div class="pair">
-                  <div class="note"><b>Yes, it is running</b><p>Then you need an invite code and a few minutes in Terminal. Press Next.</p></div>
+                  <div class="note"><b>Yes, it is running</b><p>Then you need <span class="for-code">an invite code and </span>a few minutes in Terminal. Press Next.</p></div>
                   <div class="note"><b>Not yet</b><p>Install one of the four and start a model in it. Come back to this page when it answers you.</p></div>
                 </div>
-                <p class="ask-code"><span><b>No invite code yet?</b> Write to us, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
+                <p class="ask-code"><span><b>No invite code yet?</b> Write to <span class="mail">sev@economyofwisdom.com</span>, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
               </fieldset>
 
               <fieldset data-step="2" class="gateway-choice">
@@ -244,6 +287,7 @@
                 <p id="gateway-status" class="hint" role="status">Loading the list of gateways.</p>
                 <p class="hint">An invite code works only on the gateway that made it. Choosing another opens that gateway's own page, and what you typed here stays here.</p>
                 <p id="enroll-gateway"></p>
+                <p id="invite-placed"><span></span> <button type="button" class="btn" id="invite-change">See or change it</button></p>
                 <div class="field half">
                   <label for="invite">Invite code</label>
                   <div class="secret-field">
@@ -251,7 +295,7 @@
                     <button type="button" class="btn" id="invite-show" aria-pressed="false" aria-controls="invite">Show</button>
                   </div>
                   <p id="invite-message" class="message" role="status"></p>
-                  <p class="hint" id="invite-hint">Required for a new box. Leave blank when re-enrolling an existing box with your owner key. <a href="{{template "invite-mail"}}">Request an invite code</a></p>
+                  <p class="hint" id="invite-hint">Required for a new box. Leave blank when re-enrolling an existing box with your owner key. <a href="{{template "invite-mail"}}">Request an invite code</a> or write to <span class="mail">sev@economyofwisdom.com</span>.</p>
                 </div>
                 <details class="again"><summary>I had this box before</summary>
                   <div class="field half">

@@ -59,10 +59,22 @@ func TestOperationsRunbooks(t *testing.T) {
 			"/api/ledger", "deploy/admin.sh disable-key", "deploy/admin.sh rate-limit", "deploy/admin.sh pause-keys on",
 			"deploy/admin.sh pause-keys off", "--vouched-only",
 		},
+		"Counting visits": {
+			"deploy/admin.sh analytics-id G-", "deploy/admin.sh analytics-id off", "--target frankfurt", "Measurement ID",
+			"Enhanced measurement", "What the figures mean", "CT_GTAG_JS",
+		},
+		"Owners' invites": {
+			"deploy/admin.sh invite-tree", "deploy/admin.sh owner-invites 0", "deploy/admin.sh owner-invites --clear", "deploy/admin.sh invites-off BOX",
+			"deploy/admin.sh invites-off BOX --branch", "deploy/admin.sh invites-on BOX", "deploy/admin.sh void-invites BOX", "30 days", "three",
+			"--target frankfurt", "--target singapore",
+		},
 		"The showcase queue": {
 			"deploy/admin.sh showcase-queue", "deploy/admin.sh showcase-picture REVISION >", "deploy/admin.sh showcase-approve REVISION --pool",
 			"deploy/admin.sh showcase-ask REVISION", "deploy/admin.sh showcase-decline REVISION", "deploy/admin.sh showcase-decline-key LABEL",
 			"deploy/admin.sh showcase-remove NAME", "--showcase-entries", "/api/showcase/entries", "Once a month", "Community Rules",
+		},
+		"Take a box off the front page": {
+			"deploy/admin.sh feature-off BOX", "deploy/admin.sh feature-on BOX", "/api/heroes", "hero of the day", "midnight in Vancouver", "ADR 0083",
 		},
 	} {
 		section := runbookSection(string(raw), heading)

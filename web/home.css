@@ -1555,8 +1555,55 @@ html {
 }
 
 .walk:not(:has(> :not([hidden]))),
-.door:not([data-now="1"]) #referral-note {
+.door:not([data-now="1"]) .steps > :is(#referral-note, .founding),
+.door:is([data-now="3"], [data-now="4"]) #invite-lost {
   display: none;
+}
+
+/* With an invite in place from its link, the steps leave out how to get one and where to join. */
+.placed :is(.ask-code, .for-code),
+.placed .gateway-choice > :not(legend, #enroll-gateway, #invite-placed),
+.door:not(.placed) #invite-placed {
+  display: none;
+}
+
+/* A link in a message often opens on a phone, and the command is hard to carry from there to the computer. */
+#invite-there {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .placed[data-now="1"] #invite-there {
+    display: block;
+  }
+}
+
+#invite-placed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.7rem 1rem;
+  background: var(--paper);
+  border: 2px solid #1c1420;
+  font-weight: 700;
+}
+
+.founding {
+  font-weight: 700;
+}
+
+.invite > .founding {
+  margin: 0 0 0.9rem;
+}
+
+/* One press selects the whole address. */
+.mail {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
 }
 
 /* Once a computer ran the command, only the word on the wait stays of it, under the facts of that computer. */

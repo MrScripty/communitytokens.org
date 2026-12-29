@@ -14,7 +14,7 @@
   // The agent prints the site's address with #<box>. Cards live on the dashboard, so a fragment that could
   // be a box's name goes there, but for the parts of this page that links lead to. Any other id on the page
   // is one that a box may have for a name.
-  const PARTS = ["main", "network-window", "games-title", "community-showcase", "how-it-works", "share-your-computer", "get-an-api-key",
+  const PARTS = ["main", "network-window", "games-title", "community-showcase", "the-heroes", "how-it-works", "share-your-computer", "get-an-api-key",
     "update-agent", "join-the-community", "compute-community-centre"];
   function followBox() {
     let name = "";
@@ -91,11 +91,13 @@
     const r = await call("GET", "/api/boxes");
     if (!r.ok || !Array.isArray(r.data)) {
       map.still();
+      window.dispatchEvent(new CustomEvent("ct-boxes", { detail: null })); // for home-heroes.js, as below
       return false;
     }
     cards = r.data.filter((c) => c && typeof c.name === "string" && BOX_RE.test(c.name) && !c.test);
     readAt.boxes = new Date();
     map.setBoxes(cards);
+    window.dispatchEvent(new CustomEvent("ct-boxes", { detail: cards }));
     window.dispatchEvent(new Event("ct-map"));
     renderExamples();
     return true;
@@ -373,9 +375,23 @@
     renderExamples();
   }
 
+  // reached counts a step of the two doors by its name alone (ADR 0087), once for each page view. The first
+  // name of a door is its opening.
+  const COUNTS = { share: ["share_opened", "share_step_2", "share_step_3", "share_step_4"], key: ["key_opened"] };
+  const steps = new Set();
+  function reached(step) {
+    if (!steps.has(step)) {
+      steps.add(step);
+      CT.visit(step);
+    }
+  }
+
   // turn shows step n of a door. The last one stands outside the form, and pollStatus and the answers of the
   // server decide what it holds.
   function turn(d, n) {
+    if (d === share && n > 1) {
+      reached(COUNTS.share[n - 1]);
+    }
     const last = d.querySelectorAll("[data-step]").length;
     mask();
     d.dataset.now = n;
@@ -416,6 +432,9 @@
   }
 
   function openDoor(name) {
+    if (name) {
+      reached(COUNTS[name][0]);
+    }
     if (doors.some((d) => d.classList.contains("open") && d.dataset.door !== name)) {
       mask();
     }
@@ -485,7 +504,12 @@
       next(d);
     }
   });
-  window.addEventListener("hashchange", () => openAt(location.hash));
+  window.addEventListener("hashchange", () => {
+    const to = openAt(location.hash);
+    if (takeInvite()) { // a link opened in this tab once more
+      land(to, head(to));
+    }
+  });
 
   function next(d) {
     if (d !== share || stepOf(d) !== 2 || invited()) {
@@ -507,6 +531,42 @@
       document.createTextNode(": once your computer answers its first call for another key, they receive the Friend Bringer badge.")
     );
     show(note, true);
+    for (const a of share.querySelectorAll('a[href^="mailto:"]')) { // the body stands last in it
+      a.href += encodeURIComponent("\r\nInvited by: " + referredBy + "\r\n");
+    }
+  }
+
+  // An invite's link brings its code into the field (invite-link.js). While that is in place the first two
+  // steps leave out what is about getting one or choosing a gateway, since it works on this gateway alone.
+  const INVITE = /^cti_[a-z2-7]{52}$/;
+  setText($("invite-placed").firstElementChild, referredBy ? referredBy + " invited you: your invite is in place." : "Your invite is in place.");
+  setText($("invite-there"), "Open " + (referredBy ? referredBy + "'s" : "your") + " link on the computer you want to share: the last step is a command to paste there.");
+  const invitePlaced = (on) => share.classList.toggle("placed", on);
+
+  function takeInvite() {
+    const code = window.CTInvite.take();
+    if (code === null) {
+      return false;
+    }
+    if (INVITE.test(code)) {
+      $("invite").value = code;
+      forgive("invite");
+      invitePlaced(true);
+    } else {
+      say($("invite-lost"), "This link lacks a whole invite code. Ask " + (referredBy || "whoever sent it") + " to send it again.", true);
+    }
+    return true;
+  }
+
+  $("invite-change").addEventListener("click", () => {
+    invitePlaced(false);
+    $("invite").focus();
+  });
+
+  // A page loaded anew has no code any more, neither in the address nor in the field.
+  const [visit] = performance.getEntriesByType("navigation");
+  if (referredBy && !$("invite").value && visit && (visit.type === "reload" || visit.type === "back_forward")) {
+    say($("invite-lost"), "If " + referredBy + "'s link brought an invite code, open the link again: a reload clears the code.");
   }
 
   // Choose your gateway: the hub's list of community gateways. This page's own is chosen, and each
@@ -620,6 +680,9 @@
   function forgive(id) {
     $(id).removeAttribute("aria-invalid");
     say(answerOf($(id)), "");
+    if (id === "invite") {
+      say($("invite-lost"), "");
+    }
   }
 
   for (const id of FIELDS) {
@@ -633,6 +696,9 @@
   function refuse(id, text) {
     const field = $(id);
     const step = Number(field.closest("[data-step]").dataset.step);
+    if (step === 2) {
+      invitePlaced(false); // the field shows with what is wrong
+    }
     if (stepOf(share) !== step) {
       turn(share, step);
       bring(share);
@@ -647,9 +713,13 @@
     field.focus({ preventScroll: true });
   }
 
-  // fieldOf is the field that a refusal of /api/enroll/start is about, by how enroll.go words it, or null.
+  // fieldOf is the field that a refusal of /api/enroll is about, by how enroll.go and invites.go word it, or
+  // null.
   function fieldOf(r) {
-    const about = [[/^invalid invite|^invite already used/, "invite"], [/^invalid owner key|^box name is taken/, "start-owner-key"],
+    if (r.status === 429 && /^too many tries with this invite/.test(r.message)) {
+      return "invite";
+    }
+    const about = [[/^invalid invite|^invite already used|^this invite has ended|^invites from owners /, "invite"], [/^invalid owner key|^box name is taken/, "start-owner-key"],
       [/^box name|^box is disabled/, "box"], [/^location/, "location"]];
     const found = r.status === 400 || r.status === 403 || r.status === 409 ? about.find((a) => a[0].test(r.message)) : null;
     return found ? found[1] : null;
@@ -803,6 +873,7 @@
     show("proved", !!r.data.proved);
     $("waiting-status").textContent = "Checking every 2 seconds.";
     show("enroll-command", true);
+    CT.visit("share_command_shown");
     statusPoller.start(); // first, so that no fault in what the page shows can stop an enrollment
     goTo(share, 4);
     if (taken && place) {
@@ -860,6 +931,7 @@
         en.state = "redeemed";
         renderMachine(s.machine || {});
         show("enroll-machine", true);
+        CT.visit("share_command_ran");
         land($("enroll-machine"), $("confirm-code"));
         news("Your computer ran the command. Continue here to confirm it.");
       }
@@ -968,6 +1040,11 @@
       expire(r.message);
       return;
     }
+    if (fieldOf(r) === "invite") { // it ended since the start, and the command with it
+      clearEnrollment();
+      refuse("invite", r.message);
+      return;
+    }
     say(msg, r.message, true);
     en.lastMessage = r.message;
     input.select();
@@ -979,6 +1056,11 @@
     en.code = "";
     en.secret = "";
     en.state = "confirmed";
+    if ($("invite").value.trim() === en.invite) { // used up; a link opened since the start has brought another
+      $("invite").value = "";
+      invitePlaced(false);
+    }
+    en.invite = "";
     show("enroll-command", false);
     show("enroll-machine", false);
     $("live-address").textContent = d.address || "";
@@ -996,6 +1078,7 @@
       $("live-card-link").setAttribute("href", "/dashboard#" + d.box);
     }
     show("enroll-live", true);
+    CT.visit("share_computer_confirmed");
     show("start-again", false);
     land(share, $("live-title"));
     news("Your box is live." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
@@ -1022,7 +1105,6 @@
 
   $("share-another").addEventListener("click", () => {
     clearEnrollment();
-    $("invite").value = "";
     goTo(share, 1);
   });
 
@@ -1104,6 +1186,7 @@
     say(msg, "");
     done();
     show("key-result", true);
+    CT.visit("key_made");
     goTo(user, 2);
   });
 
@@ -1213,6 +1296,7 @@
     turn(d, 1);
   }
   fillCard();
+  takeInvite();
   const asked = openAt(location.hash);
   if (asked) {
     asked.scrollIntoView({ block: "start", behavior: "instant" });
