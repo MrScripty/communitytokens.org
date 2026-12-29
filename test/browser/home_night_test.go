@@ -53,6 +53,10 @@ func TestHomeTaskbar(t *testing.T) {
 		t.Run(c.vp.name, func(t *testing.T) {
 			p := newTab(t, c.vp)
 			openHome(p, f)
+			if eval[bool](p, "a pause for whoever takes no motion", `[...document.querySelectorAll(".calm")].some((b) => b.checkVisibility())`) {
+				t.Error("under reduced motion a button pauses what does not move")
+			}
+			motion(p, "no-preference")
 			if got := eval[[]string](p, "the parts", `[...document.querySelectorAll(".task .parts a")].filter((a) => a.checkVisibility()).map((a) => a.innerText.trim())`); !slices.Equal(got, c.labels) {
 				t.Errorf("the taskbar names %q, want %q", got, c.labels)
 			}
@@ -60,6 +64,7 @@ func TestHomeTaskbar(t *testing.T) {
 				t.Errorf("the taskbar cuts %q short", cut)
 			}
 			tray := eval[string](p, "the tray", `(() => { const t = document.querySelector(".tray"); return t.checkVisibility() ? t.innerText.replace(/\s+/g, " ").trim() : ""; })()`)
+			motion(p, "reduce")
 			if c.vp.mobile && tray != "" {
 				t.Errorf("a phone's taskbar has %q", tray)
 			}
@@ -118,6 +123,7 @@ func TestHomeTaskbar(t *testing.T) {
 			p.wait("the page's own part", `location.hash === "#main" && `+overTask+`(document.querySelector("h1")) === ""`, 5*time.Second)
 
 			// One pause has three switches: the ticker's own, the taskbar's and the Start menu's.
+			motion(p, "no-preference")
 			p.click(".hush")
 			const paused = `document.documentElement.classList.contains("still") && [...document.querySelectorAll(".calm")].map((b) => b.getAttribute("aria-pressed")).join() === "true,true,true"`
 			p.wait("the pause", paused, 5*time.Second)
@@ -538,7 +544,11 @@ func TestHomeWithoutScript(t *testing.T) {
 			if eval[bool](p, "a script ran", `document.documentElement.classList.contains("js")`) {
 				t.Fatal("the scripts ran")
 			}
-			hrefs := eval[[]string](p, "the links on show", `[...document.querySelectorAll("a[href]")].filter((a) => a.checkVisibility()).map((a) => a.getAttribute("href"))`)
+			if vp.mobile {
+				p.do("the Start menu, which opens without a script", chromedp.Click(chromedp.CSS("#menu-toggle")))
+				settles(p, "the Start menu", `document.querySelector("#menu").matches(":popover-open")`)
+			}
+			hrefs := eval[[]string](p, "the links on show", `[...document.querySelectorAll("a[href]")].filter((a) => a.checkVisibility()).flatMap((a) => [a.getAttribute("href"), a.getAttribute("href").replace(/^\/#/, "#")])`)
 			want := []string{"/messenger", "/dashboard", "#share-your-computer", "#get-an-api-key", "#join-the-community", "/dashboard#activity-window", "/dashboard#usage-ledger", "/showcase", "/showcase#add", "/leaderboard",
 				"/security", "/browser-node", "https://github.com/economyofwisdom/communitytokens.org", "https://economyofwisdom.org/compute-community-centre/", "https://bc-ai.ca/", "/hero", "/badges", "#how-it-works"}
 			for _, e := range web.Entries() {

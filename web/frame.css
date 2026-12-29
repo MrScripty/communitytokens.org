@@ -1879,6 +1879,17 @@ table.grid {
   }
 }
 
+/* Closer together, since a page that is no link itself has one link more. */
+@media (min-width: 1336px) and (max-width: 1439px) {
+  .top {
+    column-gap: 0.3rem;
+  }
+
+  .top .pages a {
+    padding-inline: 0.18rem;
+  }
+}
+
 @media (max-width: 1335px) {
   .top .pages li:not(.aid) {
     display: none;

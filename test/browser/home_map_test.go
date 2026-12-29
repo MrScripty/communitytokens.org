@@ -68,7 +68,11 @@ func TestHomeMap(t *testing.T) {
 			p.snap("first-screen", "")
 			first := []string{"#net", ".net-figures", "#try-public-ai", "#join-community", "#share-compute", `.begin a[href="#get-an-api-key"]`}
 			if vp.mobile {
-				first = append(first[:3], `.task a[href="#share-your-computer"]`, `.task a[href="#get-an-api-key"]`)
+				first = first[:3]
+				if vp.height < 780 {
+					first = first[2:] // on a low screen the ways in come before the map
+				}
+				first = append(slices.Clone(first), `.task a[href="#share-your-computer"]`, `.task a[href="#get-an-api-key"]`)
 			}
 			for _, sel := range first {
 				if got := eval[string](p, "first screen", `(() => {

@@ -1574,7 +1574,7 @@ func checkPage(t *testing.T, p *tab) {
 			t.Errorf("the page lays out %d px wide on a %d px phone: something is too wide", w, p.vp.width)
 		}
 		cols := run(p, "grid columns", chromedp.Evaluate[[]string](
-			`[".cards", ".consoles", ".two", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility())
+			`[".cards", ".consoles", ".two", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility() && getComputedStyle(document.querySelector(s)).display === "grid")
 				.map(s => s + ": " + getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
 		for _, c := range cols {
 			if _, v, _ := strings.Cut(c, ": "); strings.Contains(strings.TrimSpace(v), " ") {

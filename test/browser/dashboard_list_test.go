@@ -450,7 +450,7 @@ func TestBoxListHoldsOpenCard(t *testing.T) {
 	f.mu.Unlock()
 	p.wait("the row offline", `document.querySelector('`+rowOf("dread-pirate-roberts")+` .row-busy').textContent.includes("Offline")`, 10*time.Second)
 	p.same("the card in view", cardsShown, "dread-pirate-roberts")
-	if got := eval[int](p, "where the card stands", top); got != before {
+	if got := eval[int](p, "where the card stands", top); got < before-1 || got > before+1 { // a row is not a whole number of px high
 		t.Errorf("the card that somebody reads moved from %d to %d px", before, got)
 	}
 	eval[bool](p, "shut it", `(document.querySelector('`+rowOf("dread-pirate-roberts")+`').click(), true)`)

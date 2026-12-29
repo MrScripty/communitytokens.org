@@ -318,6 +318,7 @@ func TestShowcaseHouse(t *testing.T) {
 		t.Error("the window did not come back")
 	}
 
+	motion(p, "no-preference")
 	p.click(".tray .calm")
 	p.do("come again", chromedp.Navigate(stub.origin+"/showcase"))
 	p.wait("the pause", `document.querySelector(".tray .calm").getAttribute("aria-pressed") === "true" && document.documentElement.classList.contains("still")`, 5*time.Second)

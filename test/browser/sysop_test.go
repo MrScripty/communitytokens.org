@@ -327,7 +327,7 @@ func TestWayToAHuman(t *testing.T) {
 			deskShots(p)
 			mayCopy(p, s.origin)
 			openSteps(p, s, "/")
-			const link = `.menubar a[href="/sysop"]`
+			link := `.menubar a[href="/sysop"]`
 			press := func(sel string) {
 				t.Helper()
 				if !eval[bool](p, sel+" in sight", `(() => { const r = document.querySelector(`+jsString(sel)+`).getBoundingClientRect(); return scrollY === 0 && r.top >= 0 && r.bottom <= innerHeight && r.height > 0; })()`) {
@@ -337,6 +337,7 @@ func TestWayToAHuman(t *testing.T) {
 			}
 			if vp.mobile {
 				press("#menu-toggle")
+				link = `#menu a[href="/sysop"]`
 			}
 			press(link)
 			p.wait("the desk", `location.pathname === "/sysop" && !!document.querySelector("#letter [data-mail]")?.href.includes("&body=")`, 10*time.Second)
@@ -655,9 +656,9 @@ const menuFaults = `(() => {
 	let folded = "";
 	let links = both(head.querySelector("nav"));
 	if (!links.every(Boolean) && seen(fold)) {
-		if (fold.getAttribute("aria-expanded") !== "true") fold.click();
+		if (!menu.matches(":popover-open")) fold.click();
 		folded = "home";
-		links = both(head);
+		links = both(menu);
 	} else if (!links.every(Boolean) && menu) {
 		if (!seen(head.querySelector(".menu-door"))) out.push("the head has no Menu button");
 		menu.showPopover();

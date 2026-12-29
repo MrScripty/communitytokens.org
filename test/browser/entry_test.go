@@ -119,8 +119,9 @@ const pageFaults = `(() => {
 		if (!inline && (r.width < 24 || r.height < 24)) out.push(name(el) + " is " + Math.round(r.width) + " by " + Math.round(r.height) + " px to press");
 		const frame = el.closest(".clockset, .tag, .tools, .win, .window");
 		if (frame && !inline) {
-			const f = frame.getBoundingClientRect();
-			if (r.right > f.left + frame.clientLeft + frame.clientWidth + 0.5 || r.left < f.left + frame.clientLeft - 0.5) out.push(name(el) + " ends at " + Math.round(r.right) + ", outside its frame, which ends at " + Math.round(f.left + frame.clientLeft + frame.clientWidth));
+			const f = frame.getBoundingClientRect(), zoom = frame.currentCSSZoom || 1; // the Showcase draws its head larger on a big screen
+			const from = f.left + frame.clientLeft * zoom, to = from + frame.clientWidth * zoom;
+			if (r.right > to + 0.5 || r.left < from - 0.5) out.push(name(el) + " ends at " + Math.round(r.right) + ", outside its frame, which ends at " + Math.round(to));
 		}
 	}
 	const pin = document.querySelector(".pin"), critter = document.querySelector(".critter");

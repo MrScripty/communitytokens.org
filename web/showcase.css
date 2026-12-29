@@ -2012,8 +2012,9 @@ dialog.win:not([open]) {
     zoom: 1.25;
   }
 
+  /* 1840 px is the width of the other pages (frame.css) */
   .top {
-    --side: calc((50vw - var(--page) / 2 + var(--edge)) / 1.25);
+    --side: calc((50vw - 920px + var(--edge)) / 1.25);
   }
 }
 
