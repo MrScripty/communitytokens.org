@@ -8,6 +8,7 @@
       <h1 class="neon" id="page-title">Community Compute Dashboard</h1>
       <img class="pet far" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="">
       <p id="dash-status" class="led state mark" role="status"></p>
+      <noscript><p class="led state">The live figures need JavaScript.</p></noscript>
     </div>
 
     <section id="stats-window" class="window" aria-labelledby="stats-title">
@@ -172,7 +173,7 @@
           <p id="key-held" class="keyline" hidden>Try it on each card uses your key until you close the page.</p>
           <p id="key-missing" class="keyline">To use Try it, <a href="/#get-an-api-key">get an API key on the home page</a> and open the dashboard from its link.</p>
           <p id="cards-error" class="message" role="status"></p>
-          <p id="cards-empty" class="empty sunk" hidden>A card appears here when a producer shares a computer.</p>
+          <p id="cards-empty" class="empty shelf" hidden><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>A card appears here when a producer shares a computer.</span></p>
           <div id="cards" class="cards"></div>
         </div>
         <div class="statusbar"><p class="grow trust-line"><span>Community trust: box owners vouch for the keys and boxes they trust.</span> <button type="button" class="btn sm" id="vouch-open">Vouch or revoke</button></p></div>
@@ -205,7 +206,7 @@
         <div class="window-body">
           <div class="pad">
             <p class="lede">Ephemeral browser tabs running small WebAssembly or on-device models, each admitted with a peer-vouched key or box owner key. Kept separate from dedicated boxes and default chat routing.</p>
-            <p id="dash-bn-empty" class="empty sunk">Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</p>
+            <p id="dash-bn-empty" class="empty shelf"><img class="pet" src="/img/figures/computer-mac-asleep.webp" width="96" height="84" alt="" loading="lazy"> <span>Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.</span></p>
             <div id="dash-bn-list" class="bn-grid"></div>
             <p><a class="btn sm" href="/browser-node">Open BrowserNode.exe</a></p>
           </div>
@@ -329,7 +330,7 @@
     <p class="card-desc" data-f="description" dir="auto"></p>
     <p class="card-seen" data-f="seen"></p>
     <div class="card-links">
-      <a class="btn go" data-f="chat">Chat</a>
+      <a class="btn" data-f="chat">Chat</a>
       <button type="button" class="btn" data-f="vouch">Vouch</button>
       <a class="btn" data-f="invite">Invite a friend</a>
     </div>
@@ -357,7 +358,7 @@
           <label data-f="model-label">Model</label>
           <select data-f="model"></select>
         </div>
-        <button type="submit" class="btn go" data-f="send">Send</button>
+        <button type="submit" class="btn" data-f="send">Send</button>
       </div>
       <p class="hint" data-f="note"></p>
       <p class="try-meta" data-f="meta" role="status"></p>

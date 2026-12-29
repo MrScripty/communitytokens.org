@@ -553,3 +553,188 @@ func TestControlRoomByKeyboard(t *testing.T) {
 	p.wait("the list at its end", `(() => { const s = document.activeElement; return s.scrollTop > 0 && s.scrollHeight - s.scrollTop - s.clientHeight < 2; })()`, 3*time.Second)
 	p.finish(&site{port: f.port})
 }
+
+// on28December are the figures that the site gave on the evening of 28 December 2026.
+var on28December = map[string]any{"boxes_online": 6, "boxes_total": 15, "browser_tabs_online": 0, "browser_tabs_all": 2, "memory_gb_shared": 294, "memory_gb_total": 557,
+	"gpus_shared": 8, "gpus_total": 16, "gpu_vram_gb_shared": 103, "gpu_cores_shared": 28, "keys_today": 2, "keys_all": 100, "calls_today": 1296, "calls_all": 43300,
+	"tokens_today": 1732970, "tokens_all": 150651785, "equivalent_tokens_all": 11213684, "images_created_all": 156, "videos_created_all": 703, "seconds_transcribed_all": 14086.5}
+
+// TestControlRoomOnALaptop: with the figures of 28 December 2026, and as they grow, the figures keep to one row
+// on a laptop, so the map keeps the room to name each of its computers. When they need a second row after all, the
+// console stays at its end.
+func TestControlRoomOnALaptop(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	set := func(s map[string]any) {
+		f.mu.Lock()
+		maps.Copy(f.statsSet, s)
+		f.mu.Unlock()
+	}
+	set(on28December)
+	f.mu.Lock()
+	for _, b := range theFifteen { // who was online that evening
+		f.cardOf[b.name]["status"] = "offline"
+		if slices.Contains([]string{"dread-pirate-roberts", "krugpalace", "sev", "sev-mac-mini", "treeislandai", "warden"}, b.name) {
+			f.cardOf[b.name]["status"] = "online"
+		}
+	}
+	f.tabs = nil
+	f.mu.Unlock()
+	p := newTab(t, viewport{name: "control-laptop", width: 1440, height: 900, scale: 1})
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("the network", `document.fonts.status === "loaded" && document.querySelectorAll("#net-svg .node").length === 15 && document.querySelectorAll("#rows-body tr").length === 50 && document.querySelector('[data-stat="tokens_all"]').textContent === "150,651,785"`, 20*time.Second)
+	const rows = `new Set([...document.querySelectorAll(".when")].map((w) => Math.round(w.getBoundingClientRect().top))).size`
+	const unnamed = `[...document.querySelectorAll("#net-svg .node")].filter((n) => /none|cut/.test(n.dataset.label)).map((n) => n.dataset.box)`
+	pause(t.Context(), 300*time.Millisecond)
+	if got := eval[int](p, "rows", rows); got != 1 {
+		t.Errorf("the figures of 28 December take %d rows, want 1", got)
+	}
+	if got := eval[[]string](p, "computers", unnamed); len(got) > 0 {
+		t.Errorf("the map has no room for the names of %q", got)
+	}
+	p.snap("first", "")
+	set(map[string]any{"calls_all": 143300, "tokens_today": 11732970, "tokens_all": 1150651785})
+	p.wait("more", `document.querySelector('[data-stat="tokens_all"]').textContent === "1,150,651,785"`, 10*time.Second)
+	if got := eval[int](p, "rows", rows); got != 1 {
+		t.Errorf("when the figures have grown they take %d rows, want 1", got)
+	}
+	set(map[string]any{"tokens_all": 127498059123, "tokens_today": 1708381442, "equivalent_tokens_all": 11201520377, "calls_all": 1247562, "memory_gb_total": 15570})
+	p.wait("a second row", rows+` === 2`, 10*time.Second)
+	pause(t.Context(), 300*time.Millisecond)
+	if got := eval[float64](p, "the console", `(() => { const c = document.querySelector("#live-console"); return c.scrollHeight - c.scrollTop - c.clientHeight; })()`); got > 1 {
+		t.Errorf("when the figures took a second row the console was left %.0f px from its end", got)
+	}
+	p.finish(&site{port: f.port})
+}
+
+// TestControlRoomHardware: a card names the GPU that its computer has beside its processor, once, and leaves out
+// what nvidia-smi said in place of one. What strangers type cannot turn round the words and figures beside it.
+func TestControlRoomHardware(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	const turned = "\u202eabc"
+	f.mu.Lock()
+	for box, hw := range map[string]map[string]any{
+		"krugpalace": {"chip": "13th Gen Intel(R) Core(TM) i7-13700", "gpu": "NVIDIA GeForce RTX 3090 (24 GB)", "memory_gb": 31, "os": "Linux"},
+		"sev":        {"chip": "Apple M4 Pro", "gpu": "Apple M4 Pro", "memory_gb": 48, "gpu_cores": 20, "os": "macOS"},
+		"apr":        {"chip": "AMD Ryzen 7", "gpu": "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver", "memory_gb": 32, "os": "Linux"},
+		"warden":     {"chip": turned, "gpu": turned, "memory_gb": 64, "os": turned},
+	} {
+		f.cardOf[box]["hardware"] = hw
+	}
+	f.cardOf["warden"]["engine"] = map[string]any{"name": turned, "version": "1.4"}
+	f.cardOf["warden"]["models"] = []any{map[string]any{"name": turned, "parameters": turned, "context_length": 32768, "context_label": "served"}}
+	f.tabs = []any{map[string]any{"id": "tab-kitchen", "display_name": turned, "vouched_by": []any{"kk-m2"}, "trust_label": turned, "model": turned, "engine": turned, "calls_served": 14, "tokens_served": 3918}}
+	f.mu.Unlock()
+	p := newTab(t, viewport{name: "control-hardware", width: 1440, height: 900, scale: 1})
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("the network", controlRoomReady, 20*time.Second)
+	for box, want := range map[string]string{
+		"krugpalace": "NVIDIA GeForce RTX 3090 (24 GB), 13th Gen Intel(R) Core(TM) i7-13700, 31 GB memory, Linux",
+		"sev":        "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
+		"apr":        "AMD Ryzen 7, 32 GB memory, Linux",
+	} {
+		if got := eval[string](p, box, `document.querySelector('#box-`+box+` [data-f="hardware"]').textContent`); got != want {
+			t.Errorf("the hardware of %s reads %q, want %q", box, got, want)
+		}
+	}
+	// Each typed text stands alone in an element that keeps its direction to itself.
+	if got := eval[[]string](p, "loose words", `[...document.querySelectorAll("#box-warden .facts, .bn-card")].flatMap((part) => {
+		const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT), loose = [];
+		while (walk.nextNode()) {
+			const text = walk.currentNode.data, at = walk.currentNode.parentElement;
+			if (text.includes("\u202e") && (at.textContent !== "\u202eabc" || getComputedStyle(at).unicodeBidi !== "isolate")) loose.push(at.textContent);
+		}
+		return loose;
+	})`); len(got) > 0 {
+		t.Errorf("a typed text can turn its neighbours round: %q", got)
+	}
+	p.finish(&site{port: f.port})
+}
+
+// TestControlRoomChoices: lime marks a box that answers now. The Chat of a box that is offline keeps its link and
+// is grey, and so are the buttons that lead nowhere without a key or away to another gateway.
+func TestControlRoomChoices(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	p := newTab(t, viewport{name: "control-choices", width: 1440, height: 900, scale: 1})
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("the network", controlRoomReady, 20*time.Second)
+	if got := eval[[]string](p, "lime buttons", `[...document.querySelectorAll("#cards .btn.go, #constellation-list .btn.go")].map((b) => (b.closest(".card") || b).id + " " + b.textContent)`); len(got) != 10 || !slices.Contains(got, "box-sev Chat") {
+		t.Errorf("the lime buttons are %q, want the Chat of each of the 10 boxes online", got)
+	}
+	if got := eval[int](p, "ways to chat", `document.querySelectorAll('#cards a[data-f="chat"][href]').length`); got != 15 {
+		t.Errorf("%d of 15 cards lead to their messenger", got)
+	}
+	p.finish(&site{port: f.port})
+}
+
+// TestControlRoomEmpty: a gateway that begins, as Frankfurt did, shows computers asleep where boxes and browser
+// tabs will stand, each with the words that say what wakes them.
+func TestControlRoomEmpty(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startFakeAPI(t)
+	for _, vp := range []viewport{
+		{name: "control-empty-390", width: 390, height: 844, scale: 1, mobile: true},
+		{name: "control-empty-1440", width: 1440, height: 900, scale: 1},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+			p.wait("the empty shelf", `document.querySelector("#cards-empty").checkVisibility()`, 15*time.Second)
+			for id, words := range map[string]string{
+				"cards-empty":   "A card appears here when a producer shares a computer.",
+				"dash-bn-empty": "Online vouched browser tabs appear here while contributors keep BrowserNode.exe open.",
+			} {
+				eval[bool](p, "go there", `(document.getElementById("`+id+`").scrollIntoView({ block: "center", behavior: "instant" }), true)`)
+				p.wait("a computer asleep in "+id, `(() => { const i = document.querySelector("#`+id+` img"); return !!i && i.src.includes("asleep") && i.complete && i.naturalWidth > 0; })()`, 10*time.Second)
+				if got := eval[string](p, id, `document.getElementById("`+id+`").innerText.trim()`); got != words {
+					t.Errorf("#%s says %q, want %q", id, got, words)
+				}
+				p.snap(id, "#"+id)
+			}
+			for _, fault := range eval[[]string](p, "faults", pageFaults) {
+				t.Error(fault)
+			}
+			p.finish(&site{port: f.port})
+		})
+	}
+}
+
+// TestControlRoomWithoutScripts: with scripts off the page says why it has no figures, and its sign is no empty box.
+func TestControlRoomWithoutScripts(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	p := newTab(t, viewport{name: "control-no-scripts", width: 1440, height: 900, scale: 1})
+	scriptsOff(p)
+	p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+	p.wait("the page", `document.readyState === "complete"`, 10*time.Second)
+	if got := eval[string](p, "the signs", `[...document.querySelectorAll(".control .lintel .led")].filter((s) => s.checkVisibility()).map((s) => s.textContent.trim()).join("|")`); got != "The live figures need JavaScript." {
+		t.Errorf("the signs over the figures say %q", got)
+	}
+	p.finish(&site{port: f.port})
+}
+
+// TestControlRoomLedgerWhole: Ledger in the taskbar brings the whole window in sight on a laptop, down to the time
+// of its last read.
+func TestControlRoomLedgerWhole(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startControlRoom(t)
+	for _, vp := range []viewport{
+		{name: "control-ledger-1440", width: 1440, height: 900, scale: 1},
+		{name: "control-ledger-1920", width: 1920, height: 1080, scale: 1},
+	} {
+		t.Run(vp.name, func(t *testing.T) {
+			p := newTab(t, vp)
+			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
+			p.wait("the network", controlRoomReady, 20*time.Second)
+			p.click(`nav.task [data-window="usage-ledger"]`)
+			p.wait("the ledger", `document.querySelector("#usage-ledger").getBoundingClientRect().top < 100`, 10*time.Second)
+			if got := eval[float64](p, "its foot", `document.querySelector("#ledger-updated").getBoundingClientRect().bottom - document.querySelector("nav.task").getBoundingClientRect().top`); got > 0 {
+				t.Errorf("the ledger's last line runs %.0f px under the taskbar", got)
+			}
+			p.snap("ledger", "")
+			p.finish(&site{port: f.port})
+		})
+	}
+}

@@ -8,6 +8,13 @@ main {
   --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
 }
 
+/* on a laptop the figures need the width */
+@media (min-width: 1301px) and (max-width: 1919px) {
+  main {
+    --edge: 1.25rem;
+  }
+}
+
 .window-body {
   min-height: 0;
 }
@@ -27,8 +34,33 @@ main {
   line-height: 1.45;
 }
 
-.empty.sunk {
-  padding: 0.9rem 1rem;
+/* where nothing stands yet: a computer asleep on a shelf of the racks, and a plate that says what wakes one */
+.empty.shelf {
+  display: flex;
+  flex-wrap: wrap-reverse; /* the computer stands on the shelf, and the plate beside it or over it */
+  align-content: flex-start;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.6rem 1.4rem;
+  min-height: 15rem;
+  padding: 1rem 1rem 14px;
+  background: linear-gradient(0deg, #403451 11px, #6a5a80 11px 14px, transparent 14px), url("/img/tower/racks.webp") 50% 100% / 264px 224px;
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+  image-rendering: pixelated;
+}
+
+.empty.shelf[hidden] {
+  display: none;
+}
+
+.empty.shelf > span {
+  align-self: center;
+  max-width: 24rem;
+  padding: 0.6rem 0.9rem 0.7rem;
+  background: #05051a;
+  border: 3px solid #4c3f5d;
+  color: #e6eaff;
 }
 
 .message {
@@ -96,7 +128,11 @@ main {
   margin: -90px 0 -4px auto;
 }
 
-/* the sign that says whether the figures are live */
+/* the sign that says whether the figures are live; without scripts another one stands there */
+.state:empty {
+  display: none;
+}
+
 .state {
   padding: 0.5rem 0.9rem 0.6rem;
   border: 3px solid #4c3f5d;
@@ -120,8 +156,8 @@ main {
 .window > .stats {
   flex-flow: row wrap;
   align-content: flex-start;
-  gap: 7px;
-  padding: 6px 7px 7px;
+  gap: 6px;
+  padding: 6px;
 }
 
 .when {
@@ -143,7 +179,7 @@ main {
 .when h3 {
   display: grid;
   place-content: center;
-  width: 1.5rem;
+  width: 1.3rem;
   background: #9c9c9c;
   color: #000;
   font: 700 1rem/1 var(--title);
@@ -156,7 +192,7 @@ main {
   display: grid;
   grid-template-columns: minmax(max-content, 115fr) minmax(max-content, 122fr) minmax(max-content, 118fr);
   grid-template-rows: auto 1fr;
-  gap: 0 4px;
+  gap: 0 3px;
   min-width: 0;
 }
 
@@ -191,7 +227,7 @@ main {
   flex-direction: column;
   justify-content: center;
   min-height: 4.75rem;
-  padding: 0.2rem 0.3rem;
+  padding: 0.2rem 0.25rem;
   font: 1.125rem/1 var(--term);
   white-space: nowrap;
 }
@@ -201,19 +237,19 @@ main {
   line-height: 0.9;
 }
 
-/* dashboard.js marks a figure of more than ten letters, and of more than thirteen */
+/* dashboard.js marks a figure of more than ten letters, and of more than twelve */
 .stat-value.tall b {
-  font-size: 1.9375rem;
+  font-size: 1.75rem;
 }
 
 .stat-value.tall b.long,
 .stat-value b.long {
-  font-size: 1.75rem;
+  font-size: 1.625rem;
 }
 
 .stat-value.tall b.longest,
 .stat-value b.longest {
-  font-size: 1.375rem;
+  font-size: 1.5rem;
 }
 
 .stat-value.three {
@@ -221,7 +257,7 @@ main {
 }
 
 .stat-value.three b {
-  font-size: 1.3125rem;
+  font-size: 1.25rem;
 }
 
 .stat-value .line:empty {
@@ -929,15 +965,16 @@ main {
   gap: 6px;
 }
 
-.copyable code {
-  padding: 0.25rem 0.5rem;
+.copyable code { /* an address with ten letters before .communitytokens.org stands on one line */
+  padding: 0.25rem 0.4rem;
+  font-size: 1.125rem;
   background: #fff;
   border: 2px solid;
   border-color: #808080 #fff #fff #808080;
 }
 
 .copy {
-  min-width: 6rem;
+  min-width: 5.6rem;
 }
 
 .try {
@@ -1004,6 +1041,16 @@ main {
   display: grid;
   align-content: start;
   gap: 0.8rem;
+}
+
+/* the tabs, or the shelf that waits for one, take the room beside the gateways */
+#browser-nodes-window .pad {
+  grid-template-rows: auto 1fr auto;
+  align-content: stretch;
+}
+
+.bn-grid {
+  align-content: start;
 }
 
 [data-site-host] { /* a city's gateway has a longer name */
@@ -1111,8 +1158,9 @@ main {
   min-height: 0;
 }
 
+/* as high as leaves the whole window in sight over the taskbar */
 .book .table-wrap {
-  max-height: 37.6rem;
+  max-height: min(37.6rem, max(18rem, 100vh - 21.6rem));
 }
 
 /* on the whole screen the book takes the room that is left, and its rows scroll under their heads */
@@ -1237,6 +1285,33 @@ body:has(.presence-bar:not([hidden])) .control {
 
   .ledger-actions {
     margin: 0;
+  }
+}
+
+/* On a smaller laptop the figures of all time have a row of their own, as low as they are, and the live windows
+   are high enough for the names on the map. */
+@media (min-width: 961px) and (max-width: 1439px) {
+  .when.ever {
+    flex: 1 0 100%;
+  }
+
+  .ever .stat-value {
+    min-height: 3rem;
+  }
+
+  .ever .stat-value.three {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    align-content: center;
+    gap: 1.2rem;
+    padding-top: 0.9rem;
+  }
+}
+
+@media (min-width: 1301px) and (max-width: 1439px) {
+  .control > .desk {
+    grid-template-rows: auto auto minmax(30rem, 1fr);
   }
 }
 
@@ -1591,6 +1666,7 @@ body:has(.presence-bar:not([hidden])) .control {
   }
 
   .grid [data-label="Media"] {
+    grid-column: 1 / -1;
     min-width: 0;
   }
 }

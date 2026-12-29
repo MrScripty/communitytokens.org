@@ -44,7 +44,17 @@ has to work after, and none of them slower or further away.
 - **The sign over the figures says how old they are.** Waiting, live and out of date each have a mark
   and words. While the figures may be out of date the sign is amber, and the figures lose their lime.
 - **A long figure takes room from its neighbours,** and when a row has no more room the figures of all
-  time stand under the others.
+  time stand under the others. On a laptop of 1440 px the figures of 28 December 2026 fit one row, with
+  room for a billion tokens. Narrower screens give the figures of all time a low row of their own.
+- **A card names the GPU first.** Most calls run on it, and it stood nowhere on the card. A Mac names its
+  chip once, and what nvidia-smi said in place of a GPU is left out.
+- **Lime marks what answers now.** Chat is lime on the cards of boxes that are online and grey on the
+  others, where the link stays. Send and Open Messenger are grey, so that lime still says something on a
+  page with fifteen cards.
+- **What waits is drawn.** Where a box or a browser tab will stand, a computer sleeps on a shelf beside the
+  words that say what wakes one. Gateways that begin, such as Frankfurt, open with this page.
+- **A typed text turns only itself round.** Names, models and hardware come from other people's computers
+  and can hold letters that change the direction of a line. Each stands in a `<bdi>` of its own.
 - **Pause motion stops the page's scripts as well as its sheet:** the console's smooth scroll, and the
   map's flights on both pages that have it.
 - **Phones keep Maximize here,** where the frame leaves it out: the map, the console and the ledger show
@@ -57,7 +67,7 @@ has to work after, and none of them slower or further away.
 - With fifteen boxes the page is long until the cards become one list. The taskbar passes them in one press.
 - Three things need a press that were in sight before: Recent Activity, Top boxes and People
   online. The tab of each is on the first screen.
-- The page needs `frame.js` for its tabs. Without scripts it has no figures, as before.
+- The page needs `frame.js` for its tabs. Without scripts it has no figures, as before, and says so.
 - `CT.figure` draws a box's computer on its card, awake while the box is online.
 - Tests of the page open a tab before they take a picture of its part (`snapPart`).
 

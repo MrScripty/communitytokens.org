@@ -175,8 +175,8 @@ function main(handed, takeKey) {
   function stat(name, text) {
     for (const el of document.querySelectorAll('[data-stat="' + name + '"]')) {
       setText(el, text);
-      el.classList.toggle("long", text.length > 10 && text.length < 14); // the sheet makes such a figure smaller
-      el.classList.toggle("longest", text.length > 13);
+      el.classList.toggle("long", text.length > 10 && text.length < 13); // the sheet makes such a figure smaller
+      el.classList.toggle("longest", text.length > 12);
     }
   }
 
@@ -518,8 +518,8 @@ function main(handed, takeKey) {
     const shown = consoleBox.clientHeight > 0;
     if (shown && !stood.shown) {
       consoleBox.scrollTop = stood.end ? consoleBox.scrollHeight : stood.top;
-    } else if (shown && nearEnd()) {
-      consoleBox.scrollTop = consoleBox.scrollHeight; // at its end it stays there when its height changes
+    } else if (shown && (stood.end || nearEnd())) {
+      consoleBox.scrollTop = consoleBox.scrollHeight; // at its end it stays there, however much lower it became
     }
     stood.shown = shown;
   }
@@ -703,11 +703,18 @@ function main(handed, takeKey) {
     return h.toFixed(1) + " hours";
   }
 
+  // What nvidia-smi said in place of a GPU, on the cards of old agents (common.js has the same list for kindOf).
+  const NO_GPU = /^(no devices were found|nvidia-smi has failed|failed to initialize nvml|nvml library version|unable to determine the device handle)/i;
+
+  // hardwareText begins with the GPU, which is what most calls run on. A Mac names its chip once.
   function hardwareText(h) {
     if (!h) {
       return "";
     }
     const parts = [];
+    if (typeof h.gpu === "string" && h.gpu && h.gpu !== h.chip && !NO_GPU.test(h.gpu)) {
+      parts.push(h.gpu);
+    }
     if (h.chip) {
       parts.push(h.chip);
     }
@@ -720,11 +727,19 @@ function main(handed, takeKey) {
     if (h.os) {
       parts.push(h.os);
     }
-    return parts.join(", ");
+    return parts;
+  }
+
+  // apart puts parts into an element, each in a <bdi> of its own: a name from somebody's computer can hold
+  // letters that turn a line round, and then they turn nothing but themselves.
+  function apart(node, parts, between) {
+    if (node.textContent !== parts.join(between)) {
+      node.replaceChildren(...parts.flatMap((p, i) => (i ? [between, place(p)] : [place(p)])));
+    }
   }
 
   function engineText(e) {
-    return e ? [e.name, e.version].filter(Boolean).join(" ") : "";
+    return e ? [e.name, e.version].filter(Boolean).map(String) : [];
   }
 
   function modelDetail(m) {
@@ -738,7 +753,7 @@ function main(handed, takeKey) {
     if (m.context_length) { // what the figure is: "served" by the engine, or the "model maximum"
       parts.push("context " + num(m.context_length) + (m.context_label ? ", " + m.context_label : ""));
     }
-    return parts.join(", ");
+    return parts;
   }
 
   // A badge's id and its images as the gateway gives them; anything else is left off the card.
@@ -816,20 +831,25 @@ function main(handed, takeKey) {
     const items = [];
     for (const md of models || []) {
       const li = document.createElement("li");
-      li.append(span("", md.name || ""));
+      li.append(place(md.name || ""));
       const d = modelDetail(md);
-      if (d) {
-        li.append(span("detail", " (" + d + ")"));
+      if (d.length) {
+        const detail = span("detail", "");
+        apart(detail, d, ", ");
+        li.append(" (", detail, ")");
       }
       items.push(li);
     }
     ul.replaceChildren(...items);
   }
 
+  const orNone = (parts) => (parts.length ? parts : ["Not reported"]);
+
   function updateCard(entry, c) {
     const f = entry.f;
     entry.card = c;
     entry.el.dataset.status = c.status === "online" ? "online" : "offline";
+    f.chat.classList.toggle("go", c.status === "online"); // lime while somebody would answer
     drawStage(entry, c);
     setText(f.title, c.display_name || c.name);
     f.profile.href = "/hero/" + encodeURIComponent(c.name);
@@ -877,8 +897,8 @@ function main(handed, takeKey) {
     }
     show(f["trust-fact"], trustParts.length > 0);
     setText(f.trust, trustParts.join(" · "));
-    setText(f.hardware, hardwareText(c.hardware) || "Not reported");
-    setText(f.engine, engineText(c.engine) || "Not reported");
+    apart(f.hardware, orNone(hardwareText(c.hardware)), ", ");
+    apart(f.engine, orNone(engineText(c.engine)), " ");
     const modelsKey = JSON.stringify(c.models || []);
     if (modelsKey !== entry.models) {
       entry.models = modelsKey;
@@ -1702,7 +1722,8 @@ function main(handed, takeKey) {
   const browserNodeCalls = new Map();
 
   const writeTabs = roll($("dash-bn-list"), (bn) => bn.id, (bn) => {
-    const title = document.createElement("strong");
+    const name = document.createElement("bdi");
+    const title = el("strong", "", name);
     const pill = span("mark", "");
     const trust = el("p", "bn-card-trust");
     const meta = el("p", "bn-card-meta");
@@ -1713,12 +1734,12 @@ function main(handed, takeKey) {
     return {
       el: card,
       fill(bn) {
-        setText(title, bn.display_name || bn.id);
+        setText(name, bn.display_name || bn.id);
         pill.className = "mark " + (bn.busy ? "away" : "tab");
         setText(pill, bn.busy ? "SERVING (1/1)" : "WASM TAB");
-        const vouchers = Array.isArray(bn.vouched_by) && bn.vouched_by.length ? " · Voucher: " + bn.vouched_by.join(", ") : "";
-        setText(trust, (bn.trust_label || "Vouched browser tab") + vouchers);
-        setText(meta, "Model: " + (bn.model || "wasm") + " · " + (bn.engine || "WebAssembly") + " · Calls: " + n(bn.calls_served) + " · Tokens: " + n(bn.tokens_served));
+        const vouchers = Array.isArray(bn.vouched_by) && bn.vouched_by.length ? [" · Voucher: ", place(bn.vouched_by.join(", "))] : [];
+        trust.replaceChildren(place(bn.trust_label || "Vouched browser tab"), ...vouchers);
+        meta.replaceChildren("Model: ", place(bn.model || "wasm"), " · ", place(bn.engine || "WebAssembly"), " · Calls: " + n(bn.calls_served) + " · Tokens: " + n(bn.tokens_served));
         setText(apiCode, bn.api_base || (location.origin + "/api/browser-nodes/" + encodeURIComponent(bn.id) + "/v1"));
       },
     };
@@ -1776,7 +1797,7 @@ function main(handed, takeKey) {
     const modelNames = document.createElement("bdi");
     const models = el("p", "constellation-meta", "Models: ", modelNames);
     const visit = el("a", "btn sm", gw.self ? "Current dashboard" : "Visit gateway");
-    const chat = el("a", "btn sm go", "Open Messenger");
+    const chat = el("a", "btn sm", "Open Messenger");
     if (!gw.self) {
       for (const a of [visit, chat]) {
         a.target = "_blank";
