@@ -154,6 +154,26 @@ func TestGatewaysShortAnswers(t *testing.T) {
 		}
 		gateway.Write(b)
 	}
+	// A call that a computer could not take ends in the gateway's own short words, and the messenger shows them to
+	// whoever asked.
+	known := map[string]bool{}
+	for _, e := range entries {
+		known[e[1]] = true
+	}
+	ends := []string{"no online box available", "no online browser node available", "browser node is not online",
+		"browser node is busy (1 slot)", "browser node is no longer vouched"}
+	calls := regexp.MustCompile(`Err\w+\s*= errors\.New\("(box [^"]+)"\)`).FindAllStringSubmatch(gateway.String(), -1)
+	if len(calls) < 4 {
+		t.Errorf("the test read %d ways for a call to end", len(calls))
+	}
+	for _, c := range calls {
+		ends = append(ends, c[1])
+	}
+	for _, end := range ends {
+		if !known[end] {
+			t.Errorf("common.js has no words for a call that ends with %q", end)
+		}
+	}
 	for _, e := range entries {
 		if !strings.Contains(gateway.String(), `"`+e[1]) {
 			t.Errorf("the gateway answers %q nowhere", e[1])

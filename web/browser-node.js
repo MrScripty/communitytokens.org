@@ -438,7 +438,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (worker) {
         try { worker.terminate(); } catch (e) {}
       }
-      throw new Error("The model did not load to its end. Check the connection and the free space on the disk, then try again, or pick a smaller model.");
+      throw new Error("The model stopped loading. Check the connection and the free space on the disk, then try again, or pick a smaller model.");
     }
     return {
       kind: "webgpu-webllm",
@@ -817,7 +817,7 @@ document.addEventListener("DOMContentLoaded", () => {
         activeEngine = await createWebLLMEngine(choice);
       } else if (choice === "browser-ai") {
         if (!builtInAvailable) {
-          throw new Error("This browser brings no AI model of its own. Pick another model from the list.");
+          throw new Error("This browser has no AI model of its own. Pick another model from the list.");
         }
         say($("bn-load-status"), "Starting browser built-in on-device AI session...", false);
         const first = await window.LanguageModel.create({

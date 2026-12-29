@@ -408,7 +408,7 @@ func TestHomeStepsRefused(t *testing.T) {
 		{"a wrong owner key beside an invite", fresh, "ctk_wrong", "cedar", "", "start-owner-key", "2",
 			"This name is taken. If the box is yours, check its owner key. Otherwise choose another name."},
 		{"a reserved name", fresh, "", "admin", "", "box", "3", "The site keeps this name for itself. Choose another one."},
-		{"a disabled box", "", elm, "elm", "", "box", "3", "This box is switched off on the network. Message the Sysop, and we look at it together."},
+		{"a disabled box", "", elm, "elm", "", "box", "3", "This box is switched off on the network. Message the Sysop to find out why."},
 		{"a place with a digit", fresh, "", "studio", "Pier 39", "location", "3", "A place takes letters, spaces, hyphens, apostrophes and periods, 40 at most."},
 	} {
 		send(c.invite, c.key, c.name, c.place)
@@ -553,7 +553,7 @@ func TestHomeStepsExpired(t *testing.T) {
 		p.fill("#confirm-code", wrong)
 		p.press("a wrong code", kb.Enter)
 		if i < 5 {
-			settles(p, "a wrong code", `document.querySelector("#confirm-message").textContent === "This is another code than the one in your terminal. Check it there, and type it again." && !document.querySelector("#confirm-button").disabled`)
+			settles(p, "a wrong code", `document.querySelector("#confirm-message").textContent === "This code differs from the one in your terminal. Check it there, and type it again." && !document.querySelector("#confirm-button").disabled`)
 		}
 	}
 	p.stands("share 4; Step 4 of 4; #start-again")

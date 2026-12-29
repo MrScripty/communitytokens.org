@@ -1038,7 +1038,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("engine requests %d; a failed turn must stay out of the history", len(rs))
 	}
 
-	// 5. Busy: two calls hold both slots; the page shows the load and the gateway's "box busy".
+	// 5. Busy: two calls hold both slots; the page shows the load and says that the computer is busy.
 	held := make(chan int, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
@@ -1060,7 +1060,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.wait("both slots in use", `document.querySelector("#load").textContent === "2 of 2 slots in use, 0 waiting"`, 10*time.Second)
 	p.expect("/v1/chat/completions", 429)
 	p.send("Are you there?", false)
-	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box busy")`, 10*time.Second)
+	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is busy with other questions. Try again in a minute, or pick another one.")`, 10*time.Second)
 	p.snap("busy", "")
 	close(eng.release)
 	for i := 0; i < 2; i++ {
@@ -1117,7 +1117,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	t.Logf("offline on the site %.1f s after the agent stopped", time.Since(stopped).Seconds())
 	p.expect("/v1/chat/completions", 503)
 	p.send("Still there?", false)
-	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or ask another one.")`, 10*time.Second)
+	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("site-offline", "")
 
 	// The box host without a key: the paste field, then the offline answer.
@@ -1144,7 +1144,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Error("the pasted key was not taken, or stays in its field")
 	}
 	p.send("Hello?", true)
-	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or ask another one.")`, 10*time.Second)
+	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("box-host-offline-answer", "")
 	checkChatPage(t, p)
 

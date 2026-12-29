@@ -1041,7 +1041,7 @@ func TestPageCopy(t *testing.T) {
 		`<div class="case needs-js" id="badge-list">`, `<div class="case wine needs-js" id="foundation-list">`, `<div id="icon-groups" class="drawer">`,
 		`<li><a href="/dashboard">Dashboard</a></li>`,
 		"The gateway awards each rule badge when its records show the rule was met. The Foundation grants the others.",
-		"Badges show what a shared computer has done, as the gateway records it.", "A box's own key is the owner key that its owner got when it joined.",
+		"Badges show what a shared computer has done, as the gateway records it.", "A box's own key is its owner key, made when it joined.",
 		"A sticker shows at a glance what a computer can do right now: chat, make pictures, speak and write down speech, or make videos. It comes and goes with what the computer offers.",
 		"The pixel icons the badges draw, by group. Each is 24 pixels square and shown at four times its size, except the marks, which show at full size.",
 	} {
@@ -1336,6 +1336,7 @@ func TestSupportersPage(t *testing.T) {
 	for _, want := range []string{
 		`SupportPublicAI.exe`,
 		`<h3>Share a computer</h3>`, `<h3>Use Public AI</h3>`, `<h3>Support with funding</h3>`,
+		`<p>Chat in the <a href="/messenger">Public AI Messenger</a>, or call`, // whoever came to chat needs no API key
 		`<h3>Compute &amp; Hosting</h3>`, `<h3>People &amp; Craft</h3>`, `<h3>Community &amp; Stewardship</h3>`,
 		`does not issue tax receipts`,
 		`confers no ownership, governance rights or compute credits`,

@@ -21,7 +21,7 @@ func TestBrowserNodePageCopy(t *testing.T) {
 		"To share this tab you need a key that a box owner has vouched for, or a box's owner key. That way somebody stands behind every shared tab.",
 		"A shared tab is listed as Vouched browser tab (wasm-tab)",
 		"It answers one call at a time, and it disconnects at once when its key or its vouch is revoked.",
-		"Activity in this session (counts and times alone)",
+		"Activity in this session (counts and times only)",
 		"A shared tab appears here while somebody keeps BrowserNode.exe open.",
 		"BrowserNode.exe needs JavaScript.",
 	} {

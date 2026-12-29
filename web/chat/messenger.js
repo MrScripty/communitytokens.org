@@ -4451,7 +4451,7 @@
         if (state.voiceLoop.starting !== starting) {
           return;
         }
-        note(p, "system", "The browser did not let this page use the microphone. Allow it in the browser's settings for this site, then try again.");
+        note(p, "system", "This page could not use the microphone. Check that you have one, allow it in the browser's settings for this site, and try again.");
         stopHandsFree("paused");
         return;
       }
@@ -4587,7 +4587,7 @@
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (e) {
-        note(p, "system", "The browser did not let this page use the microphone. Allow it in the browser's settings for this site, then try again.");
+        note(p, "system", "This page could not use the microphone. Check that you have one, allow it in the browser's settings for this site, and try again.");
         return;
       }
       const mime = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : (MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "");

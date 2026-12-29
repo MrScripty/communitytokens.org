@@ -87,7 +87,7 @@ func TestBadgesPromises(t *testing.T) {
 	page := parsePage(t, "badges.html", read(t, "badges.html"))
 	// "A key other than its own" stands on the labels of this window, so the window says what a box's own key is.
 	rules := page.find(byID("badges-window"))[0]
-	if !strings.Contains(words(rules), "A box's own key is the owner key that its owner got when it joined.") {
+	if !strings.Contains(words(rules), "A box's own key is its owner key, made when it joined.") {
 		t.Error("the rule badges do not say what a box's own key is")
 	}
 	if len(rules.find(byID("group-rule"))) != 1 {
