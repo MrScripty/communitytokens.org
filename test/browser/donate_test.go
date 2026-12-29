@@ -109,7 +109,7 @@ func donateWalk(t *testing.T, vp viewport) {
 		return { goShown: go.getClientRects().length > 0, mail: mail.textContent.trim(), mailto: mail.querySelector("a").getAttribute("href"),
 			footerShown: line.getClientRects().length > 0, h1: document.querySelector("h1").textContent.trim(),
 			people: document.querySelector(".people").textContent.trim(), lede: document.querySelector(".lede").textContent.trim(),
-			banners: [...document.querySelectorAll("main img:not(.donate-go img)")].map(i => i.alt + "|" + (i.complete && i.naturalWidth > 0)),
+			banners: [...document.querySelectorAll('main img:not([alt=""], .donate-go img)')].map(i => i.alt + "|" + (i.complete && i.naturalWidth > 0)),
 			gift: document.querySelector("a.donate-gift").getAttribute("href") };
 	})()`)
 	if got["goShown"] != false || got["footerShown"] != false {

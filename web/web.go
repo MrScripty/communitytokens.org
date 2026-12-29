@@ -55,7 +55,7 @@ import (
 //go:embed browser-node.html browser-node.js browser-node-worker.js vendor/web-llm.js vendor/LICENSE-web-llm.txt vendor/LICENSE-loglevel.txt vendor/NOTICE-tvm.txt
 
 // Support.
-//go:embed donate.html donate.js
+//go:embed donate.js donate.css img/papers/planters.webp
 
 // The reception desk. It writes its letter with letter.js, as the form for makers does.
 //go:embed sysop.js sysop.css

@@ -1,0 +1,880 @@
+/* Support: the roof garden with its two billboards, the night market under the roof, and the hall that the gifts
+   keep going. It is loaded after frame.css. Money and compute have halves of one size. */
+
+/* ---- The roof garden ---- */
+
+.garden {
+  --wall-at: 50% -330px;
+  padding-bottom: 0;
+}
+
+/* under the open sky */
+.garden::after {
+  display: none;
+}
+
+.halves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.75rem;
+  padding-top: 2.1rem;
+  padding-bottom: 164px;
+}
+
+.side {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding-top: 24px;
+}
+
+/* the steel that carries a billboard, down to the roof */
+.side::before {
+  content: "";
+  position: absolute;
+  inset: 60px 9% -164px;
+  z-index: -1;
+  background: linear-gradient(90deg, #0c0818 0 2px, #6a5a80 2px 6px, #403451 6px 14px, #0c0818 14px 16px, transparent 16px calc(100% - 16px), #0c0818 calc(100% - 16px) calc(100% - 14px), #6a5a80 calc(100% - 14px) calc(100% - 10px), #403451 calc(100% - 10px) calc(100% - 2px), #0c0818 0);
+}
+
+.board {
+  position: relative;
+}
+
+.donate-board,
+.donate-gift {
+  display: block;
+}
+
+.board img,
+.donate-go img {
+  width: 100%;
+  image-rendering: auto;
+}
+
+/* the light of the billboard on the night */
+.board::before {
+  content: "";
+  position: absolute;
+  inset: -34px -44px;
+  z-index: -1;
+  background: radial-gradient(closest-side, rgb(96 120 255 / 0.6), rgb(96 120 255 / 0.22) 70%, transparent);
+  -webkit-mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+}
+
+.lamps {
+  position: absolute;
+  left: 11%;
+  right: 11%;
+  bottom: calc(100% - 4px);
+  height: 30px;
+  background: url("/img/showcase/spot.webp") 0 0 / 78px 30px;
+  background-repeat: space no-repeat;
+  image-rendering: pixelated;
+}
+
+.donate-board[href]:hover img,
+.donate-gift:hover img,
+.donate-go:hover img {
+  filter: brightness(1.12);
+}
+
+/* Both windows end at the same height, and so do the parts in them. */
+.give {
+  flex: 1;
+}
+
+/* rolled up, each keeps to its bar */
+.give.is-min {
+  flex: none;
+}
+
+#sustainability.is-min {
+  align-self: start;
+}
+
+.give .window-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 1.1rem 1.4rem 6px;
+}
+
+.give h1,
+.give h2 {
+  font-size: 2.125rem;
+}
+
+.give .people {
+  margin: 0.55rem 0 0.5rem;
+  color: var(--navy);
+  font: 500 1.4375rem/1.1 var(--pixel);
+}
+
+.give .lede {
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+/* What one gives with. The place keeps its height while the gateway says whether there is a payment link, so
+   the words below stay where they are. */
+.hand {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: min(27.5rem, 100%);
+  aspect-ratio: 440 / 147;
+  margin: 0.9rem auto;
+}
+
+.donate-go {
+  display: block;
+  width: 100%;
+}
+
+.donate-mail {
+  width: 100%;
+  padding: 0.3rem 0.8rem;
+  background: #fff;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+  text-align: center;
+}
+
+.donate-mail a {
+  display: inline-block;
+  padding-block: 0.35rem;
+  font-weight: 700;
+}
+
+/* the hero of a computer in the light, beside the button that begins */
+.stage {
+  grid-template-columns: 144px minmax(0, 1fr);
+  gap: 0.9rem;
+  padding: 0 1rem 0 0.8rem;
+  overflow: clip;
+  background:
+    url("/img/showcase/spot.webp") 45px 0 / 78px 30px no-repeat,
+    url("/img/showcase/cone.webp") -46px 24px / 260px 110px no-repeat,
+    url("/img/showcase/board.webp") 50% 100% / auto 26px repeat-x,
+    linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)),
+    #0b1a70 url("/img/showcase/wall.webp");
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+  image-rendering: pixelated;
+}
+
+/* eight steps of 144 by 84 */
+.caped {
+  align-self: end;
+  width: 144px;
+  max-width: none;
+  height: 84px;
+  margin-bottom: 14px;
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+.stage .btn {
+  width: 100%;
+  padding-inline: 0.6rem;
+  font-size: 1.75rem;
+  line-height: 1.05;
+  text-align: center;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+/* An address stays in one piece. */
+.donate-note .mail,
+.donate-aid a {
+  white-space: nowrap;
+}
+
+.donate-note {
+  margin-bottom: 0.9rem;
+  padding-top: 0.8rem;
+  border-top: 2px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.give .statusbar {
+  margin: auto -0.9rem 0;
+  padding: 0;
+}
+
+/* On the whole screen it stands in the middle. */
+.give.is-max .window-body {
+  align-items: center;
+  text-align: center;
+}
+
+.give.is-max :is(h1, h2) {
+  min-height: 0;
+  max-width: none;
+  margin-top: auto;
+}
+
+.give.is-max :is(.people, .lede) {
+  min-height: 0;
+}
+
+.give.is-max .donate-note {
+  max-width: 46rem;
+}
+
+.give.is-max .statusbar {
+  align-self: stretch;
+}
+
+@media (min-width: 961px) {
+  .give.is-max :is(h1, h2) {
+    font-size: 3rem;
+  }
+
+  .give.is-max .hand {
+    width: 520px;
+    margin-block: 1.6rem;
+  }
+}
+
+/* The edge of the roof, and what grows on it: a computer too, which wakes up now and then. */
+.parapet {
+  position: relative;
+  z-index: 2;
+  height: 48px;
+  background: url("/img/showcase/cornice.webp") 50% 0 / 32px 48px repeat-x;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.beds {
+  position: absolute;
+  inset: auto 0 100%;
+  height: 92px;
+  background: url("/img/papers/planters.webp") 50% 100% / 288px 92px repeat-x;
+}
+
+.parapet > .pet,
+.grown {
+  position: absolute;
+  bottom: 100%;
+}
+
+.bear {
+  left: calc(var(--side) + 2%);
+}
+
+.tree {
+  left: calc(var(--side) + 26%);
+  margin-bottom: -2px;
+}
+
+.grown {
+  right: calc(var(--side) + 24%);
+  display: grid;
+}
+
+.grown > .pet {
+  grid-area: 1 / 1;
+}
+
+.grown .down {
+  opacity: 0;
+}
+
+.bunny {
+  right: calc(var(--side) + 1%);
+}
+
+/* ---- The night market ---- */
+
+.market {
+  --ceiling: 0px;
+  scroll-margin-top: 0;
+}
+
+/* the edge of the roof above is its ceiling */
+.market::after {
+  height: 24px;
+  background: linear-gradient(rgb(3 4 24 / 0.6), rgb(3 4 24 / 0));
+}
+
+.market .lintel {
+  justify-content: center;
+  min-height: 8.25rem;
+  padding-top: 0;
+}
+
+.market .sign {
+  margin-bottom: 1.4rem;
+  font-size: 1.875rem;
+}
+
+.string {
+  position: absolute;
+  z-index: -1;
+  inset: 8px 0 auto;
+  height: 80px;
+  background: url("/img/showcase/bulbs.webp") 50% 0 / 180px 60px repeat-x, url("/img/showcase/bulbs-glow.webp") 50% 0 / 180px 80px repeat-x;
+  image-rendering: pixelated;
+}
+
+.market .support-intro {
+  width: fit-content;
+  max-width: 48rem;
+  margin: 0 auto 2.4rem;
+  padding: 0.75rem 1.2rem 0.85rem;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.stalls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2.75rem;
+}
+
+.stalls li {
+  display: flex;
+  flex-direction: column;
+}
+
+.stalls .awning {
+  display: block;
+  flex: none;
+}
+
+.amber .awning,
+.green .awning {
+  background-image: url("/img/showcase/awning-amber.webp");
+}
+
+.green .awning {
+  filter: hue-rotate(78deg) saturate(0.85) drop-shadow(0 8px 0 rgb(3 4 24 / 0.45));
+}
+
+.stalls .win {
+  flex: 1;
+}
+
+.stalls p {
+  flex: 1;
+  padding: 1rem 1.2rem 0.2rem;
+}
+
+.stalls .btn {
+  margin: 0.9rem 1.2rem 1.2rem;
+}
+
+.booth {
+  position: relative;
+  height: 13.5rem;
+  margin: 6px 6px 0;
+  overflow: hidden;
+  background:
+    url("/img/showcase/spot.webp") 50% 0 / 78px 30px no-repeat,
+    url("/img/showcase/cone.webp") 50% 26px / 340px 190px no-repeat,
+    url("/img/showcase/board.webp") 50% 100% / auto 48px repeat-x,
+    linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)),
+    #0b1a70 url("/img/showcase/wall.webp");
+  border: 2px solid;
+  border-color: #404040 #fff #fff #404040;
+  image-rendering: pixelated;
+}
+
+.booth img {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  width: 152px;
+  height: auto;
+  margin-left: -76px;
+  image-rendering: auto;
+}
+
+/* ---- The hall ---- */
+
+.hall {
+  --shade: rgb(5 6 26 / 0.25);
+  padding-bottom: 9rem;
+}
+
+.hall .lintel {
+  min-height: 12rem;
+}
+
+/* the lamp over the picture */
+.hall .lintel::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: calc(25% - 11px);
+  top: 62px;
+  width: 760px;
+  height: 640px;
+  translate: -50% 0;
+  background: url("/img/showcase/spot.webp") 50% 0 / 78px 30px no-repeat, url("/img/showcase/cone.webp") 50% 26px / 760px 830px no-repeat;
+  image-rendering: pixelated;
+}
+
+.hall .lintel .pet {
+  margin-right: 1rem;
+}
+
+/* The picture and the window for time stand in the left column, and what the gifts fund in the right one. */
+.hall-in {
+  display: grid;
+  grid-template: minmax(19rem, 1fr) auto / repeat(2, minmax(0, 1fr));
+  gap: 2rem 2.75rem;
+}
+
+.framed {
+  position: relative;
+  overflow: hidden;
+  background: #1a1230;
+  border: 14px solid;
+  border-color: #a86a30 #6e3f1a #5e3416 #8a5226;
+  box-shadow: 0 0 0 2px #0c0818, 0 6px 0 2px #0c0818, 10px 14px 0 rgb(3 4 24 / 0.45);
+}
+
+.framed img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 40% 60%;
+  image-rendering: auto;
+}
+
+/* The largest picture of the page loads when somebody comes near it (donate.js). Without a script it loads by itself. */
+@media (scripting: enabled) {
+  .framed:not(.near) img {
+    display: none;
+  }
+}
+
+#sustainability {
+  grid-area: 1 / 2 / 3 / 3;
+}
+
+#sustainability .window-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 1.1rem 1.4rem 6px;
+}
+
+.funds {
+  flex: 1;
+  display: grid;
+  align-content: space-evenly;
+  gap: 1.1rem;
+  margin-block: 1.2rem;
+}
+
+.funds li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 1rem;
+  padding-top: 1.1rem;
+  border-top: 2px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
+}
+
+.funds img {
+  width: 48px;
+  height: 48px;
+}
+
+.funds h3 {
+  font-size: 1.375rem;
+}
+
+.funds p {
+  margin-top: 0.3rem;
+}
+
+#sustainability .statusbar {
+  margin-inline: -0.9rem;
+  padding: 0;
+}
+
+.time .window-body {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.time .row {
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 0.9rem;
+  padding-block: 0.45rem;
+  font: 1rem/1.35 var(--title);
+  text-decoration: none;
+}
+
+.time .row b,
+.time .row small {
+  display: block;
+}
+
+.time .row small {
+  font-size: 1rem;
+}
+
+.time .row:hover b {
+  text-decoration: underline;
+}
+
+/* ---- Other screens ---- */
+
+/* The words above the buttons take as many lines in one window as in the other. */
+@media (min-width: 701px) and (max-width: 1430px) {
+  .give .lede {
+    min-height: 4.5em;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 960px) {
+  .give :is(h1, h2) {
+    min-height: 2.1em;
+    font-size: 1.625rem;
+  }
+
+  .give h2 {
+    max-width: 9em;
+  }
+
+  .give .people {
+    min-height: 2.2em;
+  }
+
+  .give .lede {
+    min-height: 6em;
+  }
+}
+
+/* On a large screen the lamps move up, so both windows end above the taskbar. */
+@media (min-width: 1920px) {
+  .halves {
+    padding-top: 0.9rem;
+  }
+
+  .hand {
+    margin-block: 0.75rem;
+  }
+}
+
+@media (max-width: 1290px) {
+  .halves,
+  .stalls {
+    gap: 1.75rem;
+  }
+
+  .stalls .awning {
+    margin-inline: -8px;
+  }
+
+  .hall-in {
+    gap: 1.75rem;
+  }
+
+  .give h1,
+  .give h2 {
+    font-size: 1.875rem;
+  }
+}
+
+@media (max-width: 1100px) {
+  .give h1,
+  .give h2 {
+    font-size: 1.5rem;
+  }
+
+  .give .people {
+    font-size: 1.25rem;
+  }
+
+  .stage .btn {
+    font-size: 1.375rem;
+  }
+}
+
+@media (max-width: 960px) {
+  .halves,
+  .stalls {
+    gap: 1.1rem;
+  }
+
+  .give .window-body {
+    padding-inline: 1rem;
+  }
+
+  .give .statusbar {
+    margin-inline: -0.6rem;
+  }
+
+  .hand {
+    width: 100%;
+  }
+
+  .stage {
+    grid-template-columns: 124px minmax(0, 1fr);
+    gap: 0.4rem;
+    padding: 0 0.7rem 0 0;
+    background-position: 32px 0, -60px 24px, 50% 100%, 0 0, 0 0;
+  }
+
+  .stage .btn {
+    font-size: 1.25rem;
+  }
+
+  .stalls .awning {
+    margin-inline: -6px;
+  }
+
+  .stalls p {
+    padding-inline: 0.9rem;
+  }
+
+  .stalls .btn {
+    margin-inline: 0.6rem;
+    padding-inline: 0.2rem;
+    font-size: 1rem;
+  }
+
+  .hall-in {
+    grid-template: auto / minmax(0, 1fr);
+  }
+
+  #sustainability {
+    grid-area: auto;
+  }
+
+  .framed {
+    aspect-ratio: 2;
+  }
+
+  .hall .lintel::before {
+    left: 50%;
+  }
+}
+
+@media (max-width: 700px) {
+  .garden {
+    --wall-at: 50% 0;
+  }
+
+  .halves,
+  .stalls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .halves {
+    gap: 1.4rem;
+    padding-top: 0.4rem;
+    padding-bottom: 96px;
+  }
+
+  .side {
+    gap: 0.5rem;
+    padding-top: 18px;
+  }
+
+  .side:first-child::before {
+    bottom: -3rem;
+  }
+
+  .side:last-child::before {
+    bottom: -96px;
+  }
+
+  .lamps {
+    height: 20px;
+    background-size: 52px 20px;
+  }
+
+  .give .window-body {
+    padding: 0.9rem 0.9rem 6px;
+    text-align: center;
+  }
+
+  .give :is(h1, h2) {
+    font-size: 1.625rem;
+  }
+
+  .give .people {
+    font-size: 1.3125rem;
+  }
+
+  .give .lede {
+    font-size: 1rem;
+  }
+
+  .stalls .awning {
+    margin-inline: -8px;
+  }
+
+  .stalls .btn {
+    font-size: 1.25rem;
+  }
+
+  .give .statusbar p {
+    justify-content: center;
+  }
+
+  .parapet .pet {
+    --k: 1;
+  }
+
+  .bear {
+    left: 3%;
+  }
+
+  .tree {
+    left: 27%;
+  }
+
+  .grown {
+    right: 23%;
+  }
+
+  .bunny {
+    right: 0;
+  }
+
+  .market .lintel {
+    min-height: 7rem;
+  }
+
+  .market .sign {
+    font-size: 1.375rem;
+  }
+
+  .market .support-intro {
+    margin-bottom: 1.4rem;
+  }
+
+  .hall {
+    padding-bottom: 7rem;
+  }
+
+  .hall .lintel {
+    min-height: 8.5rem;
+  }
+
+  .hall .lintel::before {
+    width: 380px;
+  }
+
+  .framed {
+    aspect-ratio: 3 / 2;
+    border-width: 8px;
+  }
+
+  #sustainability .window-body {
+    padding-inline: 1rem;
+  }
+
+  #sustainability .statusbar {
+    margin-inline: -0.6rem;
+  }
+}
+
+@media (max-width: 374px) {
+  .donate-mail {
+    padding-inline: 0;
+    font: 1rem/1.5 var(--title);
+  }
+
+  .market .sign {
+    padding-inline: 0.7rem;
+    font-size: 1.1875rem;
+  }
+
+  .stage {
+    grid-template-columns: 100px minmax(0, 1fr);
+    background-position: 14px 0, -78px 24px, 50% 100%, 0 0, 0 0;
+  }
+
+  .stage .btn {
+    font-size: 1.1875rem;
+  }
+
+  .caped {
+    margin-left: -22px;
+  }
+
+  .tree {
+    display: none;
+  }
+}
+
+/* ---- What moves, for visitors who take motion ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .board::before {
+    animation: hum 2.4s steps(6) infinite alternate;
+  }
+
+  .side + .side .board::before {
+    animation-delay: -1.2s;
+  }
+
+  .caped {
+    animation: caped 1.6s steps(8) infinite;
+  }
+
+  /* the computer among the flowers wakes, works for a while and nods off */
+  .grown .up {
+    animation: pet 3.2s steps(8) infinite, wakes 16s steps(1) infinite;
+  }
+
+  .grown .down {
+    animation: pet 3.2s steps(8) infinite, sleeps 16s steps(1) infinite;
+  }
+
+  .stalls li:hover .booth img {
+    animation: hop 0.6s steps(2, jump-none) infinite alternate;
+  }
+
+  @keyframes caped {
+    to {
+      object-position: -1152px 0;
+    }
+  }
+
+  @keyframes wakes {
+    0% {
+      opacity: 1;
+    }
+
+    70%,
+    100% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes sleeps {
+    0% {
+      opacity: 0;
+    }
+
+    70%,
+    100% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes hop {
+    to {
+      translate: 0 -8px;
+    }
+  }
+}
