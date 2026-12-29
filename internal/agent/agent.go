@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.30"
+	Version  = "0.1.33"
 	Revision = "dev"
 )
 
@@ -1510,18 +1510,11 @@ func (r *runner) prepare(ctx context.Context) error {
 		served, why = nativeChat(ctx, env, r.say, client, info, base)
 	}
 	for _, m := range shared { // every model keeps the context detection read: what the engine serves
-		_, native := r.relay.native[m.Name]
-		switch {
-		case !native:
-		case served:
-			line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
-			if c := contextText(m); c != "" {
-				line += ", " + c
+		if _, native := r.relay.native[m.Name]; native {
+			r.say("%s", nativeLine(info, m, served, why))
+			if !served {
+				delete(r.relay.native, m.Name)
 			}
-			r.say("%s", line)
-		default:
-			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
-			delete(r.relay.native, m.Name)
 		}
 		switch m.ThinkSwitch {
 		case "", proto.SwitchNone:
@@ -1625,6 +1618,19 @@ func nativeChat(ctx context.Context, env Env, say func(format string, args ...an
 		return false, "does not serve its native chat"
 	}
 	return true, ""
+}
+
+// nativeLine is the status line for m, a model that thinks on Ollama: its thinking is off when the
+// engine serves the native chat, and otherwise stays on, for why.
+func nativeLine(info proto.EngineInfo, m proto.Model, served bool, why string) string {
+	if !served {
+		return fmt.Sprintf("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, info.BaseURL, why)
+	}
+	line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
+	if c := contextText(m); c != "" {
+		line += ", " + c
+	}
+	return line
 }
 
 type runner struct {
@@ -1834,14 +1840,14 @@ func sharedText(ms []proto.Model) string {
 	return strings.Join(modelNames(ms), ", ")
 }
 
-// rescan reads the engine's model list once and shares the configured models it lists now. A
-// model the engine stopped serving is withdrawn, and one it serves again returns, with the card
-// details detection reads and its thinking switch. On LM Studio, which lists a model whether it is
-// loaded or not, a model that stays gets the context it has now. Models the configuration does not
-// name stay unshared. With none left the box stays online with no models, so the gateway refuses
-// their calls with its reason and the next rescan can bring them back. It reports whether the
-// card's models changed; when the engine does not answer, it keeps the set and says why, once
-// until it answers again.
+// rescan reads the engine's model list once and shares the configured models it lists now. A model
+// the engine stopped serving is withdrawn, and one it serves again returns, with the card details
+// detection reads and the thinking setting run reads at start. On LM Studio, which lists a model
+// whether it is loaded or not, a model that stays gets the context it has now. Models the
+// configuration does not name stay unshared. With none left the box stays online with no models, so
+// the gateway refuses their calls with its reason and the next rescan can bring them back. It
+// reports whether the card's models changed; when the engine does not answer, it keeps the set and
+// says why, once until it answers again.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
 	listed, err := r.listed(ctx, base)
@@ -1864,6 +1870,9 @@ func (r *runner) rescan(ctx context.Context) bool {
 	}
 	var shared []proto.Model
 	var detected []proto.Model // read once, for a model that returns
+	native := sync.OnceValues(func() (bool, string) {
+		return nativeChat(ctx, r.env, r.say, r.relay.client, card.Engine, base)
+	})
 	for _, name := range sharedNames(r.cfg, listed) {
 		if !slices.Contains(listed, name) {
 			continue
@@ -1878,12 +1887,16 @@ func (r *runner) rescan(ctx context.Context) bool {
 			if i := slices.IndexFunc(detected, func(d proto.Model) bool { return d.Name == name }); i >= 0 {
 				m = detected[i]
 			}
+			m.ThinkOff = r.thinkOffAgain(ctx, card.Engine, m, native)
 			m.ThinkSwitch = thinkSwitch(ctx, r.relay.client, card.Engine, name, r.env.ShowWait)
 		}
 		if c, ok := contexts[name]; ok {
 			m.ContextLength, m.ContextLabel = c.Length, c.Label
 		}
 		shared = append(shared, m)
+	}
+	if ctx.Err() != nil { // a stop or a drain cut the reads off, so the card stays as it is
+		return false
 	}
 	if slices.EqualFunc(shared, old, func(a, b proto.Model) bool {
 		return a.Name == b.Name && contextText(a) == contextText(b)
@@ -1907,6 +1920,26 @@ func (r *runner) rescan(ctx context.Context) bool {
 		}
 	}
 	return true
+}
+
+// thinkOffAgain reads the thinking setting of m, a model a rescan is about to share, as prepare
+// reads it at start, and returns it for the card. On Ollama, a model that thinks is served through
+// the native chat with thinking off when native, which asks the engine for that chat, says it is
+// there.
+func (r *runner) thinkOffAgain(ctx context.Context, info proto.EngineInfo, m proto.Model, native func() (bool, string)) json.RawMessage {
+	off, numCtx, read := thinkOff(ctx, r.relay.client, info, m.Name, r.env.ShowWait)
+	if !read && ctx.Err() == nil {
+		r.say("rescan: could not read %s's details; thinking stays on", m.Name)
+	}
+	served := false
+	if len(off) > 0 {
+		var why string
+		if served, why = native(); ctx.Err() == nil {
+			r.say("rescan: %s", nativeLine(info, m, served, why))
+		}
+	}
+	r.relay.setNative(m.Name, numCtx, served)
+	return off
 }
 
 // sharedNames is the models cfg shares out of those the engine serves: every one with ShareAll,
@@ -2304,7 +2337,7 @@ type relay struct {
 	client     *http.Client
 	sharedMu   sync.RWMutex
 	shared     map[string]bool  // replaced whole by setShared, read through isShared
-	native     map[string]int   // model: the num_ctx its calls ask for
+	native     map[string]int   // model: the num_ctx its calls ask for; under sharedMu once run serves
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
 	v1Off      bool             // Ollama's /v1 reads reasoning_effort "none", as it does from 0.12.4
@@ -2509,6 +2542,27 @@ func (rl *relay) setShared(models []proto.Model) {
 	rl.sharedMu.Unlock()
 }
 
+// nativeCtx reports whether model's chats go through Ollama's native chat, and the num_ctx they ask
+// for.
+func (rl *relay) nativeCtx(model string) (numCtx int, ok bool) {
+	rl.sharedMu.RLock()
+	defer rl.sharedMu.RUnlock()
+	numCtx, ok = rl.native[model]
+	return numCtx, ok
+}
+
+// setNative sends model's chats through Ollama's native chat with numCtx when on, and through /v1
+// otherwise. Calls already past the check carry on.
+func (rl *relay) setNative(model string, numCtx int, on bool) {
+	rl.sharedMu.Lock()
+	defer rl.sharedMu.Unlock()
+	if on {
+		rl.native[model] = numCtx
+	} else {
+		delete(rl.native, model)
+	}
+}
+
 // filterModels keeps the entries of an OpenAI model list whose id is shared; other fields stay.
 func filterModels(body []byte, shared map[string]bool) ([]byte, error) {
 	var list map[string]json.RawMessage
@@ -2584,10 +2638,10 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		return
 	}
 	via := ""
-	if _, ok := rl.native[model]; ok {
+	if numCtx, ok := rl.nativeCtx(model); ok {
 		gap := uncarried(body)
 		if gap == "" {
-			rl.serveNative(ctx, send, req, body, model)
+			rl.serveNative(ctx, send, req, body, model, numCtx)
 			return
 		}
 		// A field the native chat would drop: the body goes to /v1, so the field works as it does for

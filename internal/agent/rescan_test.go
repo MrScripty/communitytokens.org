@@ -387,3 +387,65 @@ func TestRescanAsksForContextsOnlyWhereListed(t *testing.T) {
 		t.Fatalf("%d reads of /api/v1/models on 3 ticks", after-before)
 	}
 }
+
+// TestRescanReadsThinkOff: on Ollama, a model a rescan shares goes through the details read run
+// makes at start. Qwen4 thinks, so its card entry turns thinking off, and its chats go through the
+// native chat with thinking off and the model's own num_ctx: when it loads after run started, and
+// when it returns after a withdrawal. On an Ollama without the native chat they stay on /v1, and the
+// log says why.
+func TestRescanReadsThinkOff(t *testing.T) {
+	const qwen4, line = "qwen4:35b-a3b", "rescan: qwen4:35b-a3b: thinking off, through Ollama's native chat"
+	for _, tc := range []struct {
+		name         string
+		startWithout bool // Qwen4 is missing when run starts; else it is withdrawn and returns
+		plain        bool // Ollama has no native chat when Qwen4 loads or returns
+		line, path   string
+	}{
+		{"loads after start", true, false, line, "POST /api/chat"},
+		{"returns", false, false, line, "POST /api/chat"},
+		{"no native chat", true, true, "does not serve its native chat, so thinking stays on", "POST /v1/chat/completions"},
+		{"returns without the native chat", false, true, "does not serve its native chat, so thinking stays on", "POST /v1/chat/completions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			eng.noQwen4.Store(tc.startWithout)
+			env, out, tick, _ := rescanEnv(t, gw, &listEngine{srv: eng.srv}, qwen4, "qwen2.5:0.5b")
+			startRun(t, env)
+			c := gw.next(t)
+			if !tc.startWithout {
+				eng.noQwen4.Store(true)
+				tick <- time.Now()
+				if got := nextHello(t, c); !slices.Equal(got, []string{"qwen2.5:0.5b"}) {
+					t.Fatalf("after withdraw: card %v", got)
+				}
+			}
+			eng.plain.Store(tc.plain)
+			eng.numCtx.Store(16384)
+			eng.noQwen4.Store(false)
+			checks := eng.count("POST /api/chat")
+			tick <- time.Now()
+			card := nextCard(t, c)
+			if n := eng.count("POST /api/chat") - checks; n != 1 {
+				t.Errorf("the rescan that shared Qwen4 made %d native chat checks, want 1", n)
+			}
+			if i := slices.IndexFunc(card, func(m proto.Model) bool { return m.Name == qwen4 }); i < 0 || string(card[i].ThinkOff) != `{"think":false}` {
+				t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", card)
+			}
+			waitOut(t, out, tc.line)
+			before := eng.count(tc.path)
+			if a := c.do(1, "POST", "/v1/chat/completions", chatJSON(qwen4, "hi", false)); a.head.Status != 200 {
+				t.Fatalf("chat: %+v %q", a.head, a.body())
+			}
+			if n := eng.count(tc.path); n != before+1 {
+				t.Fatalf("%d of Qwen4's chats went to %s, want 1", n-before, tc.path)
+			}
+			if tc.plain {
+				return
+			}
+			got := eng.lastBody(t)
+			if o, _ := got["options"].(map[string]any); got["think"] != false || o["num_ctx"] != 16384.0 {
+				t.Fatalf("Ollama got %v, want think false and num_ctx 16384", got)
+			}
+		})
+	}
+}
