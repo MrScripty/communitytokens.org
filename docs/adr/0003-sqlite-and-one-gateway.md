@@ -2,7 +2,8 @@
 
 ## Status
 
-Proposed
+Proposed. Amended by ADR 0090: the web gets one page, on a host of its own, with the steward's powers
+over the Showcase and no other.
 
 ## Context
 

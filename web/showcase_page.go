@@ -56,9 +56,11 @@ func parsePages() *template.Template {
 }
 
 // fill writes one of the templates.
-func fill(name string, data any) []byte {
+func fill(name string, data any) []byte { return fillFrom(showcasePages, name, data) }
+
+func fillFrom(pages *template.Template, name string, data any) []byte {
 	var b bytes.Buffer
-	if err := showcasePages.ExecuteTemplate(&b, name, data); err != nil {
+	if err := pages.ExecuteTemplate(&b, name, data); err != nil {
 		panic(err) // the templates are compiled in, and the tests fill them for every entry
 	}
 	return b.Bytes()
@@ -138,9 +140,9 @@ func sizesOf(e Entry) string {
 }
 
 // ShowcasePage is /showcase with our own entries and those of other makers behind them, in each group the
-// ones on community computers first. Ours stand on the first page alone. A Page past the end is the last.
+// ones on community computers first. Before those of other makers stand the ones that the steward put in front. Ours stand on the first page alone. A Page past the end is the last.
 func ShowcasePage(s Shelf) []byte {
-	all := poolFirst(slices.Clone(s.Makers))
+	all := frontFirst(poolFirst(slices.Clone(s.Makers)))
 	last := max(1, (len(all)+shelfPage-1)/shelfPage)
 	page := min(max(1, s.Page), last)
 	d := shelves{Page: page, Left: max(0, len(all)-page*shelfPage), Add: s.Add, Uncounted: s.Uncounted}
@@ -216,12 +218,33 @@ func poolFirst(list []Entry) []Entry {
 	return list
 }
 
-// boxSides is how many colours the side of another maker's box may have. They stand in showcase.css.
-const boxSides = 12
+// frontFirst sorts the entries that the steward put in front to the front of list and keeps their order.
+func frontFirst(list []Entry) []Entry {
+	slices.SortStableFunc(list, func(a, b Entry) int {
+		switch {
+		case a.Front == b.Front:
+			return 0
+		case a.Front:
+			return -1
+		}
+		return 1
+	})
+	return list
+}
 
-// BoxSide is the colour of the box's side, from 1 to boxSides. It comes from the entry's name, so a box
-// keeps its colour.
+// Sides is how many colours the side of another maker's box may have. They stand in showcase.css. A box
+// that the steward has not dressed has one of the first boxSides.
+const (
+	Sides    = 48
+	boxSides = 12
+)
+
+// BoxSide is the colour of the box's side, from 1 to Sides: the one that the steward gave it, or else one
+// that comes from the entry's name, so that a box keeps its colour.
 func (e Entry) BoxSide() int {
+	if e.Dressed > 0 {
+		return e.Dressed
+	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(e.Name)) // it returns no error
 	return int(h.Sum32()%boxSides) + 1

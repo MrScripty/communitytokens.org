@@ -184,8 +184,8 @@ func TestHeroOfNobodyKeepsItsName(t *testing.T) {
 	}
 }
 
-// TestPagesGoOutOneWay: only the pages that members publish, which run no script, leave the gateway by a
-// way that adds no count. A new way to write a page fails here.
+// TestPagesGoOutOneWay: only the pages that members publish, which run no script, and the steward's desk,
+// which one person uses, leave the gateway by a way that adds no count. A new way to write a page fails here.
 func TestPagesGoOutOneWay(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir(".")
@@ -200,7 +200,7 @@ func TestPagesGoOutOneWay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := map[string]int{"showcase_entry.go": 1, "showcase.go": 2, "visits.go": 1}[f.Name()]
+		want := map[string]int{"showcase_entry.go": 1, "showcase.go": 2, "visits.go": 1, "desk.go": 1}[f.Name()]
 		if n := strings.Count(string(b), `"text/html`); n != want {
 			t.Errorf("%s writes a page in %d places, want %d: a page of ours goes out through serveWritten or g.site, which count it", f.Name(), n, want)
 		}

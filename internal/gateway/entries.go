@@ -83,10 +83,10 @@ func myEntryViewOf(e store.ShowcaseEntry) myEntryView {
 	return v
 }
 
-// entryCoverPath is the address of a live entry's cover. It changes with the version, so a browser
-// may keep the picture.
+// entryCoverPath is the address of a live entry's cover. It changes with the version and with how the
+// steward dressed the box, so a browser may keep the picture.
 func entryCoverPath(e store.ShowcaseEntry) string {
-	return "/api/showcase/entries/" + e.Name + "/cover?v=" + e.Revision
+	return "/api/showcase/entries/" + e.Name + "/cover?v=" + entryVersion(e)
 }
 
 // listEntries answers GET /api/showcase/entries: the live entries, those with the strip first and
@@ -119,14 +119,17 @@ func (g *Gateway) entryCover(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "showcase cover", err)
 		return
 	}
-	if err != nil || r.URL.Query().Get("v") != e.Revision {
+	if err != nil || r.URL.Query().Get("v") != entryVersion(e) {
 		writeError(w, http.StatusNotFound, "unknown cover")
 		return
+	}
+	if e.Look.ID != "" {
+		e.Cover, e.CoverType = e.Look.Cover, e.Look.CoverType
 	}
 	switch size := r.URL.Query().Get("w"); size {
 	case "":
 	case strconv.Itoa(smallCoverW):
-		if e.Cover, err = g.smallCovers.small(e.Revision, e.Cover); err != nil {
+		if e.Cover, err = g.smallCovers.small(entryVersion(e), e.Cover); err != nil {
 			internalError(w, "small showcase cover", err)
 			return
 		}
@@ -140,7 +143,7 @@ func (g *Gateway) entryCover(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Content-Length", strconv.Itoa(len(e.Cover)))
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "public, max-age=31536000, immutable")
-	_, _ = w.Write(e.Cover)
+	_, _ = w.Write(e.Cover) //nolint:gosec // G705: a PNG or a JPEG that the gateway encoded itself, sent with its type and nosniff
 }
 
 // myEntries answers GET /api/showcase/mine: the versions that the caller's key sent, the newest

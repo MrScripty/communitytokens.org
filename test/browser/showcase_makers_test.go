@@ -37,7 +37,7 @@ import (
 type made struct {
 	Name, Kind, Title, Line, Address, By, Made string
 	Trailer, Shop                              string
-	Paid, Strip                                bool // Strip is what the steward gives
+	Paid, Strip, Claims                        bool // Claims is what the maker says of community computers, and Strip what the steward gives
 	Cover                                      []byte
 }
 
@@ -102,8 +102,19 @@ func oddMakers(t *testing.T) []made {
 // approves it as the steward does. The last one sent is the newest.
 func putOnShelf(t *testing.T, s *site, list []made) {
 	t.Helper()
-	s.gw.ShowcaseEntries = true
 	at := time.Now()
+	for i, revision := range sendMade(t, s, list) {
+		if _, err := s.st.DecideShowcaseEntry(t.Context(), revision, store.EntryLive, "", list[i].Strip, at.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// sendMade sends the entries, which wait then, and returns the revision of each.
+func sendMade(t *testing.T, s *site, list []made) []string {
+	t.Helper()
+	s.gw.ShowcaseEntries = true
+	var revisions []string
 	for i, m := range list {
 		send := func(path, key string, body any) []byte {
 			t.Helper()
@@ -132,13 +143,12 @@ func putOnShelf(t *testing.T, s *site, list []made) {
 		}
 		var sent struct{ Revision string }
 		if err := json.Unmarshal(send("/api/showcase/entries", k.Key, map[string]any{"name": m.Name, "kind": m.Kind, "title": m.Title, "line": m.Line, "address": m.Address, "by": m.By, "made": m.Made, "trailer": m.Trailer, "shop": m.Shop,
-			"paid": m.Paid, "accept": true, "cover": base64.StdEncoding.EncodeToString(m.Cover)}), &sent); err != nil {
+			"paid": m.Paid, "pool": m.Claims, "accept": true, "cover": base64.StdEncoding.EncodeToString(m.Cover)}), &sent); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.st.DecideShowcaseEntry(t.Context(), sent.Revision, store.EntryLive, "", m.Strip, at.Add(time.Duration(i)*time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		revisions = append(revisions, sent.Revision)
 	}
+	return revisions
 }
 
 // guestFaults looks at each maker's box: its cover whole and undistorted on the front and clear of the
@@ -152,10 +162,16 @@ const guestFaults = `(() => {
 		const box = { w: cover.offsetWidth, h: cover.offsetHeight }; // the layout's sizes, which no lift or lean changes
 		if (!img.naturalWidth) { say("the cover did not load"); continue; }
 		if (Math.abs(img.naturalWidth / img.naturalHeight - 0.75) > 0.01) say("the cover is " + img.naturalWidth + " by " + img.naturalHeight);
-		const fit = Math.min(img.offsetWidth / 3, img.offsetHeight / 4);
-		if (!strip && img.offsetHeight < cover.clientHeight - 1) say("the cover leaves " + (cover.clientHeight - img.offsetHeight) + " px of the front bare");
-		if (s.querySelector(".as-frame") && getComputedStyle(img).objectFit !== "contain") say("the frame cuts its picture");
-		if (getComputedStyle(img).objectFit === "cover" && Math.max(img.offsetWidth / 3, img.offsetHeight / 4) * 3 > img.offsetWidth * 1.12) say("the front cuts more than 6% from each side");
+		const fit = Math.min(img.offsetWidth / 3, img.offsetHeight / 4), framed = s.querySelector(".as-frame");
+		const bare = (strip ? strip.offsetTop : cover.clientHeight) - img.offsetHeight;
+		if (bare > 1) say("the cover leaves " + bare + " px of the front bare");
+		if (getComputedStyle(img).objectFit !== (framed ? "contain" : "cover")) say(framed ? "the frame cuts its picture" : "the cover does not fill the front");
+		if (framed && getComputedStyle(cover).backgroundColor !== "rgb(239, 227, 196)") say("the frame has no mat");
+		if (!framed) {
+			// The letters of a dressed front stand in the middle 600 by 864 of its 720 by 960 (internal/preview/cover.go).
+			const scale = Math.max(img.offsetWidth / 720, img.offsetHeight / 960);
+			if (img.offsetWidth / scale < 600 || img.offsetHeight / scale < 864) say("the front shows " + Math.round(img.offsetWidth / scale) + " by " + Math.round(img.offsetHeight / scale) + " of the cover, which cuts a title");
+		}
 		if (getComputedStyle(img).objectFit === "fill" && Math.abs(img.offsetWidth / 3 - img.offsetHeight / 4) > 0.5) say("the cover is stretched to " + img.offsetWidth + " by " + img.offsetHeight);
 		if (img.offsetLeft < 0 || img.offsetTop < 0 || img.offsetLeft + img.offsetWidth > box.w || img.offsetTop + img.offsetHeight > (strip ? strip.offsetTop : box.h) + 0.5) say("the cover is cut");
 		if (fit * 3 < box.w * (s.querySelector(".as-frame") ? 0.85 : 0.9)) say("the cover fills " + Math.round(fit * 300 / box.w) + "% of the width");

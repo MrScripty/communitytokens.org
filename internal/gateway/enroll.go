@@ -60,10 +60,13 @@ const (
 	enrollUninvitedIPPerMinute = 20 // failed uninvited enrollment starts per client address per minute
 )
 
-// newConfirmCode is confirmLen characters from crypto/rand. 256 is a multiple of 32, so taking
-// five bits of each byte keeps every character equally likely.
-func newConfirmCode() string {
-	b := make([]byte, confirmLen)
+// newConfirmCode is what the ct-agent prints for its owner to type.
+func newConfirmCode() string { return newCode(confirmLen) }
+
+// newCode is n characters from crypto/rand. 256 is a multiple of 32, so taking five bits of each byte
+// keeps every character equally likely.
+func newCode(n int) string {
+	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // crypto/rand does not fail on supported systems
 	}

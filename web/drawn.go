@@ -61,14 +61,17 @@ var boxColours = sync.OnceValue(func() map[int][2]color.RGBA {
 		}
 		out[n] = pair
 	}
-	if len(out) != boxSides {
+	if len(out) != Sides {
 		panic(fmt.Sprintf("showcase.css has %d sides of boxes", len(out))) // as above
 	}
 	return out
 })
 
 // BoxColours are the colours of the side of another maker's box and of the letters on it.
-func (e Entry) BoxColours() (side, ink color.RGBA) {
-	c := boxColours()[e.BoxSide()]
+func (e Entry) BoxColours() (side, ink color.RGBA) { return SideColours(e.BoxSide()) }
+
+// SideColours are the colours of a side by its number, 1 to Sides, and of the letters on it.
+func SideColours(n int) (side, ink color.RGBA) {
+	c := boxColours()[n]
 	return c[0], c[1]
 }

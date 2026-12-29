@@ -1801,21 +1801,201 @@ i {
   --ink: #e6f2ff;
 }
 
+[data-side="13"] {
+  --side-colour: #531313;
+  --ink: #fcd9d9;
+}
+
+[data-side="14"] {
+  --side-colour: #533313;
+  --ink: #fcebd9;
+}
+
+[data-side="15"] {
+  --side-colour: #535313;
+  --ink: #fcfcd9;
+}
+
+[data-side="16"] {
+  --side-colour: #335313;
+  --ink: #ebfcd9;
+}
+
+[data-side="17"] {
+  --side-colour: #135313;
+  --ink: #d9fcd9;
+}
+
+[data-side="18"] {
+  --side-colour: #135333;
+  --ink: #d9fceb;
+}
+
+[data-side="19"] {
+  --side-colour: #135353;
+  --ink: #d9fcfc;
+}
+
+[data-side="20"] {
+  --side-colour: #1c4a78;
+  --ink: #d9ebfc;
+}
+
+[data-side="21"] {
+  --side-colour: #2828a9;
+  --ink: #d9d9fc;
+}
+
+[data-side="22"] {
+  --side-colour: #61259d;
+  --ink: #ebd9fc;
+}
+
+[data-side="23"] {
+  --side-colour: #531353;
+  --ink: #fcd9fc;
+}
+
+[data-side="24"] {
+  --side-colour: #531333;
+  --ink: #fcd9eb;
+}
+
+[data-side="25"] {
+  --side-colour: #872222;
+  --ink: #fcd9d9;
+}
+
+[data-side="26"] {
+  --side-colour: #875422;
+  --ink: #fcebd9;
+}
+
+[data-side="27"] {
+  --side-colour: #6e6e1c;
+  --ink: #fcfcd9;
+}
+
+[data-side="28"] {
+  --side-colour: #47721d;
+  --ink: #ebfcd9;
+}
+
+[data-side="29"] {
+  --side-colour: #1e761e;
+  --ink: #d9fcd9;
+}
+
+[data-side="30"] {
+  --side-colour: #1e764a;
+  --ink: #d9fceb;
+}
+
+[data-side="31"] {
+  --side-colour: #1d7272;
+  --ink: #d9fcfc;
+}
+
+[data-side="32"] {
+  --side-colour: #225487;
+  --ink: #d9ebfc;
+}
+
+[data-side="33"] {
+  --side-colour: #2b2bab;
+  --ink: #d9d9fc;
+}
+
+[data-side="34"] {
+  --side-colour: #61279b;
+  --ink: #ebd9fc;
+}
+
+[data-side="35"] {
+  --side-colour: #872287;
+  --ink: #fcd9fc;
+}
+
+[data-side="36"] {
+  --side-colour: #872254;
+  --ink: #fcd9eb;
+}
+
+[data-side="37"] {
+  --side-colour: #643a3a;
+  --ink: #fcd9d9;
+}
+
+[data-side="38"] {
+  --side-colour: #644f3a;
+  --ink: #fcebd9;
+}
+
+[data-side="39"] {
+  --side-colour: #64643a;
+  --ink: #fcfcd9;
+}
+
+[data-side="40"] {
+  --side-colour: #4f643a;
+  --ink: #ebfcd9;
+}
+
+[data-side="41"] {
+  --side-colour: #3a643a;
+  --ink: #d9fcd9;
+}
+
+[data-side="42"] {
+  --side-colour: #3a644f;
+  --ink: #d9fceb;
+}
+
+[data-side="43"] {
+  --side-colour: #3a6464;
+  --ink: #d9fcfc;
+}
+
+[data-side="44"] {
+  --side-colour: #3a4f64;
+  --ink: #d9ebfc;
+}
+
+[data-side="45"] {
+  --side-colour: #3a3a64;
+  --ink: #d9d9fc;
+}
+
+[data-side="46"] {
+  --side-colour: #4f3a64;
+  --ink: #ebd9fc;
+}
+
+[data-side="47"] {
+  --side-colour: #643a64;
+  --ink: #fcd9fc;
+}
+
+[data-side="48"] {
+  --side-colour: #643a4f;
+  --ink: #fcd9eb;
+}
+
 .cover.sent {
   padding-top: 0;
   background: linear-gradient(rgb(255 255 255 / 0.12), transparent 30%), var(--side-colour);
 }
 
+/* The cover fills the front, with the strip and without it, and loses a little at its edges where the front has
+   another shape. The letters that the gateway sets on it keep clear of that (Shown in internal/preview/cover.go). */
 .cover.sent img {
-  height: var(--art-h);
-  object-fit: contain;
+  height: calc(100% - var(--strip-h));
+  object-fit: cover;
   image-rendering: auto;
 }
 
-/* A box without the strip is a little taller than the picture on a phone: the picture fills it. */
 .cover.sent.plain img {
   height: 100%;
-  object-fit: cover;
 }
 
 /* A long name ends in dots before it meets the strip. */
@@ -1952,17 +2132,12 @@ i {
   border-color: #ffdf8a #b07a22 #8a5a14 #e6b448;
 }
 
-.as-frame .cover.sent img {
-  height: calc(var(--art-h) - var(--box-w) * 0.09);
-}
-
-/* A framed picture shows whole. Where the frame is taller, a mat stands round it. */
-.as-frame .cover.sent.plain {
+/* A framed picture shows whole. Where the frame has another shape, a mat stands round it. */
+.as-frame .cover.sent {
   background: #efe3c4;
 }
 
-.as-frame .cover.sent.plain img {
-  height: 100%;
+.as-frame .cover.sent img {
   object-fit: contain;
 }
 

@@ -5,6 +5,8 @@
 Proposed. It amends ADR 0077 (what stands on the shelves, the tabs, and the words of the sign and the
 strip), ADR 0078 (what a maker sends, and how somebody without a key gets one), ADR 0079 (the sign over
 the landing page's shelf) and ADR 0080 (how a preview begins).
+Amended by ADR 0090: on the shelf a cover fills the front and loses up to 6% of a side there. A picture in
+a frame shows whole.
 
 ## Context
 

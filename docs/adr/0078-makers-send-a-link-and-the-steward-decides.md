@@ -5,7 +5,8 @@
 Proposed. Amended by ADR 0088: makers send books and creative media too, with up to two more
 links, and the form makes a key for whoever has none.
 Amended by ADR 0089: help from the community team stands beside the form.
-
+Amended by ADR 0090: a mail tells the steward what waits, the steward may decide at a desk on the
+web, a decision can be taken back for 30 minutes, and what it drops goes after them.
 
 ## Context
 

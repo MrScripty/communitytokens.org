@@ -16,8 +16,8 @@
 #                               start a rollback job, when /opt/ct is the release EXPECTED (a full
 #                               path in /opt/ct-releases); prints the job id
 #   remote.sh follow ID         print the job's log until the job ends; exit with its status
-#   remote.sh status            releases, backups, the last copy in S3, the lock, recent jobs,
-#                               services, versions, ports
+#   remote.sh status            releases, backups, the last copy in S3, the steward's mails, the lock,
+#                               recent jobs, services, versions, ports
 #
 # A deploy job runs setup (sqlite3, the users ct and caddy, folders, the pinned Caddy; it saves the
 # installed units and Caddyfile to the job folder's before/, then installs both units and the
@@ -36,6 +36,8 @@
 # The nightly copy of the database to S3 (ADR 0061), ct-backup.sh with its unit, timer and
 # backup.env, is installed after the release is healthy, and put back after a rollback is. Each
 # happens in a subshell whose failure prints a warning: the job's verdict is the release's alone.
+# The steward's mails (ADR 0090), ct-alert.sh with its unit, timer and alert.env, go the same way on the
+# hub, whose deploy alone uploads them.
 # The heartbeat to the hub, ct-beacon.service, goes the same way on a gateway other than the hub
 # (ADR 0062), and is restarted each time so it runs the live release's binary.
 #
@@ -69,6 +71,7 @@ STATE=/var/lib/ct
 DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
 BEACON_STATE=/var/lib/ct-beacon
+ALERT_STATE=/var/lib/ct-alert
 readonly KEEP_RELEASES=5
 readonly KEEP_BACKUPS=20
 readonly COPY_LATE_SECONDS=$((36 * 3600))
@@ -226,6 +229,8 @@ job() { # job ID KIND [REV]: the body of the unit ct-deploy-ID
 		release "${job_dir}" "$3"
 		(install_copy "${job_dir}") ||
 			say "WARNING: the nightly copy to S3 was not updated (the reason is above); the release is live without the change"
+		(install_alert "${job_dir}") ||
+			say "WARNING: the steward's mails were not updated (the reason is above); the release is live without the change"
 		(install_beacon "${job_dir}") ||
 			say "WARNING: the heartbeat to the hub was not updated (the reason is above); the release is live without the change"
 		;;
@@ -291,69 +296,91 @@ restore_config() {
 	fi
 }
 
-# The nightly copy to S3 (ADR 0061). These run where errexit is off, in a subshell under ||, so each
-# step checks its own result.
+# The two scripts that a timer starts: the nightly copy to S3 (ct-backup, ADR 0061) and the steward's mails
+# (ct-alert, ADR 0090). Each has a script, a service, a timer and a setting named after it. These run where
+# errexit is off, in a subshell under ||, so each step checks its own result.
 readonly COPY_FILES="ct-backup.sh ct-backup.service ct-backup.timer"
-copy_dest() { # copy_dest NAME: where the host keeps NAME
+readonly ALERT_FILES="ct-alert.sh ct-alert.service ct-alert.timer"
+timed_files() { printf '%s.sh %s.service %s.timer\n' "$1" "$1" "$1"; }
+timed_dest() { # timed_dest NAME: where the host keeps NAME
 	case $1 in
-	ct-backup.sh) printf '%s/%s\n' "${LIBDIR}" "$1" ;;
-	backup.env) printf '%s/%s\n' "${CT_ETC}" "$1" ;;
+	*.sh) printf '%s/%s\n' "${LIBDIR}" "$1" ;;
+	*.env) printf '%s/%s\n' "${CT_ETC}" "$1" ;;
 	*) printf '%s/%s\n' "${UNITS}" "$1" ;;
 	esac
 }
 
-put_copy() { # put_copy DIR: install the parts DIR holds, and start the timer they set
-	local dir=$1 f dest mode units=0
-	for f in ${COPY_FILES} backup.env; do
+put_timed() { # put_timed NAME DIR: install the parts of ct-backup or ct-alert that DIR holds, and start the timer they set
+	local name=$1 dir=$2 f dest mode files units=0
+	files=$(timed_files "${name}")
+	for f in ${files} "${name#ct-}.env"; do
 		if [[ ! -f "${dir}/${f}" ]]; then continue; fi
-		dest=$(copy_dest "${f}")
+		dest=$(timed_dest "${f}")
 		mode=0644
-		if [[ "${f}" = ct-backup.sh ]]; then mode=0755; fi
+		if [[ "${f}" = *.sh ]]; then mode=0755; fi
 		put "${dir}/${f}" "${dest}" "${mode}"
 		cmp -s "${dir}/${f}" "${dest}" || return 1
 		if [[ "${f}" = *.service || "${f}" = *.timer ]]; then units=$((units + put_changed)); fi
 	done
-	if [[ ! -f "${UNITS}/ct-backup.timer" ]]; then return 0; fi
+	if [[ ! -f "${UNITS}/${name}.timer" ]]; then return 0; fi
 	if [[ "${units}" -gt 0 ]]; then systemctl daemon-reload || return 1; fi
-	systemd-analyze verify "${UNITS}/ct-backup.service" "${UNITS}/ct-backup.timer" || return 1
-	systemctl enable --quiet ct-backup.timer || return 1
-	if [[ "${units}" -gt 0 ]] || ! systemctl is-active --quiet ct-backup.timer; then
-		systemctl restart ct-backup.timer || return 1
-		say "started ct-backup.timer"
+	systemd-analyze verify "${UNITS}/${name}.service" "${UNITS}/${name}.timer" || return 1
+	systemctl enable --quiet "${name}.timer" || return 1
+	if [[ "${units}" -gt 0 ]] || ! systemctl is-active --quiet "${name}.timer"; then
+		systemctl restart "${name}.timer" || return 1
+		say "started ${name}.timer"
 	fi
 }
 
-replace_copy() { # replace_copy DIR: put the parts DIR holds, or the earlier ones again when one is bad
-	local dir=$1 f dest any=0
-	for f in ${COPY_FILES}; do
+replace_timed() { # replace_timed NAME DIR: put the parts DIR holds, or the earlier ones again when one is bad
+	local name=$1 dir=$2 f dest files any=0
+	local before=${job_dir}/before-${name}
+	files=$(timed_files "${name}")
+	for f in ${files}; do
 		if [[ -f "${dir}/${f}" ]]; then any=1; fi
 	done
-	if [[ "${any}" = 0 ]]; then return 0; fi # a release from before the nightly copy: the installed one stays
-	if [[ -f "${dir}/ct-backup.sh" ]] && ! bash -n "${dir}/ct-backup.sh"; then
-		say "ct-backup.sh does not parse"
+	if [[ "${any}" = 0 ]]; then return 0; fi # a release from before this one had them: the installed ones stay
+	if [[ -f "${dir}/${name}.sh" ]] && ! bash -n "${dir}/${name}.sh"; then
+		say "${name}.sh does not parse"
 		return 1
 	fi
-	install -d -m 0700 -o root -g root "${job_dir}/before-copy" || return 1
-	for f in ${COPY_FILES} backup.env; do
-		dest=$(copy_dest "${f}")
-		if [[ -f "${dest}" ]]; then install -m 0644 -o root -g root "${dest}" "${job_dir}/before-copy/${f}" || return 1; fi
+	install -d -m 0700 -o root -g root "${before}" || return 1
+	for f in ${files} "${name#ct-}.env"; do
+		dest=$(timed_dest "${f}")
+		if [[ -f "${dest}" ]]; then install -m 0644 -o root -g root "${dest}" "${before}/${f}" || return 1; fi
 	done
-	if put_copy "${dir}"; then return 0; fi
-	say "putting back the nightly copy's earlier files"
-	put_copy "${job_dir}/before-copy" || say "could not put all of them back"
+	if put_timed "${name}" "${dir}"; then return 0; fi
+	say "putting back the earlier files of ${name}"
+	put_timed "${name}" "${before}" || say "could not put all of them back"
 	return 1
 }
 
-install_copy() { # install_copy DIR: the uploaded parts, which must all be there
-	local dir=$1 f
-	for f in ${COPY_FILES} backup.env; do
+install_timed() { # install_timed NAME DIR: the uploaded parts, which must all be there
+	local name=$1 dir=$2 f files
+	files=$(timed_files "${name}")
+	for f in ${files} "${name#ct-}.env"; do
 		if [[ ! -s "${dir}/${f}" ]]; then
 			say "the upload has no ${f}"
 			return 1
 		fi
 	done
 	install -d -m 0755 -o root -g root "${CT_ETC}" || return 1
-	replace_copy "${dir}"
+	replace_timed "${name}" "${dir}"
+}
+
+install_copy() { install_timed ct-backup "$1"; }
+
+has_mails() { [[ -f "$1/ct-alert.service" || -f "$1/ct-alert.sh" || -f "$1/ct-alert.timer" ]]; }
+install_alert() { # install_alert DIR: the steward's mails, on the hub alone, whose deploy uploads them
+	has_mails "$1" || return 0
+	install_timed ct-alert "$1"
+}
+
+# A release from before the desk leaves the desk's tables alone, so what a decision dropped for Undo and the
+# open sessions go here. Undo's pictures were promised to go after 30 minutes.
+forget_desk() {
+	runuser -u ct -- sqlite3 "${DB}" ".timeout 10000" "PRAGMA secure_delete=1; DELETE FROM showcase_undo_rows; DELETE FROM showcase_undo;
+DELETE FROM showcase_looks WHERE revision NOT IN (SELECT revision FROM showcase_entries WHERE state IN ('waiting','ask','live')); DELETE FROM desk_sessions; DELETE FROM desk_codes;" >/dev/null
 }
 
 # The heartbeat to the hub (ADR 0062). As with the nightly copy, these run where errexit is off.
@@ -445,6 +472,12 @@ setup() {
 	install -d -m 0755 -o root -g root "${RELEASES}" "${CADDY_ETC}" "${LIBDIR}"
 	install -d -m 0700 -o ct -g ct "${STATE}" "${BACKUPS}"
 	install -d -m 0700 -o caddy -g caddy "${CADDY_HOME}"
+	if has_mails "${dir}"; then # before the gateway starts, whose unit may write there when the folder exists
+		ensure_user ct-alert /nonexistent
+		# The gateway writes there, and the unit's user reads, moves and deletes as the group. The set-group-ID bit
+		# gives each file that group, and nobody else may look.
+		install -d -m 2770 -o ct -g ct-alert "${ALERT_STATE}" "${ALERT_STATE}/out" "${ALERT_STATE}/refused"
+	fi
 	install_caddy
 
 	put "${dir}/remote.sh" "${LIBDIR}/deploy-remote.sh" 0755
@@ -622,9 +655,9 @@ release() {
 	for f in ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS; do install -m 0644 -o root -g root "${f}" "${rel}/dl/${f}"; done
 	# The units and Caddyfile this release runs under, which a rollback to it puts back.
 	for f in ${CONFIG_FILES}; do install -m 0644 -o root -g root "${f}" "${rel}/config/${f}"; done
-	# The nightly copy's script and units too. Its backup.env stays the host's: the bucket outlives a
-	# release, and an older release may name none.
-	for f in ${COPY_FILES} ct-beacon.service; do
+	# The nightly copy's script and units too, and the mails'. Their backup.env and alert.env stay the host's:
+	# the bucket and the topic outlive a release, and an older release may name none.
+	for f in ${COPY_FILES} ${ALERT_FILES} ct-beacon.service; do
 		if [[ -f "${f}" ]]; then install -m 0644 -o root -g root "${f}" "${rel}/config/${f}" || say "could not keep ${f} with the release"; fi
 	done
 	now=$(date -u +%FT%TZ)
@@ -680,10 +713,16 @@ rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to
 	restore_config "${previous}/config"
 	restart_gateway
 	healthy "${previous}" || die "the previous release ${previous} is not healthy either"
-	(replace_copy "${previous}/config") ||
+	(replace_timed ct-backup "${previous}/config") ||
 		say "WARNING: the nightly copy to S3 was not put back (the reason is above); see remote.sh status"
+	(replace_timed ct-alert "${previous}/config") ||
+		say "WARNING: the steward's mails were not put back (the reason is above); see remote.sh status"
 	(install_beacon "${previous}/config") ||
 		say "WARNING: the heartbeat to the hub was not put back (the reason is above); see remote.sh status"
+	if has_mails "${current}/config" && ! has_mails "${previous}/config"; then
+		(forget_desk) || say "WARNING: what the desk kept for Undo could not be deleted: it goes with the next deploy"
+		say "this release is older than the desk, so the steward gets no mails and has no desk until the next deploy: look at the queue with deploy/admin.sh showcase-queue"
+	fi
 	say "rolled back to ${previous}; ${current} is now the previous release, so a second rollback returns to it"
 }
 
@@ -724,6 +763,34 @@ copy_status() { # the last nightly copy to S3, with a warning for each thing tha
 	fi
 }
 
+alert_status() { # when the last mail to the steward went, and how many wait
+	local env=${CT_ETC}/alert.env key value topic='' last='none sent yet' waiting refused timer result
+	if [[ ! -f "${env}" ]]; then
+		printf "steward's mails:  none on this server\n"
+		return 0
+	fi
+	while IFS='=' read -r key value || [[ -n "${key}" ]]; do
+		if [[ "${key}" = ALERT_TOPIC ]]; then topic=${value}; fi
+	done <"${env}"
+	waiting=$(find "${ALERT_STATE}/out" -maxdepth 1 -type f -name '*.mail' 2>/dev/null | wc -l)
+	refused=$(find "${ALERT_STATE}/refused" -maxdepth 1 -type f -name '*.mail' 2>/dev/null | wc -l)
+	if [[ -z "${topic}" ]]; then
+		printf "steward's mails:  no topic is configured, %d waiting\n" "${waiting}"
+		return 0
+	fi
+	if [[ -f "${ALERT_STATE}/last-sent" ]]; then last="last sent $(date -u -r "${ALERT_STATE}/last-sent" +%FT%TZ)"; fi
+	printf "steward's mails:  %s, %d waiting\n" "${last}" "${waiting}"
+	if [[ "${refused}" -gt 0 ]]; then
+		printf '  WARNING: AWS refused %d of them; they are in %s, and the reason is in: sudo journalctl -u ct-alert.service -n 20\n' "${refused}" "${ALERT_STATE}/refused"
+	fi
+	timer=$(systemctl is-active ct-alert.timer || true)
+	if [[ "${timer}" != active ]]; then printf '  WARNING: ct-alert.timer is %s\n' "${timer:-unknown}"; fi
+	result=$(systemctl is-failed ct-alert.service || true)
+	if [[ "${result}" = failed ]]; then
+		printf '  WARNING: the last run failed; read it with: sudo journalctl -u ct-alert.service -n 20\n'
+	fi
+}
+
 beacon_status() { # whether this gateway's heartbeat to the hub runs
 	local state
 	if [[ ! -f "${UNITS}/ct-beacon.service" ]]; then
@@ -750,6 +817,7 @@ status() {
 	caddy_state=$(systemctl is-active caddy.service || true)
 	printf 'services:         ct-gateway %s, caddy %s\n' "${gateway_state}" "${caddy_state}"
 	(copy_status) || printf 'nightly S3 copy:  WARNING: could not read its state\n'
+	(alert_status) || printf "steward's mails:  WARNING: could not read their state\n"
 	beacon_status
 	if lock_is_free; then
 		printf 'deploy lock:      free\n'

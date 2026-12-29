@@ -131,15 +131,23 @@ html:not(.js) .add noscript {
   overflow-wrap: anywhere;
 }
 
-/* The picture stands as it will on the shelf: over the whole width, or whole above the strip. */
+/* The picture stands as it will on the shelf: it fills the front, or shows whole in a frame. */
 .add-side canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: cover;
 }
 
 .add-side .lit canvas {
-  height: var(--art-h);
+  height: calc(100% - var(--strip-h));
+}
+
+.add-side .as-frame .cover {
+  background: #efe3c4;
+}
+
+.add-side .as-frame canvas {
   object-fit: contain;
 }
 
@@ -460,6 +468,10 @@ html:not(.js) .add noscript {
 
 .tick + .hint {
   margin-top: 0;
+}
+
+.hint:empty {
+  display: none;
 }
 
 .bad {
