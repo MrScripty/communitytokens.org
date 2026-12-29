@@ -2517,7 +2517,7 @@ a.gateway-option .gateway-name {
   }
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1249px) {
   .tagline {
     display: none;
   }
@@ -2527,9 +2527,9 @@ a.gateway-option .gateway-name {
   }
 }
 
-/* The ten words of the menu and the two behind the groove take 1131 px at 16 px to the letter, and 1080 px close
+/* The eleven words of the menu and the two behind the groove take 1172 px at 16 px to the letter, and 1116 px close
    together. Where they lack the room for one row, the menu stands folded behind a button. */
-@media (min-width: 1201px) and (max-width: 1249px) {
+@media (min-width: 1250px) and (max-width: 1299px) {
   .menubar {
     gap: 0.1rem;
     margin-inline: -0.2rem;
@@ -2540,7 +2540,7 @@ a.gateway-option .gateway-name {
   }
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1249px) {
   .headbar .in {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     padding-bottom: 0.5rem;
@@ -2592,7 +2592,7 @@ a.gateway-option .gateway-name {
 }
 
 /* It folds before the first paint where scripts run. Without scripts it stands open. */
-@media (max-width: 1200px) and (scripting: enabled) {
+@media (max-width: 1249px) and (scripting: enabled) {
   .menubar:not(.open) {
     display: none;
   }
