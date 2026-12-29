@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -207,6 +208,10 @@ func (d *desk) open(do func(w http.ResponseWriter, r *http.Request, s steward)) 
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := d.session(w, r)
 		if errors.Is(err, store.ErrNoRows) {
+			if r.Method == http.MethodPost { // the page that the press came from, since the browser loads it again after the passkey
+				http.Redirect(w, r, path.Dir(r.URL.Path), http.StatusSeeOther) //nolint:gosec // G710: the routes begin with /e/, /n/, or have one part, so it stays on this host
+				return
+			}
 			page(w, http.StatusUnauthorized, web.DeskPage("door", web.DeskDoor{DeskFrame: web.DeskFrame{Title: "Closed"}}))
 			return
 		}

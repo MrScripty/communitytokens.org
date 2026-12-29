@@ -250,7 +250,7 @@ What the maker typed. Links in it are broken on purpose:
 > Line: A line.
 > Opens: https[:]//play[.]example[.]org/
 
-Opening the link decides nothing. The desk asks for your passkey.
+Opening the link decides nothing. A device that is not signed in asks for your passkey.
 `
 	if len(got) != 1 || got[0] != want {
 		t.Errorf("the mail is\n%s\nwant\n%s", strings.Join(got, "\n---\n"), want)

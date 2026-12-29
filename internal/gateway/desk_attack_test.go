@@ -175,3 +175,21 @@ func TestMailUnitHasItsOwnUser(t *testing.T) {
 		t.Error("deploy/remote.sh does not share the folder of the mails between the two users")
 	}
 }
+
+// TestDeskClosedMeanwhile: a press on a page whose session ended changes nothing and leads to that page, where the
+// door stands. After the passkey the page loads again without sending the press anew.
+func TestDeskClosedMeanwhile(t *testing.T) {
+	t.Parallel()
+	e := newDeskEnv(t)
+	sent := e.sent(nil)
+	entry := "/e/" + sent.Revision
+	e.mustAdmin("desk-close")
+	for from, to := range map[string]string{entry + "/approve": entry, entry + "/decline": entry, "/n/moss-garden/remove": "/n/moss-garden", "/n/moss-garden/undo": "/n/moss-garden",
+		"/test-mail": "/", "/sign-out": "/"} {
+		goes(t, "a press on "+from, e.at("POST", from, url.Values{"reason": {"no"}}), to)
+	}
+	wantStatus(t, "the page", e.at("GET", entry, nil), http.StatusUnauthorized, "Open with my passkey")
+	if es := e.mine("ctk_ada"); es[0].State != store.EntryWaiting {
+		t.Errorf("the entry is %s", es[0].State)
+	}
+}

@@ -67,7 +67,8 @@ The design is `docs/design/2026-12-28-steward-desk-design.md`.
 
 - Whoever holds a session of the desk can put a bad entry on the public shelf until 30 days pass without use. Sev
   chose that: "the approval should be simple" (28 December 2026). A phone has its own lock, each decision can be taken back, and the
-  desk registers no passkey without a code from the terminal. A lost phone is a reason for `desk-passkey-remove`, which ends its sessions too.
+  desk registers no passkey without a code from the terminal. A lost phone is a reason for `desk-passkey-remove`, which ends its sessions too. An entry
+  that somebody took down there comes back with Undo for 30 minutes. After that its maker sends it again, or a night's copy has it.
 - A thief of a mail can read the maker's words. The link that SNS adds at a mail's foot ends the subscription for
   whoever presses it, a mail scanner too, unless the subscription was confirmed with the account's signature. So
   `create-alerts.sh --confirm` confirms it, and `--check` warns when somebody pressed the link in the mail.

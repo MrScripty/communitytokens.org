@@ -161,6 +161,9 @@ func (s *Store) FeatureShowcaseEntry(ctx context.Context, name string, f Showcas
 			return ErrNoRows
 		}
 		var others int
+		if err := dropFronts(ctx, tx); err != nil {
+			return err
+		}
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM showcase_features WHERE name<>? AND (until=0 OR until>?)`, name, f.Since.UnixNano()).Scan(&others); err != nil {
 			return err
 		}
@@ -219,6 +222,15 @@ AND revision NOT IN (SELECT revision FROM showcase_entries WHERE state IN ('wait
 	return err
 }
 
+const sqlLostFront = `FROM showcase_features WHERE name NOT IN (SELECT name FROM showcase_entries WHERE state='live')`
+
+// dropFronts ends the places in front of entries that left the shelf: by an Undo, or in an older release, which
+// knows of no places.
+func dropFronts(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `DELETE `+sqlLostFront)
+	return err
+}
+
 // ShowcaseUndos lists the decisions that can be undone at that time, the newest first.
 func (s *Store) ShowcaseUndos(ctx context.Context, at time.Time) ([]ShowcaseUndo, error) {
 	var out []ShowcaseUndo
@@ -267,6 +279,9 @@ WHERE revision IN (SELECT revision FROM showcase_undo_rows WHERE name=?)`, name)
 		} else if n > MaxLiveShowcaseEntries {
 			return ErrEntryShelfFull
 		}
+		if err := dropFronts(ctx, tx); err != nil {
+			return err
+		}
 		if u.Act == EntryRemoved && since.Valid { // its place in front, while there is one
 			if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO showcase_features(name,since,until,big)
 SELECT ?1,?2,?3, ?4 AND NOT EXISTS (SELECT 1 FROM showcase_features WHERE big=1)
@@ -304,7 +319,7 @@ func (s *Store) PruneDesk(ctx context.Context, now time.Time) error {
 	undo := now.Add(-UndoTime).UnixNano()
 	var stale bool // a look first, since this runs every few seconds and a write takes the lock
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM showcase_undo WHERE at<=?1) OR EXISTS(SELECT 1 FROM showcase_features WHERE until<>0 AND until<=?2)
-OR EXISTS(SELECT 1 FROM desk_sessions WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_codes WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_log WHERE at<=?3)`,
+OR EXISTS(SELECT 1 FROM desk_sessions WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_codes WHERE expires_at<=?2) OR EXISTS(SELECT 1 FROM desk_log WHERE at<=?3) OR EXISTS(SELECT 1 `+sqlLostFront+`)`,
 		undo, at, now.Add(-deskLogTime).UnixNano()).Scan(&stale); err != nil || !stale {
 		return err
 	}
@@ -323,6 +338,9 @@ OR EXISTS(SELECT 1 FROM desk_sessions WHERE expires_at<=?2) OR EXISTS(SELECT 1 F
 			if _, err := tx.ExecContext(ctx, q.query, q.arg); err != nil {
 				return err
 			}
+		}
+		if err := dropFronts(ctx, tx); err != nil {
+			return err
 		}
 		return dropLooks(ctx, tx)
 	})

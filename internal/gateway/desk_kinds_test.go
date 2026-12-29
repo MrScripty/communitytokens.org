@@ -59,6 +59,14 @@ func TestDeskSpeaksOfEachKind(t *testing.T) {
 					has = append(has, `href="`+l.address+`" target="_blank" rel="noopener noreferrer nofollow">`+l.Verb+"<", `<dd class="addr">`+l.address+"</dd>", "The other links lead where their names say.")
 				}
 			}
+			switch verbs := strings.Trim(k.Trailer.Verb+", "+k.Shop.Verb, ", "); { // Approve is in sight from the start, and these links are not
+			case k.Trailer.Verb != "" && k.Shop.Verb != "":
+				has = append(has, "Two more links: "+verbs+`. <a href="#links">Open them</a>`)
+			case verbs != "":
+				has = append(has, "One more link: "+verbs+`. <a href="#links">Open it</a>`)
+			case strings.Contains(a.page, "more link"):
+				t.Error("a note speaks of links that there are none of")
+			}
 			if k.Trailer.Verb == "" && k.Shop.Verb == "" && strings.Contains(a.page, "The other links") {
 				t.Error("the checks speak of links that there are none of")
 			}
@@ -140,6 +148,9 @@ func TestDeskLinksOfAChange(t *testing.T) {
 		if !strings.Contains(m.Text, want) {
 			t.Errorf("the mail lacks %q:\n%s", want, m.Text)
 		}
+	}
+	if a := e.at("GET", "/e/"+next.Revision, nil); strings.Contains(a.page, "more links") {
+		t.Error("a change has a note about its links beside the checks")
 	}
 	gone := e.change(ada, "the-salt-road", book(map[string]any{"trailer": "", "shop": ""}))
 	a := e.at("GET", "/e/"+gone.Revision, nil)

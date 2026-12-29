@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -144,8 +145,9 @@ func TestDeskClosed(t *testing.T) {
 				t.Errorf("%s: %s answers %d and another page than /", name, p, a.Code)
 			}
 		}
-		for _, p := range []string{"/e/" + sent.Revision + "/approve", "/e/" + sent.Revision + "/decline", "/n/moss-garden/remove", "/n/moss-garden/front", "/test-mail", "/sign-out"} {
-			wantStatus(t, name+" "+p, e.at("POST", p, url.Values{"reason": {"x"}}), http.StatusUnauthorized)
+		// A press leads to the page above it, which shows the same closed door, whether or not the entry exists.
+		for _, p := range []string{"/e/" + sent.Revision + "/approve", "/e/" + sent.Revision + "/decline", "/e/rev_none/approve", "/n/moss-garden/remove", "/n/none/remove", "/n/moss-garden/front", "/test-mail", "/sign-out"} {
+			goes(t, name+" "+p, e.at("POST", p, url.Values{"reason": {"x"}}), path.Dir(p))
 		}
 	}
 	e.cookie = good

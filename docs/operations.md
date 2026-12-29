@@ -693,7 +693,8 @@ waits after a day gets one reminder.
   **Approve**. Yellow notes above the box ask for a second look. Open the game, and keep
   the four checks of "The showcase queue" in mind. They stand further down, with the box
   on a laptop, its own page, and the two other answers. When a note says that it claims
-  community computers, look for the calls and tick the strip before you approve.
+  community computers, look for the calls and tick the strip before you approve. When it says
+  that there are more links, such as a trailer or a shop, open those too.
 - **Dress the box:** the title in one of five letterings, or none for a picture that has
   its title in it; the title at the top or the foot; the colour of the side; and the
   picture closer. The automatic choice is on it already, so Approve alone gives a

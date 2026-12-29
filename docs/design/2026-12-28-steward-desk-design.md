@@ -108,7 +108,7 @@ What the maker typed. Links in it are broken on purpose:
 > Line: Grow a garden on the moon.
 > Opens: https[:]//example[.]org/play
 
-Opening the link decides nothing. The desk asks for your passkey.
+Opening the link decides nothing. A device that is not signed in asks for your passkey.
 ```
 
 - Our words and our one link come first. The maker's words stand below, each line behind `>`, as mail quotes
@@ -212,8 +212,8 @@ Sev, 28 December: "the approval should be simple." So the first screen after the
 "Open the game" and Approve. It fits the 390 by 664 pixels that Safari leaves of an iPhone's screen, and
 `TestDeskFirstScreen` holds it to these words: "New game by Ada", "Play the game", "Approve". Everything else waits below.
 
-What asks for a second look stands above the box: a newer version, each check, a claim of community computers, and what a
-change to a live entry changes. Each has one short sentence.
+What asks for a second look stands above the box: a newer version, each check, a claim of community computers, the other links
+of a new entry, and what a change to a live entry changes. Each has one short sentence.
 
 1. **The box** on its lit shelf. Below it stand three ways to look: Phone, Laptop, Its page. Each is a frame with the shelf or
    the page, written by the templates of `/showcase` and `/showcase/{name}`, at 390 or 1440 pixels. What Sev sees
@@ -481,6 +481,8 @@ command in place of the link.
 | Buttons and words of 15 pixels and more | Words of 16 pixels and more | The check of the Showcase's pages asks for 16 |
 | A press asks for `Sec-Fetch-Site` beside `CrossOriginProtection` | A browser that sends no such header is refused | The desk sends no Referer, so a form's `Origin` is `null` and decides nothing |
 | Five wrong codes end a code | Wrong codes count for nothing, and a code has eight letters | Anybody could end the steward's code at will. Eight letters keep guessing hopeless |
+| `showcase_features` is deleted when the entry is taken down | A place in front ends whenever the entry has no live version: after an Undo of its approval too, and at the first look after a rollback in which it was taken down | It would hold one of the three places, and a later approval would take it over |
+| Without a session each address shows the same door | A press leads to the page that it came from, and the door stands there | The browser loads the page again after the passkey, and would otherwise send the press a second time |
 | Undo takes back the last decision on an entry | It takes back the one that the page showed, and says so when another came since | Two devices may be open at once |
 | The unit runs as `ct`, with the database out of its sight | It runs as `ct-alert`, and shares the folder with `ct` through a group | A process of `ct` could reach the database through `/proc/PID/root` of the gateway |
 | Sev presses Confirm in the mail from AWS | Sev pastes that link into `create-alerts.sh --confirm`, which sets `AuthenticateOnUnsubscribe` | The link at the foot of each mail would end the mails for a thief of one, or for a scanner that opens links |

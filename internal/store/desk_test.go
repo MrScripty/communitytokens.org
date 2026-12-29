@@ -303,3 +303,47 @@ func count(t *testing.T, s *Store, table string) int {
 	must(t, s.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM `+table).Scan(&n))
 	return n
 }
+
+// TestShowcaseFrontNeedsALiveEntry: a place in front ends when its entry leaves the shelf by any way: when an
+// approval is taken back, and when an older release, which knows of no places, took the entry down. It then
+// holds no place against others, and a later approval under the name starts without it.
+func TestShowcaseFrontNeedsALiveEntry(t *testing.T) {
+	s, _ := openTest(t)
+	live := func(name string) {
+		t.Helper()
+		sendEntry(t, s, testEntry("r"+name, name, "key"+name))
+		decideEntry(t, s, "r"+name, EntryLive, false)
+	}
+	front := func(name string) error {
+		return s.FeatureShowcaseEntry(t.Context(), name, ShowcaseFront{Since: deskNow, Big: true})
+	}
+	live("a-1")
+	must(t, front("a-1"))
+	_, err := s.UndoShowcaseDecision(t.Context(), "a-1", entryDay.Add(time.Hour+time.Minute))
+	must(t, err)
+	if n := count(t, s, "showcase_features"); n != 0 {
+		t.Errorf("%d places in front after the approval was taken back", n)
+	}
+	decideEntry(t, s, "ra-1", EntryLive, false)
+	e, err := s.LiveShowcaseEntry(t.Context(), "a-1")
+	must(t, err)
+	if !e.Front.Since.IsZero() {
+		t.Errorf("approved again it stands in front since %v", e.Front.Since)
+	}
+
+	must(t, front("a-1"))
+	for _, name := range []string{"a-2", "a-3"} {
+		live(name)
+		must(t, front(name))
+	}
+	live("a-4")
+	_, err = s.db.ExecContext(t.Context(), `UPDATE showcase_entries SET state='removed' WHERE name='a-1'`) // as the older release does
+	must(t, err)
+	if err := front("a-4"); err != nil {
+		t.Errorf("a place that an entry off the shelf held: %v", err)
+	}
+	must(t, s.PruneDesk(t.Context(), deskNow))
+	if n := count(t, s, "showcase_features"); n != 3 {
+		t.Errorf("%d places after the sweep, want 3", n)
+	}
+}

@@ -177,7 +177,7 @@ func (g *Gateway) alertMail(ctx context.Context, about []store.ShowcaseEntry, re
 	if more := names - alertNamed; more > 0 {
 		fmt.Fprintf(&b, "\nAnd %d more, which the desk shows. It opens at\n%s/\n", more, desk)
 	}
-	b.WriteString("\nOpening the link decides nothing. The desk asks for your passkey.\n")
+	b.WriteString("\nOpening the link decides nothing. A device that is not signed in asks for your passkey.\n")
 	m.Text = b.String()
 	return m, nil
 }
