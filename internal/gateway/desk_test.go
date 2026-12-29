@@ -549,6 +549,10 @@ func TestDeskPasskeyRoutes(t *testing.T) {
 		last = post("/sign-in/start", "{}", "X-Forwarded-For", "203.0.113.201")
 	}
 	wantStatus(t, "one try too many", last, http.StatusTooManyRequests)
+	e.clock.Advance(10*time.Minute - time.Second)
+	wantStatus(t, "the code a second before its end", post("/register/start", `{"code":"`+m+`"}`), http.StatusOK)
+	e.clock.Advance(time.Second)
+	wantStatus(t, "the code after ten minutes", post("/register/start", `{"code":"`+m+`"}`), http.StatusForbidden, "older than 10 minutes")
 	if keys := e.mustAdmin("desk-passkeys"); !strings.Contains(keys, "1  Sev's phone  registered ") || strings.Count(keys, "\n") != 1 {
 		t.Errorf("the passkeys: %q", keys)
 	}

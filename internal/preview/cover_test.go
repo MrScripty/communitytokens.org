@@ -1,6 +1,7 @@
 package preview
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"image/draw"
@@ -171,12 +172,11 @@ func TestFront(t *testing.T) {
 	}
 }
 
+// differs compares row by row: the race detector watches each pixel that is read by itself.
 func differs(a, b *image.RGBA, in image.Rectangle) bool {
 	for y := in.Min.Y; y < in.Max.Y; y++ {
-		for x := in.Min.X; x < in.Max.X; x++ {
-			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
-				return true
-			}
+		if !bytes.Equal(a.Pix[a.PixOffset(in.Min.X, y):][:4*in.Dx()], b.Pix[b.PixOffset(in.Min.X, y):][:4*in.Dx()]) {
+			return true
 		}
 	}
 	return false

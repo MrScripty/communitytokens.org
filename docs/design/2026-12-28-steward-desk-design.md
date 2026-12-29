@@ -22,7 +22,7 @@ decides, and puts it in front.
 | Alerts | The gateway writes a mail into a folder. A small unit beside it posts the mail to one SNS topic with an email subscription |
 | How the desk knows Sev | A passkey, registered with a code from the terminal. The link in the mail opens the page and carries no power |
 | Where the desk stands | `steward.communitytokens.org`, an origin of its own, on the hub alone |
-| Undo | 30 minutes, kept in the database |
+| Undo | 30 minutes for approve, ask, decline and take down, kept in the database |
 | The box | Drawn on the server at approval, from automatic values that Sev may change |
 | In front | One press, 14 days unless Sev picks another end, with the big box as a tick |
 

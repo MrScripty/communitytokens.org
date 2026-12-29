@@ -81,6 +81,11 @@ func TestShowcaseUndo(t *testing.T) {
 			if len(undos) == 0 || undos[0].Name != name || undos[0].Title != "Title "+name || !undos[0].Until.Equal(deskNow.Add(UndoTime)) {
 				t.Errorf("what can be undone: %+v", undos)
 			}
+			undos, err = s.ShowcaseUndos(t.Context(), deskNow.Add(UndoTime))
+			must(t, err)
+			if len(undos) != 0 {
+				t.Errorf("offered after its time: %+v", undos)
+			}
 			if _, err := s.UndoShowcaseDecision(t.Context(), name, deskNow.Add(UndoTime-time.Second)); err != nil {
 				t.Fatal(err)
 			}
