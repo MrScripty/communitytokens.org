@@ -1757,8 +1757,10 @@ i {
   image-rendering: auto;
 }
 
+/* A box without the strip is a little taller than the picture on a phone: the picture fills it. */
 .cover.sent.plain img {
-  height: auto;
+  height: 100%;
+  object-fit: cover;
 }
 
 /* A long name ends in dots before it meets the strip. */

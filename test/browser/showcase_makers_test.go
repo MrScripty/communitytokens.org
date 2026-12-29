@@ -152,7 +152,9 @@ const guestFaults = `(() => {
 		if (!img.naturalWidth) { say("the cover did not load"); continue; }
 		if (Math.abs(img.naturalWidth / img.naturalHeight - 0.75) > 0.01) say("the cover is " + img.naturalWidth + " by " + img.naturalHeight);
 		const fit = Math.min(img.offsetWidth / 3, img.offsetHeight / 4);
-		if (getComputedStyle(img).objectFit !== "contain" && Math.abs(img.offsetWidth / 3 - img.offsetHeight / 4) > 0.5) say("the cover is stretched to " + img.offsetWidth + " by " + img.offsetHeight);
+		if (!strip && img.offsetHeight < box.h - 1) say("the cover leaves " + (box.h - img.offsetHeight) + " px of the front bare");
+		if (getComputedStyle(img).objectFit === "cover" && Math.max(img.offsetWidth / 3, img.offsetHeight / 4) * 3 > img.offsetWidth * 1.12) say("the front cuts more than 6% from each side");
+		if (getComputedStyle(img).objectFit === "fill" && Math.abs(img.offsetWidth / 3 - img.offsetHeight / 4) > 0.5) say("the cover is stretched to " + img.offsetWidth + " by " + img.offsetHeight);
 		if (img.offsetLeft < 0 || img.offsetTop < 0 || img.offsetLeft + img.offsetWidth > box.w || img.offsetTop + img.offsetHeight > (strip ? strip.offsetTop : box.h) + 0.5) say("the cover is cut");
 		if (fit * 3 < box.w * 0.9) say("the cover fills " + Math.round(fit * 300 / box.w) + "% of the width");
 		if (getComputedStyle(img).imageRendering !== "auto") say("the cover is scaled as pixels");
