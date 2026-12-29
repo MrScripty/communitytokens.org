@@ -3,3 +3,5 @@
 "use strict";
 
 CT.siteInfo();
+// The gateway names the script that counts visits in its pages only while it counts (ADR 0087).
+CT.show("visits-now", document.querySelector('script[src="/_/visits.js"]') !== null);

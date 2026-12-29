@@ -71,8 +71,10 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 	case "/_/site": // the site's settings: the page cannot ask the apex, which allows no other origin
 		hd.Set("Cache-Control", "no-store")
 		g.siteInfo(w, r)
+	case "/_/visit":
+		g.visitFrame(w, r)
 	default:
-		g.Chat.ServeHTTP(w, web.As(r, g.baseURL(), g.boxPreview(b.Name)))
+		g.Chat.ServeHTTP(w, web.As(g.counting(r), g.baseURL(), g.boxPreview(b.Name)))
 	}
 }
 

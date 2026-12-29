@@ -44,6 +44,8 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   rate-limit --clear       return to the default per-key rate limits (120/min and 2000/day)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
   donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
+  analytics-id G-XXXXXXXXXX  count the visits to this gateway's pages in Google Analytics, under the Measurement ID of its web stream
+  analytics-id off         count none and send Google nothing, as before the first ID
   gateway-name "TEXT"      name the gateway on the site: 1 to 40 letters, digits, spaces, hyphens and apostrophes (default: serve's --gateway-name, or Vancouver Community Gateway)
   gateway-name --clear     return to the default name
   gateway-place "PLACE" LAT LON  declare where the gateway is, for the dashboard's map: a text of 1 to 64 characters, then degrees north and degrees east
@@ -417,6 +419,20 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("donate link set to %s\n", a)
+	case "analytics-id":
+		if len(rest) != 1 {
+			return fmt.Errorf("%w\n%s", checkAnalyticsID(""), AdminUsage)
+		}
+		id, said := rest[0], "visits are counted under "+rest[0]+"\n"
+		if id == "off" {
+			id, said = "", "visits are no longer counted\n"
+		} else if err := checkAnalyticsID(id); err != nil {
+			return fmt.Errorf("%w\n%s", err, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingAnalyticsID, id); err != nil {
+			return err
+		}
+		return done("%s", said)
 	case "gateway-name":
 		a, err := arg()
 		if err != nil {

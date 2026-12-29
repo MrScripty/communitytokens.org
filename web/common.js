@@ -121,6 +121,12 @@ window.CT = (function () {
     return { ok: res.ok, status: res.status, data: data, message: message, retryAfter: retryAfter, date: date };
   }
 
+  // visit counts that something happened on the page, by a name from the list in visits.js. It goes nowhere
+  // on a gateway that counts no visits.
+  function visit(name) {
+    document.dispatchEvent(new CustomEvent("ct-visit", { detail: name }));
+  }
+
   // poller runs fn every `every` ms, one call at a time, and sleeps while the tab is hidden.
   const pollers = [];
   function poller(fn, every) {
@@ -310,18 +316,6 @@ window.CT = (function () {
       copyTimers.set(btn, window.setTimeout(() => {
         btn.textContent = btn.dataset.idle || "Copy";
       }, 2000));
-    }
-  }
-
-  // copyText copies plain text to the clipboard and updates btn's label briefly.
-  function copyText(btn, text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(
-        () => copyLabel(btn, "Copied", "Copied.", false),
-        () => copyLabel(btn, "Not copied", "Could not copy the link.", false)
-      );
-    } else {
-      copyLabel(btn, "Not copied", "Could not copy the link.", false);
     }
   }
 
@@ -619,6 +613,6 @@ window.CT = (function () {
   return {
     $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, copyText, keyOnClick, siteInfo, liveFrame, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, figure,
   };
 })();

@@ -103,7 +103,7 @@
           <a id="hero-chat-link" class="button go" hidden>Chat with this box</a>
           <a id="hero-dash-link" class="button" href="/dashboard">View on Dashboard</a>
           <button type="button" id="hero-copy-link" class="button">Copy hero link</button>
-          <button type="button" id="hero-copy-invite" class="button" data-idle="Copy invite link">Copy invite link</button>
+          <button type="button" id="hero-invite" class="button">Invite a friend</button>
           <button type="button" id="hero-edit-toggle" class="button">Edit profile</button>
         </div>
       </div>
@@ -150,7 +150,7 @@
     </span>
   </div>
   <div class="window-body own-body">
-    <p class="lede">Do you share this box? Its owner key opens two windows: PerformanceRanking.exe and HardwareProfiler.exe. The box's rank and figures show to you and the gateway's operator alone.</p>
+    <p class="lede">Do you share this box? Its owner key makes an invite link for a friend and opens two windows: PerformanceRanking.exe and HardwareProfiler.exe. The box's rank and figures show to you and the gateway's operator alone.</p>
     <form id="own-form" novalidate>
       <div class="field narrow">
         <label for="own-key">Owner key of <span id="own-key-of">this box</span></label>
@@ -163,6 +163,34 @@
       </div>
       <p id="own-result" class="message" role="status"></p>
     </form>
+    <div class="panel own-invite" id="invite-a-friend">
+      <h3 id="own-invite-title" tabindex="-1">Invite a friend</h3>
+      <p id="own-invite-line">Bring a friend's computer. Your link lets one computer in.</p>
+      <p id="own-invite-result" class="message" role="status"></p>
+      <div id="own-invite-ready" class="own-invite-ready" hidden>
+        <div class="copyable">
+          <code id="own-invite-link" class="code"></code>
+          <div class="copy-actions">
+            <button type="button" class="copy go" data-copy="own-invite-link" aria-label="Copy your invite link">Copy</button>
+            <button type="button" id="own-invite-share">Share</button>
+          </div>
+        </div>
+        <p class="hint">This page shows the link once: copy it before you make another or leave. The first computer that joins with it uses it up.</p>
+      </div>
+      <p id="own-invite-none" class="note" hidden></p>
+      <div class="actions">
+        <button type="button" class="go" id="own-invite-make" aria-describedby="own-invite-line">Make an invite link</button>
+        <p id="own-invite-places" class="hint"></p>
+      </div>
+      <div id="own-invite-open-part" class="own-invite-part" hidden>
+        <h4 id="own-invite-open-title">Open invites</h4>
+        <ul id="own-invite-open" class="own-invite-list" aria-labelledby="own-invite-open-title"></ul>
+      </div>
+      <div id="own-invite-friends-part" class="own-invite-part" hidden>
+        <h4 id="own-invite-friends-title">Friends who came</h4>
+        <ul id="own-invite-friends" class="own-invite-list" aria-labelledby="own-invite-friends-title"></ul>
+      </div>
+    </div>
     <div class="panel own-share">
       <h3>Show when you are online</h3>
       <p id="own-share-who">Off until you turn it on. It says whether you, the box's owner, are online or away, beside your box's own status. <strong>Everyone can see it, on this profile, on your box's card and in the dashboard's list of people online.</strong></p>
