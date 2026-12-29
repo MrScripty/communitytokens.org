@@ -375,7 +375,7 @@ An instance has one role, and the backup's is on it. So the alerts get a second 
 test, or its next run would refuse.
 
 The script asks for Sev's address at a prompt and hands it to the AWS CLI on standard input
-(`--cli-input-json file:///dev/stdin`). It prints "the address you typed" and never the address, and writes it to no
+(`--notification-endpoint file:///dev/stdin`). It prints "the address you typed" and never the address, and writes it to no
 file. The address lives at AWS alone, and the server cannot read it. `--check` says whether the subscription is
 confirmed.
 
