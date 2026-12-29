@@ -285,6 +285,18 @@ main {
   display: none;
 }
 
+/* On a wide screen the longest name has two lines and the sign its whole width before the first figures come, so
+   the windows stay where they are when they do. */
+@media (min-width: 1440px) {
+  .stat-value.tall {
+    min-width: 7.5rem;
+  }
+
+  #dash-status {
+    min-width: 25.75rem;
+  }
+}
+
 /* figures that may be out of date */
 .stale .led b,
 .stale .bar {
