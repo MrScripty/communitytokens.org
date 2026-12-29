@@ -3,8 +3,8 @@
 ## Status
 
 Proposed. It builds on ADR 0082 (the frame) and amends two lines of others: ADR 0079, where the share door names the
-last day for founding members, and ADR 0083, where a founding member has a laurel on the wall. The name "First Light"
-waits for Sev's word.
+last day for founding members, and ADR 0083, where a founding member has a laurel on the wall. Sev
+settled the name "First Light" on 29 December 2026.
 
 ## Context
 
