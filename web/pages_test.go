@@ -64,8 +64,8 @@ var sitePages = []sitePage{
 	{
 		file:    "browser-node.html",
 		path:    "/browser-node",
-		scripts: "common.js presence.js browser-node.js* window-buttons.js",
-		windows: 3,
+		scripts: "common.js presence.js frame.js browser-node.js* window-buttons.js",
+		windows: 1,
 	},
 	{
 		file:    "donate.html",

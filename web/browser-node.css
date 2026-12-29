@@ -1,0 +1,888 @@
+/* BrowserNode.exe: a room under the roof, with one computer in it, and the house from outside, where each tab that
+   somebody shares is a window with its light on. It is loaded after frame.css. */
+
+main {
+  --edge: 2.5rem;
+  --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
+}
+
+/* the head has eight links beside the longest name of all pages */
+.top .pages a {
+  padding-inline: 0.25rem;
+}
+
+/* ---- The room under the roof ---- */
+
+.attic {
+  --ceiling: 22px;
+  --wall: url("/img/papers/attic.webp");
+  --wall-size: 64px 64px;
+  --wall-colour: #17303a;
+}
+
+/* a beam in place of the edge of the roof */
+.attic::after {
+  height: 26px;
+  background: linear-gradient(#7a6a92 0 4px, #403451 4px 18px, #0c0818 18px 22px, rgb(3 4 24 / 0.5) 22px);
+}
+
+.attic .lintel {
+  min-height: 9rem;
+  padding-top: 26px;
+}
+
+.attic .lintel .neon {
+  z-index: 2;
+}
+
+/* the city at night behind the curtains */
+.panes {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: -8px;
+  width: 634px;
+  max-width: none;
+  height: 132px;
+  margin-left: -246px;
+}
+
+.attic .lintel .pet {
+  margin: -90px -1rem -4px 0;
+}
+
+/* the computer wakes up when it has a model */
+.sill {
+  align-self: flex-end;
+  margin: 0 -1.2rem 0 auto;
+}
+
+.sill .pc {
+  width: 104px;
+  height: 80px;
+}
+
+/* ---- The window: three steps, and what the browser can do ---- */
+
+.node .window-body {
+  padding: 0.6rem 0.75rem 0.75rem;
+}
+
+.node .lede {
+  margin: 0.1rem 0 0.6rem;
+  font-weight: 700;
+  text-wrap: pretty;
+}
+
+.steps {
+  display: grid;
+  grid-template: "load test share" 1fr "load log share" auto "able able able" auto / 1.04fr 1fr 1fr;
+  gap: 6px;
+}
+
+#bn-able {
+  grid-area: able;
+}
+
+.caps {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1.25fr 0.72fr;
+  gap: 6px;
+}
+
+#bn-load-step {
+  grid-area: load;
+}
+
+#bn-test-step {
+  grid-area: test;
+}
+
+#bn-share-step {
+  grid-area: share;
+}
+
+#bn-log-step {
+  grid-area: log;
+}
+
+.caps > div {
+  min-width: 0;
+  padding: 0.3rem 0.6rem 0.4rem;
+  background: #fff;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.caps dt {
+  color: var(--navy);
+  font: 700 1rem/1.35 var(--title);
+}
+
+.caps dd {
+  overflow-wrap: anywhere;
+}
+
+.caps .mark {
+  align-items: flex-start;
+  white-space: normal;
+}
+
+.caps .mark::before {
+  margin-top: 0.15rem;
+}
+
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-width: 0;
+  padding: 0.7rem 0.8rem 0.85rem;
+  background: var(--light);
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+  scroll-margin-top: 1rem;
+}
+
+.step h3:not(.label) {
+  display: grid;
+  grid-template-columns: 1.9rem minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: center;
+  min-height: 2.75rem;
+  font-size: 1.25rem;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+.step h3 b {
+  display: grid;
+  place-content: center;
+  height: 1.9rem;
+  background: #02031a;
+  color: #fff;
+  border: 2px solid #5b66c4;
+  font: 1.375rem/1 var(--term);
+}
+
+.step.done h3 b {
+  background: var(--lime);
+  border-color: #02031a;
+  color: #021a00;
+}
+
+.step:not(.done) .visually-hidden {
+  display: none;
+}
+
+.step .label {
+  font: 700 1rem/1.3 var(--title);
+}
+
+/* ---- The first step: the models, and the press that loads one ---- */
+
+#bn-model .label {
+  padding-bottom: 0.3rem;
+}
+
+.models {
+  position: relative;
+  height: 14.25rem;
+  overflow-y: auto;
+  scroll-padding: 3.4rem 0 0.3rem;
+  scrollbar-color: #808080 #dfdfdf;
+}
+
+.models h4 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0.3rem 0.75rem;
+  background: var(--grey);
+  border-block: 1px solid #808080;
+  font: 700 1rem/1.3 var(--title);
+}
+
+.models li {
+  border-bottom: 1px solid #d4d4d4;
+}
+
+.models .row {
+  position: relative;
+  gap: 0.05rem;
+  padding-block: 0.3rem;
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+/* the row is the button, and the browser's own one lies over it unseen */
+.models input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.models small {
+  font: 1.125rem/1.1 var(--term);
+}
+
+.models .row:has(:checked) {
+  background: var(--navy);
+  color: #fff;
+}
+
+.models .row:has(:focus-visible) {
+  outline: 3px solid #000;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 6px var(--lime);
+}
+
+.own-files {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.own-files input {
+  max-width: 100%;
+  min-height: 1.75rem;
+  font: 1rem/1.4 var(--body);
+}
+
+#bn-load {
+  min-height: 3.4rem;
+  font-size: 1.5rem;
+}
+
+.says {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.says p:empty,
+#bn-load-status:not(:empty) ~ #bn-load-note {
+  display: none;
+}
+
+.best {
+  margin-top: auto;
+  padding-top: 0.6rem;
+  border-top: 2px solid #808080;
+}
+
+/* ---- The wait: a robot pushes the model into the computer ---- */
+
+/* as high as the list that it stands in for, so the button keeps its place */
+.wait {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 0.3rem;
+  min-height: 15.85rem;
+}
+
+.haul {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 0.7rem 0.6rem 0;
+  background: linear-gradient(transparent calc(100% - 10px), #7a6a92 0 calc(100% - 7px), #403451 0), url("/img/papers/attic.webp") 0 0 / 64px 64px #17303a;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+  image-rendering: pixelated;
+}
+
+.haul .pet {
+  --k: 1;
+  position: relative;
+  z-index: 1;
+  flex: none;
+  margin: 0 -14px 6px 0;
+}
+
+.haul .pc {
+  width: 77px;
+  height: 70px;
+  margin: 0 0 8px -2px;
+}
+
+/* the bar of blocks of 1997 */
+progress {
+  flex: 1;
+  min-width: 0;
+  height: 1.625rem;
+  margin-bottom: 10px;
+  padding: 3px;
+  appearance: none;
+  background: #fff;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+}
+
+progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress::-webkit-progress-value {
+  background: repeating-linear-gradient(90deg, var(--navy) 0 10px, transparent 10px 12px);
+}
+
+progress::-moz-progress-bar {
+  background: repeating-linear-gradient(90deg, var(--navy) 0 10px, transparent 10px 12px);
+}
+
+/* something is under way, and nobody says how much of it is done */
+progress:indeterminate {
+  background: repeating-linear-gradient(90deg, #8f94c8 0 10px, #fff 10px 24px);
+}
+
+progress:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+
+.wait .led {
+  display: grid;
+  align-content: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.7rem;
+}
+
+.wait .led > div {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.wait .led dd {
+  color: var(--lime);
+  overflow-wrap: anywhere;
+}
+
+/* ---- The second step: the test, and what happens in this session ---- */
+
+#bn-test-prompt {
+  padding-block: 0.5rem;
+}
+
+.out {
+  flex: 1 0 8.25rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log {
+  height: 5.5rem;
+  overflow-wrap: anywhere;
+}
+
+.log:empty::before {
+  content: "> ";
+}
+
+/* ---- The third step: the share ---- */
+
+.trust {
+  margin-top: 0.1rem;
+}
+
+.step .acts .btn {
+  flex: 1;
+  padding-inline: 0.8rem;
+}
+
+#bn-share-pill {
+  font: 700 1rem/1.3 var(--title);
+}
+
+#bn-log-title {
+  text-wrap: pretty;
+}
+
+#bn-endpoint {
+  display: block;
+  margin-top: 0.2rem;
+  padding: 0.25rem 0.5rem;
+  background: #fff;
+  border: 2px solid;
+  border-color: #808080 #fff #fff #808080;
+}
+
+/* one line is kept for what the gateway says, so the page stays where it is */
+#bn-share-status {
+  min-height: 1.45rem;
+  font-size: 1rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* ---- The house from outside ---- */
+
+.homes {
+  padding-bottom: 9rem;
+}
+
+.homes .lintel {
+  min-height: 10rem;
+  margin-bottom: 1.2rem;
+}
+
+.homes .lintel .sign {
+  margin-bottom: 0.6rem;
+}
+
+.stale {
+  margin-bottom: 2.4rem;
+  padding: 0.6rem 1rem;
+  font-size: 1rem;
+}
+
+.lit {
+  --lit: 3;
+  display: grid;
+  grid-template-columns: repeat(var(--lit), 330px);
+  justify-content: space-between;
+  align-items: start;
+  gap: 2.75rem 1.25rem;
+  padding: 0 10px;
+}
+
+.lit > li {
+  position: relative;
+  min-width: 0;
+}
+
+/* a room out of rooms.webp, behind a window frame of stone */
+.room {
+  --x: -332px;
+  --y: -170px;
+  position: relative;
+  height: 166px;
+  background: #100c2a;
+  outline: 8px solid #4c3f5d;
+  box-shadow: 0 0 0 10px #0c0818, 0 12px 0 10px #0c0818;
+  overflow: hidden;
+}
+
+.room::before,
+.room::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(50% - 164px);
+  width: 328px;
+  height: 166px;
+  background: url("/img/showcase/rooms.webp") var(--x) var(--y) / 660px 508px no-repeat;
+  image-rendering: pixelated;
+}
+
+/* the fire, the fish and the television move, in eight pictures one above the other */
+.room::after {
+  background-image: url("/img/showcase/rooms-fx.webp");
+  background-size: 660px 4064px;
+}
+
+[data-room="0"] .room {
+  --x: -2px;
+}
+
+[data-room="1"] .room {
+  --x: -2px;
+  --y: -339px;
+}
+
+[data-room="2"] .room {
+  --y: -1px;
+}
+
+[data-room="3"] .room {
+  --y: -339px;
+}
+
+[data-room="4"] .room {
+  --x: -2px;
+  --y: -1px;
+}
+
+/* while a tab answers, somebody in its room is talking */
+.room i {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: none;
+  border: 4px solid var(--lime);
+  box-shadow: inset 0 0 0 2px var(--night);
+}
+
+.room[data-on] i {
+  display: block;
+}
+
+.room i::after {
+  content: "...";
+  position: absolute;
+  left: 40%;
+  top: 6px;
+  padding: 0 9px 7px;
+  background: #fff;
+  color: #000;
+  border: 2px solid #000;
+  font: 30px/18px var(--term);
+  letter-spacing: 2px;
+}
+
+/* the light on the bricks around a lit window */
+.lit > li:not(.dark)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -3.5rem -5rem auto;
+  height: 300px;
+  background: radial-gradient(closest-side, rgb(255 181 96 / 0.45), rgb(255 181 96 / 0.18) 70%, transparent);
+  -webkit-mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+}
+
+.lit .win {
+  margin: 2.2rem -10px 0;
+}
+
+.lit .pad {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 1rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.lit .bar h3 {
+  overflow-wrap: anywhere;
+}
+
+.lit .mark {
+  font: 700 1rem/1.3 var(--title);
+}
+
+.own {
+  flex: none;
+  padding: 0.1rem 0.45rem;
+  background: var(--lime);
+  color: #021a00;
+  font: 700 1rem/1.3 var(--title);
+}
+
+/* The dark windows wait for a tab. They fill the row after the lit ones, as many as it has room for. */
+.dark {
+  display: grid;
+  grid-template-columns: subgrid;
+  row-gap: 0;
+}
+
+.dark .plate {
+  grid-column: 1 / -1;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.9rem 1.1rem 1.1rem;
+}
+
+.dark .plate h3 {
+  font-size: 1.375rem;
+}
+
+.dark .plate .acts {
+  margin-top: 0.3rem;
+}
+
+/* A computer sleeps in each. Every second room is seen in a mirror, so that no two neighbours are alike. */
+.dark .room {
+  display: none;
+}
+
+.dark .room:nth-child(even)::before,
+.dark .room:nth-child(even)::after {
+  scale: -1 1;
+}
+
+.dark .pet {
+  --k: 1;
+  position: absolute;
+  z-index: 1;
+  left: calc(50% - 48px);
+  bottom: 0;
+  image-rendering: pixelated;
+}
+
+@media (min-width: 1920px) {
+  .lit {
+    --lit: 4;
+  }
+
+  .dark:nth-child(4n + 1) {
+    grid-column: span 4;
+  }
+
+  .dark:nth-child(4n + 2) {
+    grid-column: span 3;
+  }
+
+  .dark:nth-child(4n + 3) {
+    grid-column: span 2;
+  }
+
+  .dark .room:nth-child(1),
+  .dark:nth-child(4n + 1) .room,
+  .dark:nth-child(4n + 2) .room:nth-child(-n + 3),
+  .dark:nth-child(4n + 3) .room:nth-child(-n + 2) {
+    display: block;
+  }
+}
+
+@media (min-width: 1201px) and (max-width: 1919px) {
+  .dark:nth-child(3n + 1) {
+    grid-column: span 3;
+  }
+
+  .dark:nth-child(3n + 2) {
+    grid-column: span 2;
+  }
+
+  .dark .room:nth-child(1),
+  .dark:nth-child(3n + 1) .room:nth-child(-n + 3),
+  .dark:nth-child(3n + 2) .room:nth-child(-n + 2) {
+    display: block;
+  }
+}
+
+/* ---- Other screens ---- */
+
+@media (max-width: 1200px) {
+  .steps {
+    grid-template: "load test" auto "share log" 1fr "share able" auto / minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .caps {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .log {
+    flex: 1;
+  }
+
+  #bn-test-prompt {
+    min-height: 5.5rem;
+  }
+
+  .lit {
+    --lit: 2;
+    justify-content: space-evenly;
+  }
+
+  .dark:nth-child(2n + 1) {
+    grid-column: span 2;
+  }
+
+  .dark .room:nth-child(1),
+  .dark:nth-child(2n + 1) .room:nth-child(-n + 2) {
+    display: block;
+  }
+}
+
+/* a narrower screen sees the right-hand half of the window under the roof */
+@media (min-width: 821px) and (max-width: 1240px) {
+  .panes {
+    left: auto;
+    right: 130px;
+    width: 400px;
+    margin-left: 0;
+    object-fit: cover;
+    object-position: 100% 0;
+  }
+}
+
+@media (max-width: 960px) {
+  main {
+    --edge: 1.25rem;
+  }
+}
+
+@media (max-width: 820px) {
+  .panes {
+    display: none;
+  }
+}
+
+/* A phone, or half a screen: one step under the other, with the first press on the first screen. */
+@media (max-width: 700px) {
+  main {
+    --edge: 0.5rem;
+  }
+
+  /* the name before the dash is enough to see here */
+  .node .tail {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .attic .lintel {
+    min-height: 7.5rem;
+    gap: 0;
+  }
+
+  .attic .lintel .neon {
+    margin-bottom: 1.1rem;
+  }
+
+  .attic .lintel .pet {
+    margin: 0 -0.5rem -4px 0;
+  }
+
+  .sill {
+    margin: 0 -0.6rem -2px auto;
+  }
+
+  .sill .pc {
+    width: 52px;
+    height: 40px;
+  }
+
+  .node .window-body {
+    padding: 0.5rem 0.4rem 0.5rem;
+  }
+
+  .steps {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .step {
+    padding-inline: 0.65rem;
+  }
+
+  .step h3:not(.label) {
+    min-height: 0;
+  }
+
+  .caps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    background: #fff;
+    border: 2px solid;
+    border-color: #808080 #fff #fff #808080;
+  }
+
+  .caps > div {
+    border: 0;
+    border-bottom: 1px solid #d4d4d4;
+  }
+
+  .haul .pc {
+    width: 66px;
+    height: 60px;
+  }
+
+  .log {
+    flex: none;
+    height: 7.5rem;
+  }
+
+  .homes {
+    padding-bottom: 7rem;
+  }
+
+  .homes .lintel {
+    min-height: 8rem;
+  }
+
+  .homes .lintel .sign {
+    padding-inline: 0.8rem;
+    white-space: nowrap;
+  }
+
+  .lit {
+    --lit: 1;
+    grid-template-columns: minmax(0, 330px);
+    justify-content: center;
+  }
+
+  .dark:nth-child(n) {
+    grid-column: auto;
+  }
+
+  .dark:nth-child(n) .room:nth-child(n + 2) {
+    display: none;
+  }
+
+  .dark .btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 374px) {
+  .homes .lintel .sign {
+    padding-inline: 0.5rem;
+    font-size: 1.125rem;
+  }
+
+  .attic .lintel .pet {
+    display: none;
+  }
+}
+
+/* Where the visitor's own colours replace ours, the chosen model takes the highlight of the system. */
+@media (forced-colors: active) {
+  .models .row:has(:checked) {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  progress,
+  .haul,
+  .step h3 b {
+    forced-color-adjust: none;
+  }
+}
+
+/* ---- Motion ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .room::after {
+    animation: loop 1.6s steps(8) infinite;
+  }
+
+  progress:indeterminate {
+    animation: under-way 0.6s linear infinite;
+  }
+
+  /* the computer blinks while its model comes in */
+  .haul .pc {
+    animation: blink 1.6s steps(1) infinite;
+  }
+
+  @keyframes loop {
+    to {
+      background-position: var(--x) calc(var(--y) - 4064px);
+    }
+  }
+
+  @keyframes under-way {
+    to {
+      background-position: 24px 0;
+    }
+  }
+
+  @keyframes blink {
+    50% {
+      background-image: url("/img/showcase/mac-on.svg");
+    }
+  }
+}

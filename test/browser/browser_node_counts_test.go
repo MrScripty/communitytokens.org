@@ -75,11 +75,16 @@ Object.defineProperty(navigator, "gpu", { configurable: true, value: {
 
 // stubWebLLM answers in place of the WebLLM library and reports window.stubUsage, or no usage
 // while that is unset. Its answer ends early on interruptGenerate and never ends once its engine is
-// unloaded, and a load fails while window.stubLoadFails is set.
+// unloaded, and a load fails while window.stubLoadFails is set. It tells of the reports in
+// window.stubReports first, and goes on to the next one when the test calls window.stubNext.
 const stubWebLLM = `
 export const prebuiltAppConfig = { model_list: [] };
 export class WebWorkerMLCEngineHandler { onmessage() {} }
 export async function CreateMLCEngine(id, config) {
+	for (const report of window.stubReports || []) {
+		config.initProgressCallback(report);
+		await new Promise((next) => { window.stubNext = next; });
+	}
 	if (window.stubLoadFails) throw new Error("stub load failed");
 	config.initProgressCallback({ progress: 1, text: "loaded" });
 	let stopped = false, unloaded = false;
@@ -194,7 +199,7 @@ func (p *nodePage) pickFiles(weights, tokenizer []byte) {
 func (p *nodePage) startLoad(model string) {
 	p.t.Helper()
 	p.js("choose "+model, `document.getElementById("bn-load-status").textContent = "";
-		document.getElementById("bn-model").value = `+jsString(model)+`;`)
+		document.querySelector('[name="bn-model"][value="`+model+`"]').click();`)
 	p.click("#bn-load")
 }
 

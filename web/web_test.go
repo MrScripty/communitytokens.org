@@ -1370,16 +1370,16 @@ func TestProducerReferrals(t *testing.T) {
 	}
 }
 
-// TestBrowserNodeModelCatalog checks that every WebGPU MLC model option in browser-node.html is
+// TestBrowserNodeModelCatalog checks that every WebGPU MLC model that browser-node.html offers is
 // listed in WEBGPU_MODELS in browser-node.js and exists in the vendored WebLLM prebuilt catalog.
 func TestBrowserNodeModelCatalog(t *testing.T) {
 	page := read(t, "browser-node.html")
 	js := read(t, "browser-node.js")
 	vendor := read(t, "vendor/web-llm.js")
-	optRE := regexp.MustCompile(`<option value="([^"]+-MLC)"`)
+	optRE := regexp.MustCompile(`<input type="radio" name="bn-model" value="([^"]+-MLC)"`)
 	matches := optRE.FindAllStringSubmatch(page, -1)
 	if len(matches) < 14 {
-		t.Fatalf("expected at least 14 WebGPU MLC options in browser-node.html, found %d", len(matches))
+		t.Fatalf("expected at least 14 WebGPU MLC models in browser-node.html, found %d", len(matches))
 	}
 	for _, m := range matches {
 		id := m[1]
