@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -286,7 +285,8 @@ func TestInviteRequestsOff(t *testing.T) {
 	if err := os.WriteFile(stuck, []byte("S\n\nT"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for age, want := range map[time.Duration]bool{mailLate - time.Second: true, mailLate: false} {
+	for _, age := range []time.Duration{mailLate - 5*time.Second, mailLate} {
+		want := age < mailLate
 		at := time.Now().Add(-age) // the time of a file is the wall clock's
 		if err := os.Chtimes(stuck, at, at); err != nil {
 			t.Fatal(err)
@@ -333,39 +333,11 @@ func TestInviteRequestLost(t *testing.T) {
 // inviteWords are what the desk gives after the press.
 type inviteWords struct{ Subject, Text string }
 
-// inviteNotes are the notes of the steward's invites, by the hash of each.
-func (e deskEnv) inviteNotes() map[string]string {
-	e.t.Helper()
-	db, err := sql.Open("sqlite", e.dbPath)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	rows, err := db.QueryContext(e.t.Context(), `SELECT code, note FROM invites`)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer func() { _ = rows.Close() }()
-	out := map[string]string{}
-	for rows.Next() {
-		var code, note string
-		if err := rows.Scan(&code, &note); err != nil {
-			e.t.Fatal(err)
-		}
-		out[code] = note
-	}
-	if err := rows.Err(); err != nil {
-		e.t.Fatal(err)
-	}
-	return out
-}
-
 // TestDeskMakesInvite: on the desk one press makes the steward's own invite with the name as its note, and the
 // answer to send, in Sev's words. Looking makes none, and a closed desk makes none either.
 func TestDeskMakesInvite(t *testing.T) {
 	t.Parallel()
 	e := newDeskEnv(t)
-	notes := func() map[string]string { return e.inviteNotes() }
 	wantStatus(t, "the page", e.at("GET", "/invite", nil), http.StatusOK, "Make the invite", "Nobody has checked it", "compute@communitytokens.org")
 	for name, h := range map[string][]string{
 		"no session":   {"Cookie", ""},
@@ -378,8 +350,8 @@ func TestDeskMakesInvite(t *testing.T) {
 	}
 	wantStatus(t, "no name", e.at("POST", "/invite", url.Values{"name": {" \u200b"}}), http.StatusBadRequest, "name")
 	wantStatus(t, "a long name", e.at("POST", "/invite", url.Values{"name": {strings.Repeat("a", 61)}}), http.StatusBadRequest, "name")
-	if got := notes(); len(got) != 0 {
-		t.Fatalf("without a press there are the invites %q", got)
+	if n := e.rows("invites"); n != 0 {
+		t.Fatalf("without a press there are %d invites", n)
 	}
 
 	a := e.at("POST", "/invite", url.Values{"name": {"Ada\r\nBcc: x\u202e"}})
@@ -402,8 +374,8 @@ Sev`}
 	if code == "" || got != want {
 		t.Fatalf("the answer is %q", got)
 	}
-	if n := notes(); len(n) != 1 || n[hashSecret(code)] != "Ada Bcc: x" {
-		t.Errorf("the invites are %q", n)
+	if in, err := e.st.GetInvite(t.Context(), hashSecret(code)); err != nil || in.Note != "Ada Bcc: x" || e.rows("invites") != 1 {
+		t.Errorf("the invite is %+v, %v, one of %d", in, err, e.rows("invites"))
 	}
 	e.do("POST", "/api/enroll/start", map[string]string{"invite": code, "box": "ada-mac"}).want(t, http.StatusOK)
 

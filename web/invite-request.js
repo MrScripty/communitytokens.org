@@ -48,7 +48,8 @@
     if (window.location.hash === HERE) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
-    if (!$("ask-sent").hidden) {
+    if (!$("ask-sent").hidden) { // the next request begins empty
+      form.reset();
       turn(form);
     }
   });
@@ -56,7 +57,11 @@
     if (ev.target.closest("[data-ask-close]")) {
       win.close();
     } else if (ev.target.closest("[data-ask-again]")) {
+      const sent = !$("ask-sent").hidden;
       turn(form);
+      if (sent) {
+        fields.email.focus();
+      }
     }
   });
 
@@ -107,7 +112,6 @@
     setText(button, "Send the request");
     if (r.ok) {
       setText($("ask-to"), body.email);
-      form.reset();
       turn($("ask-sent"));
     } else {
       setText($("ask-why"), r.status === 429 ? "The form has taken as many requests as it can for today. An email reaches us all the same."

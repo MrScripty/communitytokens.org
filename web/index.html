@@ -606,7 +606,7 @@
   <div class="bar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="ask-title" tabindex="-1" autofocus>Request an invite code</h2><span class="title-buttons"><button type="button" class="tb-close" data-ask-close aria-label="Close Request an invite code"><span></span></button></span></div>
   <div class="ask-in">
     <form id="ask-form" novalidate>
-      <p>Your name and your email address are enough. An invite code lets one computer join, and it is free.</p>
+      <p>Your name and your email address are enough: we send the code there. It lets one computer join, and it is free.</p>
       <div class="field">
         <label for="ask-name">Name or handle</label>
         <input id="ask-name" name="name" type="text" autocomplete="name" maxlength="60" dir="auto" required aria-describedby="ask-name-message">
@@ -614,9 +614,8 @@
       </div>
       <div class="field">
         <label for="ask-email">Email address</label>
-        <input id="ask-email" name="email" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required aria-describedby="ask-email-message ask-email-hint">
+        <input id="ask-email" name="email" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required aria-describedby="ask-email-message">
         <p id="ask-email-message" class="message" role="status"></p>
-        <p class="hint" id="ask-email-hint">We send the code there.</p>
       </div>
       <fieldset class="groupbox">
         <legend>If you like, tell us more</legend>
@@ -638,7 +637,7 @@
         </div>
         <div class="field wide">
           <label for="ask-message">Message</label>
-          <textarea id="ask-message" name="message" rows="3" maxlength="1000" dir="auto"></textarea>
+          <textarea id="ask-message" name="message" rows="2" maxlength="1000" dir="auto"></textarea>
         </div>
       </fieldset>
       <div class="visually-hidden" aria-hidden="true"><label for="ask-website">Leave this empty</label><input id="ask-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
@@ -647,13 +646,13 @@
     </form>
     <div id="ask-sent" hidden>
       <h3 tabindex="-1">Your request is on its way to our sysop team</h3>
-      <p>A person reads it. The code comes by email to <b id="ask-to"></b>. Is that address right? If not, send the request again.</p>
+      <p>A person reads it. The code comes by email to <b id="ask-to"></b>. If that address has a mistake, correct it and send the request again.</p>
       <p>What you can do meanwhile:</p>
       <ul role="list">
         <li>Get a model running on your computer, in Ollama, LM Studio, vLLM or llama.cpp.</li>
         <li>Try Public AI. You need no code for it.</li>
       </ul>
-      <div class="acts"><a class="btn go" href="/messenger">Try Public AI</a><button type="button" class="btn" data-ask-again>Send another request</button><button type="button" class="btn" data-ask-close>Close</button></div>
+      <div class="acts"><a class="btn go" href="/messenger">Try Public AI</a><button type="button" class="btn" data-ask-again>Correct the address</button><button type="button" class="btn" data-ask-close>Close</button></div>
     </div>
     <div id="ask-letter" data-to="{{computeInbox}}" hidden>
       <h3 tabindex="-1">Please send it by email</h3>

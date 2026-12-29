@@ -16,10 +16,10 @@ yes, and: "Don't overengineer the invites."
 
 - **The form is a window over the landing page,** at `/#request-an-invite`, and fills the screen of a phone. A name or a
   handle and an email address are enough. Computer, model, box name, where they heard of us and a message are optional.
-- **A request becomes one mail to the steward and nothing else.** The gateway checks it at `POST /api/invite-requests` and writes the
-  mail into the folder of ADR 0090. No row and no log line has any of it, since a night's copy of the database lives for
-  up to 407 days (ADR 0061). The file goes once the mail is out. A mail that AWS does not take stays for as long as any other
-  there, seven days at most.
+- **A request becomes one mail to the steward.** The gateway checks it at `POST /api/invite-requests` and writes the mail into
+  the folder of ADR 0090. The database and the log hold none of it, since a night's copy of the database lives for up to 407
+  days (ADR 0061). The file goes once the mail is out. A mail that AWS does not take stays for as long as any other there, seven
+  days at most.
 - **The mail carries no power.** Our words and one link come first. Theirs stand quoted under them, on lines of their own, without
   control characters and with every link broken.
 - **The link holds the name, the address and the box name behind its `#`,** so they stay in the steward's browser. The desk

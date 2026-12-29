@@ -234,7 +234,7 @@
           mail.target = "_blank";
           mail.rel = "noopener";
         }
-        making.hidden = true;
+        one("#request").hidden = true; // the answer has the address and the name, and is what counts now
         one("#answer").hidden = false;
         one("#answer-title").focus();
       } catch (err) {
@@ -243,7 +243,7 @@
         button.disabled = false;
       }
     });
-    window.addEventListener("hashchange", () => { making.hidden = false; read(); }); // the link of another mail in this tab
+    window.addEventListener("hashchange", read); // the link of another mail in this tab
     read();
   }
 

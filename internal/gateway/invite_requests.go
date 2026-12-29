@@ -221,7 +221,7 @@ func (d *desk) makeInvite(w http.ResponseWriter, r *http.Request, s steward) {
 		internalError(w, "desk invite", err)
 		return
 	}
-	log.Printf("desk: an invite is made (desk passkey %d)", s.passkey) //nolint:gosec // G706: a number that the database gave
+	log.Printf("desk: an invite is made (desk passkey %d)", s.passkey)
 	if err := d.st.LogDesk(r.Context(), store.DeskAct{At: d.now(), Revision: "-", Act: "invite", Passkey: s.passkey}); err != nil {
 		log.Printf("desk: %v", err) // the invite stands, and nobody could read it again
 	}

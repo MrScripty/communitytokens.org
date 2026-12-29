@@ -1732,6 +1732,14 @@ html {
   gap: 0.8rem 1.2rem;
 }
 
+.ask-in :is(label, legend) {
+  font-weight: 700;
+}
+
+.ask-in .acts {
+  margin: 0;
+}
+
 .ask-in .wide {
   grid-column: 1 / -1;
 }
@@ -1784,6 +1792,12 @@ html {
 
   .ask-in .groupbox {
     grid-template-columns: minmax(0, 1fr);
+    padding-top: 0.6rem;
+    border-top: 2px solid #808080;
+  }
+
+  .ask-in legend {
+    padding: 0 0.5rem 0.2rem 0;
   }
 }
 
