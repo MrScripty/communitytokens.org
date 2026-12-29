@@ -42,6 +42,7 @@
   position: relative;
 }
 
+.donate-board,
 .donate-gift {
   display: block;
 }
@@ -74,6 +75,7 @@
   image-rendering: pixelated;
 }
 
+.donate-board[href]:hover img,
 .donate-gift:hover img,
 .donate-go:hover img {
   filter: brightness(1.12);
@@ -122,7 +124,7 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: min(440px, 100%);
+  width: min(27.5rem, 100%);
   aspect-ratio: 440 / 147;
   margin: 0.9rem auto;
 }
@@ -183,6 +185,12 @@
   text-align: center;
   white-space: normal;
   text-wrap: balance;
+}
+
+/* An address stays in one piece. */
+.donate-note .mail,
+.donate-aid a {
+  white-space: nowrap;
 }
 
 .donate-note {
@@ -541,6 +549,17 @@
 
   .give .lede {
     min-height: 6em;
+  }
+}
+
+/* On a large screen the lamps move up, so both windows end above the taskbar. */
+@media (min-width: 1920px) {
+  .halves {
+    padding-top: 0.9rem;
+  }
+
+  .hand {
+    margin-block: 0.75rem;
   }
 }
 

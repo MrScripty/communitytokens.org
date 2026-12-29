@@ -67,7 +67,8 @@ func TestSupportHalves(t *testing.T) {
 
 // TestSupportWaits: until the gateway has said whether there is a payment link neither the DONATE picture nor the
 // mail line shows, and their place is kept: the words below stay where they are when one of them comes. What
-// comes stands on the first screen, and so does the button for sharing on a laptop.
+// comes stands on the first screen, and so does the button for sharing on a laptop. The billboard over the money
+// becomes a link together with the DONATE picture, and is a picture alone without a payment link.
 func TestSupportWaits(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startSite(t)
@@ -104,6 +105,14 @@ func TestSupportWaits(t *testing.T) {
 				}
 				if d := eval[float64](p, "sharing on the first screen", `document.querySelector("#give-compute .btn.go").getBoundingClientRect().bottom - (`+screen+`)`); !vp.mobile && d > 0 {
 					t.Errorf("the button for sharing ends %.0f px below the first screen", d)
+				}
+				// The billboard over the money leads where the DONATE picture leads, or nowhere.
+				board, want := eval[string](p, "the billboard", `document.querySelector(".board a.donate-board").getAttribute("href") ?? ""`), ""
+				if c.shown == "a.donate-go" {
+					want = donateURL
+				}
+				if board != want {
+					t.Errorf("the billboard for money leads to %q, want %q", board, want)
 				}
 				p.snap("answered", "")
 			})
