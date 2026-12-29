@@ -975,8 +975,7 @@ i {
   display: none;
 }
 
-.task .start,
-.tray {
+.task .start {
   flex: none;
 }
 
@@ -1009,6 +1008,9 @@ body:has(.menu.from-top:popover-open) .menu-door {
   align-items: center;
   gap: 0.7rem;
   height: 2.5rem;
+  flex: 1 1 0; /* what the parts leave it: they keep their words whole, and it gives up small computers */
+  min-width: min-content;
+  max-width: max-content;
   margin-left: auto;
   padding: 0 0.8rem 0 0.35rem;
   border: 2px solid;
@@ -1019,7 +1021,16 @@ body:has(.menu.from-top:popover-open) .menu-door {
 
 .tray .set {
   display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap; /* one that has no room goes to a second row, which is out of sight */
+  justify-content: flex-end;
   gap: 5px;
+  height: 20px;
+  overflow: hidden;
+}
+
+.tray > :not(.set) {
+  flex: none;
 }
 
 .tray .pc {

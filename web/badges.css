@@ -443,8 +443,8 @@
   }
 }
 
-/* The names in the taskbar are whole on a laptop at 200 % too. */
-@media (min-width: 701px) and (max-width: 780px) {
+/* The names in the taskbar are whole on a laptop at 200 % too, and beside the clock on a small one. */
+@media (min-width: 701px) and (max-width: 780px), (min-width: 961px) and (max-width: 1020px) {
   .task .parts .btn {
     padding-inline: 0.35rem;
   }

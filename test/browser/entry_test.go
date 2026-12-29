@@ -74,10 +74,10 @@ func showcasePaths() []string {
 // words past its edge or cut by their frame, words under 16 px, and things to press under 24 px. A link
 // inside a sentence has the height of its line, as WCAG 2.5.8 allows.
 const pageFaults = `(() => {
-	// The tray at its widest, whatever the time of this run: two digits for the hour and for the computers.
+	// The tray at its widest, whatever the time and the network of this run: two digits for the hour and for the computers.
 	const clock = document.querySelector("#clock"), awake = document.querySelector("#awake");
 	if (clock && clock.textContent) clock.textContent = "10:58 p.m.";
-	if (awake) awake.textContent = awake.textContent.replace(/^\d /, "28 ");
+	if (awake) { awake.textContent = "28 computers awake"; awake.hidden = false; }
 	const out = [], wide = document.documentElement.scrollWidth;
 	if (wide > innerWidth) out.push("the page is " + wide + " px wide on a screen of " + innerWidth);
 	const shown = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !el.closest(".visually-hidden, .skip") && getComputedStyle(el).clipPath !== "inset(50%)";
@@ -90,6 +90,8 @@ const pageFaults = `(() => {
 		if (size < 16) out.push(name(el) + " is " + size + " px");
 		const range = document.createRange();
 		range.selectNodeContents(n);
+		const dots = el.closest(".task .parts span"); // half a pixel too little ends a word in an ellipsis there
+		if (dots && !el.closest("bdi, .reopen") && range.getBoundingClientRect().width > dots.getBoundingClientRect().width + 0.05) out.push(name(el) + " ends in an ellipsis");
 		for (const r of range.getClientRects()) {
 			if (r.width < 1) continue;
 			let fault = "", clamped = false;

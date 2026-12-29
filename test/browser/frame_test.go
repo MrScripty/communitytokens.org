@@ -80,6 +80,7 @@ func TestFramePages(t *testing.T) {
 		{name: "frame-390", width: 390, height: 844, scale: 1, mobile: true},
 		{name: "frame-720", width: 720, height: 450, scale: 2}, // a laptop at 200 %
 		{name: "frame-768", width: 768, height: 1024, scale: 1},
+		{name: "frame-961", width: 961, height: 700, scale: 1}, // the narrowest with the clock and the spaces of a laptop
 		{name: "frame-1024", width: 1024, height: 768, scale: 1},
 		{name: "frame-1366", width: 1366, height: 768, scale: 1},
 		{name: "frame-1440", width: 1440, height: 900, scale: 1}, // the narrowest head with its links
