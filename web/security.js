@@ -28,8 +28,21 @@
 
   const links = [...jump.querySelectorAll(".row")];
   const parts = links.map((a) => document.getElementById(a.hash.slice(1)));
+  // The question that somebody pressed stays marked until they scroll on themselves: two short answers fit on one
+  // screen, and the last ones cannot reach its top.
+  let pressed = null;
+  jump.addEventListener("click", (e) => {
+    const a = e.target.closest(".row");
+    pressed = a ? parts[links.indexOf(a)] : null;
+    window.CTFrame.mark();
+  });
+  for (const kind of ["wheel", "touchmove", "keydown", "pointerdown"]) {
+    window.addEventListener(kind, () => {
+      pressed = null;
+    }, { passive: true, capture: true });
+  }
   window.CTFrame.follow(() => {
-    const now = window.CTFrame.front(parts) || parts[parts.length - 1];
+    const now = pressed || window.CTFrame.front(parts) || parts[parts.length - 1];
     links.forEach((a, i) => {
       if (parts[i] === now) {
         a.setAttribute("aria-current", "true");

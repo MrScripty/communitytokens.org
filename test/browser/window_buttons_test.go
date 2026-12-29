@@ -776,10 +776,12 @@ func landingButtons(t *testing.T, p *tab, w *wbPage, f *fakeAPI) {
 	// A link to a closed window brings it back; a link out of a maximized window restores it.
 	w.click("close "+how, btn(how, "close"))
 	w.waitState(how, "closed")
-	if w.mobile {
+	if w.mobile { // the button in the head opens the Start menu there
 		w.click("the Menu button", `document.querySelector("#menu-toggle")`)
+		w.click("the menu's How it works", `document.querySelector('#menu a[href="#how-it-works"]')`)
+	} else {
+		w.click("the menu's How it works", `document.querySelector('.menubar a[href="#how-it-works"]')`)
 	}
-	w.click("the menu's How it works", `document.querySelector('.menubar a[href="#how-it-works"]')`)
 	w.waitState(how, "normal")
 	w.expectTasks()
 	w.click("maximize "+art, btn(art, "max"))
