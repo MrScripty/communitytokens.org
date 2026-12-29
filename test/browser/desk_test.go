@@ -439,6 +439,7 @@ func TestDeskFirstScreen(t *testing.T) {
 	skipWithoutBrowser(t)
 	list := deskMakers(t)
 	list[2].Claims = true
+	list[3].Trailer = "https://video.example.org/yard"
 	const front = `(() => { const f = document.querySelector("#stage"), at = f.getBoundingClientRect(), c = f.contentDocument.querySelector(".cover.sent").getBoundingClientRect(), by = at.width / f.offsetWidth;
 		return at.top + c.bottom * by <= document.querySelector(".yes").getBoundingClientRect().top && at.top + c.top * by >= 0; })()`
 	for _, size := range [][2]int64{{390, 664}, {390, 844}, {360, 640}, {320, 568}, {1440, 900}} {
@@ -456,6 +457,7 @@ func TestDeskFirstScreen(t *testing.T) {
 			}{
 				{"game", "/e/" + revisions[0], []string{"Steward's desk", "4 wait", "New game by Cy", "Play the game", "Approve"}},
 				{"claims", "/e/" + revisions[2], []string{"Steward's desk", "4 wait", "Claims community computers. Check", "New app by Bo", "Open the app", "Approve"}},
+				{"links", "/e/" + revisions[3], []string{"Steward's desk", "4 wait", "One more link: Watch the trailer. Open it", "New game by Мария", "Play the game", "Approve"}},
 				{"change", "/e/" + changed + "?newer=1", []string{"Steward's desk", "4 wait", "This is a newer version.", `Look twice: the title mixes alphabets: "Quiet W\u0430ter".`,
 					"Look twice: the address is new: it was https://water.example.org/.", "New: title, address, picture. Compare", "A change by Ada", "Play the game", "Approve"}},
 			} {

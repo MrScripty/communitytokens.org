@@ -677,7 +677,8 @@ Sev:
 4. **On the desk,** press **Send me a test mail**, at the foot of the first page. When
    it lands in spam, mark it as wanted.
 
-From then on the phone is enough. Another device of the same Apple or Google account
+From then on the phone is enough. A mail program may open the link in a browser of its
+own, which asks for the passkey once too. Another device of the same Apple or Google account
 has the passkey already. On any other computer the browser shows a code for the
 phone's camera.
 
