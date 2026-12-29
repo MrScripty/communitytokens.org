@@ -105,7 +105,7 @@
 
 .block b {
   color: var(--medal);
-  font: 700 2.25rem/0.9 var(--pixel);
+  font: 3.25rem/0.65 var(--term); /* the pixel font's 2 reads as an 8 */
   text-shadow: 3px 3px 0 #0c0818;
 }
 
@@ -760,7 +760,7 @@ a.lb-name:hover {
   }
 
   .block b {
-    font-size: 1.875rem;
+    font-size: 2.75rem;
   }
 
   .step-name {

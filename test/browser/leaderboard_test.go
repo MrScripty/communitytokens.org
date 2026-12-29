@@ -512,6 +512,10 @@ func TestLeaderboardPodium(t *testing.T) {
 	if got := eval[int](p, "what a screen reader meets", `document.querySelector("#podium").getAttribute("aria-hidden") === "true" ? [...document.querySelectorAll("#podium a")].filter((a) => a.tabIndex >= 0).length : -1`); got != 0 {
 		t.Errorf("the podium is in the way of a screen reader or of Tab (%d)", got)
 	}
+	// The pixel font's 2 reads as an 8 at this size, so the places have the figures of the score boards.
+	if got := eval[string](p, "the font of the places", `[...new Set([...document.querySelectorAll("#podium .block b")].map((b) => getComputedStyle(b).fontFamily.split(",")[0]))].join()`); got != "VT323" {
+		t.Errorf("the places on the podium are written in %s, want VT323", got)
+	}
 	if got := eval[string](p, "where a figure leads", `document.querySelector('#podium [data-place="1"] a').getAttribute("href")`); got != "/hero/harbour" {
 		t.Errorf("the first step leads to %q", got)
 	}

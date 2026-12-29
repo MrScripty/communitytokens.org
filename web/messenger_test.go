@@ -412,6 +412,17 @@ func TestChatFont(t *testing.T) {
 	}
 }
 
+// TestChatLetters: the pixel font joins f and i into something that reads as an A. The messenger keeps them apart
+// with the rule that the pages in the frame have, after a font shorthand and in what a sheet writes too.
+func TestChatLetters(t *testing.T) {
+	const rule = "*,\n::before,\n::after,\n::placeholder,\n::file-selector-button {\n  font-variant-ligatures: none !important;\n}"
+	for name, css := range map[string]string{"messenger.css": readChat(t, "messenger.css"), "frame.css": read(t, "frame.css")} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("%s lets the pixel font join f and i", name)
+		}
+	}
+}
+
 // TestChatMediaSupport verifies the messenger wires up /image, /speak, a Speak button on answers,
 // and microphone/file transcription using blob: object URLs under the strict CSP.
 func TestChatMediaSupport(t *testing.T) {

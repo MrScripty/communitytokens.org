@@ -35,6 +35,15 @@
   box-sizing: border-box;
 }
 
+/* The pixel font joins f and i into something that reads as an A (frame.css has the same rule). */
+*,
+::before,
+::after,
+::placeholder,
+::file-selector-button {
+  font-variant-ligatures: none !important;
+}
+
 html {
   font-size: 17px;
 }
