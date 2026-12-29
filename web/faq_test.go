@@ -239,7 +239,7 @@ func TestFAQQuotes(t *testing.T) {
 	}{
 		{"web/chat/messenger.html", []string{"Accept & Start Chatting", "Remember this 24-hour session on this device", "Box"}},
 		{"web/chat/messenger.js", []string{"Served by", "Waiting for a box to come online"}},
-		{"web/index.html", []string{"Community Tokens served", "Share your computer", "This name is taken"}},
+		{"web/index.html", []string{"Community Tokens served", "Share your computer", "This name is taken", "Windows"}},
 		{"web/showcase-parts.html", []string{"Costs money"}},
 		{"web/showcase-add.html", []string{"Sent one already?"}},
 		{"web/entry.html", []string{"Report it by email"}},
@@ -277,6 +277,24 @@ func TestFAQQuotes(t *testing.T) {
 	for words := range where {
 		if !seen[words] {
 			t.Errorf("the FAQ no longer quotes %q", words)
+		}
+	}
+}
+
+// TestFAQOnAPC: the joining steps have a command for a PC, behind a tab that says Windows, and the answers on joining send
+// people there.
+func TestFAQOnAPC(t *testing.T) {
+	if tab := `data-show="windows" id="on-windows">Windows</button>`; !strings.Contains(squash(read(t, "index.html")), tab) {
+		t.Errorf("the joining steps lack %s, and the FAQ sends people to it", tab)
+	}
+	for id, want := range map[string]string{
+		"join":    `Paste it into Terminal on that computer, or into PowerShell on Windows.`,
+		"trouble": `On a PC, press "Windows" above the command, and paste all of it into PowerShell.`,
+	} {
+		if got := asRead(question(t, id)); !strings.Contains(got, want) {
+			t.Errorf("#%s lacks %q", id, want)
+		} else if strings.Contains(got, "does not run") || strings.Contains(got, "other steps") {
+			t.Errorf("#%s says that the page has no command for a PC", id)
 		}
 	}
 }
