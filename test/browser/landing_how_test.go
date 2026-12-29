@@ -74,7 +74,7 @@ func TestLandingHowItWorks(t *testing.T) {
 			}
 
 			if got := eval[string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href")).join("|")`); got !=
-				"How it works=#how-it-works|Share your computer=#share-your-computer|Get an API key=#get-an-api-key" {
+				"How it works=#how-it-works|Share your computer=#share-your-computer|API key=#get-an-api-key" {
 				t.Errorf("nav at %s: %s", vp.name, got)
 			}
 		})

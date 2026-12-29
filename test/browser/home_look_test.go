@@ -443,10 +443,10 @@ func TestHomeMenuRow(t *testing.T) {
 	f := startHomeAPI(t)
 	p := newTab(t, viewport{name: "menu-row", width: 1440, height: 900, scale: 1})
 	openHome(p, f)
-	for _, w := range []int64{701, 768, 1024, 1140, 1200, 1201, 1249, 1250, 1280, 1366, 1440, 1920, 2560} {
+	for _, w := range []int64{701, 768, 1024, 1140, 1200, 1249, 1250, 1280, 1319, 1320, 1366, 1439, 1440, 1920, 2560} {
 		p.do("the width", chromedp.EmulateViewport(w, 900))
 		want := "10 words on 1 rows, 2 beside them, no button"
-		if w <= 1200 {
+		if w < 1250 {
 			want = "0 words on 0 rows, 0 beside them, a button"
 		}
 		if got := eval[string](p, "the menu", `(() => { const seen = [...document.querySelectorAll("#menubar a")].filter((a) => a.checkVisibility()), l = seen.filter((a) => !a.closest(".aid")).map((a) => Math.round(a.getBoundingClientRect().top));

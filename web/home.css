@@ -1605,9 +1605,16 @@ html {
 @media (hover: none) and (pointer: coarse) {
   [data-now="1"] .over-there {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: start;
     gap: 0.6rem;
     margin-bottom: 0.9rem;
+  }
+
+  #send-page {
+    max-width: 100%;
+    line-height: 1.1;
+    white-space: normal;
   }
 
   .placed #send-page {
@@ -2595,7 +2602,7 @@ a.gateway-option .gateway-name {
   }
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1249px) {
   .tagline {
     display: none;
   }
@@ -2605,9 +2612,9 @@ a.gateway-option .gateway-name {
   }
 }
 
-/* The ten words of the menu and the two behind the groove take 1131 px at 16 px to the letter, and 1080 px close
-   together. Where they lack the room for one row, the menu stands folded behind a button. */
-@media (min-width: 1201px) and (max-width: 1249px) {
+/* The ten words of the menu and the two behind the groove stand on one row at 16 px to the letter, closer together
+   where it is tight. Under 1250 px they lack the room, and the menu stands folded behind a button. */
+@media (min-width: 1250px) and (max-width: 1319px) {
   .menubar {
     gap: 0.1rem;
     margin-inline: -0.2rem;
@@ -2618,7 +2625,7 @@ a.gateway-option .gateway-name {
   }
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1249px) {
   .headbar .in {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     padding-bottom: 0.5rem;

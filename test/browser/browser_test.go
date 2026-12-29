@@ -672,7 +672,7 @@ func walk(t *testing.T, vp viewport) {
 	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Share your computer|Get an API key" {
 		t.Errorf("form titles %q", got)
 	}
-	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Share your computer=#share-your-computer|Get an API key=#get-an-api-key" {
+	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Share your computer=#share-your-computer|API key=#get-an-api-key" {
 		t.Errorf("nav %q", got)
 	}
 	p.snap("page-top", "")

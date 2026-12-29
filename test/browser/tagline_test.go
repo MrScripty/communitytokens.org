@@ -10,7 +10,7 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// TestHeadTagline: from 1201 px up the landing page's head has its two taglines on two lines, which break
+// TestHeadTagline: from 1250 px up the landing page's head has its two taglines on two lines, which break
 // between their phrases and never inside one. Under that the live map takes the room, and the foot of the
 // page has the second line.
 func TestHeadTagline(t *testing.T) {
@@ -18,7 +18,7 @@ func TestHeadTagline(t *testing.T) {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
 	}
 	s := startSite(t)
-	for _, w := range []int64{390, 1024, 1201, 1280, 1440, 1920} {
+	for _, w := range []int64{390, 1024, 1249, 1250, 1280, 1440, 1920} {
 		vp := viewport{name: "tagline-" + strconv.FormatInt(w, 10), width: w, height: 900, scale: 1, mobile: w == 390}
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
@@ -35,7 +35,7 @@ func TestHeadTagline(t *testing.T) {
 				return [...rows.values()];
 			})()`)
 			want := []string{"Community Compute. Community Access.", "Community Empowerment. By the People. For the People."}
-			if w <= 1200 {
+			if w < 1250 {
 				want = []string{"By the People. For the People."}
 			}
 			if !slices.Equal(got, want) {

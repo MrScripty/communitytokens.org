@@ -871,7 +871,7 @@ func TestPageCopy(t *testing.T) {
 		`<label for="location">Location (optional)</label>`,
 		"Up to 40 letters, spaces, hyphens, apostrophes and periods.",
 		`id="key-messenger">Open the messenger<`, `id="key-dashboard">Try it on the dashboard<`,
-		`<li><a href="#share-your-computer">Share your computer</a></li>`, `<li><a href="#get-an-api-key">Get an API key</a></li>`,
+		`<li><a href="#share-your-computer">Share your computer</a></li>`, `<li><a href="#get-an-api-key">API key</a></li>`,
 		`<li><a href="#how-it-works">How it works</a></li>`,
 		`<div class="window how" id="how-it-works">`, `<h2 id="how-title">How it works</h2>`,
 		"/img/step-share.png", "/img/step-key.png", "/img/step-ledger.png",
