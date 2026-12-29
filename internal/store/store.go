@@ -111,7 +111,8 @@ CREATE TABLE IF NOT EXISTS showcase_entries (
   reason TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
   pool INTEGER NOT NULL DEFAULT 0 CHECK (pool IN (0,1)), paid INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0,1)),
   claims_pool INTEGER NOT NULL DEFAULT 0 CHECK (claims_pool IN (0,1)),
-  cover_type TEXT NOT NULL DEFAULT '', sent_at INTEGER NOT NULL, decided_at INTEGER NOT NULL DEFAULT 0, cover BLOB);
+  cover_type TEXT NOT NULL DEFAULT '', sent_at INTEGER NOT NULL, decided_at INTEGER NOT NULL DEFAULT 0,
+  category TEXT NOT NULL DEFAULT '', trailer TEXT NOT NULL DEFAULT '', shop TEXT NOT NULL DEFAULT '', cover BLOB);
 CREATE INDEX IF NOT EXISTS showcase_entries_name ON showcase_entries(name);
 CREATE INDEX IF NOT EXISTS showcase_entries_key ON showcase_entries(key_id, sent_at);
 CREATE UNIQUE INDEX IF NOT EXISTS showcase_entries_waiting ON showcase_entries(name) WHERE state='waiting';
@@ -196,6 +197,10 @@ var addedColumns = [][3]string{
 	{"boxes", "switched_off", "INTEGER NOT NULL DEFAULT 0"},        // 1 while the steward has the box switched off (box-off); box-on sets 0
 	{"boxes", "invites_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has taken the box's right to make invites (invites-off)
 	{"boxes", "feature_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has the box off the front page (feature-off); feature-on sets 0
+	// What a maker chose since the showcase takes more than games and apps (entries.go).
+	{"showcase_entries", "category", "TEXT NOT NULL DEFAULT ''"}, // the word of the category; "" on a row of an older gateway, whose kind has it
+	{"showcase_entries", "trailer", "TEXT NOT NULL DEFAULT ''"},  // a link to a trailer or a video; "" when none
+	{"showcase_entries", "shop", "TEXT NOT NULL DEFAULT ''"},     // a link to where one buys or borrows it; "" when none
 	// A relayed call's per-hop marks (Hops), for admin timings (HopTimings) and the boxes' health
 	// record (BoxHealth) alone; NULL when unknown.
 	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival

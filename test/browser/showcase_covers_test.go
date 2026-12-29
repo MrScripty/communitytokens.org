@@ -37,11 +37,11 @@ func TestShowcaseCovers(t *testing.T) {
 		t.Run(c.vp.name, func(t *testing.T) {
 			p := newTab(t, c.vp)
 			p.do("open /showcase", chromedp.Navigate(s.origin+"/showcase"))
-			p.wait("the books", fmt.Sprintf(`document.querySelectorAll("#books .slot").length === %d`, len(files)), 10*time.Second)
+			p.wait("the books", fmt.Sprintf(`document.querySelectorAll("#books [data-book]").length === %d`, len(files)), 10*time.Second)
 			// Pictures below the screen load when they are asked to.
 			eval[bool](p, "ask for the covers", `([...document.querySelectorAll("#books img")].forEach((i) => { i.loading = "eager"; }), true)`)
 			p.wait("the covers", `[...document.querySelectorAll("#books img:not([hidden])")].every((i) => i.complete && i.naturalWidth > 0)`, 10*time.Second)
-			got := eval[[]string](p, "the covers", `[...document.querySelectorAll("#books .slot")].map((s) => { const i = s.querySelector("img"), c = s.querySelector(".cloth");
+			got := eval[[]string](p, "the covers", `[...document.querySelectorAll("#books [data-book]")].map((s) => { const i = s.querySelector("img"), c = s.querySelector(".cloth");
 				return i.hidden ? "cloth " + (c.checkVisibility() && c.textContent) : c.hidden && new URL(i.currentSrc).pathname; })`)
 			for i, f := range files {
 				want := fmt.Sprintf("/img/showcase/book-%s-%d.webp", f, c.drawn)

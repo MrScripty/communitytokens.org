@@ -819,7 +819,7 @@ html {
 .signwrap {
   position: relative;
   z-index: 2;
-  height: 188px;
+  height: 212px;
 }
 
 .signwrap::after {
@@ -1090,6 +1090,15 @@ html {
 .till-bar > div {
   flex: 1;
   min-width: 0;
+}
+
+.till-bar .btn {
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.till-bar small {
+  font: 1rem/1.2 var(--body);
 }
 
 .till-bar .key {
@@ -2280,7 +2289,7 @@ a.gateway-option .gateway-name {
   }
 
   .signwrap {
-    height: 212px;
+    height: 236px;
   }
 
   .mascots {
@@ -2701,7 +2710,7 @@ a.gateway-option .gateway-name {
 
 /* The taskbar has five parts here. The small computers give way first, then some of the space, then the long
    names. */
-@media (max-width: 1759px), (min-width: 1920px) and (max-width: 2199px) {
+@media (max-width: 1799px), (min-width: 1920px) and (max-width: 2199px) {
   .tray {
     gap: 0.5rem;
     padding-right: 0.6rem;
@@ -3149,13 +3158,14 @@ a.gateway-option .gateway-name {
   }
 
   .signwrap {
+    height: 246px;
     margin-top: 1rem;
   }
 
   .signwrap .neon {
     bottom: 110px;
-    padding: 0.55rem 1rem 0.7rem;
-    font-size: 2.125rem;
+    padding: 0.55rem 1.2rem 0.75rem;
+    font-size: 2.5rem;
     scroll-margin-top: 1rem;
   }
 
@@ -3266,6 +3276,15 @@ a.gateway-option .gateway-name {
 
   .one .tag p:not(.site, .costs) {
     display: none;
+  }
+
+  .one .how-to {
+    position: absolute;
+    inset: auto 0 22px;
+    display: block;
+    color: #3a1f0c;
+    font: 700 1rem/1.2 var(--body);
+    text-align: center;
   }
 
   .one .board::after {
@@ -3697,7 +3716,7 @@ a.gateway-option .gateway-name {
   }
 
   .signwrap .neon {
-    font-size: 1.875rem;
+    font-size: 2.25rem;
   }
 
   .mascots img {
@@ -3758,6 +3777,11 @@ a.gateway-option .gateway-name {
 }
 
 @media (min-width: 701px) and (max-width: 800px) {
+  /* Bunny and Bear need the room beside the sign. */
+  .signwrap .neon br {
+    display: inline;
+  }
+
   .wordmark {
     font-size: 1.875rem;
   }

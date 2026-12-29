@@ -9,12 +9,15 @@
 **1999: The People Shared Music. 2026: The People Share Compute.**
 **Public AI. By the People. For the People.**
 
+Chat, play, or watch home computers play. Share your computer, or build a living world on the ones people share.
+
 *An open-source initiative under the [Economy of Wisdom Foundation](https://economyofwisdom.org/compute-community-centre/)*
 
 <p>
   <a href="https://communitytokens.org"><strong>Live Network</strong></a> ·
   <a href="https://communitytokens.org/dashboard"><strong>Dashboard</strong></a> ·
   <a href="https://communitytokens.org/messenger"><strong>Messenger</strong></a> ·
+  <a href="https://communitytokens.org/showcase"><strong>Showcase</strong></a> ·
   <a href="https://communitytokens.org/browser-node"><strong>BrowserNode.exe</strong></a> ·
   <a href="https://communitytokens.org/badges"><strong>Badges</strong></a> ·
   <a href="https://communitytokens.org/leaderboard"><strong>Leaderboard</strong></a> ·
@@ -185,7 +188,7 @@ go run ./cmd/ct-gateway serve \
 | `internal/fetch` | A plugin's one way out: the host-checked HTTP request |
 | `internal/store` | SQLite ledger, box registry, vouches, awards, showcases and browser-tab counts |
 | `internal/badges` | Retro 88x31 badge and modality-sticker definitions and award rules |
-| `internal/preview` | The pictures of shared links to a Hero Profile and to a maker's game or app |
+| `internal/preview` | The pictures of shared links to a Hero Profile and to a maker's entry on the showcase |
 | `internal/hw` | Hardware detection for box cards |
 | `web/` | Retro Windows-98 site: landing page, dashboard, messenger, BrowserNode.exe, HeroProfile.exe, showcase, badges, leaderboard, donate |
 | `examples/` | Multi-node agent examples: portfolio builder, photo catalog, community chronicles, `FieldGuide.exe` (`examples/field-guide.py`, Pacific Northwest illustrated public art field guide from City of Vancouver Open Data), `ResilienceKit.exe` (`examples/resilience-kit.py`), CivicBrief (Vancouver council votes from the City's open data, every roll call kept), Modelfiles |

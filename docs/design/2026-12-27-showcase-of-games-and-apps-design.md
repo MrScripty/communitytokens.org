@@ -1,6 +1,8 @@
 # A showcase of games and apps
 
-Status: approved by Sev, 27 December 2026.
+Status: approved by Sev, 27 December 2026. Since 28 December makers choose from nine categories,
+and books and creative media have shelves of their own: ADR 0088 has what changed in the tabs, the
+form, the strip and the data.
 
 ## Why
 
@@ -74,7 +76,7 @@ the credits, and Add yours in them are left out of part one. The site's menu sta
 1. **The Living Desktop.** Featured game, Play, Look inside. The house replays a
    moment recorded from the city, with its date, until part three makes it live.
 2. **The shelves.** All, Games, Apps, Stories and guides. Entries on community
-   computers stand first and carry a lit strip, "Played by community computers".
+   computers stand first and carry a lit strip, "Play with community computers".
    Then the others, the newest first. Nine stories and guides have a cover of our
    own drawing and a line of their own; any other stands in cloth with its title.
 3. **Add yours.** Three steps and an empty box. It arrived with part three below,
@@ -149,7 +151,8 @@ the strip until Sev gives it again.
 - **Pictures.** PNG or JPEG, up to 2 MiB. The gateway reads the width and height
   first, decodes one picture at a time within a limit, turns it the right way up and
   writes a new file of a fixed size. A small picture stands on a soft copy of
-  itself. What it serves is its own picture and carries
+  itself, and so does the cover of a book, a record, a film or a picture, which
+  is shown whole (ADR 0088). The form makes a lighter copy of a heavier file. What it serves is its own picture and carries
   none of the original's hidden data. The page loads pictures from our site alone.
 - **Text** shows as it was typed, HTML included. Control and direction characters
   come out, and the queue marks a title that mixes alphabets or has letters that
@@ -216,7 +219,7 @@ Each part is a pull request that Sev merges, and the site works after each.
 2. **The queue.** The table, the checks, the routes and the commands. Visitors see no
    change.
 3. **Add yours.** The form, a maker's own list, and other makers' boxes on the shelf.
-   Built. The opening, the taskbar and the empty box "Room for yours" lead to the form,
+   Built. The opening, the taskbar and the empty box "Create living worlds" lead to the form,
    which stands after "Next door". Makers' boxes follow ours, 48 to a page, and each has
    a page of its own. The hub's unit passes `--showcase-entries`, and `deploy.sh` takes it
    out for every other gateway, whose page links to the hub's form.

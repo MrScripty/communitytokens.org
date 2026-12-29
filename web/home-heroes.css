@@ -435,13 +435,23 @@
 
 /* ---- The taskbar ---- */
 
-/* Heroes takes the room that the longer name of the games had, and a little of the space on small laptops. */
+/* The Showcase keeps its name wherever it fits: all but the narrowest phones. */
 .task .parts a[href="#games-title"] .long {
-  display: none;
+  display: inline;
 }
 
 .task .parts a[href="#games-title"] .brief {
-  display: inline;
+  display: none;
+}
+
+@media (max-width: 374px) {
+  .task .parts a[href="#games-title"] .long {
+    display: none;
+  }
+
+  .task .parts a[href="#games-title"] .brief {
+    display: inline;
+  }
 }
 
 @media (min-width: 1440px) and (max-width: 1599px) {
@@ -451,6 +461,17 @@
 
   .task .parts .btn {
     padding-inline: 0.28rem;
+  }
+}
+
+/* It takes its letters' room from the gaps where the bar is full. */
+@media (min-width: 701px) and (max-width: 767px), (min-width: 1440px) and (max-width: 1499px) {
+  .task .parts {
+    gap: 0.15rem;
+  }
+
+  .task .parts .btn {
+    gap: 0.25rem;
   }
 }
 

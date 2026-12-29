@@ -89,12 +89,12 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
   tool-refusals            count refusals by key label and step, with every box that vouched for each key
-  showcase-queue           list the games and apps that wait for a decision, the oldest first, each with its REVISION, its address in full,
-                           what its maker says, and marks for what to check
+  showcase-queue           list what makers sent that waits for a decision, the oldest first, each with its category, its REVISION, its
+                           addresses in full, what its maker says, and marks for what to check
   showcase-picture REVISION  write a version's cover to standard output, for a file: showcase-picture REVISION > cover.png
   showcase-approve REVISION [--pool]
-                           put that version on the showcase, in place of the live one; --pool gives the strip "Played by community
-                           computers", once you have seen the game call them, and a new address drops it
+                           put that version on the showcase, in place of the live one; --pool gives the lime strip,
+                           once you have seen the calls to community computers, and a new address drops it
   showcase-ask REVISION "REASON"
                            send a version back for a change; its maker reads the reason, at most 500 characters
   showcase-decline REVISION "REASON"

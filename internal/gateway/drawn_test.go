@@ -64,7 +64,7 @@ func TestHeroPreview(t *testing.T) {
 			t.Errorf("%s is %q, want %q", tag, got, want)
 		}
 	}
-	if !strings.HasSuffix(name, " · Hero Profile") || !strings.HasPrefix(metaOf(t, page, "og:description"), "Vancouver: a computer ") || !strings.Contains(page, "HeroProfile.exe") {
+	if !strings.HasSuffix(name, " · Hero Profile") || !strings.HasSuffix(metaOf(t, page, "og:description"), " Somebody shares this computer in Vancouver.") || !strings.Contains(page, "HeroProfile.exe") {
 		t.Errorf("the page says %q, %q", name, metaOf(t, page, "og:description"))
 	}
 
