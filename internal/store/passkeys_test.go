@@ -56,7 +56,7 @@ func TestDeskSessions(t *testing.T) {
 	}
 	open := func(hash string, at time.Duration) int64 {
 		t.Helper()
-		id, err := s.DeskSession(t.Context(), hash, deskNow.Add(at))
+		id, _, err := s.DeskSession(t.Context(), hash, deskNow.Add(at))
 		if err != nil && !errors.Is(err, ErrNoRows) {
 			t.Fatal(err)
 		}
@@ -64,6 +64,16 @@ func TestDeskSessions(t *testing.T) {
 	}
 	if open("hasha", 0) != ids[0] || open("hashb", 59*time.Minute) != ids[1] || open("hasha", time.Hour) != 0 || open("hashc", 0) != 0 {
 		t.Error("the sessions are wrong")
+	}
+	// Use keeps it open for longer. One that is over, or that there never was, stays closed.
+	must(t, s.KeepDeskSession(t.Context(), "hashb", deskNow, deskNow.Add(3*time.Hour)))
+	must(t, s.KeepDeskSession(t.Context(), "hasha", deskNow.Add(time.Hour), deskNow.Add(3*time.Hour)))
+	must(t, s.KeepDeskSession(t.Context(), "hashc", deskNow, deskNow.Add(3*time.Hour)))
+	if open("hashb", 2*time.Hour) != ids[1] || open("hasha", 2*time.Hour) != 0 || open("hashc", 0) != 0 {
+		t.Error("keeping a session open went wrong")
+	}
+	if _, until, err := s.DeskSession(t.Context(), "hashb", deskNow); err != nil || !until.Equal(deskNow.Add(3*time.Hour)) {
+		t.Errorf("the session lasts until %v, %v", until, err)
 	}
 	keys, err := s.DeskPasskeys(t.Context())
 	must(t, err)

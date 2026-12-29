@@ -94,11 +94,20 @@ func (s *Store) OpenDesk(ctx context.Context, k DeskPasskey, session string, now
 	})
 }
 
-// DeskSession returns the number of the passkey that opened a session, or ErrNoRows when it is over.
-func (s *Store) DeskSession(ctx context.Context, hash string, now time.Time) (int64, error) {
-	var id int64
-	err := s.db.QueryRowContext(ctx, `SELECT passkey FROM desk_sessions WHERE hash=? AND expires_at>?`, hash, now.UnixNano()).Scan(&id)
-	return id, err
+// DeskSession returns the number of the passkey that opened a session and until when it lasts, or ErrNoRows
+// when it is over.
+func (s *Store) DeskSession(ctx context.Context, hash string, now time.Time) (passkey int64, until time.Time, err error) {
+	var ns int64
+	if err := s.db.QueryRowContext(ctx, `SELECT passkey,expires_at FROM desk_sessions WHERE hash=? AND expires_at>?`, hash, now.UnixNano()).Scan(&passkey, &ns); err != nil {
+		return 0, time.Time{}, err
+	}
+	return passkey, time.Unix(0, ns).UTC(), nil
+}
+
+// KeepDeskSession lets a session that is open now last until then. One that was closed meanwhile stays closed.
+func (s *Store) KeepDeskSession(ctx context.Context, hash string, now, until time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE desk_sessions SET expires_at=? WHERE hash=? AND expires_at>?`, until.UnixNano(), hash, now.UnixNano())
+	return err
 }
 
 // CloseDesk ends one session.

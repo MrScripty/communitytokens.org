@@ -33,7 +33,9 @@ The design is `docs/design/2026-12-28-steward-desk-design.md`.
 - **The desk stands at `steward.communitytokens.org`,** on the hub alone, with `--showcase-entries`. It is an origin of
   its own, where the site's pages, its API and the boxes' pages have no reach.
 - **A passkey opens it.** WebAuthn, through `go-webauthn/webauthn`, with user verification and that host as the relying
-  party. Each passkey is registered with a code of 10 minutes that `ct-gateway admin desk-code` prints. A session lasts 12 hours.
+  party. Each passkey is registered with a code of 10 minutes that `ct-gateway admin desk-code` prints. A device stays
+  signed in for 30 days after its last use, so the finger is asked for once and most mails lead straight to the box. "Sign out" and
+  `desk-close` end that at once, and so does removing the passkey.
 - **The desk reaches the showcase alone.** It shows a version as it would stand, approves, asks, declines, dresses, puts in
   front and takes down. Its code gets an interface without keys, boxes, invites or settings. A GET changes nothing, and a POST
   has to come from the desk's own origin.
@@ -61,7 +63,9 @@ The design is `docs/design/2026-12-28-steward-desk-design.md`.
 
 ## Consequences
 
-- Whoever holds a session of the desk can put a bad entry on the public shelf for up to 12 hours. `desk-close` ends all sessions.
+- Whoever holds a session of the desk can put a bad entry on the public shelf until 30 days pass without use. Sev
+  chose that: "the approval should be simple" (28 December 2026). A phone has its own lock, each decision can be taken back, and the
+  desk registers no passkey without a code from the terminal. A lost phone is a reason for `desk-passkey-remove`, which ends its sessions too.
 - A thief of a mail can read the maker's words. The link that SNS adds at a mail's foot ends the subscription for
   whoever presses it, a mail scanner too, unless the subscription was confirmed with the account's signature. So
   `create-alerts.sh --confirm` confirms it, and `--check` warns when somebody pressed the link in the mail.

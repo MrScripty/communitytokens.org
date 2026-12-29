@@ -684,8 +684,9 @@ phone's camera.
 ### Every day
 
 A mail names what waits and leads to it. The link decides nothing: the desk asks for
-the passkey first, and a session lasts 12 hours. A burst of entries makes one mail.
-Mails are 15 minutes apart, at most 12 go out in 24 hours, and an entry that still
+the passkey the first time, and a device then stays signed in for 30 days after each
+use. **Sign out** at the foot of the first page ends that at once, and `desk-close` ends
+it on every device. A burst of entries makes one mail. Mails are 15 minutes apart, at most 12 go out in 24 hours, and an entry that still
 waits after a day gets one reminder.
 
 - **Look:** the box on a phone, on a laptop, and its own page. Open the game, and go

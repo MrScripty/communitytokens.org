@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -149,10 +150,73 @@ func TestDeskClosed(t *testing.T) {
 	}
 	e.cookie = good
 	e.clock.Advance(deskSessionTime)
-	wantStatus(t, "after twelve hours", e.at("GET", "/", nil), http.StatusUnauthorized)
+	wantStatus(t, "after thirty days without use", e.at("GET", "/", nil), http.StatusUnauthorized)
 	if es := e.mine("ctk_ada"); es[0].State != store.EntryWaiting {
 		t.Errorf("the entry is %s", es[0].State)
 	}
+}
+
+// TestDeskStaysOpen: a device stays signed in for 30 days after its last use. Signing out, desk-close and the end
+// of its passkey close it at once, and use after that opens nothing.
+func TestDeskStaysOpen(t *testing.T) {
+	t.Parallel()
+	const day = 24 * time.Hour
+	e := newDeskEnv(t)
+	sentCookie := func(a deskAnswer) *http.Cookie {
+		for _, c := range (&http.Response{Header: a.Header()}).Cookies() {
+			if c.Name == deskCookie {
+				return c
+			}
+		}
+		return nil
+	}
+	if c := sentCookie(e.at("GET", "/", nil)); c != nil {
+		t.Errorf("a session of today is renewed at each look: %+v", c)
+	}
+	for range 4 { // a look every 29 days keeps it open for months
+		e.clock.Advance(29 * day)
+		a := e.at("GET", "/", nil)
+		wantStatus(t, "within thirty days of the last use", a, http.StatusOK)
+		c := sentCookie(a)
+		if c == nil || c.Value != "session of Sev's phone" || c.MaxAge != 30*24*60*60 || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
+			t.Fatalf("the cookie that the browser keeps for thirty days more: %+v", c)
+		}
+	}
+	e.clock.Advance(30 * day)
+	a := e.at("GET", "/", nil)
+	wantStatus(t, "thirty days after the last use", a, http.StatusUnauthorized)
+	if c := sentCookie(a); c != nil {
+		t.Errorf("a session that is over gets a cookie: %+v", c)
+	}
+
+	for name, end := range map[string]func(){
+		"signing out": func() {
+			out := e.at("POST", "/sign-out", url.Values{})
+			goes(t, "signing out", out, "/")
+			cookies := (&http.Response{Header: out.Header()}).Cookies()
+			if n := len(cookies); n == 0 || cookies[n-1].Name != deskCookie || cookies[n-1].MaxAge != -1 {
+				t.Errorf("signing out leaves the browser %+v", cookies)
+			}
+		},
+		"desk-close":          func() { e.mustAdmin("desk-close") },
+		"desk-passkey-remove": func() { e.mustAdmin("desk-passkey-remove", strconv.FormatInt(lastPasskey(t, e), 10)) },
+	} {
+		e.cookie = e.session(name)
+		e.clock.Advance(2 * day)
+		wantStatus(t, "before "+name, e.at("GET", "/", nil), http.StatusOK)
+		e.clock.Advance(2 * day)
+		end()
+		wantStatus(t, "after "+name, e.at("GET", "/", nil), http.StatusUnauthorized)
+	}
+}
+
+func lastPasskey(t *testing.T, e deskEnv) int64 {
+	t.Helper()
+	keys, err := e.st.DeskPasskeys(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys[len(keys)-1].ID
 }
 
 // TestDeskTakesItsOwnPressesAlone: a press counts when it comes from the desk's own page. Boxes stand on the

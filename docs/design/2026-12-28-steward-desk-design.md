@@ -158,7 +158,10 @@ from the terminal, so a stolen session cannot make itself a lasting key.
 
 **Signing in.** The link opens the desk. Without a session it shows one button, "Open with my passkey", and then
 goes on to the entry. The session is 32 random bytes in the cookie `__Host-desk` (Secure, HttpOnly,
-SameSite=Lax) and lasts 12 hours. The database has its hash. `Lax` lets a link from a mail program find it.
+SameSite=Lax). It lasts for 30 days after its last use, so most mails lead straight to the box. The database has
+its hash, and writes the time anew once a day at most. `Lax` lets a link from a mail program find it. "Sign out" ends the
+session of that device, and `desk-close` ends all, at once. Taking an entry down asks for no second look at the phone, since
+Undo brings it back for 30 minutes. A new passkey needs a code from the terminal.
 
 **A lost phone.** `desk-passkey-remove ID` ends the passkey and its sessions at once. The admin commands work
 without any passkey.
@@ -188,7 +191,7 @@ without any passkey.
 |---|---|
 | One mail | Read the maker's words |
 | The whole mailbox | The same for each mail |
-| An open session, up to 12 hours | Approve, decline, dress, feature and take down entries. Sev undoes it, and `desk-close` ends all sessions |
+| An open session, until 30 days pass without use | Approve, decline, dress, feature and take down entries. Sev undoes it, and `desk-close` ends all sessions |
 | The server's role | Send Sev mails of any text, and add files to the backup bucket (ADR 0061) |
 | A maker's key | What it could do before |
 
@@ -399,7 +402,7 @@ reasons, network addresses, codes, cookies and mail texts stay out.
 | What a decision dropped | `showcase_undo` | 30 minutes |
 | Who decided what | `desk_log`: time, REVISION, act, passkey | 400 days |
 | A passkey: public key, label, times | `desk_passkeys` | Until it is removed |
-| A session's hash | `desk_sessions` | 12 hours |
+| A session's hash | `desk_sessions` | 30 days after its last use |
 | A registration code's hash | `desk_codes` | 10 minutes |
 
 All tables are new, so `showcase_entries` stays as ADR 0088 leaves it. The database deletes with `secure_delete`. A
@@ -470,6 +473,7 @@ command in place of the link.
 | The band of dusk stands on each cover | It stands where the picture is busy, in the dark of the side's colour | On a calm or a white picture it made the box grey, and the letters have a dark edge of their own |
 | The titles are lettered as in the previews | Each letter is two thirds of a dot wider | Thin letters fell behind the titles on our own boxes |
 | Phone, Laptop and Its page show the box alone | The shelf has our own boxes beside it | It shows whether the box holds its place |
+| A session lasts 12 hours | 30 days after its last use | Sev, 28 December 2026: "the approval should be simple" |
 | Buttons and words of 15 pixels and more | Words of 16 pixels and more | The check of the Showcase's pages asks for 16 |
 | A press asks for `Sec-Fetch-Site` beside `CrossOriginProtection` | A browser that sends no such header is refused | The desk sends no Referer, so a form's `Origin` is `null` and decides nothing |
 | Five wrong codes end a code | Wrong codes count for nothing, and a code has eight letters | Anybody could end the steward's code at will. Eight letters keep guessing hopeless |

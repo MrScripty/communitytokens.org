@@ -31,7 +31,8 @@ import (
 // no reach there, and none of them is served there.
 
 const (
-	deskSessionTime    = 12 * time.Hour
+	deskSessionTime    = 30 * 24 * time.Hour // since the last use
+	deskSessionStep    = 24 * time.Hour      // a session in use is written anew this often at most
 	deskCodeTime       = 10 * time.Minute
 	deskCodeLen        = 8  // 40 bits: ten thousand guesses a second for those ten minutes find one in 180,000 codes
 	deskTriesPerMinute = 20 // to sign in or register, for a client address
@@ -51,7 +52,8 @@ type deskStore interface {
 	AddDeskPasskey(ctx context.Context, code string, k store.DeskPasskey, now time.Time) (int64, error)
 	DeskPasskeys(ctx context.Context) ([]store.DeskPasskey, error)
 	OpenDesk(ctx context.Context, k store.DeskPasskey, session string, now, until time.Time) error
-	DeskSession(ctx context.Context, hash string, now time.Time) (int64, error)
+	DeskSession(ctx context.Context, hash string, now time.Time) (passkey int64, until time.Time, err error)
+	KeepDeskSession(ctx context.Context, hash string, now, until time.Time) error
 	CloseDesk(ctx context.Context, hash string) error
 }
 
@@ -203,7 +205,7 @@ func page(w http.ResponseWriter, status int, body []byte) {
 // open lets a request through that has a session, and shows the closed door to any other.
 func (d *desk) open(do func(w http.ResponseWriter, r *http.Request, s steward)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id, err := d.session(r)
+		id, err := d.session(w, r)
 		if errors.Is(err, store.ErrNoRows) {
 			page(w, http.StatusUnauthorized, web.DeskPage("door", web.DeskDoor{DeskFrame: web.DeskFrame{Title: "Closed"}}))
 			return
@@ -223,13 +225,26 @@ func (d *desk) open(do func(w http.ResponseWriter, r *http.Request, s steward)) 
 	}
 }
 
-// session returns the number of the passkey whose session the request carries, or ErrNoRows.
-func (d *desk) session(r *http.Request) (int64, error) {
+// session returns the number of the passkey whose session the request carries, or ErrNoRows. A session in use
+// lasts for deskSessionTime from then on, here and in the browser.
+func (d *desk) session(w http.ResponseWriter, r *http.Request) (int64, error) {
 	raw, err := cookieOf(r, deskCookie)
 	if err != nil {
 		return 0, store.ErrNoRows
 	}
-	return d.st.DeskSession(context.WithoutCancel(r.Context()), hashSecret(raw), d.now())
+	ctx, hash, now := context.WithoutCancel(r.Context()), hashSecret(raw), d.now()
+	id, until, err := d.st.DeskSession(ctx, hash, now)
+	if err != nil {
+		return 0, err
+	}
+	if longer := now.Add(deskSessionTime); longer.Sub(until) >= deskSessionStep {
+		if err := d.st.KeepDeskSession(ctx, hash, now, longer); err != nil {
+			log.Printf("desk: %v", err) // it is open for now all the same
+			return id, nil
+		}
+		setCookie(w, deskCookie, raw, deskSessionTime, http.SameSiteLaxMode)
+	}
+	return id, nil
 }
 
 func cookieOf(r *http.Request, name string) (string, error) {
