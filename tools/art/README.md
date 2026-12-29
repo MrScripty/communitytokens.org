@@ -20,7 +20,7 @@ The prompt sent for an icon is its subject, a space, then the shared style. Its 
 by `eow_logo.py`, which no prompt drew, so its `prompt_sha256` is `supplied` and its entry in
 `prompts.json` names the script (`"supplied"`). `master.py` lists it as it stands.
 
-An icon drawn by hand has a `hand` credit in `prompts.json` that names the design it follows, and
+An icon drawn by hand has a `hand` credit in `prompts.json` that names the design or the wish it follows, and
 its `redraw` is the art. No model draws it. `master.py` writes its master, and its source as that
 master at 8 times the size, PNG and lossless WebP. Its `prompt_sha256` is `hand-drawn`.
 
@@ -54,13 +54,13 @@ three or four of the art's.
 A reviewer looks at every master at 1×, 4× and 8× on white, grey, cobalt and night, beside the
 source. Each master shows on light and dark grounds as drawn: its own fill inside a black outline.
 `TestIconManifest` in `web/icons_test.go` requires a tenth of its opaque pixels at 3:1 or more
-against each of white, grey, cobalt, navy, night and black, and against the badge faces purple
-and teal.
+against each of white, grey, cobalt, navy, night and black, and against the badge faces purple,
+teal and midnight.
 A master that does not read is redrawn by hand on the source's lines, as 24 rows of 24 letters
 under `redraw` in `prompts.json`. The letters name the palette: `K` black, `W` white, `G` grey,
 `L` light, `D` dim, `S` shade, `R` dark, `M` muted, `C` cobalt, `N` navy, `T` night, `E` green,
 `H` green-light, `F` green-dark, `O` online, `X` error, `P` purple, `J` teal, `Y` gold, `V` silver,
-`B` bronze, and `.` is clear. The contact sheet shows
+`B` bronze, `Q` rose, and `.` is clear. The contact sheet shows
 the sampled master beside each redraw.
 
 ## Review of 11 December 2026
@@ -128,6 +128,13 @@ review of the three is still to come.
 | shield-check | Safety Guardian, the shield | A green shield with a white rim; the white check mark says the calls were answered |
 | heartbeat-monitor | Uptime Hero, the heartbeat monitor | One beat on a dark screen, on a stand, so it reads apart from robot and linked-computers |
 
+`first-light` followed on 29 December 2026, after a wish of Sev's: the sun between the Lions, the two peaks
+north of Vancouver, its light on the inlet, and one window lit on the shore. Three versions were drawn and
+laid beside Genesis Member and four other badges, at 88×31 and at 24 pixels: this one, the same place across
+the whole face of the badge, and an arched window with the morning in its panes. This one kept its outline
+at 24 pixels. Its badge has a face of its own, `midnight`, and the glow is `rose`; both joined
+`web/style.css` with it.
+
 The four modality stickers are drawn in `tools/cmd/badges/stickers.go`, each on the lines of one of
 April's designs: Chat Buddy, Pixel Creator, Sound Crafter and Film Maker. They take the sheets'
 eight-sided frame, dithered ground and bold label. The slant stays out: at seven pixels tall it
@@ -156,12 +163,13 @@ write, byte for byte.
 ## Figures of the computers
 
 `web/img/figures/` holds how a page draws a computer (ADR 0083). `CT.figure` in `web/common.js` picks the
-files for a card. Two scripts draw them, with Pillow and numpy, and give the same bytes on each run:
+files for a card. Three scripts draw them, with Pillow and numpy, and give the same bytes on each run:
 
 ```sh
 python3 tools/art/figures.py OUT_DIR             # the three kinds, awake and asleep, and warden's knight
 python3 tools/art/figures.py OUT_DIR --review    # and a GIF of each loop and one sheet to look at
 python3 tools/art/heroes.py                      # the capes, the roof with the light, the stone
+python3 tools/art/wall.py                        # the picture first-light on the wall of a room
 go test ./web/ -run 'TestAssetsEmbedded|TestFiguresLicensed'
 ```
 
@@ -175,6 +183,8 @@ go test ./web/ -run 'TestAssetsEmbedded|TestFiguresLicensed'
   `Light` in its `room.js`), and it stays outside this repository. One line of it was changed for them: a
   single thing stands at the side of its room, at the right in the odd numbers and at the left in the even
   ones. `web/home-heroes.js` moves the computer away from it by the same rule.
+- `wall.py` draws `first-light.webp`, a picture for the same place on the wall as `laurel.webp`, in the same
+  frame and of the same size.
 - To give a computer a character, draw its strip in `figures.py`, add the file, and name the box in
   `CHARACTERS` in `web/common.js`.
 

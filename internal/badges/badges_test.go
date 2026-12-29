@@ -44,9 +44,9 @@ var design = []struct {
 	{"community-builder", "Community Builder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 }
 
-// themes are the badge frames' colours from the mock-ups; each is a --<theme> colour in
+// themes are the badge frames' colours from the mock-ups, and midnight for the sun over the Lions; each is a --<theme> colour in
 // web/style.css.
-var themes = []string{"cobalt", "purple", "teal", "gold", "black"}
+var themes = []string{"cobalt", "purple", "teal", "gold", "black", "midnight"}
 
 // TestManifest: the manifest holds the design's badges in its order, with their labels,
 // kinds, how-earned sentences and rule parameters; each draws an icon from the icon library, takes

@@ -36,18 +36,19 @@ type icon struct {
 
 var (
 	// badgeIcons are the icons the badges draw (docs/design/2026-12-11-badges-design.md): the first
-	// seven, then the eleven drawn by hand on the lines of April's sheets, then the performance three.
+	// seven, then the eleven drawn by hand on the lines of April's sheets, then the performance three,
+	// then the sun over the Lions.
 	badgeIcons = []string{"gpu-chip", "laurel", "gpu-card", "server-stack", "globe", "tools", "eow-logo",
 		"robot", "picture", "film-frame", "sound-wave", "transcript", "lightning-bolt", "gpu-trio", "memory-module",
-		"seedling", "linked-computers", "people-star", "speed-gauge", "shield-check", "heartbeat-monitor"}
+		"seedling", "linked-computers", "people-star", "speed-gauge", "shield-check", "heartbeat-monitor", "first-light"}
 	// iconGroups are the design's groups for the library.
 	iconGroups = map[string]bool{"mascots": true, "compute": true, "servers": true, "network": true, "contribution": true,
 		"status": true, "people": true, "data": true, "tools": true, "marks": true}
 	iconID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	// iconGrounds are the style.css colours a master is set on: the page grounds (white, grey,
-	// cobalt, navy, night) and the badge faces (cobalt, black, purple, teal). Gold draws a badge's
+	// cobalt, navy, night) and the badge faces (cobalt, black, purple, teal, midnight). Gold draws a badge's
 	// frame and no face. A master shows on each as drawn, with no recolouring by the composer.
-	iconGrounds = []string{"white", "grey", "cobalt", "navy", "night", "black", "purple", "teal"}
+	iconGrounds = []string{"white", "grey", "cobalt", "navy", "night", "black", "purple", "teal", "midnight"}
 )
 
 // A master shows on a ground when at least iconShows of its opaque pixels reach 3:1 against it,
@@ -274,12 +275,12 @@ func handCredit(t *testing.T) map[string]string {
 	return credits
 }
 
-// checkHand: a hand-drawn icon names the design of April's it follows, and its source is its master
+// checkHand: a hand-drawn icon names the design of April's or the wish of Sev's it follows, and its source is its master
 // enlarged handScale times, each pixel a square.
 func checkHand(t *testing.T, ic icon) {
 	t.Helper()
-	if c := handCredit(t)[ic.ID]; !strings.HasPrefix(c, "April's ") {
-		t.Errorf("%s: drawn by hand after %q; tools/art/prompts.json names the design of April's it follows", ic.ID, c)
+	if c := handCredit(t)[ic.ID]; !strings.HasPrefix(c, "April's ") && !strings.HasPrefix(c, "Sev's wish ") {
+		t.Errorf("%s: drawn by hand after %q; tools/art/prompts.json names the design of April's or the wish of Sev's it follows", ic.ID, c)
 	}
 	var pics [2]image.Image
 	for i, name := range []string{ic.Master, ic.Source} {
@@ -522,7 +523,7 @@ func TestGroundFaults(t *testing.T) {
 		m    *image.NRGBA
 		want []string
 	}{
-		"black":            {square(black, black), []string{"--cobalt", "--navy", "--night", "--black", "--purple"}},
+		"black":            {square(black, black), []string{"--cobalt", "--navy", "--night", "--black", "--purple", "--midnight"}},
 		"white":            {square(white, white), []string{"--white", "--grey"}},
 		"white in outline": {square(white, black), nil},
 	} {

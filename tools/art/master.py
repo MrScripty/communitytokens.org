@@ -45,7 +45,7 @@ INK = 0.5
 LETTERS = {"K": "black", "W": "white", "G": "grey", "L": "light", "D": "dim", "S": "shade", "R": "dark",
            "M": "muted", "C": "cobalt", "N": "navy", "T": "night", "E": "green", "H": "green-light",
            "F": "green-dark", "O": "online", "X": "error", "P": "purple", "J": "teal", "Y": "gold",
-           "V": "silver", "B": "bronze"}
+           "V": "silver", "B": "bronze", "Q": "rose"}
 
 
 def palette():

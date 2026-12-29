@@ -389,6 +389,13 @@ func TestThemes(t *testing.T) {
 		}
 	}
 	text := in.palette[textColour]
+	for _, name := range []string{"cobalt", "purple", "teal", "black", "gold", "midnight"} {
+		if th, ok := themes[name]; !ok {
+			t.Errorf("the composer has no theme %s", name)
+		} else if r := contrast(text, in.palette[th.face]); r < 4.5 {
+			t.Errorf("the label on theme %s is %.2f:1", name, r)
+		}
+	}
 	for _, b := range in.badges {
 		th, ok := themes[b.Theme]
 		if !ok {
@@ -449,6 +456,8 @@ var sheet = map[string]struct{ face, ring string }{
 	"speed-tuner":  {face: "teal"},
 	"clean-streak": {face: "cobalt"},
 	"uptime-hero":  {face: "purple"},
+	// The sun over the Lions, on the last of the night.
+	"first-light": {face: "midnight"},
 }
 
 // The sheet's gold: the gold pixels of EoW Founder's frame average (217,172,36), hue 45 degrees
