@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds a release into OUT (default dist/): the gateway for the server (linux/arm64), the agent
-# and the Execution Node (ct-exec) for every platform install.sh supports, the agent alone for
-# windows/amd64 and windows/arm64 (ct-agent-windows-ARCH.exe, ADR 0031), install.sh, and
-# SHA256SUMS listing them all.
+# Builds a release into OUT (default dist/): the gateway for the server (linux/arm64 and
+# linux/amd64), the agent and the Execution Node (ct-exec) for every platform install.sh supports,
+# the agent alone for windows/amd64 and windows/arm64 (ct-agent-windows-ARCH.exe, ADR 0031),
+# install.sh, and SHA256SUMS listing them all.
 #
 # Builds are reproducible: the same commit gives the same bytes on any machine. GOTOOLCHAIN is pinned
 # to go.mod's toolchain line, CGO is off, paths are trimmed, VCS stamping is off, and the agent
@@ -76,7 +76,9 @@ build() { # build GOOS GOARCH PACKAGE NAME LDFLAGS
 gateway_flags="-s -w -X main.version=${version} -X main.revision=${revision}"
 agent_flags="-s -w -X ${mod}/internal/agent.Version=${version} -X ${mod}/internal/agent.Revision=${revision}"
 
-build linux arm64 ./cmd/ct-gateway ct-gateway-linux-arm64 "${gateway_flags}"
+for arch in arm64 amd64; do
+	build linux "${arch}" ./cmd/ct-gateway "ct-gateway-linux-${arch}" "${gateway_flags}"
+done
 for platform in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
 	os=${platform%/*}
 	arch=${platform#*/}

@@ -212,7 +212,7 @@ DB=${STATE}/ct.db
 BACKUPS=${STATE}/backups
 BEACON_STATE=${host}/var/lib/ct-beacon
 ALERT_STATE=${host}/var/lib/ct-alert
-uname() { echo aarch64; }
+uname() { echo "${HOST_ARCH:-aarch64}"; }
 sqlite3() { :; }
 runuser() { printf 'runuser %s\n' "$*" >>"${host}/calls"; }
 ensure_user() { :; }
@@ -290,10 +290,12 @@ upload() {
 	printf 'copy unit %s\n' "${rev}" >"${j}/ct-backup.service"
 	printf 'copy timer %s\n' "${rev}" >"${j}/ct-backup.timer"
 	printf 'BACKUP_BUCKET=bucket-%s\nBACKUP_STATE=%s\n' "${rev}" "$1/var/lib/ct-backup" >"${j}/backup.env"
-	printf '#!/bin/sh\necho "ct-gateway 0.1.0 (%s)"\n' "${rev}" >"${j}/ct-gateway-linux-arm64"
-	chmod 755 "${j}/ct-gateway-linux-arm64"
+	for arch in arm64 amd64; do
+		printf '#!/bin/sh\n# arch %s\necho "ct-gateway 0.1.0 (%s)"\n' "${arch}" "${rev}" >"${j}/ct-gateway-linux-${arch}"
+		chmod 755 "${j}/ct-gateway-linux-${arch}"
+	done
 	: >"${j}/SHA256SUMS"
-	for f in ct-gateway-linux-arm64 ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 \
+	for f in ct-gateway-linux-arm64 ct-gateway-linux-amd64 ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 \
 		ct-agent-linux-amd64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64 \
 		install.sh LICENSE THIRD_PARTY_NOTICES; do
 		if [[ -n "${NO_EXEC:-}" && "${f}" = ct-exec-* ]]; then continue; fi
@@ -557,6 +559,9 @@ printf 'a\n\nb' >"${h}/var/lib/ct-alert/refused/old.mail"
 alert_says "status gives the last mail and how many wait" ", 1 waiting"
 alert_says "status warns of a refused mail" "WARNING: AWS refused 1 of them"
 alert_says "status warns when the timer is off" "WARNING: ct-alert.timer is inactive" ALERT_TIMER=inactive
+printf 'ALERT_SMTP_URL=smtps://mail.example.org:465\nALERT_CREDENTIALS_FILE=/etc/ct/alert.credentials\n' >"${h}/etc/ct/alert.env"
+alert_says "status reports SMTP alerts as configured" ", 1 waiting"
+alert_says "status warns of a mail delivery refusal under SMTP" "WARNING: mail delivery refused 1 of them"
 rm -r "${h}/etc/ct/alert.env"
 alert_says "status says when the mails are not installed" "steward's mails:  none on this server"
 h=${work}/host-copy
@@ -687,6 +692,28 @@ upload "${h}" 20261225T000002Z-bbbbbbb bbbbbbb
 on_host "${h}" "" job 20261225T000002Z-bbbbbbb deploy bbbbbbb || true
 got=$(verdict "${h}" 20261225T000002Z-bbbbbbb)
 check "the next deploy goes live" 0 "${got}"
+
+# x86_64 host gets the linux/amd64 gateway binary; unsupported architectures are refused.
+h=${work}/host-amd64
+new_host "${h}"
+upload "${h}" 20261229T000001Z-aaaaaaa aaaaaaa
+HOST_ARCH=x86_64 on_host "${h}" "" job 20261229T000001Z-aaaaaaa deploy aaaaaaa || true
+got=$(verdict "${h}" 20261229T000001Z-aaaaaaa)
+check "an x86_64 host deploys cleanly" 0 "${got}"
+live=$(readlink "${h}/opt/ct")
+if grep -Fq "# arch amd64" "${live}/ct-gateway"; then
+	pass "an x86_64 host installs ct-gateway-linux-amd64"
+else
+	fail "an x86_64 host installs ct-gateway-linux-amd64"
+fi
+upload "${h}" 20261229T000002Z-bbbbbbb bbbbbbb
+HOST_ARCH=s390x on_host "${h}" "" job 20261229T000002Z-bbbbbbb deploy bbbbbbb || true
+got=$(verdict "${h}" 20261229T000002Z-bbbbbbb)
+if [[ "${got}" != 0 ]] && grep -Fq "s390x" "${h}/out"; then
+	pass "an unsupported architecture is refused"
+else
+	fail "an unsupported architecture is refused"
+fi
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

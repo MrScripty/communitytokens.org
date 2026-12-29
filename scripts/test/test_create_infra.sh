@@ -177,10 +177,10 @@ fresh() { # fresh: this checkout's deploy/, the hub's records in the zone and no
 	cp -R "${root}/deploy" "${work}/deploy"
 	# The target files as they are before a server is made, whatever this checkout holds.
 	for name in frankfurt singapore; do
-		awk -F= '/^(INSTANCE_ID|SECURITY_GROUP_ID|ALLOCATION_ID|ELASTIC_IP|HOSTED_ZONE_ID)=/ { print $1 "="; next } { print }' \
+		awk -F= '/^(INSTANCE_ID|SECURITY_GROUP_ID|ALLOCATION_ID|SSH_HOST|HOSTED_ZONE_ID)=/ { print $1 "="; next } { print }' \
 			"${root}/deploy/aws/${name}.env" >"${aws_dir}/${name}.env"
 	done
-	grep -E '^(#|35\.183\.74\.165 )' "${root}/deploy/aws/known_hosts" >"${aws_dir}/known_hosts"
+	grep -E '^(#|communitytokens\.org )' "${root}/deploy/aws/known_hosts" >"${aws_dir}/known_hosts"
 	printf '{"regions": {}, "next_ip": "192.0.2.10", "zone": "communitytokens.org.", "records": {"communitytokens.org": "35.183.74.165", "*.communitytokens.org": "35.183.74.165"}}' >"${work}/account.json"
 	: >"${work}/changes"
 	console "$(cat "${work}/console/ed25519.pub")" "$(cat "${work}/console/ecdsa.pub")"
@@ -223,13 +223,14 @@ for name in frankfurt singapore; do
 	check "${name}: its server is named for it" "ct-gateway-${name}" "$(account "r['${region}']['instance']['name']")"
 	check "${name}: SSH is open to the operator's address alone" 1 "$(account "sum('FromPort=22' in p and 'CidrIp=198.51.100.7/32' in p and '0.0.0.0/0' not in p for p in r['${region}']['sg']['rules'])")"
 	check "${name}: the server refuses the first metadata version" "HttpTokens=required,HttpEndpoint=enabled" "$(account "r['${region}']['instance']['opts']['metadata-options'][0]")"
-	check "${name}: the target file has the address" "ELASTIC_IP=192.0.2.10" "$(grep '^ELASTIC_IP=' "${aws_dir}/${name}.env")"
+	check "${name}: the target file has the DNS host" "SSH_HOST=${name}.communitytokens.org" "$(grep '^SSH_HOST=' "${aws_dir}/${name}.env")"
+	check "${name}: the target file holds no ELASTIC_IP" 0 "$(grep -c '^ELASTIC_IP=' "${aws_dir}/${name}.env" || true)"
 	check "${name}: the target file has every id" "" "$(grep -E '^[A-Z_]+=$' "${aws_dir}/${name}.env" || true)"
 	check "${name}: the target file keeps its other lines" "$(grep -E '^(#|DOMAIN|GATEWAY_NAME|REGION|SSH_USER)' "${root}/deploy/aws/${name}.env")" \
 		"$(grep -E '^(#|DOMAIN|GATEWAY_NAME|REGION|SSH_USER)' "${aws_dir}/${name}.env")"
-	check "${name}: the server's keys are pinned" "$(cut -d ' ' -f 1,2 "${work}/console/ed25519.pub" "${work}/console/ecdsa.pub")" \
-		"$(sed -n 's/^192\.0\.2\.10 //p' "${aws_dir}/known_hosts")"
-	check "${name}: the hub's pinned keys stay" 3 "$(grep -c '^35\.183\.74\.165 ' "${aws_dir}/known_hosts")"
+	check "${name}: the server's keys are pinned under its DNS name" "$(cut -d ' ' -f 1,2 "${work}/console/ed25519.pub" "${work}/console/ecdsa.pub")" \
+		"$(sed -n "s/^${name}\\.communitytokens\\.org //p" "${aws_dir}/known_hosts")"
+	check "${name}: the hub's pinned keys stay" 3 "$(grep -c '^communitytokens\.org ' "${aws_dir}/known_hosts")"
 	says "${name}: it says what comes next" "deploy/deploy.sh --target ${name}"
 
 	kept=$(cat "${aws_dir}/${name}.env" "${aws_dir}/known_hosts")
@@ -295,20 +296,18 @@ pinned=$(cat "${aws_dir}/known_hosts")
 run --target frankfurt
 check "a cut-off host key fails the run and pins nothing" "1 ${pinned}" "${rc} $(cat "${aws_dir}/known_hosts")"
 says "it says to run it again" "run this again"
-check "the address is written down by then" "ELASTIC_IP=192.0.2.10" "$(grep '^ELASTIC_IP=' "${aws_dir}/frankfurt.env")"
+check "the DNS host is written down by then" "SSH_HOST=frankfurt.communitytokens.org" "$(grep '^SSH_HOST=' "${aws_dir}/frankfurt.env")"
 console "$(cat "${work}/console/ed25519.pub")"
 : >"${work}/changes"
 run --target frankfurt
 check "a run after that pins the key and makes no second server" "0 eu-central-1 route53 change-resource-record-sets; 1" \
-	"${rc} $(changes) $(grep -c '^192\.0\.2\.10 ' "${aws_dir}/known_hosts")"
+	"${rc} $(changes) $(grep -c '^frankfurt\.communitytokens\.org ' "${aws_dir}/known_hosts")"
 
-# An address that ends another pinned address is not pinned yet: 5.183.74.165 ends the hub's.
+# A name that ends with the hub's name is not pinned yet: frankfurt.communitytokens.org ends with communitytokens.org.
 fresh
-sed 's/"next_ip": "192.0.2.10"/"next_ip": "5.183.74.165"/' "${work}/account.json" >"${work}/account.new"
-mv "${work}/account.new" "${work}/account.json"
 run --target frankfurt
-check "an address that ends the hub's gets its own keys pinned" "0 2" "${rc} $(grep -c '^5\.183\.74\.165 ' "${aws_dir}/known_hosts" || true)"
-check "the hub's pinned keys stay beside them" 3 "$(grep -c '^35\.183\.74\.165 ' "${aws_dir}/known_hosts")"
+check "a name ending with the hub's gets its own keys pinned" "0 2" "${rc} $(grep -c '^frankfurt\.communitytokens\.org ' "${aws_dir}/known_hosts" || true)"
+check "the hub's pinned keys stay beside them" 3 "$(grep -c '^communitytokens\.org ' "${aws_dir}/known_hosts")"
 
 # A security group left without rules by a run that was cut short gets them.
 fresh
@@ -326,8 +325,8 @@ run
 check "the hub: a run succeeds" 0 "${rc}"
 check "the hub: it writes its two records" "[('*.communitytokens.org', '35.183.74.165'), ('communitytokens.org', '35.183.74.165')]" "$(account 'sorted(a["records"].items())')"
 check "the hub: its server keeps its name and region" "ct-gateway ca-central-1" "$(account 'r["ca-central-1"]["instance"]["name"] + " " + list(r)[0]')"
-check "the hub: infra.env has the lines it had before targets" \
-	"REGION INSTANCE_ID SECURITY_GROUP_ID ALLOCATION_ID ELASTIC_IP HOSTED_ZONE_ID SSH_USER " "$(sed 's/=.*//' "${aws_dir}/infra.env" | tr '\n' ' ')"
+check "the hub: infra.env has the DNS-based lines" \
+	"REGION INSTANCE_ID SECURITY_GROUP_ID ALLOCATION_ID SSH_HOST HOSTED_ZONE_ID SSH_USER " "$(sed 's/=.*//' "${aws_dir}/infra.env" | tr '\n' ' ')"
 check "the hub: its pinned keys are as they were" "${pinned}" "$(cat "${aws_dir}/known_hosts")"
 
 fresh

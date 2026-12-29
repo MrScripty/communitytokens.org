@@ -146,8 +146,8 @@ func TestOwnerInviteNextHolder(t *testing.T) {
 	}
 }
 
-// TestOwnerInviteKeyGone: an invite is worth what the owner key behind it is. It ends when the key is
-// disabled and when the steward gives the box another.
+// TestOwnerInviteKeyGone: an invite is worth what the owner key behind it is. It ends when the steward
+// gives the box another key. While the key is disabled it brings nobody, and enable-key brings it back.
 func TestOwnerInviteKeyGone(t *testing.T) {
 	t.Parallel()
 	for _, cmd := range []string{"disable-key", "rotate-owner-key"} {
@@ -165,6 +165,10 @@ func TestOwnerInviteKeyGone(t *testing.T) {
 			e.start(open.Code, "thief-box", "").wantError(t, http.StatusForbidden, "this invite has ended")
 			if out := e.mustAdmin("invite-tree", "kk-box"); strings.Contains(out, "open") {
 				t.Errorf("the tree says %q", out)
+			}
+			if cmd == "disable-key" {
+				e.mustAdmin("enable-key", arg)
+				e.joined(open.Code, "friend-box", "", "")
 			}
 		})
 	}

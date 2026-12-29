@@ -64,14 +64,23 @@ config=${config:-${target_backup}}
 BACKUP_BUCKET=
 BACKUP_REGION=
 BACKUP_PREFIX=
+BACKUP_ENDPOINT=
 [[ -f "${config}" ]] || die "there is no ${config}"
 while IFS='=' read -r name value || [[ -n "${name}" ]]; do
 	case ${name} in
-	BACKUP_BUCKET | BACKUP_REGION | BACKUP_PREFIX) printf -v "${name}" '%s' "${value}" ;;
+	BACKUP_BUCKET | BACKUP_REGION | BACKUP_PREFIX | BACKUP_ENDPOINT) printf -v "${name}" '%s' "${value}" ;;
 	*) ;;
 	esac
 done <"${config}"
 [[ -n "${BACKUP_BUCKET}" && -n "${BACKUP_REGION}" && -n "${BACKUP_PREFIX}" ]] || die "${config} names no bucket, region or prefix"
+if [[ -n "${BACKUP_ENDPOINT}" ]]; then
+	ep_re="^https://${DNS_HOST_RE#\\^}(:[1-9][0-9]{0,4})?\$"
+	# Strip ^ and $ from DNS_HOST_RE when composing the full URL pattern.
+	ep_host=${DNS_HOST_RE#^}
+	ep_host=${ep_host%\$}
+	ep_re="^https://${ep_host}(:[1-9][0-9]{0,4})?$"
+	[[ "${BACKUP_ENDPOINT}" =~ ${ep_re} ]] || die "${config} has no usable BACKUP_ENDPOINT: use https://HOST[:PORT] with a DNS name"
+fi
 [[ -z "${key}" || "${key}" =~ ${KEY_RE} ]] || die "${key} is not the key of a copy"
 [[ -z "${keep}" || ! -e "${keep}" ]] || die "${keep} exists already: --keep needs a new folder"
 
@@ -96,11 +105,21 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-aws() { command aws --region "${BACKUP_REGION}" "$@"; }
+aws() {
+	if [[ -n "${BACKUP_ENDPOINT}" ]]; then
+		command aws --region "${BACKUP_REGION}" --endpoint-url "${BACKUP_ENDPOINT}" "$@"
+	else
+		command aws --region "${BACKUP_REGION}" "$@"
+	fi
+}
 
 printf '== The copy\n'
-account=$(aws sts get-caller-identity --query Account --output text) || die "could not read the AWS account"
-from=(--bucket "${BACKUP_BUCKET}" --expected-bucket-owner "${account}")
+if [[ -n "${BACKUP_ENDPOINT}" ]]; then
+	from=(--bucket "${BACKUP_BUCKET}")
+else
+	account=$(aws sts get-caller-identity --query Account --output text) || die "could not read the AWS account"
+	from=(--bucket "${BACKUP_BUCKET}" --expected-bucket-owner "${account}")
+fi
 if [[ -z "${key}" ]]; then
 	keys=$(aws s3api list-objects-v2 "${from[@]}" --prefix "${BACKUP_PREFIX}/" --query 'Contents[].Key' --output text) ||
 		die "could not list the copies in ${BACKUP_BUCKET}"
@@ -118,11 +137,17 @@ say "s3://${BACKUP_BUCKET}/${key}"
 folder=$(mktemp -d "${TMPDIR:-/tmp}/ct-restore.XXXXXX")
 want=$(aws s3api get-object "${from[@]}" --key "${key}" --checksum-mode ENABLED --query ChecksumSHA256 --output text "${folder}/ct.db.gz") ||
 	die "could not download the copy"
-if command -v sha256sum >/dev/null; then hex=$(sha256sum "${folder}/ct.db.gz"); else hex=$(shasum -a 256 "${folder}/ct.db.gz"); fi
-escaped=$(printf '%s' "${hex%% *}" | sed 's/../\\x&/g')
-got=$(printf '%b' "${escaped}" | base64)
-[[ "${got}" = "${want}" ]] || die "the download's SHA-256 is ${got} where S3 holds ${want}"
-say "its SHA-256 is the one S3 holds"
+if [[ -n "${want}" && "${want}" != None ]]; then
+	if command -v sha256sum >/dev/null; then hex=$(sha256sum "${folder}/ct.db.gz"); else hex=$(shasum -a 256 "${folder}/ct.db.gz"); fi
+	escaped=$(printf '%s' "${hex%% *}" | sed 's/../\\x&/g')
+	got=$(printf '%b' "${escaped}" | base64)
+	[[ "${got}" = "${want}" ]] || die "the download's SHA-256 is ${got} where S3 holds ${want}"
+	say "its SHA-256 is the one S3 holds"
+elif [[ -z "${BACKUP_ENDPOINT}" ]]; then
+	die "S3 returned no ChecksumSHA256 for ${key}"
+else
+	say "the store returned no ChecksumSHA256; checking gzip and SQLite integrity next"
+fi
 gzip -dc "${folder}/ct.db.gz" >"${folder}/ct.db" || die "the copy does not unpack"
 rm "${folder}/ct.db.gz"
 

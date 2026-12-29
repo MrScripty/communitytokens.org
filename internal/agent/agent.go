@@ -45,7 +45,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.32"
+	Version  = "0.1.35"
 	Revision = "dev"
 )
 
@@ -282,7 +282,7 @@ type Env struct {
 	PollEvery  time.Duration                                 // token polls during enroll; 0 is 2 s
 	PingEvery  time.Duration                                 // heartbeat; 0 is 15 s
 	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
-	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
+	ShowWait   time.Duration                                 // how long to wait for the engine's model list on a rescan, and for a model's details; 0 is 5 s
 	Now        func() time.Time
 	After      func(time.Duration) <-chan time.Time // the heartbeat's waits, on Now's clock; nil is time.After
 	// KeepAlive is how long Ollama keeps a shared model loaded after each call: each native chat
@@ -450,17 +450,56 @@ func loopbackHost(h string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// checkServer accepts the gateway's address: https, or http to this computer for local runs. It
-// returns the address as scheme://host[:port].
+// numericIPLiteral reports whether h is a numeric IP address spelling (dotted decimal, octal,
+// hexadecimal, or single integer), which net.ParseIP misses in non-canonical forms.
+func numericIPLiteral(h string) bool {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	if h == "" {
+		return false
+	}
+	parts := strings.Split(h, ".")
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		if strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X") {
+			if len(p) == 2 {
+				return false
+			}
+			for _, r := range p[2:] {
+				if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+					return false
+				}
+			}
+			continue
+		}
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// checkServer accepts the gateway's address: https with a DNS name, or loopback (http or https)
+// for local runs. It returns the address as scheme://host[:port].
 func checkServer(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		(u.Path != "" && u.Path != "/") {
 		return "", fmt.Errorf("server %q must be an address such as %s", raw, DefaultServer)
 	}
+	host := u.Hostname()
+	loopback := loopbackHost(host)
 	switch {
 	case u.Scheme == "https":
-	case u.Scheme == "http" && loopbackHost(u.Hostname()):
+		if !loopback && numericIPLiteral(host) {
+			return "", fmt.Errorf("server %q must name a host by DNS, such as %s", raw, DefaultServer)
+		}
+	case u.Scheme == "http" && loopback:
 	default:
 		return "", fmt.Errorf("server %q must use https", raw)
 	}
@@ -1519,18 +1558,11 @@ func (r *runner) prepare(ctx context.Context) error {
 		served, why = nativeChat(ctx, env, r.say, client, info, base)
 	}
 	for _, m := range shared { // every model keeps the context detection read: what the engine serves
-		_, native := r.relay.native[m.Name]
-		switch {
-		case !native:
-		case served:
-			line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
-			if c := contextText(m); c != "" {
-				line += ", " + c
+		if _, native := r.relay.native[m.Name]; native {
+			r.say("%s", nativeLine(info, m, served, why))
+			if !served {
+				delete(r.relay.native, m.Name)
 			}
-			r.say("%s", line)
-		default:
-			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
-			delete(r.relay.native, m.Name)
 		}
 		switch m.ThinkSwitch {
 		case "", proto.SwitchNone:
@@ -1636,6 +1668,19 @@ func nativeChat(ctx context.Context, env Env, say func(format string, args ...an
 		return false, "does not serve its native chat"
 	}
 	return true, ""
+}
+
+// nativeLine is the status line for m, a model that thinks on Ollama: its thinking is off when the
+// engine serves the native chat, and otherwise stays on, for why.
+func nativeLine(info proto.EngineInfo, m proto.Model, served bool, why string) string {
+	if !served {
+		return fmt.Sprintf("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, info.BaseURL, why)
+	}
+	line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
+	if c := contextText(m); c != "" {
+		line += ", " + c
+	}
+	return line
 }
 
 type runner struct {
@@ -1851,16 +1896,16 @@ func sharedText(ms []proto.Model) string {
 	return strings.Join(modelNames(ms), ", ")
 }
 
-// rescan reads the engine's model list once and shares the configured models it lists now. A
-// model the engine stopped serving is withdrawn, and one it serves again returns, with the card
-// details detection reads and its thinking switch. On LM Studio, which lists a model whether it is
-// loaded or not, a model that stays gets the context it has now. Models the configuration does not
-// name stay unshared. With none left the box stays online with no models, so the gateway refuses
-// their calls with its reason and the next rescan can bring them back. It reports whether the
-// card's models changed; when the engine does not answer, it keeps the set and says why, once
-// until it answers again. A change of the shared set reports models_changed. A rescan that cannot
-// reach the engine reports engine_lost, and the next one that reaches it engine_detected, as calls
-// do.
+// rescan reads the engine's model list once and shares the configured models it lists now. A model
+// the engine stopped serving is withdrawn, and one it serves again returns, with the card details
+// detection reads and the thinking setting run reads at start. On LM Studio, which lists a model
+// whether it is loaded or not, a model that stays gets the context it has now. Models the
+// configuration does not name stay unshared. With none left the box stays online with no models, so
+// the gateway refuses their calls with its reason and the next rescan can bring them back. It
+// reports whether the card's models changed; when the engine does not answer, it keeps the set and
+// says why, once until it answers again. A change of the shared set reports models_changed. A rescan
+// that cannot reach the engine reports engine_lost, and the next one that reaches it
+// engine_detected, as calls do.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
 	listed, err := r.listed(ctx, base)
@@ -1873,6 +1918,7 @@ func (r *runner) rescan(ctx context.Context) bool {
 		var unreached *url.Error // the request got no answer; an error status or body is an answer
 		switch {
 		case ctx.Err() != nil: // a stop or a drain cut the read off
+		case errors.Is(err, context.DeadlineExceeded): // no answer in time: busy or gone, so it says neither
 		case errors.As(err, &unreached):
 			r.engineGone(at, "a rescan could not reach the engine")
 		default:
@@ -1893,6 +1939,9 @@ func (r *runner) rescan(ctx context.Context) bool {
 	}
 	var shared []proto.Model
 	var detected []proto.Model // read once, for a model that returns
+	native := sync.OnceValues(func() (bool, string) {
+		return nativeChat(ctx, r.env, r.say, r.relay.client, card.Engine, base)
+	})
 	for _, name := range sharedNames(r.cfg, listed) {
 		if !slices.Contains(listed, name) {
 			continue
@@ -1907,12 +1956,16 @@ func (r *runner) rescan(ctx context.Context) bool {
 			if i := slices.IndexFunc(detected, func(d proto.Model) bool { return d.Name == name }); i >= 0 {
 				m = detected[i]
 			}
+			m.ThinkOff = r.thinkOffAgain(ctx, card.Engine, m, native)
 			m.ThinkSwitch = thinkSwitch(ctx, r.relay.client, card.Engine, name, r.env.ShowWait)
 		}
 		if c, ok := contexts[name]; ok {
 			m.ContextLength, m.ContextLabel = c.Length, c.Label
 		}
 		shared = append(shared, m)
+	}
+	if ctx.Err() != nil { // a stop or a drain cut the reads off, so the card stays as it is
+		return false
 	}
 	if slices.EqualFunc(shared, old, func(a, b proto.Model) bool {
 		return a.Name == b.Name && contextText(a) == contextText(b)
@@ -1946,6 +1999,26 @@ func (r *runner) rescan(ctx context.Context) bool {
 	return true
 }
 
+// thinkOffAgain reads the thinking setting of m, a model a rescan is about to share, as prepare
+// reads it at start, and returns it for the card. On Ollama, a model that thinks is served through
+// the native chat with thinking off when native, which asks the engine for that chat, says it is
+// there.
+func (r *runner) thinkOffAgain(ctx context.Context, info proto.EngineInfo, m proto.Model, native func() (bool, string)) json.RawMessage {
+	off, numCtx, read := thinkOff(ctx, r.relay.client, info, m.Name, r.env.ShowWait)
+	if !read && ctx.Err() == nil {
+		r.say("rescan: could not read %s's details; thinking stays on", m.Name)
+	}
+	served := false
+	if len(off) > 0 {
+		var why string
+		if served, why = native(); ctx.Err() == nil {
+			r.say("rescan: %s", nativeLine(info, m, served, why))
+		}
+	}
+	r.relay.setNative(m.Name, numCtx, served)
+	return off
+}
+
 // sharedNames is the models cfg shares out of those the engine serves: every one with ShareAll,
 // otherwise the configured names (prepare and rescan skip those the engine does not serve).
 func sharedNames(cfg Config, served []string) []string {
@@ -1955,15 +2028,25 @@ func sharedNames(cfg Config, served []string) []string {
 	return cfg.Models
 }
 
-// listed reads the model names the engine's /v1/models lists now, in its order.
+// listed reads the model names the engine's /v1/models lists now, in its order. It gives up after
+// ShowWait: rescans run one at a time and a session waits for its last one, so an engine that takes
+// the request and never finishes the answer would stop every later rescan and hold up the reconnect.
 func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.env.ShowWait)
+	defer cancel()
+	late := func(err error) error {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("the engine did not send its model list within %s: %w", r.env.ShowWait, ctx.Err())
+		}
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := r.relay.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, late(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -1975,7 +2058,7 @@ func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
-		return nil, errors.New("the engine sent a model list ct-agent cannot read")
+		return nil, late(errors.New("the engine sent a model list ct-agent cannot read"))
 	}
 	var names []string
 	for _, d := range list.Data {
@@ -2371,7 +2454,7 @@ type relay struct {
 	client     *http.Client
 	sharedMu   sync.RWMutex
 	shared     map[string]bool  // replaced whole by setShared, read through isShared
-	native     map[string]int   // model: the num_ctx its calls ask for
+	native     map[string]int   // model: the num_ctx its calls ask for; under sharedMu once run serves
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
 	v1Off      bool             // Ollama's /v1 reads reasoning_effort "none", as it does from 0.12.4
@@ -2576,6 +2659,27 @@ func (rl *relay) setShared(models []proto.Model) {
 	rl.sharedMu.Unlock()
 }
 
+// nativeCtx reports whether model's chats go through Ollama's native chat, and the num_ctx they ask
+// for.
+func (rl *relay) nativeCtx(model string) (numCtx int, ok bool) {
+	rl.sharedMu.RLock()
+	defer rl.sharedMu.RUnlock()
+	numCtx, ok = rl.native[model]
+	return numCtx, ok
+}
+
+// setNative sends model's chats through Ollama's native chat with numCtx when on, and through /v1
+// otherwise. Calls already past the check carry on.
+func (rl *relay) setNative(model string, numCtx int, on bool) {
+	rl.sharedMu.Lock()
+	defer rl.sharedMu.Unlock()
+	if on {
+		rl.native[model] = numCtx
+	} else {
+		delete(rl.native, model)
+	}
+}
+
 // filterModels keeps the entries of an OpenAI model list whose id is shared; other fields stay.
 func filterModels(body []byte, shared map[string]bool) ([]byte, error) {
 	var list map[string]json.RawMessage
@@ -2651,10 +2755,10 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		return
 	}
 	via := ""
-	if _, ok := rl.native[model]; ok {
+	if numCtx, ok := rl.nativeCtx(model); ok {
 		gap := uncarried(body)
 		if gap == "" {
-			rl.serveNative(ctx, send, req, body, model)
+			rl.serveNative(ctx, send, req, body, model, numCtx)
 			return
 		}
 		// A field the native chat would drop: the body goes to /v1, so the field works as it does for
