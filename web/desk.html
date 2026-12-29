@@ -56,6 +56,40 @@
 </main>
 {{template "desk-tail" .}}{{end}}
 
+{{/* A request for an invite. The link in the mail has it in its fragment, and desk.js writes it in here. */}}
+{{define "desk-invite"}}{{template "desk-head" .}}
+<main id="main" class="narrow">
+<section class="slip" id="request" aria-labelledby="request-title" hidden>
+  <p class="stamp">Unproven</p>
+  <h1 id="request-title"><bdi data-of="name"></bdi></h1>
+  <p class="by">asks for an invite code</p>
+  <dl>
+    <div><dt>Email</dt><dd><bdi id="request-email" data-of="email"></bdi></dd></div>
+    <div><dt>Box name</dt><dd><bdi data-of="box"></bdi></dd></div>
+  </dl>
+  <p class="note">This comes from the link that you opened. Nobody has checked it, and anybody can write such a link: compare it with the mail.</p>
+  <p id="request-fault" class="fault" role="alert" hidden></p>
+  <form id="make-invite"><button class="btn go big wide-btn">Make the invite</button></form>
+</section>
+<section class="window" id="answer" aria-labelledby="answer-title" hidden>
+  <div class="titlebar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="answer-title" tabindex="-1">Your answer is ready</h2></div>
+  <div class="in">
+    <p><b>To:</b> <bdi id="answer-to"></bdi></p>
+    <p><b>Subject:</b> <span id="answer-subject"></span></p>
+    <p class="url words" id="answer-text" dir="auto"></p>
+    <a class="btn go wide-btn" id="answer-mail" href="/invite">Open it in my mail program</a>
+    <p class="check"><b>Look at the From line:</b> choose {{.From}} there. A new mail does not take it by itself.</p>
+    <div class="pair"><button type="button" class="btn" data-copy="answer-text">Copy the answer</button><button type="button" class="btn" data-copy="answer-to">Copy the address</button></div>
+    <p class="hint">The page shows the invite once. It lets one computer in.</p>
+  </div>
+</section>
+<section class="window" id="no-request" aria-labelledby="no-request-title">
+  <div class="titlebar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="no-request-title">This link holds no request</h2></div>
+  <div class="in"><p>Open the link in the mail about somebody who asks for an invite code. When it is cut short there, copy all of it.</p><a class="btn wide-btn" href="/">Back to the desk</a></div>
+</section>
+</main>
+{{template "desk-tail" .}}{{end}}
+
 {{define "desk-card"}}<li><a class="card" href="{{.Href}}"><img src="{{.Picture}}" width="72" height="96" alt="" loading="lazy"><span><b><bdi>{{.Title}}</bdi></b> <small>by <bdi>{{.By}}</bdi></small> <small>{{.Text}}</small></span>{{if .Front}}<i class="flag">In front</i>{{end}}</a></li>{{end}}
 
 {{define "desk-undo"}}<form method="post" action="/n/{{.Name}}/undo"><input type="hidden" name="at" value="{{.At}}"><button class="btn undo">Undo <small data-until="{{.Until}}">for {{if eq .Minutes 1}}1 more minute{{else}}{{.Minutes}} more minutes{{end}}</small></button></form>{{end}}

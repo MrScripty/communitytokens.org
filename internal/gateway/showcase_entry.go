@@ -46,6 +46,7 @@ func (g *Gateway) home(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(live, func(a, b store.ShowcaseEntry) int { return b.DecidedAt.Compare(a.DecidedAt) })
 	s := g.shelf(live)
 	s.Uncounted = err != nil
+	s.Requests = g.takesInviteRequests()
 	if last, open := foundingUntil(g.now()); open {
 		s.Founding = last.Format("2 January 2006")
 	}

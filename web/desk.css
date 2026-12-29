@@ -544,6 +544,16 @@
   overflow-wrap: anywhere;
 }
 
+/* An answer with its lines as they are */
+.url.words {
+  font: 1.0625rem/1.45 var(--body);
+  white-space: pre-line;
+}
+
+.steward .btn.big {
+  min-height: 3.75rem;
+}
+
 .pair {
   display: flex;
   flex-wrap: wrap;

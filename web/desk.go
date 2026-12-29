@@ -237,6 +237,13 @@ type DeskDoor struct {
 	Register bool
 }
 
+// DeskInvite is the page on which the steward answers a request for an invite (ADR 0098). The request itself
+// stays in the link's fragment, from which desk.js fills the page in.
+type DeskInvite struct {
+	DeskFrame
+	From string // the address that the answer comes from
+}
+
 // DeskPage fills a page of the desk.
 func DeskPage(name string, data any) []byte { return fillFrom(deskPages(), "desk-"+name, data) }
 
