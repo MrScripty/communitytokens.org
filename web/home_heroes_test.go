@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"slices"
@@ -85,6 +86,27 @@ func TestFoundingDay(t *testing.T) {
 	}
 	if !strings.Contains(foundingLine, "31 December 2026") || day != "2026-12-31" {
 		t.Errorf("the line says %q and the badge ends on %s", foundingLine, day)
+	}
+}
+
+// TestWallPictures: the pictures that hang on the wall of a room are WebP files of one size, so each
+// fits the place that hero.css and home-heroes.css keep for it.
+func TestWallPictures(t *testing.T) {
+	for _, name := range []string{"img/figures/laurel.webp", "img/figures/first-light.webp"} {
+		b, err := files.ReadFile(name)
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		// A lossless WebP: RIFF, its length, WEBP, VP8L, a length, 0x2f, then width-1 and height-1 in 14 bits each.
+		if len(b) < 25 || string(b[8:16]) != "WEBPVP8L" || b[20] != 0x2f {
+			t.Errorf("%s is no lossless WebP", name)
+			continue
+		}
+		size := binary.LittleEndian.Uint32(b[21:])
+		if w, h := size&0x3fff+1, size>>14&0x3fff+1; w != 28 || h != 26 {
+			t.Errorf("%s is %d by %d, want 28 by 26", name, w, h)
+		}
 	}
 }
 
