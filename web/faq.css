@@ -300,8 +300,9 @@
   border-block: 3px solid #14121c;
 }
 
-/* Always a whole number of screen dots to a dot of the drawing: the picture may be a little wider than its
-   page, and the page cuts it left and right, where the drawings keep nothing that matters. */
+/* A whole number of screen dots to a dot of the drawing, where that fits: the picture may be wider than its page
+   by 14 of its 160 dots on each side, where the drawings keep nothing that matters. Beyond that it takes the width
+   that cuts no more. */
 .pic img {
   width: 100%;
   max-width: none;
@@ -314,7 +315,7 @@
 @supports (width: round(up, 10%, 1px)) {
   .pic {
     --step: 160px;
-    grid-template-columns: round(up, 100%, var(--step));
+    grid-template-columns: min(round(up, 100%, var(--step)), 100% * 160 / 132);
   }
 }
 
@@ -570,16 +571,12 @@
   padding: 1.1rem 1.8rem 0;
 }
 
+/* beside a longer answer the picture keeps its shape, with a line under it */
 .spreads .pic {
   grid-area: 1 / 1 / 4 / 2;
-  height: 100%;
   border-block: 0;
   border-right: 3px solid #14121c;
-}
-
-.spreads .pic img {
-  height: 100%;
-  min-height: 270px;
+  box-shadow: 0 3px 0 #14121c;
 }
 
 .spreads .short {
@@ -593,7 +590,9 @@
 }
 
 .spreads .fold {
+  position: relative; /* over the line of the picture, where the two meet */
   grid-column: 1 / -1;
+  background: var(--paper);
 }
 
 .spreads .more {
@@ -667,10 +666,6 @@
   .spreads .q {
     grid-template-columns: 640px minmax(0, 1fr);
   }
-
-  .spreads .pic img {
-    min-height: 360px;
-  }
 }
 
 @media (max-width: 1240px) {
@@ -715,14 +710,9 @@
 
   .spreads .pic {
     grid-area: auto;
-    height: auto;
     border-block: 3px solid #14121c;
     border-right: 0;
-  }
-
-  .spreads .pic img {
-    height: auto;
-    min-height: 0;
+    box-shadow: none;
   }
 
   .spreads .short {

@@ -279,6 +279,31 @@ func TestFAQAllOpen(t *testing.T) {
 	p.finish(s)
 }
 
+// TestFAQPicturesWhole: a picture may lose up to 14 of its 160 dots on each side, where the drawings keep nothing
+// that matters. A dot more, and a word in it is cut. That holds in every book, on old screens and on sharp ones.
+func TestFAQPicturesWhole(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	for _, scale := range []float64{1, 1.25, 2, 3} {
+		t.Run(fmt.Sprintf("at %g dots to a pixel", scale), func(t *testing.T) {
+			p := newTab(t, viewport{name: fmt.Sprintf("faq-whole-%g", scale), width: 1440, height: 900, scale: scale})
+			for _, width := range []int64{320, 360, 375, 390, 430, 540, 700, 701, 768, 800, 960, 961, 1024, 1240, 1241, 1280, 1366, 1440, 1536, 1920, 2560} {
+				p.do("resize", chromedp.EmulateViewport(width, 900, chromedp.EmulateScale(scale)))
+				openShowcase(p, s.origin+"/faq")
+				if got := eval[[]string](p, "pictures cut", `(document.querySelectorAll(".book").forEach((b) => b.removeAttribute("hidden")), [...document.querySelectorAll(".pic")].flatMap((f) => {
+					const i = f.querySelector("img").getBoundingClientRect(), c = getComputedStyle(f);
+					const page = f.getBoundingClientRect().width - parseFloat(c.borderLeftWidth) - parseFloat(c.borderRightWidth);
+					const lost = (1 - page / Math.max(i.width, i.height * 16 / 9)) * 160 / 2;
+					return lost > 14.05 ? [f.closest(".q").id + " " + lost.toFixed(1)] : [];
+				}))`); len(got) > 0 {
+					t.Errorf("at %d px these pictures lose more than 14 dots on each side: %q", width, got)
+				}
+			}
+			p.finish(s)
+		})
+	}
+}
+
 // TestFAQMotion: the pictures of the open book move where somebody sees them, and stand on their first frame for
 // whoever takes no motion.
 func TestFAQMotion(t *testing.T) {

@@ -3,7 +3,9 @@ package web
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"io/fs"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -211,10 +213,67 @@ func TestFAQWords(t *testing.T) {
 	if got := short("coin"); !strings.Contains(got, "a small piece of text, often part of a word, that an AI model reads or writes.") {
 		t.Errorf("on a cryptocurrency a token is otherwise than in the foot: %q", got)
 	}
+	// The same page stands on three gateways, and none of their servers is known by the city it is named after:
+	// Vancouver's runs in ca-central-1.
+	if got, want := asRead(question(t, "who")), "We run three ourselves, named after Vancouver, Frankfurt and Singapore."; !strings.Contains(got, want) {
+		t.Errorf("on who runs it the page says %q, want %q in it", got, want)
+	}
+	if got, want := asRead(question(t, "can-mine")), "a Mac with 8 GB stood ready on our network to turn speech into text"; !strings.Contains(got, want) {
+		t.Errorf("on small computers the page says %q, want %q in it", got, want)
+	}
 	text := visible(read(t, "faq.html"))
 	for _, re := range []*regexp.Regexp{boxNames, regexp.MustCompile(`\b(Sev|April)\b`), regexp.MustCompile(`, not `)} {
 		if m := re.FindString(text); m != "" {
 			t.Errorf("the page has %q", m)
+		}
+	}
+}
+
+// TestFAQQuotes: where the page tells somebody to look for words in quotation marks, those words stand on the page, in the
+// answer or in the program that it speaks of. Whoever renames a button there changes the answer with it.
+func TestFAQQuotes(t *testing.T) {
+	where := map[string]string{
+		"Accept & Start Chatting":                      "web/chat/messenger.html",
+		"Remember this 24-hour session on this device": "web/chat/messenger.html",
+		"Box":                              "web/chat/messenger.html",
+		"Served by":                        "web/chat/messenger.js",
+		"Waiting for a box to come online": "web/chat/messenger.js",
+		"Community Tokens served":          "web/index.html",
+		"Share your computer":              "web/index.html",
+		"Costs money":                      "web/showcase-parts.html",
+		"Sent one already?":                "web/showcase-add.html",
+		"Report it by email":               "web/entry.html",
+		"This code has expired":            "web/app.js",
+		"This name is taken":               "web/index.html",
+		"invalid invite":                   "internal/gateway/enroll.go",
+		"rate limit":                       "internal/gateway/proxy.go",
+	}
+	page, _ := faqQuestions(t)
+	seen := map[string]bool{}
+	for _, q := range page.find(byClass("q")) {
+		for _, part := range slices.Concat(q.find(byClass("short")), q.find(func(n *node) bool { return n.tag == "p" || n.tag == "li" })) {
+			for _, m := range regexp.MustCompile(`"([^"{}\\]+)"`).FindAllStringSubmatch(asRead(part), -1) {
+				seen[m[1]] = true
+			}
+		}
+	}
+	delete(seen, "embed") // a part of a model's name
+	for words := range seen {
+		file, ok := where[words]
+		if !ok {
+			t.Errorf("the FAQ quotes %q, and this test does not know from where", words)
+			continue
+		}
+		b, err := os.ReadFile(path.Join("..", file))
+		if err != nil {
+			t.Error(err)
+		} else if !strings.Contains(html.UnescapeString(squash(strings.ReplaceAll(string(b), "<br>", ""))), words) {
+			t.Errorf("the FAQ quotes %q, which %s does not have", words, file)
+		}
+	}
+	for words := range where {
+		if !seen[words] {
+			t.Errorf("the FAQ no longer quotes %q", words)
 		}
 	}
 }
