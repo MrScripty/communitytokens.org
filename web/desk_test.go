@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+// TestDeskBars: every title bar of the desk begins with the picture of its window, as those of the site do (ADR
+// 0091), and the site has that picture.
+func TestDeskBars(t *testing.T) {
+	bars := regexp.MustCompile(`class="titlebar">\s*(<[^>]*>)`).FindAllStringSubmatch(deskSource, -1)
+	picture := regexp.MustCompile(`^<img src="/([^"]+)" width="\d+" height="\d+" alt="">$`)
+	for _, bar := range bars {
+		m := picture.FindStringSubmatch(bar[1])
+		if m == nil {
+			t.Errorf("a title bar begins with %s, want its picture", bar[1])
+		} else if name := strings.Replace(m[1], "{{.Entry.Category.Word}}", "game", 1); len(read(t, name)) == 0 {
+			t.Errorf("the site has no %s", m[1])
+		}
+	}
+	if len(bars) < 14 {
+		t.Errorf("the desk has %d title bars, so the check looks past them", len(bars))
+	}
+}
+
 // TestDeskSheets: every page of the steward's desk, and what stands in its frames, takes the windows, buttons and
 // fields from the frame's sheet, ahead of all others, and the desk's host serves each sheet that they name. The
 // page of an entry stands there without a script.

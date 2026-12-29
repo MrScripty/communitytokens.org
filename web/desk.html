@@ -28,7 +28,7 @@
 {{define "desk-door"}}{{template "desk-head" .}}
 <main id="main" class="narrow">
 <section class="window" aria-labelledby="door-title">
-  <div class="titlebar"><h1 id="door-title">{{if .Register}}A new passkey{{else}}The desk is closed{{end}}</h1></div>
+  <div class="titlebar"><img src="/img/icons/shield-check-24.png" width="24" height="24" alt=""><h1 id="door-title">{{if .Register}}A new passkey{{else}}The desk is closed{{end}}</h1></div>
   <div class="in">
   {{if .Register}}
     <p>Type the code that <code>deploy/admin.sh desk-code</code> printed. It works once, for 10 minutes. Then this device asks for your face, your finger or its own code.</p>
@@ -50,7 +50,7 @@
 {{define "desk-word"}}{{template "desk-head" .}}
 <main id="main" class="narrow">
 <section class="window" aria-labelledby="word-title">
-  <div class="titlebar"><h1 id="word-title">{{.Head}}</h1></div>
+  <div class="titlebar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><h1 id="word-title">{{.Head}}</h1></div>
   <div class="in"><p>{{.Text}}</p><a class="btn wide-btn" href="{{.Back}}">{{.Way}}</a></div>
 </section>
 </main>
@@ -64,19 +64,19 @@
 <main id="main" class="lists">
 <h1 class="visually-hidden">The steward's desk</h1>
 <section class="window" id="queue" aria-labelledby="queue-title">
-  <div class="titlebar"><h2 id="queue-title">What waits</h2></div>
+  <div class="titlebar"><img src="/img/icons/transcript-24.png" width="24" height="24" alt=""><h2 id="queue-title">What waits</h2></div>
   <div class="in">{{if .Queue}}<ul class="cards">{{range .Queue}}{{template "desk-card" .}}{{end}}</ul>{{else}}<p>Every entry has its answer. A mail comes when a maker sends the next one.</p>{{end}}</div>
 </section>
 {{if .Undos}}<section class="window" aria-labelledby="undo-title">
-  <div class="titlebar"><h2 id="undo-title">Decided a moment ago</h2></div>
+  <div class="titlebar"><img src="/img/showcase/icon-activity.svg" width="20" height="20" alt=""><h2 id="undo-title">Decided a moment ago</h2></div>
   <div class="in"><ul class="undos">{{range .Undos}}<li><p><b><bdi>{{.Title}}</bdi></b> {{.Did}}.</p>{{template "desk-undo" .}}</li>{{end}}</ul></div>
 </section>{{end}}
 <section class="window" id="shelf" aria-labelledby="shelf-title">
-  <div class="titlebar"><h2 id="shelf-title">On the shelf</h2></div>
+  <div class="titlebar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><h2 id="shelf-title">On the shelf</h2></div>
   <div class="in">{{if .Live}}<ul class="cards">{{range .Live}}{{template "desk-card" .}}{{end}}</ul>{{else}}<p>The shelf waits for the first work of another maker.</p>{{end}}</div>
 </section>
 <section class="window" id="mails" aria-labelledby="mails-title">
-  <div class="titlebar"><h2 id="mails-title">The mails</h2></div>
+  <div class="titlebar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="mails-title">The mails</h2></div>
   <div class="in">
     {{if .Mails.On}}
     <p>{{if .Mails.Last}}The last one went out {{.Mails.Last}}.{{else}}The first one is still to come.{{end}}{{if .Mails.Waiting}} {{if eq .Mails.Waiting 1}}One waits{{else}}{{.Mails.Waiting}} wait{{end}} to be sent, which happens each minute.{{end}}</p>
@@ -111,7 +111,7 @@
 {{define "desk-side"}}<label data-side="{{.N}}"><input type="radio" name="side" value="{{.N}}"{{if .On}} checked{{end}}><span class="visually-hidden">Side {{.N}}</span></label>{{end}}
 
 {{define "desk-dress"}}
-<details class="window dress"{{if .DressOpen}} open{{end}}><summary class="titlebar"><h2>Dress the {{.Entry.Category.Object}}</h2><span class="so" id="so">{{.Dress.Words}}</span></summary>
+<details class="window dress"{{if .DressOpen}} open{{end}}><summary class="titlebar"><img src="/img/showcase/icon-art.svg" width="20" height="20" alt=""><h2>Dress the {{.Entry.Category.Object}}</h2><span class="so" id="so">{{.Dress.Words}}</span></summary>
   <div class="in">
     <p class="mini needs-js"><img id="mini" src="/e/{{.Revision}}/box?{{.QueryURL}}" width="96" height="128" alt=""><span>The front as you dress it</span></p>
     <fieldset{{if not .Dress.Lettered}} disabled{{end}}><legend>Lettering</legend>
@@ -175,7 +175,7 @@
 <form id="dress" method="post" action="/e/{{.Revision}}/approve">
 {{template "desk-dress" .}}
 <section class="window checks" aria-labelledby="check-title">
-  <div class="titlebar"><h2 id="check-title">Look before you decide</h2></div>
+  <div class="titlebar"><img src="/img/icons/shield-check-24.png" width="24" height="24" alt=""><h2 id="check-title">Look before you decide</h2></div>
   <div class="in"><ul>
     <li><label><input type="checkbox"><span>It is the {{.Entry.Category.Spoken}} that the words and the picture describe.</span></label></li>
     {{if .Entry.Extras}}<li><label><input type="checkbox"><span>The other links lead where their names say.</span></label></li>{{end}}
@@ -191,7 +191,7 @@
 {{end}}{{template "desk-tail" .}}{{end}}
 
 {{define "desk-sheet"}}
-<div class="titlebar"><h2 id="sheet-{{.What}}-title">{{if eq .What "ask"}}Ask for a change{{else}}Decline{{end}}</h2><a class="btn small" href="/e/{{.Revision}}" data-close>Close</a></div>
+<div class="titlebar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="sheet-{{.What}}-title">{{if eq .What "ask"}}Ask for a change{{else}}Decline{{end}}</h2><a class="btn small" href="/e/{{.Revision}}" data-close>Close</a></div>
 <form class="in" method="post" action="/e/{{.Revision}}/{{.What}}">
   {{with .Fault}}<p class="fault" role="alert">{{.}}</p>{{end}}
   <div class="reasons" role="group" aria-label="Ready words">{{range .Ready}}<button type="button" class="btn small needs-js" data-ready>{{.}}</button>{{end}}</div>
@@ -233,7 +233,7 @@
   {{with .Undo}}{{template "desk-undo" .}}{{end}}
 </section>
 
-<section class="window" aria-labelledby="front-title"><div class="titlebar"><h2 id="front-title">{{if .Front}}It stands in front{{else}}Put it in front{{end}}</h2></div>
+<section class="window" aria-labelledby="front-title"><div class="titlebar"><img src="/img/showcase/icon-other.svg" width="20" height="20" alt=""><h2 id="front-title">{{if .Front}}It stands in front{{else}}Put it in front{{end}}</h2></div>
 <div class="in">
   {{if .Front}}<p>{{with .Front.Until}}Until {{.}}{{else}}Until you stop it{{end}}{{if .Front.Big}}, as the big {{.Entry.Category.Object}} of the landing page{{end}}.</p>
   <form method="post" action="/n/{{.Entry.Name}}/unfront"><button class="btn wide-btn">Stop it</button></form>
@@ -247,7 +247,7 @@
   </form>{{end}}
 </div></section>
 
-<section class="window" aria-labelledby="share-title"><div class="titlebar"><h2 id="share-title">Tell people</h2></div><div class="in">
+<section class="window" aria-labelledby="share-title"><div class="titlebar"><img src="/img/icons/people-star-24.png" width="24" height="24" alt=""><h2 id="share-title">Tell people</h2></div><div class="in">
   <p class="url" id="share">{{.Share}}</p>
   <div class="pair"><button type="button" class="btn needs-js" data-share="share" hidden>Share</button><button type="button" class="btn needs-js" data-copy="share">Copy</button><a class="btn" href="{{.Share}}" target="_blank" rel="noopener">See its page</a></div>
 </div></section>
@@ -258,7 +258,7 @@
 {{template "desk-dress" .}}
 </form>
 
-<section class="window" aria-labelledby="down-title"><div class="titlebar"><h2 id="down-title">Take it down</h2></div><div class="in">
+<section class="window" aria-labelledby="down-title"><div class="titlebar"><img src="/img/icons/tools-24.png" width="24" height="24" alt=""><h2 id="down-title">Take it down</h2></div><div class="in">
   <p>Visitors stop seeing it at once.{{if .Next}} The change that waits goes too.{{end}} You can undo it for 30 minutes.</p>
   <form method="post" action="/n/{{.Entry.Name}}/remove"><button class="btn wide-btn">Take it down</button></form></div></section>
 </div>
