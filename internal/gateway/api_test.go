@@ -314,7 +314,7 @@ func TestClientIP(t *testing.T) {
 		if tc.xff != "" {
 			r.Header.Set("X-Forwarded-For", tc.xff)
 		}
-		if got := clientIP(r); got != tc.want {
+		if got := new(Gateway).clientIP(r); got != tc.want {
 			t.Errorf("%s with %q: got %q want %q", tc.remote, tc.xff, got, tc.want)
 		}
 	}

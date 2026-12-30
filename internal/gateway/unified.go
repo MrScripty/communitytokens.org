@@ -267,6 +267,14 @@ func parameterCount(s string) (n float64, ok bool) {
 	return v, true
 }
 
+// unifiedCORS lets any web app call the pool, with a key and no browser credentials (ADR 0065).
+func unifiedCORS(hd http.Header) {
+	hd.Set("Access-Control-Allow-Origin", "*")
+	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-CT-Node-Kind")
+	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	hd.Set("Access-Control-Expose-Headers", headerExposeList)
+}
+
 // serveUnified handles the pool-level OpenAI-compatible /v1 API on gateway.<Domain> and <Domain>.
 // It keeps per-box endpoints untouched while routing across online dedicated boxes (and opt-in
 // vouched BrowserNode.exe tabs when requested explicitly).
@@ -276,10 +284,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	start := p.now()
 
 	hd := w.Header()
-	hd.Set("Access-Control-Allow-Origin", "*") // any web app, with a key and no browser credentials (ADR 0065)
-	hd.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-CT-Node-Kind")
-	hd.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	hd.Set("Access-Control-Expose-Headers", headerExposeList)
+	unifiedCORS(hd)
 	hd.Set("X-Content-Type-Options", "nosniff")
 	hd.Set("Cache-Control", "no-store")
 	if r.Method == http.MethodOptions {

@@ -1,15 +1,19 @@
 package gateway
 
 import (
+	"bytes"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/past5/communitytokens.org/web"
 )
 
 // TestTrustedProxiesClientIP (#512): when trusted proxy CIDRs are configured, clientIP peels
@@ -123,122 +127,430 @@ func TestTrustedProxiesClientIP(t *testing.T) {
 		"X-Forwarded-For", "203.0.113.51, 172.31.0.10").want(t, http.StatusOK)
 }
 
-// TestFloodLimiterBoundedMemory (#512): the per-IP token bucket enforces burst and sustained rates,
-// returns positive Retry-After durations, refills over time, and caps memory to maxEntries under
-// high-cardinality address floods.
-func TestFloodLimiterBoundedMemory(t *testing.T) {
+// TestDeskBehindProxy: the desk counts the tries of whoever stands behind the proxy in front, each on their own.
+func TestDeskBehindProxy(t *testing.T) {
 	t.Parallel()
-	t0 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
-	l := newIPFloodLimiter(64)
-
-	// Burst of 5 at 60/min (1/s): 5 succeed, 6th waits 1s.
-	for i := 0; i < 5; i++ {
-		if wait := l.allow("203.0.113.1", t0, 60, 5); wait != 0 {
-			t.Fatalf("hit %d: got wait %v, want 0", i+1, wait)
+	e := newGatewayEnv(t, newFakeClock(), func(g *Gateway) { g.ShowcaseEntries = true })
+	if err := e.gw.SetTrustedProxies([]string{"172.31.0.0/16"}); err != nil {
+		t.Fatal(err)
+	}
+	try := func(addr string) int {
+		r := atHost(t, "POST", "steward.communitytokens.org", "/sign-in/start", addr+", 172.31.0.9")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		return e.serve(r).status
+	}
+	for n := range deskTriesPerMinute + 1 {
+		if refused := try("203.0.113.5") == http.StatusTooManyRequests; refused != (n == deskTriesPerMinute) {
+			t.Fatalf("try %d: refused %v", n+1, refused)
 		}
 	}
-	if wait := l.allow("203.0.113.1", t0, 60, 5); wait <= 0 || wait > time.Second {
-		t.Fatalf("6th hit: got wait %v, want (0, 1s]", wait)
+	if got := try("203.0.113.6"); got == http.StatusTooManyRequests {
+		t.Error("somebody else behind the same proxy was refused")
 	}
-	// After 1 second, one token has refilled.
-	if wait := l.allow("203.0.113.1", t0.Add(time.Second), 60, 5); wait != 0 {
-		t.Fatalf("after 1s refill: got wait %v, want 0", wait)
+}
+
+// TestFloodTable (#512): a bucket refills with time, says how long to wait, and the table keeps to its size:
+// the address that has been away longest makes room, and one that keeps asking stays.
+func TestFloodTable(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	l := newFloodTable(64)
+	const perMinute = 60
+	for i := range perMinute {
+		if wait := l.spend("203.0.113.1", t0, perMinute, 1); wait != 0 {
+			t.Fatalf("call %d: got wait %v, want 0", i+1, wait)
+		}
 	}
-	if wait := l.allow("203.0.113.1", t0.Add(time.Second), 60, 5); wait <= 0 {
-		t.Fatalf("immediate repeat after refill: got wait %v, want > 0", wait)
+	if wait := l.spend("203.0.113.1", t0, perMinute, 1); wait != time.Second {
+		t.Fatalf("the call after the last: got wait %v, want 1s", wait)
+	}
+	if wait := l.spend("203.0.113.1", t0, perMinute, 20); wait != 20*time.Second {
+		t.Fatalf("a dear request: got wait %v, want 20s", wait)
+	}
+	if wait := l.spend("203.0.113.1", t0.Add(time.Second), perMinute, 1); wait != 0 {
+		t.Fatalf("a second later: got wait %v, want 0", wait)
+	}
+	if wait := l.spend("203.0.113.1", t0.Add(time.Second), perMinute, 1); wait == 0 {
+		t.Fatal("a second later the second call passed too")
+	}
+	// What costs more than a whole minute waits for a full bucket, and then passes.
+	if wait := l.spend("203.0.113.2", t0, 10, 20); wait != 0 {
+		t.Fatalf("a dear request on a full small bucket: got wait %v, want 0", wait)
 	}
 
-	// Distributed flood of 500 distinct IPs must never exceed maxEntries (64).
-	for i := 0; i < 500; i++ {
-		ip := fmt.Sprintf("198.51.%d.%d", i/250, i%250)
-		_ = l.allow(ip, t0.Add(2*time.Second), 60, 5)
+	// 500 more addresses come by, while the first keeps asking.
+	for i := range 500 {
+		l.spend(fmt.Sprintf("198.51.%d.%d", i/250, i%250), t0.Add(time.Second), perMinute, 1)
+		if l.spend("203.0.113.1", t0.Add(time.Second), perMinute, 1) == 0 {
+			t.Fatalf("after %d other addresses the spent one started afresh", i+1)
+		}
 		if n := l.size(); n > 64 {
-			t.Fatalf("after %d unique IPs: size = %d, exceeds maxEntries 64", i+1, n)
+			t.Fatalf("after %d addresses the table holds %d, over its 64", i+1, n)
 		}
 	}
 }
 
-// TestPublicFloodLimits (#512): unauthenticated reads, binary downloads and WebSocket handshakes
-// enforce per-IP flood limits with 429 and Retry-After while leaving other clients and the internal
-// TLS-ask listener unaffected.
-func TestPublicFloodLimits(t *testing.T) {
+// from is an address with X-Forwarded-For as Caddy writes it, for do.
+func from(addr string) []string { return []string{"X-Forwarded-For", addr} }
+
+// atHost is a request to one of the gateway's hosts, as Caddy hands it over.
+func atHost(t *testing.T, method, host, path, addr string) *http.Request {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, "http://"+host+path, nil)
+	r.RemoteAddr = "127.0.0.1:1024"
+	r.Header.Set("X-Forwarded-For", addr)
+	return r
+}
+
+// TestFloodPrices (#512, ADR 0102): a network address has so many calls a minute. A file of a page costs it a
+// tenth of a call and a program 20 calls, so a visitor hardly spends anything and nobody asks without end.
+func TestFloodPrices(t *testing.T) {
 	t.Parallel()
-	t0 := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	fc := newFakeClock()
-	fc.set(t0)
-	dlDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dlDir, "install.sh"), []byte("#!/bin/sh\necho ok\n"), 0o600); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ct-agent-linux-arm64"), []byte("binary"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dlDir, "ct-agent-linux-arm64"), []byte("binary"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	e := newGatewayEnv(t, fc, func(g *Gateway) {
-		g.DLDir = dlDir
-	})
-
-	// admin ip-rate lowers the general per-IP limit live; out-of-range values are refused.
-	for _, bad := range [][]string{{"ip-rate"}, {"ip-rate", "5"}, {"ip-rate", "60001"}, {"ip-rate", "abc"}} {
-		if _, err := e.admin(bad...); err == nil {
-			t.Errorf("admin %v succeeded, want error", bad)
+	e := newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.DLDir, g.Site, g.Chat, g.ShowcaseEntries = dir, web.Handler(), web.Chat(), true })
+	e.mustAdmin("ip-rate", "60")
+	const apex, unified, box, desk = "communitytokens.org", "gateway.communitytokens.org", "maple.communitytokens.org", "steward.communitytokens.org"
+	for i, tc := range []struct {
+		name, method, host, path string
+		pass                     int // requests of a minute, from an address that asks for this alone
+	}{
+		{"an API read", "GET", apex, "/api/boxes", 60},
+		{"a page that is written for each visitor", "GET", apex, "/", 60},
+		{"a pool call", "POST", apex, "/v1/chat/completions", 60},
+		{"a pool call on the gateway's own host", "POST", unified, "/v1/chat/completions", 60},
+		{"a call to a box", "POST", box, "/v1/chat/completions", 60},
+		{"a box's page", "GET", box, "/", 60},
+		{"the desk", "GET", desk, "/", 60},
+		{"an agent", "GET", apex, "/agent/connect", 60},
+		{"a shared tab", "GET", apex, "/agent/browser", 60},
+		{"an Execution Node", "GET", apex, "/exec/connect", 60},
+		{"a style sheet", "GET", apex, "/style.css", 600},
+		{"a picture", "GET", apex, "/img/logo.png", 600},
+		{"a file of the messenger", "GET", apex, "/_/messenger.js", 600},
+		{"an address that leads nowhere", "GET", apex, "/nowhere", 600},
+		{"a program", "GET", apex, "/dl/ct-agent-linux-arm64", 3},
+		{"the model runner of a shared tab", "GET", apex, "/vendor/web-llm.js", 3},
+	} {
+		addr := fmt.Sprintf("203.0.113.%d", i+1)
+		for n := range tc.pass {
+			if got := e.serve(atHost(t, tc.method, tc.host, tc.path, addr)); got.status == http.StatusTooManyRequests {
+				t.Errorf("%s: request %d met 429, want %d to pass", tc.name, n+1, tc.pass)
+				break
+			}
+		}
+		got := e.serve(atHost(t, tc.method, tc.host, tc.path, addr))
+		got.wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
+		if s, err := strconv.Atoi(got.hdr.Get("Retry-After")); err != nil || s < 1 {
+			t.Errorf("%s: Retry-After = %q, want whole seconds", tc.name, got.hdr.Get("Retry-After"))
 		}
 	}
-	out := e.mustAdmin("ip-rate", "12")
-	if !strings.Contains(out, "12") {
-		t.Errorf("admin ip-rate 12 output = %q", out)
-	}
-
-	// With ip-rate 12: 12 public reads succeed for one IP, the 13th returns 429 with
-	// Retry-After and JSON error.
-	for i := 0; i < 12; i++ {
-		e.do("GET", "/api/boxes", nil, "X-Forwarded-For", "203.0.113.10").want(t, http.StatusOK)
-	}
-	limited := e.do("GET", "/api/boxes", nil, "X-Forwarded-For", "203.0.113.10")
-	limited.wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
-	if ra, err := strconv.Atoi(limited.hdr.Get("Retry-After")); err != nil || ra < 1 {
-		t.Errorf("Retry-After = %q (%v), want positive integer seconds", limited.hdr.Get("Retry-After"), err)
-	}
-	// Another IP is unaffected.
-	e.do("GET", "/api/boxes", nil, "X-Forwarded-For", "203.0.113.11").want(t, http.StatusOK)
-	// Internal TLS-ask listener is unaffected.
+	// Another address has its own count, and time gives a call back.
+	e.do("GET", "/api/boxes", nil, from("198.51.100.1")...).want(t, http.StatusOK)
+	fc.set(fc.Now().Add(time.Second))
+	e.do("GET", "/api/boxes", nil, from("203.0.113.1")...).want(t, http.StatusOK)
+	e.do("GET", "/api/boxes", nil, from("203.0.113.1")...).want(t, http.StatusTooManyRequests)
+	// Caddy's question about a certificate stands outside.
 	req, err := http.NewRequestWithContext(t.Context(), "GET", e.internal.URL+"/internal/tls-ask?domain=communitytokens.org", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	doReq(t, req).want(t, http.StatusOK)
+}
 
-	// Advancing clock past one token interval restores 200.
-	fc.set(t0.Add(6 * time.Second))
-	e.do("GET", "/api/boxes", nil, "X-Forwarded-For", "203.0.113.10").want(t, http.StatusOK)
+// TestIPRateSwitch (#512): admin ip-rate changes the limit without a restart, and --clear goes back to the default.
+func TestIPRateSwitch(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	for _, bad := range [][]string{{"ip-rate"}, {"ip-rate", "5"}, {"ip-rate", "60001"}, {"ip-rate", "abc"}} {
+		if _, err := e.admin(bad...); err == nil {
+			t.Errorf("admin %v succeeded, want error", bad)
+		}
+	}
+	reads := func(addr string, n int) (passed int) {
+		for range n {
+			if e.serve(atHost(t, "GET", "communitytokens.org", "/api/badges", addr)).status == http.StatusOK {
+				passed++
+			}
+		}
+		return passed
+	}
+	if got := reads("203.0.113.1", 20); got != 20 {
+		t.Fatalf("under the default %d of 20 reads passed", got)
+	}
+	if out := e.mustAdmin("ip-rate", "12"); !strings.Contains(out, "12") {
+		t.Errorf("admin ip-rate 12 says %q", out)
+	}
+	fc.set(fc.Now().Add(capTTL))
+	if got := reads("203.0.113.2", 20); got != 12 {
+		t.Errorf("under ip-rate 12, %d of 20 reads passed, want 12", got)
+	}
+	if out := e.mustAdmin("ip-rate", "--clear"); !strings.Contains(out, strconv.Itoa(DefaultIPRatePerMinute)) {
+		t.Errorf("admin ip-rate --clear says %q", out)
+	}
+	fc.set(fc.Now().Add(capTTL))
+	if got := reads("203.0.113.3", DefaultIPRatePerMinute+1); got != DefaultIPRatePerMinute {
+		t.Errorf("under the default %d reads passed, want %d", got, DefaultIPRatePerMinute)
+	}
+}
 
-	// Clearing ip-rate restores the 600/min default.
-	clearOut := e.mustAdmin("ip-rate", "--clear")
-	if !strings.Contains(clearOut, "600") {
-		t.Errorf("admin ip-rate --clear output = %q", clearOut)
+// TestIPRateReadFails: when the database cannot say what ip-rate is, the last value holds, and the next requests
+// do not each ask it again.
+func TestIPRateReadFails(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	e.mustAdmin("ip-rate", "77")
+	if got := e.gw.ipRateNow(t.Context()); got != 77 {
+		t.Fatalf("ip-rate = %d, want 77", got)
 	}
-	fc.set(t0.Add(10 * time.Second)) // past capTTL so cached ip-rate refreshes
+	if err := e.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fc.set(fc.Now().Add(capTTL))
+	if got := e.gw.ipRateNow(t.Context()); got != 77 {
+		t.Errorf("with the database gone ip-rate = %d, want 77", got)
+	}
+	if !e.gw.ipRateAt.Equal(fc.Now()) {
+		t.Errorf("the failed read left the time of the last read at %v, so every request reads again", e.gw.ipRateAt)
+	}
+	// A slow read holds up nobody else.
+	fc.set(fc.Now().Add(capTTL))
+	e.gw.ipRateMu.Lock()
+	defer e.gw.ipRateMu.Unlock()
+	got := make(chan int, 1)
+	go func() { got <- e.gw.ipRateNow(t.Context()) }()
+	select {
+	case n := <-got:
+		if n != 77 {
+			t.Errorf("while another request reads, ip-rate = %d, want 77", n)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a request waited for another one's read of ip-rate")
+	}
+}
 
-	// Download route (/dl/) enforces its tighter per-IP limit (60/min) and returns 429.
-	for i := 0; i < 60; i++ {
-		e.do("GET", "/dl/ct-agent-linux-arm64", nil, "X-Forwarded-For", "203.0.113.20").want(t, http.StatusOK)
+// TestFloodAnswersOtherSites (ADR 0065, ADR 0060): a page of another site can read a refusal, and its browser's
+// question before a call is always answered.
+func TestFloodAnswersOtherSites(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, newFakeClock(), quietHub)
+	e.mustAdmin("ip-rate", "10")
+	for i, tc := range []struct{ host, path, origin string }{
+		{"gateway.communitytokens.org", "/v1/models", "*"},
+		{"communitytokens.org", "/v1/models", "*"},
+		{"maple.communitytokens.org", "/v1/models", "https://communitytokens.org"},
+		{"communitytokens.org", "/api/boxes", "*"},
+	} {
+		addr := fmt.Sprintf("203.0.113.%d", i+1)
+		var got apiResp
+		for range 11 {
+			got = e.serve(atHost(t, "GET", tc.host, tc.path, addr))
+		}
+		got.want(t, http.StatusTooManyRequests)
+		if o := got.hdr.Get("Access-Control-Allow-Origin"); o != tc.origin {
+			t.Errorf("a refusal at %s%s: Access-Control-Allow-Origin = %q, want %q", tc.host, tc.path, o, tc.origin)
+		}
+		if x := got.hdr.Get("Access-Control-Expose-Headers"); !strings.Contains(x, "Retry-After") {
+			t.Errorf("a refusal at %s%s exposes %q, and a page needs Retry-After", tc.host, tc.path, x)
+		}
+		if !strings.HasPrefix(tc.path, "/v1/") {
+			continue
+		}
+		for range 20 {
+			ask := e.serve(atHost(t, "OPTIONS", tc.host, tc.path, addr)).want(t, http.StatusNoContent)
+			if o := ask.hdr.Get("Access-Control-Allow-Origin"); o != tc.origin {
+				t.Fatalf("a preflight at %s: Access-Control-Allow-Origin = %q, want %q", tc.host, o, tc.origin)
+			}
+		}
 	}
-	dlLimited := e.do("GET", "/dl/ct-agent-linux-arm64", nil, "X-Forwarded-For", "203.0.113.20")
-	dlLimited.want(t, http.StatusTooManyRequests)
-	if ra, err := strconv.Atoi(dlLimited.hdr.Get("Retry-After")); err != nil || ra < 1 {
-		t.Errorf("download Retry-After = %q, want positive integer", dlLimited.hdr.Get("Retry-After"))
+	// The desk and the site's other answers are for their own pages.
+	for range 11 {
+		e.serve(atHost(t, "GET", "communitytokens.org", "/api/badges", "203.0.113.50"))
 	}
-	e.do("GET", "/dl/ct-agent-linux-arm64", nil, "X-Forwarded-For", "203.0.113.21").want(t, http.StatusOK)
+	if o := e.serve(atHost(t, "GET", "communitytokens.org", "/api/badges", "203.0.113.50")).hdr.Get("Access-Control-Allow-Origin"); o != "" {
+		t.Errorf("a refusal at /api/badges allows %q", o)
+	}
+}
 
-	// Agent and execution-node handshake routes enforce their tighter per-IP burst (20) before
-	// hitting SQLite/upgrade logic.
-	for i := 0; i < 20; i++ {
-		e.do("GET", "/agent/connect", nil, "X-Forwarded-For", "203.0.113.30").want(t, http.StatusUnauthorized)
+// TestLimitsCountNetworks: an IPv6 network of 64 bits is one customer, so every limit counts its addresses as
+// one, and the network next door as another.
+func TestLimitsCountNetworks(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, newFakeClock())
+	e.mustAdmin("ip-rate", "30")
+	v6 := func(network, n int) string { return fmt.Sprintf("2001:db8:0:%x::%x", network, n+1) }
+	passed := 0
+	for n := range 40 {
+		if e.serve(atHost(t, "GET", "communitytokens.org", "/api/badges", v6(1, n))).status == http.StatusOK {
+			passed++
+		}
 	}
-	wsLimited := e.do("GET", "/agent/connect", nil, "X-Forwarded-For", "203.0.113.30")
-	wsLimited.wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
-	if ra, err := strconv.Atoi(wsLimited.hdr.Get("Retry-After")); err != nil || ra < 1 {
-		t.Errorf("connect Retry-After = %q, want positive integer", wsLimited.hdr.Get("Retry-After"))
+	if passed != 30 {
+		t.Errorf("%d reads passed from 40 addresses of one network, want 30", passed)
 	}
-	e.do("GET", "/agent/connect", nil, "X-Forwarded-For", "203.0.113.31").want(t, http.StatusUnauthorized)
+	e.serve(atHost(t, "GET", "communitytokens.org", "/api/badges", v6(2, 0))).want(t, http.StatusOK)
+
+	// Keys an hour, counted from the database.
+	for n := range 6 {
+		want := http.StatusOK
+		if n == 5 {
+			want = http.StatusTooManyRequests
+		}
+		e.do("POST", "/api/keys", map[string]any{"accept": true}, from(v6(3, n))...).want(t, want)
+	}
+	// Starts for a new box with an owner key in place of an invite.
+	for n := range enrollUninvitedIPPerMinute + 1 {
+		got := e.do("POST", "/api/enroll/start", map[string]any{"box": "maple-box", "owner_key": "ctk_wrong"}, from(v6(4, n))...)
+		if refused := got.status == http.StatusTooManyRequests; refused != (n == enrollUninvitedIPPerMinute) {
+			t.Fatalf("start %d from one network: %d %s", n+1, got.status, got.body)
+		}
+	}
+}
+
+// TestLimitsUseTheNetwork: a limit that counted clientIP itself would let one IPv6 network pass it, so the other
+// files of this package know clientNetwork alone.
+func TestLimitsUseTheNetwork(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "hardening.go" {
+			continue
+		}
+		src, err := os.ReadFile(f) //nolint:gosec // G304: a file of this package
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(src, []byte("clientIP")) {
+			t.Errorf("%s uses clientIP: count by clientNetwork", f)
+		}
+	}
+}
+
+// visitOf is what a browser asks for when it opens the landing page for the first time: the page, every file that
+// the page and its style sheets name, the 40 covers of a full showcase, and the reads of its scripts. The files come
+// from the page itself, so a page that grows makes this test stricter.
+func visitOf(t *testing.T, e *gwEnv) (files, reads []string) {
+	t.Helper()
+	const fetch = "10.99.0.1"
+	seen := map[string]bool{}
+	named := regexp.MustCompile(`["'( ](/[A-Za-z0-9_@./-]+\.(?:css|js|png|webp|svg|jpg|ttf|woff2))`)
+	var add func(body []byte)
+	add = func(body []byte) {
+		for _, m := range named.FindAllSubmatch(body, -1) {
+			p := string(m[1])
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			got := e.serve(atHost(t, "GET", "communitytokens.org", p, fetch))
+			if got.status != http.StatusOK {
+				continue // a path that a script puts together
+			}
+			files = append(files, p)
+			if strings.HasSuffix(p, ".css") {
+				add(got.body)
+			}
+		}
+	}
+	add(e.serve(atHost(t, "GET", "communitytokens.org", "/", fetch)).want(t, http.StatusOK).body)
+	if len(files) < 60 {
+		t.Fatalf("the landing page names %d files, and a browser asked for 83", len(files))
+	}
+	for i := range 40 {
+		reads = append(reads, fmt.Sprintf("/api/showcase/entries/entry-%d/cover", i))
+	}
+	return files, append(reads, "/", "/api/stats", "/api/boxes", "/api/activity", "/api/heroes", "/api/site", "/api/constellation", "/_/visit")
+}
+
+// TestVenueArrives (ADR 0102): people behind one Wi-Fi open the landing page for the first time and stay, and every
+// request of theirs is answered. So is every one of 30 open dashboards, 200 computers that come back at once after a
+// deploy, and a workshop that installs the program.
+func TestVenueArrives(t *testing.T) {
+	t.Parallel()
+	const venue = "203.0.113.7"
+	setUp := func(t *testing.T) (*gwEnv, *fakeClock) {
+		fc := newFakeClock()
+		return newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.Site, g.Chat = web.Handler(), web.Chat() }), fc
+	}
+	// ask sends the requests of one second and counts the refusals.
+	ask := func(t *testing.T, e *gwEnv, method string, paths ...string) (refused int) {
+		for _, p := range paths {
+			if e.serve(atHost(t, method, "communitytokens.org", p, venue)).status == http.StatusTooManyRequests {
+				refused++
+			}
+		}
+		return refused
+	}
+	for _, tc := range []struct {
+		name         string
+		people, over int // so many people arrive over so many seconds
+	}{
+		{"30 people in a minute", 30, 60},
+		{"30 people in five seconds", 30, 5},
+		{"100 people in two minutes", 100, 120},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e, fc := setUp(t)
+			files, reads := visitOf(t, e)
+			polls := []string{"/api/stats", "/api/boxes", "/api/activity"} // every 10 seconds
+			refused, sent, begin := 0, 0, fc.Now()
+			for s := range tc.over + 120 {
+				fc.set(begin.Add(time.Duration(s) * time.Second))
+				for i := range tc.people {
+					switch stay := s - i*tc.over/tc.people; {
+					case stay == 0:
+						refused += ask(t, e, "GET", files...) + ask(t, e, "GET", reads...)
+						sent += len(files) + len(reads)
+					case stay > 0 && stay%10 == 0:
+						refused += ask(t, e, "GET", polls...)
+						sent += len(polls)
+					}
+				}
+			}
+			t.Logf("%d requests, %d refused", sent, refused)
+			if refused != 0 {
+				t.Errorf("%d of %d requests met 429", refused, sent)
+			}
+		})
+	}
+	t.Run("30 dashboards", func(t *testing.T) {
+		t.Parallel()
+		e, fc := setUp(t)
+		begin := fc.Now()
+		for s := range 300 { // one asked 179 times a minute when the reader counted: 3 a second
+			fc.set(begin.Add(time.Duration(s) * time.Second))
+			for range 30 {
+				if ask(t, e, "GET", "/api/stats", "/api/boxes", "/api/activity") != 0 {
+					t.Fatalf("a dashboard met 429 after %d s", s)
+				}
+			}
+		}
+	})
+	t.Run("200 computers come back at once", func(t *testing.T) {
+		t.Parallel()
+		e, _ := setUp(t)
+		for range 200 {
+			if ask(t, e, "GET", "/agent/connect", "/exec/connect") != 0 {
+				t.Fatal("a computer met 429")
+			}
+		}
+	})
+	t.Run("100 installs at once", func(t *testing.T) {
+		t.Parallel()
+		e, _ := setUp(t)
+		for i := range 100 {
+			if ask(t, e, "GET", "/install.sh", "/dl/SHA256SUMS", "/dl/ct-agent-darwin-arm64") != 0 {
+				t.Fatalf("install %d met 429", i+1)
+			}
+		}
+	})
 }
