@@ -57,7 +57,7 @@ func startPremieres(t *testing.T) *site {
 	cover := image.NewRGBA(image.Rect(0, 0, 720, 960))
 	for y := range 960 {
 		for x := range 720 {
-			cover.SetRGBA(x, y, color.RGBA{uint8(40 + y/8), uint8(60 + x/6), 150, 255}) //nolint:gosec // both stay under 256
+			cover.SetRGBA(x, y, color.RGBA{uint8(40 + y/8), uint8(60 + x/6), 150, 255})
 		}
 	}
 	var pic bytes.Buffer

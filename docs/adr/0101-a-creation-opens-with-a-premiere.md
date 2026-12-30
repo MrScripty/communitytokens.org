@@ -44,5 +44,5 @@ as it is.
 
 - **The opening on the entry's page.** That page would carry the cinema for good, each visit there would begin with it,
   and one address has one preview.
-- **Starting the opening at the end of the page.** The last picture flashed up before the first one.
-- **An end by a timer.** It ran out in a background tab before anybody had seen anything.
+- **Starting the opening at the end of the page.** The last picture would flash up before the first one.
+- **An end by a timer.** It would run out in a background tab before anybody had seen anything.
