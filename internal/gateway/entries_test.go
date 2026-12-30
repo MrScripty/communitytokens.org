@@ -86,6 +86,7 @@ func (e entryEnv) decide(revision, state, reason string, pool bool) {
 type entryJSON struct {
 	Revision, Name, State, Reason, Kind, Title, Line, Address, By, Made, Cover string
 	Trailer, Shop                                                              string
+	CreatedWith                                                                string `json:"created_with"`
 	Pool, Paid                                                                 bool
 	ClaimsPool                                                                 bool       `json:"claims_pool"`
 	SentAt                                                                     *time.Time `json:"sent_at"`

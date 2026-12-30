@@ -149,6 +149,7 @@ type DeskEntry struct {
 
 	// The three links, spelled out in ASCII. The last two are empty where the maker gave none.
 	Address, Trailer, Shop string
+	CreatedWith            string // what the maker used, in the maker's words; empty when they left it out
 
 	// Of a live entry, and of one that has its answer now.
 	Action string // where the form of the box goes

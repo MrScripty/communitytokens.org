@@ -656,7 +656,7 @@ func (d *desk) about(ctx context.Context, s steward, e store.ShowcaseEntry, try 
 		dress, trying = have.Dress, false
 	}
 	p := web.DeskEntry{Entry: boxed(e, dress), Revision: e.Revision, View: try.Get("view"), Query: dressQuery(dress), Trying: trying,
-		Rules: d.site + rulesPath, Sent: deskTime(e.SentAt, d.now()), Address: asciiAddress(e.Address), Trailer: asciiAddress(e.Trailer), Shop: asciiAddress(e.Shop)}
+		Rules: d.site + rulesPath, Sent: deskTime(e.SentAt, d.now()), Address: asciiAddress(e.Address), Trailer: asciiAddress(e.Trailer), Shop: asciiAddress(e.Shop), CreatedWith: e.CreatedWith}
 	if p.View != "laptop" && p.View != "page" {
 		p.View = "phone"
 	}
@@ -755,6 +755,7 @@ func entryChanges(live, e store.ShowcaseEntry) []web.DeskChange {
 	money := map[bool]string{true: "Money", false: "Free"}
 	var out []web.DeskChange
 	for _, c := range []web.DeskChange{{What: "Title", Was: live.Title, Now: e.Title}, {What: "Line", Was: live.Line, Now: e.Line}, {What: "By", Was: live.By, Now: e.By},
+		{What: "Created with", Was: live.CreatedWith, Now: e.CreatedWith},
 		{What: "Address", Was: asciiAddress(live.Address), Now: asciiAddress(e.Address)},
 		{What: "Trailer", Was: asciiAddress(live.Trailer), Now: asciiAddress(e.Trailer)}, {What: "Shop", Was: asciiAddress(live.Shop), Now: asciiAddress(e.Shop)}, {What: "Costs", Was: money[live.Paid], Now: money[e.Paid]},
 		{What: "Kind", Was: web.KindOf(live.Kind).Spoken(), Now: web.KindOf(e.Kind).Spoken()}, {What: "Made", Was: live.Made, Now: e.Made}} {

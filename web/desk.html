@@ -177,6 +177,7 @@
     <div><dt>Opens</dt><dd class="addr">{{.Address}}</dd></div>
     {{with .Trailer}}<div><dt>Trailer</dt><dd class="addr">{{.}}</dd></div>{{end}}
     {{with .Shop}}<div><dt>Shop</dt><dd class="addr">{{.}}</dd></div>{{end}}
+    {{with .CreatedWith}}<div><dt>Created with</dt><dd><bdi>{{.}}</bdi></dd></div>{{end}}
     <div><dt>Costs</dt><dd>{{.Costs}}</dd></div>
     <div><dt>Community computers</dt><dd>{{.Pool}}</dd></div>
   </dl>
