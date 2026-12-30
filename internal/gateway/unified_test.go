@@ -1605,3 +1605,66 @@ func TestLMStudioCapsStrippedAndUnsupportedCap503(t *testing.T) {
 		t.Fatalf("sole 415 candidate = %d body=%s, want 503 clean unsupported-cap message", got.status, got.body)
 	}
 }
+
+// TestAutoSpeech400OnUnmatchedModelQueuesOnBusyTTS: when real TTS boxes are busy and an unmatched
+// chat box claiming speech returns 400 ("not a text-to-speech model"), auto speech queues on the
+// busy TTS box instead of bubbling 400, and cools down (chatbox, speech) afterward.
+func TestAutoSpeech400OnUnmatchedModelQueuesOnBusyTTS(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, newFakeClock())
+
+	cTTS := unifiedCard("host-tts", []string{"kokoro"}, []string{"speech"}, func(c *proto.Card) {
+		c.Slots = 1
+	})
+	cChatMis := unifiedCard("host-mis", []string{"Qwen4-35B-A3B-oQ3e-mtp"}, []string{"chat", "speech"})
+	enTTS := e.enroll("apr", cTTS, "")
+	enMis := e.enroll("xenonite", cChatMis, "")
+
+	release := make(chan struct{})
+	firstIn := make(chan struct{})
+	var ttsCalls atomic.Int32
+	serveFakeAgent(t, e.connectCard("apr", enTTS.token, true, &cTTS), func(proto.Frame) (int, map[string]string, [][]byte) {
+		if ttsCalls.Add(1) == 1 {
+			close(firstIn)
+			<-release
+		}
+		return 200, map[string]string{"Content-Type": "audio/mpeg"}, [][]byte{[]byte("ID3ok")}
+	})
+	var misHits atomic.Int32
+	serveFakeAgent(t, e.connectCard("xenonite", enMis.token, true, &cChatMis), func(proto.Frame) (int, map[string]string, [][]byte) {
+		misHits.Add(1)
+		return http.StatusBadRequest, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"error":{"message":"Model 'Qwen4-35B-A3B-oQ3e-mtp' is not a text-to-speech model"}}`)}
+	})
+
+	key := issueConsumerKey(t, e)
+	sendSpeech := func() apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/speech",
+			strings.NewReader(`{"model":"auto","input":"hello","voice":"af_bella","response_format":"mp3"}`))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", "application/json")
+		return e.serve(r)
+	}
+
+	// Occupy apr's single slot with call 1, then send call 2 while apr is busy.
+	ch1 := make(chan apiResp, 1)
+	go func() { ch1 <- sendSpeech() }()
+	<-firstIn
+
+	ch2 := make(chan apiResp, 1)
+	go func() { ch2 <- sendSpeech() }()
+	waitFor(t, "xenonite 400 attempt", func() bool { return misHits.Load() == 1 })
+	close(release)
+
+	r1, r2 := <-ch1, <-ch2
+	if r1.status != 200 || r1.hdr.Get("X-CT-Box") != "apr" {
+		t.Fatalf("call 1: %d box=%q body=%s", r1.status, r1.hdr.Get("X-CT-Box"), r1.body)
+	}
+	if r2.status != 200 || r2.hdr.Get("X-CT-Box") != "apr" {
+		t.Fatalf("call 2 while apr busy: %d box=%q body=%s, want queued 200 on apr", r2.status, r2.hdr.Get("X-CT-Box"), r2.body)
+	}
+	if !e.gw.replicaHealth.inCooldown("xenonite", "Qwen4-35B-A3B-oQ3e-mtp", proto.CapSpeech, false, e.gw.proxy.now()) {
+		t.Fatalf("expected xenonite speech to be cooled down after 400 superseded by apr 200")
+	}
+}
