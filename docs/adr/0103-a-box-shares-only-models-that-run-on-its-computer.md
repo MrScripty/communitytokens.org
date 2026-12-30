@@ -41,20 +41,28 @@ The source was read at release 0.40.26 and on the main branch of that day.
 - **A saved configuration that names a cloud model stays as it is.** `run` leaves the model out and shares the others. The
   model is shared once its name stands for a local model.
 - **A rescan catches a model that turns remote under its name,** within `--rescan-every`, 30 s when the flag is left out.
-  On Ollama a rescan reads `/api/tags` in place of `/v1/models`: one read, as before, and the one with the mark.
+  On Ollama a rescan reads `/api/tags` in place of `/v1/models`: one read, as before, and the one with the mark. The
+  agent refuses the model's calls as soon as it has read the list, before it reads the details of any other model.
 - **A withdrawn model gets no keep-alive call.** Ollama would pass that call on too.
+- **An Ollama that fails to give its list is asked once more, and then the command ends with the reason.** That is a
+  server that answers `/api/version` and whose `/api/tags` gives no answer, half of one, none within 2 s, or a status of
+  500 or more. Its `/v1/models` has no mark, so the agent does not fall back on it. A server that has no `/api/tags`,
+  or answers it with something else, is another engine, and its models are shared as before.
 
 ## Consequences
 
 - For up to one interval after an owner puts a cloud model under the name of a shared one, a call for it can leave the
-  computer. With `--rescan-every 0` that lasts until `run` starts again. A rescan that gets no answer keeps the shared
-  set, as ADR 0030 says.
+  computer. The interval counts from the last rescan or from the start of the connection, whichever came later. With
+  `--rescan-every 0` the window lasts until `run` starts again. A rescan that gets no answer keeps the shared set, as
+  ADR 0030 says. Calls that Ollama already has carry on.
 - On Ollama 0.18.0 or later, an owner's own local model with a tag such as `mine:my-cloud` is left out. Ollama itself
   sends calls for that name away. A copy under another tag is shared.
-- The gateway cannot tell. A card holds a model's name and no mark, so a box with `ct-agent` 0.1.35 or older goes on
+- The gateway cannot tell. A card holds a model's name and no mark, so a box with a `ct-agent` older than 0.1.38 goes on
   sharing a cloud model until its owner updates.
-- When Ollama answers `/api/version` and its `/api/tags` fails, detection goes on to `/v1/models` as before and takes the
-  engine for an OpenAI-compatible server, where a cloud model has no mark.
+- `run` reads Ollama's version once, at its start. When Ollama moves from a release before 0.18.0 to a later one while
+  `run` goes on, a tag alone counts from the next start of `run`. The mark counts at every rescan.
+- A proxy in front of Ollama that drops the two fields hides the mark; the tag still counts when it passes the version
+  on. A proxy that answers neither `/api/version` nor `/api/tags` is another engine to the agent.
 - Other engines may pass calls on with no mark. The page on security and privacy says so.
 - A box that serves a hosted model on purpose, with a label that callers can see, is the subject of
   [#218](https://github.com/economyofwisdom/communitytokens.org/issues/218) and stays open.
@@ -63,6 +71,8 @@ The source was read at release 0.40.26 and on the main branch of that day.
 
 - **A check before each call.** It costs a read of Ollama's list or of the model's details for every question, to close
   a window of 30 s that opens only when an owner replaces a shared model by a cloud one under the same name.
+- **Going online with no models while Ollama cannot give its list.** The owner would see a box that is online and shares
+  nothing. A `run` that cannot reach its engine at the start ends with the reason today, and this is the same case.
 - **The mark alone.** Ollama 0.18.0 and later sends a call away by its tag, so a model of that name with no mark would
   still leave the computer.
 - **The name alone.** A cloud model can have any name.
