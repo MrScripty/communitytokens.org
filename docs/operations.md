@@ -1660,7 +1660,7 @@ lines too.
 
 Every gateway carries portable host and server hardening on both AWS and
 non-AWS servers at \$0 extra cost, plus an opt-in AWS WAF layer in front of an
-AWS gateway (ADR 0098).
+AWS gateway (ADR 0102).
 
 ### Built-in host and gateway hardening
 

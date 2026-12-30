@@ -378,7 +378,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Ledger and totals | rows and totals of a disabled box are left out | `internal/store/store.go:1199-1201`, `:1237-1241` |
 | `/api/stats` | computed at most once every 2 s | `internal/gateway/api.go:45` |
 | Card totals | read at most once every 2 s | `internal/gateway/api.go:46` |
-| General public request flood limit | 600 requests a minute per client address, adjustable live via `admin ip-rate` (10 to 60,000, or `--clear`); bounded-memory LRU table of at most 16,384 tracked addresses (ADR 0098) | `internal/gateway/hardening.go`, `internal/gateway/admin.go` |
+| General public request flood limit | 600 requests a minute per client address, adjustable live via `admin ip-rate` (10 to 60,000, or `--clear`); bounded-memory LRU table of at most 16,384 tracked addresses (ADR 0102) | `internal/gateway/hardening.go`, `internal/gateway/admin.go` |
 | Binary downloads (`/dl/*`) | 60 requests a minute per client address | `internal/gateway/hardening.go` |
 | WebSocket handshakes (`/agent/connect`, `/agent/browser`, `/exec/connect`) | 60 handshakes a minute per client address (burst 20) | `internal/gateway/hardening.go` |
 
@@ -395,7 +395,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Shutdown | agent connections close first, so calls still relaying end with "box went offline" and the ledger records 503; the listeners then wait up to 15 s for handlers to return and write their ledger rows; systemd stops the unit after 20 s | `cmd/ct-gateway/main.go`; `internal/gateway/hub.go:121-129`, `internal/gateway/wsconn.go:92-108`; `internal/gateway/proxy.go:213-214`; `deploy/ct-gateway.service` |
 | Kernel TCP hardening | SYN cookies enabled, SYN and listen backlogs 4096, `tcp_synack_retries=2`, `tcp_fin_timeout=15`, `tcp_max_orphans=8192`, `tcp_rfc1337=1`, loose `rp_filter=2`, redirects and source routes off | `deploy/ct-hardening.sysctl`; `deploy/remote.sh` |
 | Open ports | TCP 80 and 443 to every address (or restricted to the ALB security group when optional AWS WAF origin lockdown is active); TCP 22 to the operator's address | `deploy/aws/create-infra.sh:218-220`; `deploy/aws/create-waf.sh` |
-| Optional AWS WAF | Regional ALB + AWS WAFv2 WebACL with rate-based rule (default 2,000/5 min), IP reputation, bad inputs and common rule set (`SizeRestrictions_BODY` set to `Count`), with `SampledRequestsEnabled=false` so keys and headers stay out of AWS logs (ADR 0098) | `deploy/aws/create-waf.sh` |
+| Optional AWS WAF | Regional ALB + AWS WAFv2 WebACL with rate-based rule (default 2,000/5 min), IP reputation, bad inputs and common rule set (`SizeRestrictions_BODY` set to `Count`), with `SampledRequestsEnabled=false` so keys and headers stay out of AWS logs (ADR 0102) | `deploy/aws/create-waf.sh` |
 | HTTP versions at Caddy | HTTP/1.1 and HTTP/2 | `deploy/Caddyfile` |
 | Box certificates | issued for names the internal listener approves; Let's Encrypt's limits count per registered domain, which every city's gateway shares | `deploy/Caddyfile`; `internal/gateway/api.go` |
 | Gateway network | loopback alone; binds TCP 8080 and 8081 | `deploy/ct-gateway.service` |

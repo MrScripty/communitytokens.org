@@ -425,7 +425,7 @@ install_beacon() { # install_beacon DIR: the unit DIR holds, or else the install
 	return 1
 }
 
-# Kernel TCP and network hardening (ADR 0098), applied on both AWS and non-AWS hosts.
+# Kernel TCP and network hardening (ADR 0102), applied on both AWS and non-AWS hosts.
 install_sysctl() { # install_sysctl DIR: install ct-hardening.sysctl and apply it, keeping the earlier copy on error
 	local file=$1/ct-hardening.sysctl dest=${SYSCTL_D}/99-ct-hardening.conf before=${job_dir}/before-sysctl
 	if [[ ! -f "${file}" ]]; then return 0; fi

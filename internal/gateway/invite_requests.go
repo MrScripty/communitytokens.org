@@ -172,7 +172,7 @@ func (g *Gateway) requestInvite(w http.ResponseWriter, r *http.Request) {
 			tooMany(w, q.all.wait(everybody, now, inviteRequestsDay, inviteRequestsDay), "enough requests for an invite came today: write to "+web.ComputeInbox)
 			return
 		}
-		from := inviteAddress(r)
+		from := g.inviteAddress(r)
 		if tooMany(w, q.from.wait(from, now, inviteRequestsAddress, inviteRequestsAddress), "enough requests for an invite came from your network today: write to "+web.ComputeInbox) {
 			return
 		}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2310 # functions used in conditions return their status explicitly
-# Opt-in AWS WAF and Application Load Balancer front for one Community Tokens gateway (ADR 0098).
+# Opt-in AWS WAF and Application Load Balancer front for one Community Tokens gateway (ADR 0102).
 #
 # AWS Shield Standard is active at $0 on EC2 Elastic IPs and Route 53. AWS WAF cannot attach
 # directly to an EC2 instance, so this script puts an internet-facing regional ALB and an AWS WAFv2
@@ -381,7 +381,7 @@ main() {
 		rules_json=$(waf_rules_json "${rate_limit}")
 		change "create AWS WAFv2 Regional WebACL ${waf_name} (rate limit ${rate_limit}/5m, SampledRequestsEnabled=false)" "WAF_ID WAF_ARN" \
 			wafv2 create-web-acl --scope REGIONAL --name "${waf_name}" \
-			--description "Community Tokens gateway WAF (ADR 0098)" \
+			--description "Community Tokens gateway WAF (ADR 0102)" \
 			--default-action '{"Allow":{}}' \
 			--visibility-config "{\"SampledRequestsEnabled\":false,\"CloudWatchMetricsEnabled\":true,\"MetricName\":\"${waf_name}\"}" \
 			--rules "${rules_json}" \

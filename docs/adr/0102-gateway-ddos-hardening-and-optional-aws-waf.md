@@ -1,4 +1,4 @@
-# 0098. Gateway DDoS hardening and optional AWS WAF
+# 0102. Gateway DDoS hardening and optional AWS WAF
 
 ## Status
 

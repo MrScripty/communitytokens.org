@@ -1,4 +1,4 @@
-# Kernel TCP and network hardening for a Community Tokens gateway host (ADR 0098).
+# Kernel TCP and network hardening for a Community Tokens gateway host (ADR 0102).
 # Installed by deploy/remote.sh as /etc/sysctl.d/99-ct-hardening.conf on both AWS and non-AWS hosts.
 
 # SYN-flood resilience and deeper accept queues.
