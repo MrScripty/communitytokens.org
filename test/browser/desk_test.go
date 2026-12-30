@@ -367,11 +367,31 @@ func TestDeskWalk(t *testing.T) {
 			p.snap("approved", "")
 			p.snap("approved-whole", "main")
 
+			if !eval[bool](p, "the tick", `document.querySelector('input[name="premiere"]').checked`) {
+				t.Error("the tick for a premiere is off at the start")
+			}
 			p.click(`input[name="big"]`)
 			p.click(`form[action$="/front"] button`)
 			p.wait("in front", `document.querySelector("#front-title").textContent === "It stands in front"`, 10*time.Second)
 			settleDesk(p)
+			deskFaults(t, p, "the entry in front")
 			p.snap("in-front", `section[aria-labelledby="front-title"]`)
+
+			// The same press opened it with a premiere, whose link stands above the entry's and goes to the clipboard.
+			p.snap("premiere", `section[aria-labelledby="premiere-title"]`)
+			link := p.text("#premiere")
+			if !strings.HasSuffix(link, "/showcase/quiet-water/premiere") || !eval[bool](p, "the order", `document.querySelector("#premiere").getBoundingClientRect().top < document.querySelector("#share").getBoundingClientRect().top`) {
+				t.Errorf("the premiere's link is %q, or stands below the entry's", link)
+			}
+			eval[bool](p, "a clipboard", `(() => { navigator.clipboard.writeText = (text) => { window.__copied = text; return Promise.resolve(); }; return true; })()`)
+			p.click(`[data-copy="premiere"]`)
+			p.wait("the link in the clipboard", `window.__copied === document.querySelector("#premiere").textContent && document.querySelector('[data-copy="premiere"]').textContent === "Copied"`, 5*time.Second)
+			p.click(`form[action$="/premiere-end"] button`)
+			p.wait("no premiere", `document.querySelector("#premiere") === null && !document.querySelector('input[name="premiere"]').checked`, 10*time.Second)
+			if e := must2(t)(s.st.LiveShowcaseEntry(t.Context(), "quiet-water")); !e.Premiere.IsZero() || e.Front.Since.IsZero() {
+				t.Errorf("after the end of the premiere: %v, in front %+v", e.Premiere, e.Front)
+			}
+			settleDesk(p)
 			p.click(`form[action$="/remove"] button`)
 			p.wait("taken down", `document.querySelector("#after-title")?.textContent === "Taken down"`, 10*time.Second)
 			settleDesk(p)

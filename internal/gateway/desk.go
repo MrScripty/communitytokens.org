@@ -146,6 +146,7 @@ func (d *desk) routes() {
 		"POST /n/{name}/dress":          d.dressLive,
 		"POST /n/{name}/front":          d.front,
 		"POST /n/{name}/unfront":        d.unfront,
+		"POST /n/{name}/premiere-end":   d.endPremiere,
 		"POST /n/{name}/remove":         d.remove,
 		"POST /n/{name}/undo":           d.undo,
 		"POST /n/{name}/forget":         d.forget,
@@ -880,6 +881,9 @@ func (d *desk) live(w http.ResponseWriter, r *http.Request, s steward) {
 	}
 	p.DeskFrame = d.frame(ctx, e.Title)
 	p.Action, p.Share, p.Sent = "/n/"+e.Name+"/dress", d.site+"/showcase/"+e.Name, strings.TrimPrefix(deskTime(e.DecidedAt, now), "on ")
+	if !e.Premiere.IsZero() {
+		p.Premiere = d.site + premierePath(e.Name)
+	}
 	p.Big = web.Entries()[0].Title
 	if p.Next, err = d.newest(ctx, e.Name); err != nil {
 		d.broken(w, err)
@@ -942,7 +946,7 @@ func (d *desk) front(w http.ResponseWriter, r *http.Request, s steward) {
 		d.word(w, r, http.StatusBadRequest, "For how long?", "Choose one of the times that the form offers.", "/n/"+name, "Back to the entry")
 		return
 	}
-	_, err = s.front(r.Context(), name, days, r.PostForm.Get("big") == "1")
+	_, err = s.front(r.Context(), name, days, r.PostForm.Get("big") == "1", r.PostForm.Get("premiere") == "1")
 	if errors.Is(err, store.ErrFrontFull) {
 		d.word(w, r, http.StatusConflict, "Three stand in front already", "That is as many as may. Stop one of them first.", "/#shelf", "See the shelf")
 		return
@@ -953,6 +957,16 @@ func (d *desk) front(w http.ResponseWriter, r *http.Request, s steward) {
 func (d *desk) unfront(w http.ResponseWriter, r *http.Request, s steward) {
 	name := r.PathValue("name")
 	d.leadTo(w, r, "/n/"+name, s.unfront(r.Context(), name))
+}
+
+// endPremiere ends an entry's premiere. A second press finds it ended, which is what it asks for.
+func (d *desk) endPremiere(w http.ResponseWriter, r *http.Request, s steward) {
+	name := r.PathValue("name")
+	err := s.endPremiere(r.Context(), name)
+	if errors.Is(err, errNoPremiere) {
+		err = nil
+	}
+	d.leadTo(w, r, "/n/"+name, err)
 }
 
 // leadTo goes on to a page when err is nil.

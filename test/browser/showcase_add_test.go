@@ -810,8 +810,8 @@ func TestAddYoursByKeyboard(t *testing.T) {
 	eval[bool](p, "back to the picture", `(document.getElementById("add-picture").focus(), true)`)
 	keys("\tAda")
 	p.enter() // to the next field, and from a tick to the next step
-	on("add-made")
-	keys("\t\t")
+	on("add-created")
+	keys("\t\t\t")
 	on("add-paid")
 	keys("\r")
 	p.onStep(3)

@@ -69,6 +69,8 @@ type ShowcaseEntry struct {
 	// Look.Cover comes with LiveShowcaseEntry alone.
 	Look  ShowcaseLook
 	Front ShowcaseFront
+	// Premiere is when a live entry got its premiere, zero while it has none (premieres.go).
+	Premiere time.Time
 }
 
 const (
@@ -291,6 +293,12 @@ func (s *Store) LiveShowcaseEntry(ctx context.Context, name string) (ShowcaseEnt
 	case !errors.Is(err, sql.ErrNoRows):
 		return ShowcaseEntry{}, err
 	}
+	switch err := s.db.QueryRowContext(ctx, `SELECT since FROM showcase_premieres WHERE name=?`, name).Scan(&since); {
+	case err == nil:
+		e.Premiere = time.Unix(0, since).UTC()
+	case !errors.Is(err, sql.ErrNoRows):
+		return ShowcaseEntry{}, err
+	}
 	return e, nil
 }
 
@@ -432,7 +440,7 @@ func (s *Store) RemoveShowcaseEntry(ctx context.Context, name, keyID string, at 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM showcase_features WHERE name=?`, name); err != nil {
 		return err
 	}
-	if err := dropLooks(ctx, tx); err != nil {
+	if err := dropLeftovers(ctx, tx); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -160,6 +160,8 @@ type DeskEntry struct {
 	Big    string // whose place the big box takes
 	Full   bool   // as many stand in front as may
 
+	Premiere string // the link of its premiere, empty while it has none
+
 	State, Reason string // of a version that waits no longer
 }
 
