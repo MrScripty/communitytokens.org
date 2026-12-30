@@ -87,8 +87,11 @@ func TestDeskPremiereNeedsAPlace(t *testing.T) {
 	}
 	wantStatus(t, "a fourth", e.at("POST", "/n/blue-box/front", url.Values{"days": {"14"}, "premiere": {"1"}}), http.StatusConflict, "Three stand in front already")
 	a := e.at("GET", "/n/blue-box", nil)
-	if a.Code != http.StatusOK || strings.Contains(a.page, "premiere") {
-		t.Errorf("its page: %d, with a premiere in it %v", a.Code, strings.Contains(a.page, "premiere"))
+	wantStatus(t, "its page", a, http.StatusOK)
+	for _, w := range []string{premiereTick, "Its premiere", "End the premiere"} { // the view of one is there for each entry
+		if strings.Contains(a.page, w) {
+			t.Errorf("its page has %q", w)
+		}
 	}
 }
 

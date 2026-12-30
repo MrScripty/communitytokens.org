@@ -254,9 +254,6 @@ func (s steward) endPremiere(ctx context.Context, name string) error {
 	return s.did(ctx, live.Revision, "premiere ended")
 }
 
-// premierePath is the address of an entry's premiere on the site.
-func premierePath(name string) string { return "/showcase/" + name + "/premiere" }
-
 func (s steward) undo(ctx context.Context, name string) (store.ShowcaseUndo, error) {
 	u, err := s.st.UndoShowcaseDecision(ctx, name, s.now())
 	if err != nil {

@@ -626,8 +626,8 @@ func boxed(e store.ShowcaseEntry, dress preview.Dress) web.Entry {
 	return out
 }
 
-// view serves what the frame shows: the shelf with the box on it, or the entry's own page, written by the
-// templates of the showcase. It runs no script, and its links lead nowhere.
+// view serves what the frame shows: the shelf with the box on it, the entry's own page, or its premiere as it stands
+// at the end of the opening, written by the templates of the showcase. It runs no script, and its links lead nowhere.
 func (d *desk) view(w http.ResponseWriter, r *http.Request, s steward) {
 	e, dress, ok := d.boxes(w, r, s)
 	if !ok {
@@ -640,6 +640,10 @@ func (d *desk) view(w http.ResponseWriter, r *http.Request, s steward) {
 		page(w, http.StatusOK, web.DeskShelf(shown))
 	case "page":
 		page(w, http.StatusOK, web.DeskEntryPage(shown))
+	case "premiere":
+		p := premiereOf(e, d.site)
+		p.Cover = shown.Cover
+		page(w, http.StatusOK, web.DeskPremierePage(p))
 	default:
 		http.NotFound(w, r)
 	}
@@ -658,7 +662,7 @@ func (d *desk) about(ctx context.Context, s steward, e store.ShowcaseEntry, try 
 	}
 	p := web.DeskEntry{Entry: boxed(e, dress), Revision: e.Revision, View: try.Get("view"), Query: dressQuery(dress), Trying: trying,
 		Rules: d.site + rulesPath, Sent: deskTime(e.SentAt, d.now()), Address: asciiAddress(e.Address), Trailer: asciiAddress(e.Trailer), Shop: asciiAddress(e.Shop), CreatedWith: e.CreatedWith}
-	if p.View != "laptop" && p.View != "page" {
+	if !slices.ContainsFunc(p.Views(), func(v web.DeskView) bool { return v.Name == p.View }) {
 		p.View = "phone"
 	}
 	m, _, err := image.Decode(bytes.NewReader(e.Cover))

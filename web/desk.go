@@ -131,7 +131,7 @@ type DeskEntry struct {
 	DeskFrame
 	Entry    Entry // as the shelf shows it, dressed with the values of the form
 	Revision string
-	View     string // phone, laptop or page
+	View     string // the Name of one of Views
 	Trying   bool   // the address holds values for the box
 	Rules    string // the address of the Community Rules
 	Query    string // the values of the form, for the addresses of the frame
@@ -170,7 +170,7 @@ type DeskView struct{ Name, Label string }
 
 // Views are the ways to look at the box.
 func (DeskEntry) Views() []DeskView {
-	return []DeskView{{"phone", "Phone"}, {"laptop", "Laptop"}, {"page", "Its page"}}
+	return []DeskView{{"phone", "Phone"}, {"laptop", "Laptop"}, {"page", "Its page"}, {"premiere", "Premiere"}}
 }
 
 // Here is the address of the page itself.
@@ -251,7 +251,7 @@ type DeskInvite struct {
 func DeskPage(name string, data any) []byte { return fillFrom(deskPages(), "desk-"+name, data) }
 
 // deskScripts are the scripts of the site's own pages. The desk shows those pages without them.
-var deskScripts = regexp.MustCompile(`<script src="[^"]*" defer></script>\n?`)
+var deskScripts = regexp.MustCompile(`<script src="[^"]*"(?: defer)?></script>\n?`)
 
 // DeskShelf is the shelf with one maker's box on it, and ours beside it.
 func DeskShelf(e Entry) []byte {
@@ -263,12 +263,19 @@ func DeskShelf(e Entry) []byte {
 
 // DeskEntryPage is the entry's own page on the showcase as visitors would see it.
 func DeskEntryPage(e Entry) []byte {
-	page := deskScripts.ReplaceAll(EntryPage(EntryHead{Guest: true, Kind: e.Kind, Verb: e.Verb, Title: e.Title, Line: e.Line, Body: EntryBody(e)}), nil)
-	return bytes.ReplaceAll(page, []byte(" autofocus"), nil)
+	return stillPage(EntryPage(EntryHead{Guest: true, Kind: e.Kind, Verb: e.Verb, Title: e.Title, Line: e.Line, Body: EntryBody(e)}))
+}
+
+// DeskPremierePage is a premiere as it stands at the end of its opening, which takes the script that the desk leaves out.
+func DeskPremierePage(p Premiere) []byte { return stillPage(PremierePage(p)) }
+
+// stillPage is a page of the site for a frame that runs no script and takes no focus.
+func stillPage(page []byte) []byte {
+	return bytes.ReplaceAll(deskScripts.ReplaceAll(page, nil), []byte(" autofocus"), nil)
 }
 
 // deskShares are the files of the site that the desk's pages use, beside its pictures and fonts.
-var deskShares = []string{"/frame.css", "/showcase.css", "/entries.css", "/entry.css"}
+var deskShares = []string{"/frame.css", "/showcase.css", "/entries.css", "/entry.css", "/premiere.css"}
 
 // DeskShares reports whether the desk serves that file of the site.
 func DeskShares(path string) bool { return slices.Contains(deskShares, path) }
