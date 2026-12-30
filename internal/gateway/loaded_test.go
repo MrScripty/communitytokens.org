@@ -55,6 +55,7 @@ func TestAutoPrefersLoadedThenSmallestChatModel(t *testing.T) {
 		{"a loaded embedding model is no chat model", []proto.Model{m("qwen3:8b", "8.2B"), m("all-minilm:22m", "23M")}, "chat", nil, loaded("all-minilm:22m"), "qwen3:8b"},
 		{"bge and a reranker are no chat models", []proto.Model{m("bge-m3:latest", "567M"), m("qwen3:8b", "8.2B"), m("qllama/bge-reranker-v2-m3", "567M")}, "chat", nil, nil, "qwen3:8b"},
 		{"images as before", []proto.Model{small, m("z-image-turbo", "6B")}, "images", []string{"chat", "images"}, loaded("qwen3.5:4b"), "z-image-turbo"},
+		{"dual chat and speech box picks speech model for auto speech", []proto.Model{m("Muse-Glimmer-1.5-30B", "30B"), m("Kokoro-82M-bf16", "")}, "speech", []string{"chat", "speech"}, nil, "Kokoro-82M-bf16"},
 	} {
 		if got := pickAutoModel(tc.models, tc.reqCap, tc.caps, tc.loaded); got != tc.want {
 			t.Errorf("%s: pickAutoModel = %q, want %q", tc.name, got, tc.want)

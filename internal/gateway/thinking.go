@@ -51,7 +51,10 @@ var (
 	unswitchedNameRE = regexp.MustCompile(`coder|instruct|thinking|embed|rerank`)
 	// alwaysThinksRE matches the lower-cased names of models that think on every call. On Ollama
 	// gpt-oss and DeepSeek-R1 do so with "think": false too.
-	alwaysThinksRE = regexp.MustCompile(`deepseek-?r1|qwq|gpt-?oss|glm-?5\.3|minimax-?m2|thinking|reasoning`)
+	alwaysThinksRE = regexp.MustCompile(`deepseek-?r1|qwq|gpt-?oss|glm-?5\.3|minimax-?m2|glimmer|thinking|reasoning`)
+	// lowEffortOffRE matches always-thinking models that ignore enable_thinking=false and "none"
+	// across LM Studio/MLX/Ollama, but accept reasoning_effort="low" to keep thinking brief.
+	lowEffortOffRE = regexp.MustCompile(`glimmer`)
 )
 
 // thinkSwitch is how one model's thinking is set. At most one of off, variable, none and always is set; the zero
@@ -74,6 +77,9 @@ func switchOf(m proto.Model, engineName string) thinkSwitch {
 	}
 	if m.ThinkSwitch == proto.SwitchAlways {
 		return thinkSwitch{always: true}
+	}
+	if m.ThinkSwitch == "" && lowEffortOffRE.MatchString(strings.ToLower(m.Name)) {
+		return thinkSwitch{off: map[string]json.RawMessage{keyEffort: json.RawMessage(`"low"`)}, always: true}
 	}
 	if engineName == proto.EngineOllama {
 		return thinkSwitch{none: true}
