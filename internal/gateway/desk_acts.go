@@ -15,8 +15,8 @@ import (
 )
 
 // stewardStore is what the steward's powers over the showcase reach (ADR 0090): the entries that makers
-// sent, how their boxes look, and the log. The desk on the web holds the store through this interface, so
-// keys, boxes, invites and settings are out of its reach.
+// sent, how their boxes look, and the log. The desk on the web holds the store through deskStore, which adds
+// its own tables and making an invite (ADR 0099), so keys, boxes and settings are out of its reach.
 type stewardStore interface {
 	ShowcaseQueue(ctx context.Context) ([]store.ShowcaseEntry, error)
 	ShowcaseEntryAt(ctx context.Context, revision string) (store.ShowcaseEntry, error)

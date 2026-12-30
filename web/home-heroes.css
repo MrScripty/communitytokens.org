@@ -385,7 +385,7 @@
   padding: 1.7rem 0 1.9rem;
 }
 
-.heroes:has(#founding[hidden]):has(#room-key[hidden]) .plinth {
+.heroes:not(:has(#joining:not([hidden]))):has(#room-key[hidden]) .plinth {
   display: none;
 }
 
@@ -405,7 +405,7 @@
   gap: 4rem;
 }
 
-.genesis,
+.plaque,
 .room-key {
   display: flex;
   align-items: center;
@@ -416,13 +416,13 @@
   line-height: 1.5;
 }
 
-.genesis {
+.plaque {
   background: #b4aec2;
   color: #1c1630;
   border-color: #e6e0ee #7d758f #5f576f #d2cbdc;
 }
 
-.genesis img {
+.plaque img {
   flex: none;
   width: 132px;
   image-rendering: auto;
@@ -433,6 +433,13 @@
   background: #0b0a24;
   color: #fff;
   border-color: #3f3868;
+}
+
+/* With no badge to offer the words on the windows stand alone, in the middle. */
+.plinth .desk:not(:has(#joining:not([hidden]))) .room-key {
+  grid-column: 1 / -1;
+  justify-self: center;
+  max-width: 44rem;
 }
 
 /* ---- The taskbar ---- */
@@ -492,7 +499,7 @@
     width: 950px;
   }
 
-  .genesis img {
+  .plaque img {
     width: 176px;
   }
 }
@@ -530,7 +537,7 @@
     gap: 2rem;
   }
 
-  .genesis {
+  .plaque {
     align-items: flex-start;
     flex-direction: column;
     gap: 0.7rem;

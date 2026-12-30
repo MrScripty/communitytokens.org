@@ -195,7 +195,7 @@ func TestRobots(t *testing.T) {
 	}
 	// What takes a key, makes something or counts a visit stays closed, and so do the interface for programs and what
 	// a box's own address answers.
-	kept := []string{"/api/keys", "/api/enroll/start", "/api/enroll/status", "/api/enroll/confirm", "/api/presence", "/api/rooms", "/api/pool/order", "/api/recommend", "/_/visit", "/_/status", "/_/site"}
+	kept := []string{"/api/keys", "/api/enroll/start", "/api/enroll/status", "/api/enroll/confirm", "/api/invite-requests", "/api/presence", "/api/rooms", "/api/pool/order", "/api/recommend", "/_/visit", "/_/status", "/_/site"}
 	for _, path := range append([]string{"/api/anything", "/v1/models", "/_/anything", "/mcp", "/dl/ct-agent"}, kept...) {
 		if robotsRule(allow, closed, path) {
 			t.Errorf("robots.txt leaves %s open", path)

@@ -186,13 +186,74 @@
     count();
   }
 
+  // ---- A request for an invite ----
+
+  // The link in the mail holds the request behind its #, so no server hears it. Anybody can write such a link:
+  // the page shows it as text, and makes an invite with the press alone.
+  const making = one("#make-invite");
+  if (making) {
+    // The same addresses that the form takes (invite_requests.go): one alone, and no sign that a mail link reads.
+    const EMAIL = /^[A-Za-z0-9_+'-]+(\.[A-Za-z0-9_+'-]+)*@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/;
+    const plain = (s) => s.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\p{Cf}/gu, "").trim();
+    const fault = one("#request-fault"), button = one("button", making);
+    let asked = {};
+
+    function read() {
+      const q = new URLSearchParams(location.hash.slice(1));
+      asked = {};
+      for (const f of ["name", "email", "box"]) {
+        asked[f] = [...plain(q.get(f) || "")].slice(0, f === "email" ? 254 : 60).join("");
+        for (const el of all('[data-of="' + f + '"]')) el.textContent = asked[f] || "They named none";
+      }
+      const fits = EMAIL.test(asked.email);
+      one("#request").hidden = !asked.name;
+      one("#no-request").hidden = !!asked.name;
+      one("#answer").hidden = true;
+      button.disabled = !fits;
+      fault.textContent = fits ? "" : "This is no address that an answer can go to. Look at the mail.";
+      fault.hidden = fits;
+    }
+
+    making.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const { name, email } = asked;
+      fault.hidden = true;
+      button.disabled = true;
+      try {
+        const r = await fetch("/invite", { method: "POST", body: new URLSearchParams({ name }), redirect: "manual" });
+        if (r.type === "opaqueredirect") throw new Error("The desk is closed. Load this page again, and open it with your passkey.");
+        const out = await r.json().catch(() => ({}));
+        if (!r.ok || !out.text) throw new Error(out.error ? out.error.message : "The desk did not answer. Try again.");
+        one("#answer-to").textContent = email;
+        one("#answer-subject").textContent = out.subject;
+        one("#answer-text").textContent = out.text;
+        const code = (s) => encodeURIComponent(s.replace(/\n/g, "\r\n"));
+        const mail = one("#answer-mail");
+        mail.href = "mailto:" + code(email).replace("%40", "@") + "?subject=" + code(out.subject) + "&body=" + code(out.text);
+        if ("registerProtocolHandler" in navigator) { // the mail may open as a web page, and this one has the invite
+          mail.target = "_blank";
+          mail.rel = "noopener";
+        }
+        one("#request").hidden = true; // the answer has the address and the name, and is what counts now
+        one("#answer").hidden = false;
+        one("#answer-title").focus();
+      } catch (err) {
+        fault.textContent = err.message;
+        fault.hidden = false;
+        button.disabled = false;
+      }
+    });
+    window.addEventListener("hashchange", read); // the link of another mail in this tab
+    read();
+  }
+
   // ---- The link to share, and how long Undo lasts ----
 
   for (const b of all("[data-copy]")) {
     b.addEventListener("click", async () => {
       await navigator.clipboard.writeText(one("#" + b.dataset.copy).textContent);
       b.textContent = "Copied";
-      say("The link is copied.");
+      say("Copied.");
     });
   }
   for (const b of all("[data-share]")) {

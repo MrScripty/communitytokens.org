@@ -76,7 +76,8 @@ three mock-ups on 28 December 2026. The design is
 - **The mail address stands as text** wherever the page offers to write for a code, since a
   mail link opens nothing on a computer without a mail program.
 - **The share door names the last day for founding members** while that day lasts. The
-  gateway writes the line by its clock and Genesis Member's rule, so it goes by itself.
+  gateway writes the line by its clock and Genesis Member's rule, so it goes by itself. ADR 0098 has the badge that the door offers
+  after it.
 - **One lime wire** runs from the gateway on the map through the sign, the shelf and the
   steps to the community hall. `home.js` draws the part above the sign, because its way
   depends on where the map puts the gateway. The rest is in `home.css`. On this page the

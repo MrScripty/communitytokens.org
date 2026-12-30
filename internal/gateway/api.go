@@ -143,6 +143,7 @@ type Gateway struct {
 	entrySends        openSends          // the entries being sent now
 	steward           deskHolder         // the steward's desk on a host of its own (desk.go)
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
+	inviteRequests    *inviteRequests    // what the limits on requests for an invite know, in memory only (invite_requests.go)
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
 }
 
@@ -163,6 +164,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		ownerReenroll:     newRateWindow(24 * time.Hour),
 		inviteRate:        newRateWindow(24 * time.Hour),
 		inviteReads:       newRateWindow(time.Minute),
+		inviteRequests:    newInviteRequests(),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
 		roomReadIP:        newRateWindow(time.Minute),
@@ -180,6 +182,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/enroll/status", g.enrollStatus)
 	m.HandleFunc("POST /api/enroll/confirm", g.enrollConfirm)
 	m.HandleFunc("GET /api/enroll/token", g.enrollToken)
+	m.HandleFunc("POST "+inviteRequestsPath, g.requestInvite)
 	m.HandleFunc("POST /api/keys", g.issueKey)
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
@@ -1884,7 +1887,7 @@ type libraryBadgeView struct {
 	Image2x   string `json:"image_2x"`
 	Image4x   string `json:"image_4x"`
 	// LastDay is the last day, in Vancouver, on which a computer that joins receives the badge, as 2026-12-31,
-	// and Over says that the day has passed. Genesis Member alone has one.
+	// and Over says that the day has passed. Only a badge for the day a computer joined has one.
 	LastDay string `json:"last_day,omitempty"`
 	Over    bool   `json:"over,omitempty"`
 	// Picture is the badge's large picture, set only for a badge with supplied art.
@@ -1913,17 +1916,21 @@ func pictureOf(p *badges.Picture, alt string) *pictureView {
 		Width: p.Width, Height: p.Height, Alt: alt}
 }
 
-// badgeLibrary serves GET /api/badges: every badge in the manifest, in its order. It names no box.
+// badgeLibrary serves GET /api/badges: every badge in the manifest, in its order, a badge for the day a computer
+// joined from its first day on. It names no box.
 func (g *Gateway) badgeLibrary(w http.ResponseWriter, r *http.Request) {
-	all := badges.All()
+	all, now := badges.All(), g.now()
 	out := make([]libraryBadgeView, 0, len(all))
 	for _, b := range all {
 		v := libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
 			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x"),
 			Picture: pictureOf(b.Picture, b.Label)}
-		if b.ID == genesisBadge {
-			last, open := foundingUntil(g.now())
-			v.LastDay, v.Over = last.Format(time.DateOnly), !open
+		if tellsOfJoining(b) {
+			from, until := joinDays(b.Params)
+			if now.Before(from) {
+				continue
+			}
+			v.LastDay, v.Over = lastDay(until).Format(time.DateOnly), !now.Before(until)
 		}
 		out = append(out, v)
 	}

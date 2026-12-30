@@ -3,7 +3,7 @@ package browser
 // An owner's invite on the landing page: the link /?ref=<box>#invite=<code> brings its code into the form and
 // out of the address (ADR 0086), against a gateway of the test's own.
 //
-//	CT_BROWSER=1 go test -v -count=1 -run 'TestHome(Invite|Founding)' ./test/browser/
+//	CT_BROWSER=1 go test -v -count=1 -run 'TestHomeInvite' ./test/browser/
 
 import (
 	"encoding/json"
@@ -378,42 +378,5 @@ func TestHomeInviteMail(t *testing.T) {
 			}
 		}
 		p.finish(s)
-	}
-}
-
-// TestHomeFounding: until the end of 31 December 2026 the share door says once at a time that computers which
-// join are founding members, and in the new year it does not.
-func TestHomeFounding(t *testing.T) {
-	skipWithoutBrowser(t)
-	const seen = `[...document.querySelectorAll(".founding")].filter((e) => e.checkVisibility()).map((e) => e.textContent).join("|")`
-	for _, c := range []struct {
-		at   time.Time
-		want string
-	}{
-		{time.Date(2026, 12, 30, 20, 0, 0, 0, time.UTC), "Computers that join by 31 December 2026 are founding members."},
-		{time.Date(2027, 1, 2, 20, 0, 0, 0, time.UTC), ""},
-	} {
-		ahead := time.Until(c.at)
-		s := startSiteAt(t, func() time.Time { return time.Now().Add(ahead) })
-		for _, vp := range []viewport{
-			{name: "founding-1440", width: 1440, height: 900, scale: 1},
-			{name: "founding-390", width: 390, height: 844, scale: 1, mobile: true},
-		} {
-			p := newTab(t, vp)
-			openSteps(p, s, "/")
-			if got := eval[string](p, "the closed door", seen); got != c.want {
-				t.Errorf("%s, %s: the closed door says %q", c.at.Format(time.DateOnly), vp.name, got)
-			}
-			p.click(`[data-open="share"]`)
-			p.stands("share 1; Step 1 of 4; Do you have a model running?")
-			if got := eval[string](p, "the first step", seen); got != c.want {
-				t.Errorf("%s, %s: the first step says %q", c.at.Format(time.DateOnly), vp.name, got)
-			}
-			p.next()
-			if got := eval[string](p, "the second step", seen); got != "" {
-				t.Errorf("%s: the second step says %q", vp.name, got)
-			}
-			p.finish(s)
-		}
 	}
 }

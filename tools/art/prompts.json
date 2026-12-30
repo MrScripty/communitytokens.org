@@ -676,6 +676,38 @@
         ".....KKKKKKKKKKKKKK.....",
         "........................"
       ]
+    },
+    {
+      "id": "first-light",
+      "group": "contribution",
+      "alt": "Pixel arched window with the sun rising between two snowy peaks over the water, its light on the sill",
+      "hand": "Sev's wish of 29 December 2026: a window on the first light of morning over Vancouver",
+      "redraw": [
+        "........KKKKKKK.........",
+        "......KKWWWWWWWKK.......",
+        "....KKWWNNNWNNNWWKK.....",
+        "...KWWNNNNNWNNNNNWWK....",
+        "...KWNNWNNNWNNNNNNWK....",
+        "..KWWNNNNNNWNNNNNNWWK...",
+        "..KWPPPPPPPWPPPPPPPWK...",
+        "..KWPPPPPPPWPPPPPPPWK...",
+        "..KWQQQQQQQWQQQQQQQWK...",
+        "..KWWWWWWWWWWWWWWWWWK...",
+        "..KWQQQQYYYWYYYQQQQWK...",
+        "..KWQQWNYYYWYYYYQQQWK...",
+        "..KWQWWNNYYWYYYYQWNWK...",
+        "..KWQWNNNNYWYYYQWWNWK...",
+        "..KWNWNNNNYWYYNWWNNWK...",
+        "..KWNNNNNNNWNNNWNNNWK...",
+        "..KWNNNNNNNWNNNNNNNWK...",
+        "..KWCCCYYYYWYYYYCCCWK...",
+        "..KWCCCCCYYWYYCCCCCWK...",
+        "KKKWWWWWWWWWWWWWWWWWKKK.",
+        "KBBBBYYYYYWWWYYYYYBBBBK.",
+        "KBBBBBBYYYYYYYYYBBBBBBK.",
+        "KKKKKKKKKKKKKKKKKKKKKKK.",
+        "........................"
+      ]
     }
   ]
 }

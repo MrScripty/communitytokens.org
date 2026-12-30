@@ -25,7 +25,7 @@ func homePage(s Shelf) []byte { return homeFrame.written(homeBody(s)) }
 // homeBody is what the landing page has in the frame.
 func homeBody(s Shelf) []byte {
 	makers := frontFirst(slices.Clone(s.Makers))
-	d := homeShelves{Entries: Entries(), Makers: makers[:min(homeMakers, len(makers))], Add: s.Add, Founding: s.Founding}
+	d := homeShelves{Entries: Entries(), Makers: makers[:min(homeMakers, len(makers))], Add: s.Add, Joining: s.Joining, Requests: s.Requests}
 	d.More = len(d.Entries) + len(makers)
 	if i := slices.IndexFunc(d.Makers, func(e Entry) bool { return e.Big }); i >= 0 {
 		d.First = []Entry{d.Makers[i]}
@@ -53,8 +53,9 @@ var homeFrame = Frame{
 	Title:   "Community Tokens",
 	Line:    "Chat with public AI, play, or watch home computers play. People share the computers that answer, and a public ledger counts the calls.",
 	Sheets:  []string{"/network-map.css", "/showcase.css", "/entries.css", "/home.css", "/home-heroes.css"},
+	Early:   []string{"/api/stats", "/api/boxes"},
 	First:   []string{"/invite-link.js"},
-	Scripts: []string{"/network-map.js", "/home-heroes.js", "/app.js", "/home.js"},
+	Scripts: []string{"/network-map.js", "/home-heroes.js", "/app.js", "/home.js", "/letter.js", "/invite-request.js"},
 	Parts: []Part{
 		{To: "network-window", Name: "Network", Window: true, Icon: "/img/showcase/mac-on.svg", H: 16},
 		{To: "games-title", Name: "Showcase", Brief: "Shelf", Icon: "/img/showcase/icon-all.svg"},
@@ -76,7 +77,8 @@ type homeShelves struct {
 	More            int // how many more creations stand on the showcase, 0 where nobody counted them
 	Add             Add
 	Credits         credits
-	Founding        string // as Shelf has it
+	Joining         *Joining // as Shelf has it
+	Requests        bool     // as Shelf has it
 }
 
 // Place is where the box number i of our own stands on the shelf, counted from 0.

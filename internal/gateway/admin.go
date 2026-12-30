@@ -294,8 +294,8 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		if note == "" {
 			return fmt.Errorf("invite needs a NOTE saying who it is for\n%s", AdminUsage)
 		}
-		inv := newSecret(prefixInvite)
-		if err := st.InsertInvite(ctx, hashSecret(inv), note); err != nil {
+		inv, err := stewardInvite(ctx, st, note)
+		if err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintln(out, inv); err != nil {

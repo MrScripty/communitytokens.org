@@ -106,10 +106,10 @@ func Get(id string) (Badge, bool) {
 }
 
 // showOrder is which badges a page keeps when a box holds more than it has room for, first to last:
-// the Foundation's, Genesis Member, then the hardest to come by. A badge that another on the same
+// the Foundation's, those for the day a box joined, then the hardest to come by. A badge that another on the same
 // count goes beyond, such as the 100th call beside the 1,000th, comes after it.
 var showOrder = []string{
-	"eow-founder", "eow-member", "community-builder", "genesis-member",
+	"eow-founder", "eow-member", "community-builder", "genesis-member", "first-light",
 	"growth-ambassador", "network-weaver", "seed-recruiter", "ai-worker",
 	"uptime-hero", "speed-tuner", "clean-streak",
 	"multi-gpu-operator", "memory-contributor", "video-generator", "image-generator", "voice-generator", "transcribe-bot",

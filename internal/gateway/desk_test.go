@@ -135,7 +135,7 @@ func TestDeskClosed(t *testing.T) {
 	sent := e.sent(nil)
 	good := e.cookie
 	paths := []string{"/", "/e/" + sent.Revision, "/e/rev_none", "/e/" + sent.Revision + "/picture", "/e/" + sent.Revision + "/box", "/e/" + sent.Revision + "/view/phone",
-		"/e/" + sent.Revision + "/ask", "/n/moss-garden", "/n/none", "/sign-in", "/nowhere"}
+		"/e/" + sent.Revision + "/ask", "/n/moss-garden", "/n/none", "/invite", "/sign-in", "/nowhere"}
 	for name, cookie := range map[string]string{"no cookie": "", "another": "other", "the hash itself": hashSecret("session of Sev's phone")} {
 		e.cookie = cookie
 		first := e.at("GET", "/", nil)
@@ -146,7 +146,7 @@ func TestDeskClosed(t *testing.T) {
 			}
 		}
 		// A press leads to the page above it, which shows the same closed door, whether or not the entry exists.
-		for _, p := range []string{"/e/" + sent.Revision + "/approve", "/e/" + sent.Revision + "/decline", "/e/rev_none/approve", "/n/moss-garden/remove", "/n/none/remove", "/n/moss-garden/front", "/test-mail", "/sign-out"} {
+		for _, p := range []string{"/e/" + sent.Revision + "/approve", "/e/" + sent.Revision + "/decline", "/e/rev_none/approve", "/n/moss-garden/remove", "/n/none/remove", "/n/moss-garden/front", "/invite", "/test-mail", "/sign-out"} {
 			goes(t, name+" "+p, e.at("POST", p, url.Values{"reason": {"x"}}), path.Dir(p))
 		}
 	}

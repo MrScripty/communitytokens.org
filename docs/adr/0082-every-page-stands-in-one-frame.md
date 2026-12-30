@@ -32,6 +32,19 @@ its first one for a window that somebody closed.
   page and the shelves, which the gateway writes for each request, use the same `Frame`.
   A page may name scripts that run ahead of its sheets, as the landing page does to take an invite
   out of the address (ADR 0086).
+- **The figures come first.** A page with figures on its first screen names the one or two addresses of the API
+  that they come from (`Early` in its `Frame`). The browser asks for those with a preload as soon as it has the
+  page, and the page's scripts, which waited behind the sheets beside the pictures, come with the sheets. The landing
+  page, the dashboard, Heroes and the messenger do so. `TestFirstVisit` holds back every script until the page has
+  asked, and every picture and every other answer until the figures show, so it needs no clock. A box's own address
+  has none of the site's API, so the messenger there asks for nothing early (`TestEarly`).
+- **Each early answer serves one call.** The engine of Safari hands it over only to a call without CORS and without a
+  cache mode, and otherwise asks the gateway a second time. So the link has no `crossorigin`, and `call` in
+  `web/common.js` and `getJSON` in the messenger make the first call to such an address in that form. The gateway forbids
+  a browser to keep any answer of its API, so the form brings up no old one. A tab that opened in the background throws
+  its early answers away when somebody comes to it, and asks anew (`TestFirstVisitLater`).
+- **A font that arrives moves no line.** Until the two pixel fonts come, a font of the visitor's own stands in for
+  each, drawn as wide and as high.
 - **The places are one list.** The head has seven of them, without the page one is on, and
   behind a groove the two for giving and for help (ADR 0089) on every page. Those two stay in sight
   where the others fold. Beside all the links the name of the page stands under that of the site. The
@@ -80,6 +93,10 @@ its first one for a window that somebody closed.
   a laptop at 200 % zoom, the names of the assistants stand beside the chat and the same sheet has the box, the model
   and the key. The taskbar goes away for the keyboard of a phone alone (`TestMessengerReachLowScreen`). An open room
   takes one line on a phone (`TestMessengerReachRoom`).
+- **A room of the messenger goes on to the right.** Its picture is 360 pixels wide and stands three or four times as
+  large behind an empty conversation. On a screen from 1101 px on its wall and its floor go on in a second picture
+  that repeats, drawn with the paper, the boards and the light of the first. A maximized chat needs it
+  from 1103 px on, and any other from 1467 px (`TestMessengerRoomFills`, 1024 to 2560 px).
 - **A chat begins without a key.** Chat on a card of the dashboard and on a Hero Profile leads to
   `/messenger?box=NAME`, where a visitor starts with a session key for 24 hours (ADR 0041) and that computer is chosen.
   A computer's own address takes an API key, and its lime button leads to the same place. For a computer that takes
@@ -113,6 +130,10 @@ its first one for a window that somebody closed.
 - A page has dozens of small pictures, so a browser keeps those under `/img/` for a day (`TestBadgeImages`). A picture
   that is drawn anew reaches a returning visitor within the day. The pages themselves go out packed
   (`TestFilesPacked`), and a browser asks for each again on every load.
+- On 29 December 2026, with an empty cache, Chrome's Slow 4G and a gateway that took 200 ms for each answer, the
+  figures of the landing page showed after 2.2 seconds on a phone, and after 4.3 before the page asked early. The
+  scripts now share the line with the sheets, so the first paint came after 2.0 seconds, and after 1.5 before.
+  `/api/boxes` still goes out as it is (#288).
 - A page in the frame downloads `frame.css` whole, tables and fields too: about 10 KB packed.
 
 ## Options turned down

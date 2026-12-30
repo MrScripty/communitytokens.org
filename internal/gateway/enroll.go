@@ -644,7 +644,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	// agent, goes now.
 	g.hub.drop(e.Box, "Confirm enrolled the box again, which voids the token it connected with")
 	log.Printf("box %s: enrollment confirmed (owner key %s)", e.Box, ownerID)
-	// Genesis Member, and GPU Contributor from the enrollment's card.
+	// The badge for the day it joined, and GPU Contributor from the enrollment's card.
 	g.checkBadges(sctx, e.Box, false)
 
 	if !issued { // a re-enrollment: the box keeps its owner key, which is never shown again

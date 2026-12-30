@@ -51,9 +51,10 @@ const (
 )
 
 // heroBadgesLeftOut are the badges no line tells of: four say what hardware a computer has, which stays
-// off the front page beside a place, and two say that it joined and answered, as the last line does.
+// off the front page beside a place, and one that it answered, as the last line does. That line says when it joined
+// too, so the badges for that day (tellsOfJoining) are left out as well.
 var heroBadgesLeftOut = map[string]bool{"gpu-contributor": true, "cuda-runner": true, "multi-gpu-operator": true, "memory-contributor": true,
-	genesisBadge: true, computeBadge: true}
+	computeBadge: true}
 
 const computeBadge = "compute-provider" // its date is when the box's first counted call ended
 
@@ -377,7 +378,7 @@ func heroBadgeLine(as []store.Award, now time.Time) string {
 	var at time.Time
 	for _, a := range as {
 		b, ok := badges.Get(a.Badge)
-		if !ok || heroBadgesLeftOut[b.ID] || now.Sub(a.AwardedAt) >= heroBadgeFor {
+		if !ok || heroBadgesLeftOut[b.ID] || tellsOfJoining(b) || now.Sub(a.AwardedAt) >= heroBadgeFor {
 			continue
 		}
 		if best.ID == "" || badges.ShowOrder(b.ID) < badges.ShowOrder(best.ID) {
