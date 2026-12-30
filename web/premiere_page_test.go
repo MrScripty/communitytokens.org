@@ -196,12 +196,34 @@ func TestPremiereSizes(t *testing.T) {
 		}
 	}
 	p := madeUpPremiere()
-	if page := string(PremierePage(p)); !strings.Contains(page, `<main id="main" class="night" data-title="1" data-by="1" data-words="1">`) {
+	if page := string(PremierePage(p)); !strings.Contains(page, `<main id="main" class="night" data-title="1" data-by="1" data-phone="1" data-small="1" data-wide="1" data-low="1" data-words="1">`) {
 		t.Error("short words have another size")
 	}
 	p.Title, p.MadeBy, p.Line = strings.Repeat("Harbour ", 7), strings.Repeat("Ada ", 9), strings.Repeat("A line. ", 16)
-	if page := string(PremierePage(p)); !strings.Contains(page, `<main id="main" class="night" data-title="5" data-by="2" data-words="2">`) {
+	if page := string(PremierePage(p)); !strings.Contains(page, `<main id="main" class="night" data-title="5" data-by="2" data-phone="3" data-small="3" data-wide="1" data-low="1" data-words="2">`) {
 		t.Error("long words have another size")
+	}
+}
+
+// TestPremiereBoardGrows: the board is as high as its lines need. A title of a middling length takes three lines on a phone
+// when a long word stands in it, and a long maker takes a second line in a wide window too.
+func TestPremiereBoardGrows(t *testing.T) {
+	const long = "Bartholomew Featherstonehaugh and the Night Ferry Collective"
+	for _, c := range []struct {
+		title, by string
+		want      premiereBoard
+	}{
+		{"Moon Garden", "Ada and the Tide Pool Club", premiereBoard{Title: 1, By: 1, Phone: 1, Small: 1, Wide: 1, Low: 1}},
+		{"The Lighthouse That Hummed", "Wren Halloway", premiereBoard{Title: 3, By: 1, Phone: 1, Small: 1, Wide: 1, Low: 1}},
+		{"Little Misunderstandings Abroad", "Wren Halloway", premiereBoard{Title: 3, By: 1, Phone: 2, Small: 2, Wide: 1, Low: 1}},
+		{"Ёлка на Солнечногорской улице", "Мария Соколова", premiereBoard{Title: 3, By: 1, Phone: 2, Small: 2, Wide: 1, Low: 1}},
+		{"Moon Garden", long, premiereBoard{Title: 1, By: 2, Phone: 3, Small: 3, Wide: 2, Low: 2}},
+	} {
+		p := madeUpPremiere()
+		p.Title, p.MadeBy, p.Kind = c.title, c.by, KindOf("book")
+		if got := (premierePage{Premiere: p}).Board(); got != c.want {
+			t.Errorf("%q by %q has the board %+v, want %+v", c.title, c.by, got, c.want)
+		}
 	}
 }
 

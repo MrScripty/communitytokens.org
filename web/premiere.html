@@ -4,7 +4,7 @@
   <a class="home" href="/showcase"><img src="/img/logo.webp" width="36" height="36" alt=""><span>Community Tokens <b>Showcase</b></span></a>
   <button type="button" class="btn skips needs-js">Skip</button>
 </header>
-<main id="main" class="night" data-title="{{.TitleStep}}" data-by="{{.ByStep}}" data-words="{{.WordsStep}}">
+<main id="main" class="night" {{with .Board}}data-title="{{.Title}}" data-by="{{.By}}" data-phone="{{.Phone}}" data-small="{{.Small}}" data-wide="{{.Wide}}" data-low="{{.Low}}"{{end}} data-words="{{.WordsStep}}">
   <div class="scene">
     <i class="ray l"></i><i class="ray r"></i>
     <img class="roof l" src="/img/showcase/tank.webp" width="112" height="136" alt=""><img class="roof r" src="/img/showcase/chimney.webp" width="88" height="88" alt="">

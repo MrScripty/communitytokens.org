@@ -846,8 +846,12 @@
 
 /* ---- A low window: the longest words take a higher board and a wider poster ---- */
 
+.night[data-wide="2"] {
+  --board-h: 158;
+}
+
 @media (max-height: 860px) {
-  .night[data-title="5"] {
+  .night[data-low="2"] {
     --board-h: 158;
   }
 
@@ -919,12 +923,33 @@
     background-size: 900px 1600px;
   }
 
-  .night:is([data-title="4"], [data-title="5"]) {
+  /* the height of the board for its words, which premiere_board.go works out */
+  .night[data-phone] {
+    --board-h: 126;
+  }
+
+  .night[data-phone="2"] {
+    --board-h: 142;
+  }
+
+  .night[data-phone="3"] {
     --board-h: 160;
   }
 
-  .night[data-title="5"][data-by="2"] {
+  .night[data-phone="4"] {
     --board-h: 178;
+  }
+
+  .night[data-phone="5"] {
+    --board-h: 196;
+  }
+
+  .night[data-phone="6"] {
+    --board-h: 214;
+  }
+
+  .night[data-phone="7"] {
+    --board-h: 232;
   }
 
   .scene {
@@ -1255,8 +1280,28 @@
 
 /* On the smallest phones the words are at their 16 px, so the longest ones need more of the board. */
 @media (max-width: 350px) {
-  .night[data-title="5"][data-by="2"] {
+  .night[data-small="2"] {
+    --board-h: 142;
+  }
+
+  .night[data-small="3"] {
+    --board-h: 160;
+  }
+
+  .night[data-small="4"] {
+    --board-h: 178;
+  }
+
+  .night[data-small="5"] {
     --board-h: 196;
+  }
+
+  .night[data-small="6"] {
+    --board-h: 214;
+  }
+
+  .night[data-small="7"] {
+    --board-h: 232;
   }
 }
 

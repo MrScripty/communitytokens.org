@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"unicode"
-	"unicode/utf8"
 )
 
 // The premiere of a creation that stands in front on the showcase (ADR 0101): a cinema on the street of the landing
@@ -88,19 +87,6 @@ func (p premierePage) Shops() []neighbour {
 	return []neighbour{{"c", "pc", "sounds-1"}, {"a", "mac", "books-1"}, {"b", "pc", "pictures-1"}, {"d", "mac", "plain-2"}}
 }
 
-// The sizes of the words, which premiere.css sets by these numbers.
-
-// TitleStep is the size of the title, from 1 for the largest to 5.
-func (p premierePage) TitleStep() int { return premiereStep(p.Title) }
-
-// ByStep is 2 for a maker whose name takes smaller letters on the dark board.
-func (p premierePage) ByStep() int {
-	if n, _ := measure(p.MadeBy); n > 30 {
-		return 2
-	}
-	return 1
-}
-
 // WordsStep is 2 where the poster is full.
 func (p premierePage) WordsStep() int {
 	line, _ := measure(p.Line)
@@ -109,40 +95,4 @@ func (p premierePage) WordsStep() int {
 		return 2
 	}
 	return 1
-}
-
-// premiereStep sizes a title by its length and by its longest word, which may have to fit on one line.
-func premiereStep(title string) int {
-	n, word := measure(title)
-	for i, most := range [][2]int{{12, 12}, {24, 14}, {32, 17}, {48, 21}} {
-		if n <= most[0] && word <= most[1] {
-			return i + 1
-		}
-	}
-	return 5
-}
-
-// measure is how many letters wide s is, and its longest word. A Chinese, Japanese or Korean letter is as wide as
-// two of ours, and a line may end after any of the first two kinds.
-func measure(s string) (all, word int) {
-	now := 0
-	for _, r := range s {
-		w := 1
-		switch {
-		case unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana):
-			w, now = 2, 0
-		case unicode.Is(unicode.Hangul, r):
-			w = 2
-		case unicode.IsSpace(r):
-			now = 0
-			all++
-			continue
-		case unicode.In(r, unicode.M, unicode.Cf), !utf8.ValidRune(r):
-			continue
-		}
-		all += w
-		now += w
-		word = max(word, now)
-	}
-	return all, word
 }
