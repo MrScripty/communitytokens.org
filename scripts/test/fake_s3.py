@@ -33,7 +33,10 @@ CREDS = {
     "Token": base64.b64encode(secrets.token_bytes(300)).decode(),
     "Expiration": "2099-01-01T00:00:00Z",
 }
-MUST_SIGN = {"host", "if-none-match", "x-amz-checksum-sha256", "x-amz-content-sha256", "x-amz-date", "x-amz-security-token"}
+STATIC_KEY = "STATIC" + secrets.token_hex(8).upper()
+STATIC_SECRET = base64.b64encode(secrets.token_bytes(30)).decode()
+MUST_SIGN_ROLE = {"host", "if-none-match", "x-amz-checksum-sha256", "x-amz-content-sha256", "x-amz-date", "x-amz-security-token"}
+MUST_SIGN_STATIC = {"host", "if-none-match", "x-amz-checksum-sha256", "x-amz-content-sha256", "x-amz-date"}
 
 
 def mac(key, text):
@@ -51,15 +54,25 @@ def signature_error(handler, body):
         return "MissingSecurityHeader"
     key_id, day, region, signed, got = m.groups()
     names = signed.split(";")
-    if key_id != CREDS["AccessKeyId"] or h.get("x-amz-security-token") != CREDS["Token"]:
+    if key_id == CREDS["AccessKeyId"]:
+        if h.get("x-amz-security-token") != CREDS["Token"]:
+            return "InvalidAccessKeyId"
+        secret = CREDS["SecretAccessKey"]
+        must_sign = MUST_SIGN_ROLE
+    elif key_id == STATIC_KEY:
+        if h.get("x-amz-security-token"):
+            return "InvalidToken"
+        secret = STATIC_SECRET
+        must_sign = MUST_SIGN_STATIC
+    else:
         return "InvalidAccessKeyId"
-    if region != REGION or not MUST_SIGN <= set(names) or names != sorted(names):
+    if not must_sign <= set(names) or names != sorted(names):
         return "AuthorizationHeaderMalformed"
     lines = "".join(f"{n}:{' '.join(h[n].split())}\n" for n in names)
     request = f"{handler.command}\n{handler.path}\n\n{lines}\n{signed}\n{h['x-amz-content-sha256']}"
     scope = f"{day}/{region}/s3/aws4_request"
     text = f"AWS4-HMAC-SHA256\n{h['x-amz-date']}\n{scope}\n{hashlib.sha256(request.encode()).hexdigest()}"
-    k = mac(mac(mac(mac(("AWS4" + CREDS["SecretAccessKey"]).encode(), day), region), "s3"), "aws4_request")
+    k = mac(mac(mac(mac(("AWS4" + secret).encode(), day), region), "s3"), "aws4_request")
     if not hmac.compare_digest(mac(k, text).hex(), got):
         return "SignatureDoesNotMatch"
     if hashlib.sha256(body).hexdigest() != h["x-amz-content-sha256"]:
@@ -133,7 +146,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-(HOME / "creds").write_text("\n".join([METADATA_TOKEN, CREDS["AccessKeyId"], CREDS["SecretAccessKey"], CREDS["Token"]]) + "\n")
+(HOME / "creds").write_text(
+    "\n".join([METADATA_TOKEN, CREDS["AccessKeyId"], CREDS["SecretAccessKey"], CREDS["Token"], STATIC_KEY, STATIC_SECRET]) + "\n"
+)
+(HOME / "backup.credentials").write_text(f"AWS_ACCESS_KEY_ID={STATIC_KEY}\nAWS_SECRET_ACCESS_KEY={STATIC_SECRET}\n")
+(HOME / "backup.credentials").chmod(0o600)
 (HOME / "port.new").write_text(str(server.server_port))
 (HOME / "port.new").rename(HOME / "port")
 server.serve_forever()

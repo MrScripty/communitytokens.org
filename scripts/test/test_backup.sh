@@ -222,6 +222,56 @@ run
 check "a bucket name S3 does not allow fails the run" 1 "${rc}"
 check "a bucket name S3 does not allow calls nothing" "" "$(cat "${work}/curl.args")"
 
+# Non-AWS S3-compatible store with static credentials from a protected file (ADR 0097).
+reset norole # fails if ct-backup.sh ever tries IMDSv2
+cat >"${config}" <<ENV
+BACKUP_BUCKET=offsite-bucket
+BACKUP_REGION=auto
+BACKUP_PREFIX=db
+BACKUP_DB=${db}
+BACKUP_STATE=${state}
+BACKUP_ENDPOINT=http://127.0.0.1:${port}
+BACKUP_CREDENTIALS_FILE=${s3}/backup.credentials
+ENV
+NOW='1798104000 2026 12 20261224T092000Z 2026-12-24T09:20:00Z'
+run
+check "an S3-compatible store with a key file succeeds without IMDS" 0 "${rc}"
+check "a custom endpoint uses path-style /BUCKET/KEY" \
+	"objects/offsite-bucket/db/monthly/2026/12/ct-20261224T092000Z.db.gz " "$(objects)"
+clean "S3-compatible key file"
+
+# Loose permissions on the credentials file are refused before calling curl.
+reset norole
+cp "${s3}/backup.credentials" "${work}/loose.credentials"
+chmod 0644 "${work}/loose.credentials"
+sed "s#${s3}/backup.credentials#${work}/loose.credentials#" "${config}" >"${work}/loose.env"
+mv "${work}/loose.env" "${config}"
+run
+check "a world-readable credentials file is refused" 1 "${rc}"
+says "the refusal mentions permissions" "mode"
+check "a world-readable credentials file calls nothing" "" "$(cat "${work}/curl.args")"
+
+# Production mode refuses an IP address or plain http in BACKUP_ENDPOINT.
+for bad_ep in "https://192.0.2.10" "http://s3.example.org" "https://s3.example.org/path"; do
+	cat >"${config}" <<ENV
+BACKUP_BUCKET=offsite-bucket
+BACKUP_REGION=auto
+BACKUP_PREFIX=db
+BACKUP_DB=${db}
+BACKUP_STATE=${state}
+BACKUP_ENDPOINT=${bad_ep}
+BACKUP_CREDENTIALS_FILE=${s3}/backup.credentials
+ENV
+	rc=0
+	(
+		# shellcheck source=deploy/ct-backup.sh
+		source "${root}/deploy/ct-backup.sh"
+		CONFIG=${config}
+		load_config
+	) >"${work}/out" 2>&1 || rc=$?
+	check "bad BACKUP_ENDPOINT ${bad_ep} is refused" 1 "${rc}"
+done
+
 exec 8>&-
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

@@ -121,10 +121,13 @@ func TestSecurityPageCopy(t *testing.T) {
 		// Q3: the address that a key was made from (docs/architecture/6-security-privacy-and-limits.md)
 		"notes the network address that asked for it, so that one place cannot make too many",
 		"Once the key is an hour old, the address is wiped when the next key is made.",
-		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, the gateways that run today
+		// Q5: Foundation, AGPL-3.0, CC BY-NC-ND 4.0, the gateways that run today, and where the gateway stands (#493)
 		"Economy of Wisdom Foundation",
 		"AGPL-3.0",
 		"CC BY-NC-ND 4.0",
+		"Where the gateways run",
+		"runs on a server in Canada",
+		"reached by its DNS name",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("security.html visible text lacks %q", want)
