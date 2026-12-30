@@ -182,8 +182,10 @@ func TestInviteRequestForm(t *testing.T) {
 func TestInviteRequestLeavesPage(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startRequests(t)
-	p := newTab(t, viewport{name: "request-left-1440", width: 1440, height: 900, scale: 1})
+	p := newTab(t, viewport{name: "request-left-1440", width: 1440, height: 900, scale: 1}, chromedp.Flag("disable-features", "BackForwardCache"))
 	requestDir(p)
+	p.expect("/messenger", 404) // this site has no chat, and any page will do
+	p.expect("/favicon.ico", 404)
 	openSteps(p, s, "/#request-an-invite")
 	p.wait("the form", formOpen, 5*time.Second)
 	for _, stop := range []struct{ id, typed string }{{"ask-name", "Zoë"}, {"ask-email", "zoe+box@example.org"}, {"ask-computer", "A gaming PC"}} {
@@ -205,13 +207,23 @@ func TestInviteRequestLeavesPage(t *testing.T) {
 	}
 	p.click(`#ask-sent a[href="/messenger"]`)
 	p.wait("the chat", `location.pathname === "/messenger" && document.readyState === "complete"`, 15*time.Second)
-	p.do("Back", chromedp.Evaluate[chromedp.Void](`history.back()`)) // the browser may have kept the page as it stood
-	p.wait("the page again", `location.pathname === "/" && document.readyState === "complete" && window.CT !== undefined`, 15*time.Second)
+	p.do("Back", chromedp.Evaluate[chromedp.Void](`history.back()`))
+	p.wait("the form again", `document.readyState === "complete" && `+formOpen, 15*time.Second)
+	const left = `[...document.querySelectorAll("#ask-form input, #ask-form textarea")].map((f) => f.value).join("") + document.querySelector("#ask-to").textContent`
 	for range 5 { // the browser fills fields in once the page has loaded
-		if left := eval[string](p, "what is left", `[...document.querySelectorAll("#ask-form input, #ask-form textarea")].map((f) => f.value).join("") + document.querySelector("#ask-to").textContent`); left != "" {
-			t.Fatalf("after Back the page still holds %q", left)
+		if got := eval[string](p, "what is left", left); got != "" {
+			t.Fatalf("after Back the page still holds %q", got)
 		}
 		pause(t.Context(), 200*time.Millisecond)
+	}
+
+	// A browser may also keep the whole page as it stood. It says so with an event as somebody leaves.
+	p.fill("#ask-name", "Bo")
+	p.fill("#ask-email", "bo@example.org")
+	p.click("#ask-send")
+	p.wait("the second request", `document.querySelector("#ask-to").textContent === "bo@example.org"`, 15*time.Second)
+	if got := eval[string](p, "what is left", `(() => { window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); return document.querySelector("#request-an-invite").open + `+left+`; })()`); got != "false" {
+		t.Errorf("a page that the browser keeps holds %q", got)
 	}
 	p.finish(s)
 }

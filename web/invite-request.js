@@ -18,7 +18,9 @@
   const form = $("ask-form");
   const fields = form.elements;
   const parts = [form, $("ask-sent"), $("ask-letter")];
+  const NAMES = ["name", "email", "computer", "model", "box", "heard", "message"];
   let opened = 0;
+  let went = null; // what the fields held when a request went, for whoever corrects the address
 
   // Whoever came by a friend's link says so, in the field where they can read and change it.
   const friend = (new URLSearchParams(window.location.search).get("ref") || "").trim().toLowerCase();
@@ -33,15 +35,15 @@
     (to === form ? $("ask-title") : to.querySelector("h3")).focus();
   }
 
-  // forget empties the form once its request went, and says whether one did.
+  // forget drops a request that went, and says whether there was one.
   function forget() {
-    const sent = !$("ask-sent").hidden;
-    if (sent) {
-      form.reset();
+    const had = went !== null;
+    if (had) {
+      went = null;
       setText($("ask-to"), "");
       turn(form);
     }
-    return sent;
+    return had;
   }
 
   // The window follows the address, so a link leads to it and the browser's Back closes it.
@@ -64,6 +66,7 @@
     forget();
   });
   // Back brings the page as somebody left it, and the next person at a shared computer may be the one who presses it.
+  // The browser also writes into the fields what they held: they are empty from the moment the request went.
   window.addEventListener("pagehide", () => {
     if (forget()) {
       win.close();
@@ -73,9 +76,12 @@
     if (ev.target.closest("[data-ask-close]")) {
       win.close();
     } else if (ev.target.closest("[data-ask-again]")) {
-      const sent = !$("ask-sent").hidden;
       turn(form);
-      if (sent) {
+      if (went) {
+        for (const name of NAMES) {
+          fields[name].value = went[name];
+        }
+        went = null;
         fields.email.focus();
       }
     }
@@ -121,7 +127,7 @@
     setText(button, "Sending");
     await new Promise((done) => window.setTimeout(done, opened + LEAST - performance.now()));
     const body = { website: fields.website.value, waited: Math.round(performance.now() - opened) };
-    for (const name of ["name", "email", "computer", "model", "box", "heard", "message"]) {
+    for (const name of NAMES) {
       body[name] = withoutSecrets(text(name));
     }
     const r = await call("POST", "/api/invite-requests", { body: body });
@@ -129,6 +135,8 @@
     setText(button, "Send the request");
     if (r.ok) {
       setText($("ask-to"), body.email);
+      went = Object.fromEntries(NAMES.map((name) => [name, fields[name].value]));
+      form.reset();
       turn($("ask-sent"));
     } else {
       setText($("ask-why"), r.status === 429 ? "The form has taken as many requests as it can for today. An email reaches us all the same."
