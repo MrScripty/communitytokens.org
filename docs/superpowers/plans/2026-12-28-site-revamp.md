@@ -64,3 +64,9 @@
 - [ ] Sev reviews the pull request by its pictures.
 - [ ] The next change moves the palette out of `web/style.css`, where the badge composer, the art tools and the test of the icons read it, and deletes the rest.
 - [ ] A workflow runs the browser stage, so that GitHub sees what guards the scripts and the contrast.
+
+### Task 7: Seen on the live site
+
+- [x] On a first visit the figures come ahead of the pictures on the landing page, the dashboard, Heroes and in the messenger, and the first screen keeps its place (`TestFirstVisit`, `TestFirstVisitStandsStill`).
+- [x] An early answer serves one call in Chrome and in Safari's engine, and a tab from the background asks anew (`TestEarly`, `TestFirstVisitLater`).
+- [x] The rooms of the messenger fill a wide window (`TestMessengerRoomFills`).

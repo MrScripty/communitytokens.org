@@ -243,23 +243,38 @@
   }, HEROES_EVERY).start();
 
   // came ends the wait. The section grows then, so whoever came by an address that names a part of the page
-  // is taken there once more, unless they have moved by hand or came back to a place they had left.
+  // is taken there once more, unless they have pressed something, moved by hand or came back to a place they had left.
+  // The figures may come ahead of the fonts, which change the height of what stands above, so the last time is when
+  // those are there.
   const [entry] = performance.getEntriesByType("navigation");
   let moved = !!entry && entry.type !== "navigate";
-  for (const type of ["wheel", "touchmove", "keydown"]) {
+  let whole = false; // the section has everything
+  for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) {
     window.addEventListener(type, () => (moved = true), { passive: true, once: true });
+  }
+  // Chrome may be on its own smooth way to that part. It adds what it went in the meantime to the place where land
+  // puts the page, a frame later, so the last time waits two frames more.
+  const frame = () => new Promise(requestAnimationFrame);
+  function land() {
+    const to = !moved && location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+    if (to && to.compareDocumentPosition(list) & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINED_BY)) {
+      to.scrollIntoView({ block: "start", behavior: "instant" });
+    }
   }
   function came() {
     const waited = part.classList.contains("waits");
     part.classList.remove("waits");
     const full = view !== null && cards !== null;
-    if ((waited || full) && !moved && location.hash.length > 1) {
-      const to = document.getElementById(location.hash.slice(1));
-      if (to && to.compareDocumentPosition(list) & (Node.DOCUMENT_POSITION_PRECEDING | Node.DOCUMENT_POSITION_CONTAINED_BY)) {
-        to.scrollIntoView({ block: "start", behavior: "instant" });
-      }
+    if (!whole && (waited || full)) {
+      land();
     }
-    moved = moved || full;
+    if (full && !whole) {
+      whole = true;
+      document.fonts.ready.then(frame).then(frame).then(() => {
+        land();
+        moved = true;
+      });
+    }
   }
 
   rest([part, day, free, part.querySelector(".plinth")]);

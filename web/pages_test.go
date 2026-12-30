@@ -14,6 +14,7 @@ type sitePage struct {
 	file    string // its file in web/, by which read finds it, as a file or as the written page
 	path    string
 	scripts string // what it loads, in order; "!" marks one that runs at once, and "*" a module
+	early   string // what it asks the API for ahead of them, for the figures of its first screen
 	windows int    // the windows with a title bar, as they stand in the page
 }
 
@@ -23,6 +24,7 @@ var sitePages = []sitePage{
 		file:    "index.html",
 		path:    "/",
 		scripts: "invite-link.js! common.js presence.js frame.js network-map.js home-heroes.js app.js home.js letter.js invite-request.js window-buttons.js",
+		early:   "/api/stats /api/boxes",
 		windows: 3,
 	},
 	{
@@ -41,6 +43,7 @@ var sitePages = []sitePage{
 		file:    "dashboard.html",
 		path:    "/dashboard",
 		scripts: "common.js! network-map.js! dashboard.js! presence.js frame.js window-buttons.js",
+		early:   "/api/stats /api/boxes",
 		windows: 9,
 	},
 	{
@@ -59,6 +62,7 @@ var sitePages = []sitePage{
 		file:    "hero.html",
 		path:    "/hero",
 		scripts: "common.js presence.js frame.js cases.js rooms.js hero.js own-box.js window-buttons.js",
+		early:   "/api/boxes /api/heroes",
 		windows: 9,
 	},
 	{
@@ -113,6 +117,9 @@ func (p sitePage) tags() []string {
 	var out []string
 	for name := range strings.FieldsSeq(p.scripts) {
 		tag := `<script src="/` + strings.TrimRight(name, "!*") + `" defer>`
+		if p.early != "" && !strings.HasSuffix(name, "!") {
+			tag = strings.Replace(tag, ">", ` fetchpriority="high">`, 1)
+		}
 		switch name[len(name)-1] {
 		case '!':
 			tag = strings.Replace(tag, " defer", "", 1)

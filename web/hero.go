@@ -13,6 +13,7 @@ var _ = stand(heroSource, Frame{
 	Title:   "Heroes · Community Tokens",
 	Line:    "The computers that people share with the community: what each one did, the badges it holds, and a page of its own to show to friends.",
 	Name:    "Heroes",
+	Early:   []string{"/api/boxes", "/api/heroes"},
 	Sheets:  []string{"/cases.css", "/hero.css"},
 	Scripts: []string{"/cases.js", "/rooms.js", "/hero.js", "/own-box.js"},
 	Parts: []Part{

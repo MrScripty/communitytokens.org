@@ -53,6 +53,7 @@ var homeFrame = Frame{
 	Title:   "Community Tokens",
 	Line:    "Chat with public AI, play, or watch home computers play. People share the computers that answer, and a public ledger counts the calls.",
 	Sheets:  []string{"/network-map.css", "/showcase.css", "/entries.css", "/home.css", "/home-heroes.css"},
+	Early:   []string{"/api/stats", "/api/boxes"},
 	First:   []string{"/invite-link.js"},
 	Scripts: []string{"/network-map.js", "/home-heroes.js", "/app.js", "/home.js", "/letter.js", "/invite-request.js"},
 	Parts: []Part{

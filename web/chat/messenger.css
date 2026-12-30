@@ -606,7 +606,9 @@ body {
   --room: url("/_/img/room-common.webp");
   position: absolute;
   inset: 0;
-  background: var(--room) 0 100% / calc(360px * var(--z)) calc(140px * var(--z)) no-repeat;
+  background:
+    var(--room) 0 100% / calc(360px * var(--z)) calc(140px * var(--z)) no-repeat,
+    var(--beyond, none) calc(360px * var(--z)) 100% / calc(var(--beyond-wide, 360px) * var(--z)) calc(140px * var(--z)) repeat-x;
   image-rendering: pixelated;
 }
 
@@ -1557,6 +1559,32 @@ body {
 @media (min-width: 1101px) and (min-height: 1040px) {
   .transcript {
     --z: 4;
+  }
+}
+
+/* On a wide screen, and maximized on a laptop's, the conversation is wider than the picture of the room, and the wall
+   and the floor go on. The paper of two of them repeats in a shorter piece. */
+@media (min-width: 1101px) {
+  .convo:has(> .hint:only-child) {
+    --beyond: url("/_/img/wall-common.webp");
+  }
+
+  .convo[data-preset="creative"]:has(> .hint:only-child) {
+    --beyond: url("/_/img/wall-creative.webp");
+  }
+
+  .convo[data-preset="engineering"]:has(> .hint:only-child) {
+    --beyond: url("/_/img/wall-engineering.webp");
+  }
+
+  .convo[data-preset="coding"]:has(> .hint:only-child) {
+    --beyond: url("/_/img/wall-coding.webp");
+    --beyond-wide: 352px;
+  }
+
+  .convo[data-preset="research"]:has(> .hint:only-child) {
+    --beyond: url("/_/img/wall-research.webp");
+    --beyond-wide: 352px;
   }
 }
 

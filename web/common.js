@@ -153,6 +153,12 @@ window.CT = (function () {
   const LATE = "The server did not answer in time. Check the connection and try again.";
   const AWAY = "Cannot reach the server. Check the connection and try again.";
 
+  // What the page asked for ahead of its scripts (Early in frame.go), each for the first call to that address. Safari's
+  // engine hands such an answer only to a call without CORS and without a cache mode; the gateway forbids keeping any
+  // answer, so none is an old one. When a tab that waited in the background shows, what is left is out of date.
+  const early = new Set(Array.from(document.querySelectorAll('link[rel="preload"][as="fetch"]'), (l) => l.getAttribute("href")));
+  document.addEventListener("visibilitychange", () => early.clear());
+
   // call sends one request to the site's own API and returns {ok, status, data, message, words}: words is the message for
   // whoever reads the page. A status
   // of 0 means the server could not be reached or did not answer in time. date is the server's clock
@@ -163,6 +169,9 @@ window.CT = (function () {
     if (o.body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(o.body);
+    }
+    if (method === "GET" && !o.headers && early.delete(path)) {
+      Object.assign(init, { mode: "no-cors", credentials: "include", cache: "default" });
     }
     if (method === "GET" && typeof AbortSignal.timeout === "function") {
       init.signal = AbortSignal.timeout(GET_TIMEOUT);
