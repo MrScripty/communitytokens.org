@@ -182,7 +182,7 @@ A version that its maker changes or takes down loses its picture at once. One th
 
 ### Requests for an invite
 
-[ADR 0098](../adr/0098-a-request-for-an-invite-is-one-mail-and-one-press.md) records the form on the landing page. A request goes into one mail to the steward: no row and no log line holds any of it. The mail waits in `/var/lib/ct-alert/out` like those about the Showcase. Its link has the name, the address and the box name behind a `#`, which a browser sends to no server. When the steward presses "Make the invite", the desk sends the name alone, and it becomes the invite's note (`invites.note`). The limits hold network addresses and hashes of requests in memory for 24 hours (`internal/gateway/invite_requests.go`).
+[ADR 0099](../adr/0099-a-request-for-an-invite-is-one-mail-and-one-press.md) records the form on the landing page. A request goes into one mail to the steward: no row and no log line holds any of it. The mail waits in `/var/lib/ct-alert/out` like those about the Showcase. Its link has the name, the address and the box name behind a `#`, which a browser sends to no server. When the steward presses "Make the invite", the desk sends the name alone, and it becomes the invite's note (`invites.note`). The limits hold network addresses and hashes of requests in memory for 24 hours (`internal/gateway/invite_requests.go`).
 
 ### In Co-Create rooms
 

@@ -5,7 +5,7 @@
 Proposed. It amends ADR 0003 (the web gets one page with a few of the operator's powers), ADR 0078
 (the gateway tells the steward, and a picture goes within 30 minutes of a decision) and ADR 0088 (how a
 cover fills the front, and whose title is set on it).
-Amended by ADR 0098: a request for an invite is a mail of its own, and the desk makes the steward's invites.
+Amended by ADR 0099: a request for an invite is a mail of its own, and the desk makes the steward's invites.
 
 ## Context
 

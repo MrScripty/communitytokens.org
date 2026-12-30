@@ -1,6 +1,6 @@
 package browser
 
-// The request for an invite code (ADR 0098) in headless Chrome: the form on the landing page, the ways round it,
+// The request for an invite code (ADR 0099) in headless Chrome: the form on the landing page, the ways round it,
 // and the answer on the steward's desk.
 //
 //	CT_BROWSER=1 go test -v -count=1 -run InviteRequest ./test/browser/

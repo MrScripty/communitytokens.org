@@ -600,7 +600,7 @@
 </div>
 </main>
 {{if .Requests}}
-{{/* The request for an invite code (ADR 0098). invite-request.js leads the three ways to ask in the share door here and
+{{/* The request for an invite code (ADR 0099). invite-request.js leads the three ways to ask in the share door here and
      sends the request. Where that does not go through, the same words leave by email, which letter.js writes. */}}
 <dialog class="win on-top ask-invite" id="request-an-invite" data-to="{{computeInbox}}" aria-labelledby="ask-title">
   <div class="bar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="ask-title" tabindex="-1" autofocus>Request an invite code</h2><span class="title-buttons"><button type="button" class="tb-close" data-ask-close aria-label="Close Request an invite code"><span></span></button></span></div>

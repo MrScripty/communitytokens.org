@@ -1,4 +1,4 @@
-// The request for an invite code (ADR 0098). The gateway writes the form into the landing page where a request
+// The request for an invite code (ADR 0099). The gateway writes the form into the landing page where a request
 // reaches our team. This script leads the three ways to ask in the share door to it, checks the two fields that
 // it needs, and sends it. When it does not go through, what was typed leaves by email instead, through letter.js.
 // Without the form, and without this script, the three ways open an email with the same questions.

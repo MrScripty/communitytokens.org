@@ -237,7 +237,7 @@ type DeskDoor struct {
 	Register bool
 }
 
-// DeskInvite is the page on which the steward answers a request for an invite (ADR 0098). The request itself
+// DeskInvite is the page on which the steward answers a request for an invite (ADR 0099). The request itself
 // stays in the link's fragment, from which desk.js fills the page in.
 type DeskInvite struct {
 	DeskFrame

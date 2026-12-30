@@ -255,7 +255,7 @@ disabled box. The decision is ADR 0036.
 
 ## Requests for an invite
 
-"Request an invite code" on the landing page opens a form (ADR 0098). Each request is
+"Request an invite code" on the landing page opens a form (ADR 0099). Each request is
 one mail to you, with the subject "Community Tokens: somebody asks for an invite code".
 The mail is the only copy, so keep it until you have answered.
 

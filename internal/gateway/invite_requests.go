@@ -17,7 +17,7 @@ import (
 	"github.com/past5/communitytokens.org/web"
 )
 
-// Whoever has no invite asks for one with a form on the landing page (ADR 0098). The gateway checks what they
+// Whoever has no invite asks for one with a form on the landing page (ADR 0099). The gateway checks what they
 // typed and writes one mail to the steward with it. No row and no log line holds any of it. The mail leads to
 // the desk, where one press makes the invite and the answer.
 
