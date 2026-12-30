@@ -20,6 +20,16 @@
     "params": {"year": 2026, "month": 12, "day": 31}
   },
   {
+    "id": "first-light",
+    "label": "First Light",
+    "lines": ["First", "Light"],
+    "icon": "first-light",
+    "theme": "midnight",
+    "kind": "rule",
+    "how_earned": "The box joined between 1 January and 31 March 2027, Vancouver time.",
+    "params": {"from_year": 2027, "from_month": 1, "from_day": 1, "year": 2027, "month": 3, "day": 31}
+  },
+  {
     "id": "gpu-contributor",
     "label": "GPU Contributor",
     "lines": ["GPU", "Contributor"],

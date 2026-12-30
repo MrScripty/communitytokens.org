@@ -59,7 +59,7 @@ var previews = []Preview{
 	},
 	{
 		Path: "/leaderboard", Title: "See who tops the community leaderboard",
-		Line:    "Meet the founding players, and see which computers answered the most calls. Yours can join them.",
+		Line:    "Meet the founding players, and see which computers answered the most calls. There is room for yours too.",
 		Picture: "/img/preview/leaderboard.png",
 		Alt:     "Three smiling computers on a winners' podium under the word: Leaderboard",
 	},

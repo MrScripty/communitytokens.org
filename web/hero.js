@@ -5,7 +5,7 @@
 "use strict";
 
 document.addEventListener("DOMContentLoaded", () => {
-  const { $, BOX_RE, num, plural, setText, say, call, announce, place, fewBadges, CARD_BADGES } = CT;
+  const { $, BOX_RE, num, plural, setText, say, call, announce, dayOf, place, fewBadges, CARD_BADGES } = CT;
   const { el, ID_RE, BADGE_IMG, KINDS, pinned, shelf } = window.CTCases;
   const { furnish, Room } = window.CTRooms;
   const { rest, mark } = window.CTFrame;
@@ -33,12 +33,6 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function attr(s) {
     return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  }
-
-  // dateOf is a moment as a day in the reader's own time zone, "" for none.
-  function dateOf(ts) {
-    const d = new Date(ts);
-    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }) : "";
   }
 
   // both writes names as people say them: A, B and C.
@@ -355,12 +349,15 @@ document.addEventListener("DOMContentLoaded", () => {
     $("hero-today").hidden = view.today !== card.name;
 
     const f = founding.find((row) => row && row.box === card.name);
+    const joined = window.CT.joinedOf(card).badge;
     const facts = ["@" + card.name];
     if (f) {
       facts.push("Founding Hero #" + f.rank);
       if (f.class) {
         facts.push(place(f.class));
       }
+    } else if (joined && joined.id !== "genesis-member") { // a founder whose row did not come has no number to say
+      facts.push(joined.label + " Hero");
     }
     if (whereOf(card, view)) {
       facts.push(place(whereOf(card, view)));
@@ -496,7 +493,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function days(card, held) {
     const byDay = new Map(); // the day in words -> {at, lines, badges}
     const on = (ts) => {
-      const day = dateOf(ts);
+      const day = dayOf(ts);
       if (day && !byDay.has(day)) {
         byDay.set(day, { at: Date.parse(ts), lines: [], badges: [] });
       }
@@ -583,7 +580,7 @@ document.addEventListener("DOMContentLoaded", () => {
     a.setAttribute("aria-label", b.label + " details");
     const kind = el("p", "badge-kind");
     kind.append(el("span", "src", KINDS[known.kind] || "Verified badge"));
-    const day = dateOf(b.awarded_at);
+    const day = dayOf(b.awarded_at);
     if (day) {
       kind.append(" ", el("span", "nowrap", "Awarded " + day));
     }

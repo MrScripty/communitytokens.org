@@ -118,9 +118,9 @@ type Shelf struct {
 	// then stand without their numbers.
 	Uncounted bool
 
-	// Founding is the last day on which a computer that joins becomes a founding member, such as 31 December
-	// 2026. The landing page says so in its share door, and has no such line when this is empty.
-	Founding string
+	// Joining is the badge that a computer receives which joins now. The landing page offers it, and has no such
+	// line when this is nil.
+	Joining *Joining
 }
 
 // shelfPage is how many boxes of other makers one page holds. Plain links lead to the rest.

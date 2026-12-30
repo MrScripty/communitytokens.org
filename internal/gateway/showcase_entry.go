@@ -46,8 +46,8 @@ func (g *Gateway) home(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(live, func(a, b store.ShowcaseEntry) int { return b.DecidedAt.Compare(a.DecidedAt) })
 	s := g.shelf(live)
 	s.Uncounted = err != nil
-	if last, open := foundingUntil(g.now()); open {
-		s.Founding = last.Format("2 January 2006")
+	if b, last, ok := joinBadge(g.now()); ok {
+		s.Joining = &web.Joining{ID: b.ID, Label: b.Label, LastDay: last, Founding: b.ID == genesisBadge}
 	}
 	serveWritten(w, r, web.HomePage(s))
 }

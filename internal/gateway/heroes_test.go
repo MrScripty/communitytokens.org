@@ -372,8 +372,8 @@ func TestHeroLine(t *testing.T) {
 			t.Errorf("%s: %s %q, want %s %q", tc.what, about, line, tc.about, tc.line)
 		}
 	}
-	if len(heroBadgesLeftOut) != 6 {
-		t.Errorf("%d badges are left out of the lines, want 6", len(heroBadgesLeftOut))
+	if len(heroBadgesLeftOut) != 5 {
+		t.Errorf("%d badges are left out of the lines, want 5", len(heroBadgesLeftOut))
 	}
 	for id := range heroBadgesLeftOut {
 		if _, ok := badges.Get(id); !ok {
