@@ -1,19 +1,23 @@
 package web
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
+// readChat is a file of the messenger as it is compiled in, and messenger.html the page as the site serves it, in its
+// frame.
 func readChat(t *testing.T, name string) string {
 	t.Helper()
+	if name == "messenger.html" {
+		return chatAnswer(t, "/messenger")
+	}
 	b, err := fs.ReadFile(chatFiles, "chat/"+name)
 	if err != nil {
 		t.Fatal(err)
@@ -21,23 +25,95 @@ func readChat(t *testing.T, name string) string {
 	return string(b)
 }
 
+// chatAnswer is what the messenger's handler answers for path.
+func chatAnswer(t *testing.T, path string) string {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	Chat().ServeHTTP(rec, As(httptest.NewRequestWithContext(t.Context(), "GET", path, nil), "https://gateway.example", Preview{Title: "A box"}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: %d", path, rec.Code)
+	}
+	return rec.Body.String()
+}
+
+// TestChatOnABox: a box's own address answers / and /_/ alone, so there the page takes each of its files from /_/,
+// its sheets too, and every link to another page leads to the site.
+func TestChatOnABox(t *testing.T) {
+	h, page := Chat(), chatAnswer(t, "/")
+	all := page
+	for _, sheet := range regexp.MustCompile(`href="(/_/[a-z]+\.css)"`).FindAllStringSubmatch(page, -1) {
+		all += chatAnswer(t, sheet[1])
+	}
+	seen := 0
+	for _, m := range regexp.MustCompile(`(?:src|href|srcset)="([^"]*)"|url\("([^"]*)"\)`).FindAllStringSubmatch(all, -1) {
+		for _, u := range strings.Split(m[1]+m[2], ", ") {
+			u, _, _ = strings.Cut(u, " ")
+			switch {
+			case strings.HasPrefix(u, "#"), strings.HasPrefix(u, "https://"): // the site's pages, licences and accounts
+			case strings.HasPrefix(u, "/_/"):
+				seen++
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", u, nil))
+				if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != types[path.Ext(u)] {
+					t.Errorf("%s: %d %q", u, rec.Code, rec.Header().Get("Content-Type"))
+				}
+			default:
+				t.Errorf("on a box's own address the page names %q, which is no path of the messenger's", u)
+			}
+		}
+	}
+	if seen < 40 {
+		t.Errorf("the page of a box and its sheets name %d files", seen)
+	}
+	for _, p := range places {
+		if want := `href="https://gateway.example` + p.Address + `"`; !strings.Contains(page, want) {
+			t.Errorf("the page of a box lacks %s", want)
+		}
+	}
+	if strings.Contains(page, siteMark+"/") {
+		t.Error("the page of a box has a link without the site's address")
+	}
+	if site := chatAnswer(t, "/messenger"); strings.Contains(site, "data-box") || !strings.Contains(page, "<body data-box ") {
+		t.Error("the page does not say that it is on a box's own address, where the count of computers is out of reach")
+	}
+}
+
+// TestChatInTheFrame: the messenger stands in the frame of every page (ADR 0082), so the Start menu leads home from it.
+func TestChatInTheFrame(t *testing.T) {
+	page := readChat(t, "messenger.html")
+	for _, want := range []string{`<link rel="stylesheet" href="/frame.css">`, `<header class="window top">`, `<nav class="task"`,
+		`<a href="/messenger" aria-current="page">`, `<a href="/" autofocus>`, `interactive-widget=resizes-content`,
+		`<meta name="referrer" content="no-referrer">`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the messenger lacks %s", want)
+		}
+	}
+	if strings.Contains(page, `class="ground"`) {
+		t.Error("the messenger fills one screen, and has a street below it")
+	}
+}
+
 // TestChatHandler: the messenger page at / (a box host) and /messenger (the site), its files at
 // /_/<name> with their types and ETags; nothing else.
 func TestChatHandler(t *testing.T) {
 	h := Chat()
 	for p, ct := range map[string]string{
-		"/":                             "text/html; charset=utf-8",
-		"/messenger":                    "text/html; charset=utf-8",
-		"/_/messenger.js":               "text/javascript; charset=utf-8",
-		"/_/window-buttons.js":          "text/javascript; charset=utf-8",
-		"/_/messenger.css":              "text/css; charset=utf-8",
-		"/_/img/bunny-128.png":          "image/png",
-		"/_/img/bear-128.png":           "image/png",
-		"/_/img/critter-128.png":        "image/png",
-		"/_/img/logo-128.png":           "image/png",
-		"/_/img/logo-32.png":            "image/png",
-		"/_/fonts/PixelifySans.ttf":     "font/ttf",
-		"/_/fonts/OFL-PixelifySans.txt": "text/plain; charset=utf-8",
+		"/":                              "text/html; charset=utf-8",
+		"/messenger":                     "text/html; charset=utf-8",
+		"/_/messenger.js":                "text/javascript; charset=utf-8",
+		"/_/window-buttons.js":           "text/javascript; charset=utf-8",
+		"/_/presence.js":                 "text/javascript; charset=utf-8",
+		"/_/messenger.css":               "text/css; charset=utf-8",
+		"/_/img/bunny-128.png":           "image/png",
+		"/_/img/bear-128.png":            "image/png",
+		"/_/img/critter-128.png":         "image/png",
+		"/_/img/wizard-128.png":          "image/png",
+		"/_/img/logo-128.png":            "image/png",
+		"/_/img/room-creative.webp":      "image/webp",
+		"/_/img/showcase/cast-bear.webp": "image/webp",
+		"/_/fonts/PixelifyCT.ttf":        "font/ttf",
+		"/_/frame.css":                   "text/css; charset=utf-8",
+		"/_/visits.js":                   "text/javascript; charset=utf-8",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
@@ -65,7 +141,7 @@ func TestChatHandler(t *testing.T) {
 	}
 	for _, p := range []string{"/messenger.html", "/_/messenger.html", "/_/", "/_", "/_/status", "/_/img/", "/_/img",
 		"/_/fonts/", "/index.html", "/app.js", "/chat/messenger.js", "/_/chat/messenger.js", "/_/../web.go", "/messenger/",
-		"/_/messenger.js/", "/dashboard"} {
+		"/_/messenger.js/", "/dashboard", "/frame.css", "/_/style.css", "/_/dashboard.js"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", p, nil))
 		if rec.Code != 404 {
@@ -89,9 +165,6 @@ func TestChatFilesUsed(t *testing.T) {
 			return err
 		}
 		rel := strings.TrimPrefix(name, "chat/")
-		if rel == "messenger.html" {
-			return nil
-		}
 		if !strings.Contains(all, "/_/"+rel) {
 			t.Errorf("%s is embedded and never used", name)
 		}
@@ -104,20 +177,16 @@ func TestChatFilesUsed(t *testing.T) {
 		if m == "/_/status" || m == "/_/site" { // the gateway's answers on a box host
 			continue
 		}
-		if m == "/_/window-buttons.js" { // the site's own window script, served here too
-			if _, err := fs.Stat(files, "window-buttons.js"); err != nil {
-				t.Errorf("%s is named and not embedded", m)
-			}
-			continue
-		}
-		if _, err := fs.Stat(chatFiles, "chat/"+strings.TrimPrefix(m, "/_/")); err != nil {
+		_, own := fs.Stat(chatFiles, "chat/"+strings.TrimPrefix(m, "/_/"))
+		_, shared := fs.Stat(files, strings.TrimPrefix(m, "/_/")) // the site's own files, served here too
+		if own != nil && shared != nil {
 			t.Errorf("%s is named and not embedded", m)
 		}
 	}
 }
 
 // TestChatKeepsToCSP: the page runs under script-src 'self' and style-src 'self' with no form
-// submission: no inline script, style or handler, one script from /_/, no form; values go in as
+// submission: no inline script, style or handler, no script but its own and the frame's, no form; values go in as
 // text; nothing is kept in storage or written to the console; nothing loads from another site.
 func TestChatKeepsToCSP(t *testing.T) {
 	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
@@ -129,25 +198,25 @@ func TestChatKeepsToCSP(t *testing.T) {
 	if regexp.MustCompile(`(?is)<script\b[^>]*>\s*[^<\s]`).MatchString(html) {
 		t.Error("messenger.html has an inline script")
 	}
-	// The only addresses on another site are the licence's links, which load nothing.
-	for _, m := range regexp.MustCompile(`https?://[^"'\s<>]+`).FindAllString(html, -1) {
-		if m != "https://www.gnu.org/licenses/agpl-3.0.en.html" &&
-			m != "https://creativecommons.org/licenses/by-nc-nd/4.0/" &&
-			m != "https://github.com/economyofwisdom/communitytokens.org" {
-			t.Errorf("messenger.html names %q", m)
+	// Addresses on another site are links alone, which load nothing, and the preview's tags.
+	untagged := regexp.MustCompile(`<meta [^>]*>`).ReplaceAllString(html, "")
+	for _, m := range regexp.MustCompile(`(\S+)="https?://[^"]*"`).FindAllStringSubmatch(untagged, -1) {
+		if m[1] != "href" {
+			t.Errorf("messenger.html loads %s", m[0])
 		}
 	}
-	for _, m := range regexp.MustCompile(`(?i)<(?:img|script|link)\b[^>]*>`).FindAllString(html, -1) {
+	for _, m := range regexp.MustCompile(`(?i)<(?:img|script|link|source)\b[^>]*>`).FindAllString(html, -1) {
 		if strings.Contains(m, "rel=\"license\"") {
 			continue
 		}
-		if src := regexp.MustCompile(`(?:src|href)="([^"]*)"`).FindStringSubmatch(m); src == nil || !strings.HasPrefix(src[1], "/_/") {
-			t.Errorf("%s loads from outside /_/", m)
+		if src := regexp.MustCompile(`(?:src|href|srcset)="([^"]*)"`).FindStringSubmatch(m); src == nil || !strings.HasPrefix(src[1], "/") {
+			t.Errorf("%s loads from another site", m)
 		}
 	}
 	scripts := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
-	if len(scripts) != 2 || scripts[0] != `<script src="/_/messenger.js">` || scripts[1] != `<script src="/_/window-buttons.js" defer>` {
-		t.Errorf("scripts %q, want /_/messenger.js, neither deferred nor async, then /_/window-buttons.js deferred", scripts)
+	if want := []string{`<script src="/_/messenger.js">`, `<script src="/common.js" defer fetchpriority="high">`, `<script src="/presence.js" defer fetchpriority="high">`,
+		`<script src="/frame.js" defer fetchpriority="high">`, `<script src="/window-buttons.js" defer fetchpriority="high">`}; !slices.Equal(scripts, want) {
+		t.Errorf("scripts %q, want %q: messenger.js first, neither deferred nor async, since it takes the key out of the address", scripts, want)
 	}
 	js += read(t, "window-buttons.js") // it runs on the box host too
 	head, _, ok := strings.Cut(html, "</head>")
@@ -162,16 +231,17 @@ func TestChatKeepsToCSP(t *testing.T) {
 			t.Errorf("messenger.js uses %q", bad)
 		}
 	}
-	// ADR 0041: localStorage is allowed only in messenger.js inside the isolated 24-hour session
-	// key helper (readStoredSession, saveStoredSession, clearStoredSession), keyed by
-	// SESSION_STORAGE_KEY. Every other chat file keeps zero localStorage access.
+	// ADR 0041 & ADR 0051: localStorage is allowed only in messenger.js inside two isolated
+	// helpers: the 24-hour session key helper (SESSION_STORAGE_KEY) and the opt-in assistant
+	// personalization helper (IDENTITY_STORAGE_KEY). Every other chat file keeps zero localStorage
+	// access.
 	for name, content := range map[string]string{
 		"messenger.html":    html,
 		"messenger.css":     css,
 		"window-buttons.js": read(t, "window-buttons.js"),
 	} {
 		if strings.Contains(content, "localStorage") {
-			t.Errorf("%s uses localStorage; only messenger.js's scoped session helper may access it", name)
+			t.Errorf("%s uses localStorage; only messenger.js's scoped helpers may access it", name)
 		}
 	}
 	messengerJS := readChat(t, "messenger.js")
@@ -186,6 +256,9 @@ func TestChatKeepsToCSP(t *testing.T) {
 		`window.localStorage.getItem(SESSION_STORAGE_KEY)`,
 		`window.localStorage.setItem(SESSION_STORAGE_KEY,`,
 		`window.localStorage.removeItem(SESSION_STORAGE_KEY)`,
+		`window.localStorage.getItem(IDENTITY_STORAGE_KEY)`,
+		`window.localStorage.setItem(IDENTITY_STORAGE_KEY,`,
+		`window.localStorage.removeItem(IDENTITY_STORAGE_KEY)`,
 	}
 	if len(lsLines) != len(wantLS) {
 		t.Errorf("messenger.js has %d localStorage lines (%q), want %d scoped helper calls", len(lsLines), lsLines, len(wantLS))
@@ -204,11 +277,11 @@ func TestChatKeepsToCSP(t *testing.T) {
 		}
 	}
 	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllStringSubmatch(css, -1) {
-		if u := strings.Trim(m[1], `"' `); !strings.HasPrefix(u, "/_/fonts/") && !strings.HasPrefix(u, "/_/img/") {
+		if u := strings.Trim(m[1], `"' `); !strings.HasPrefix(u, "/_/img/") {
 			t.Errorf("messenger.css loads %q", u)
 		}
 	}
-	for _, bad := range []string{"@import", "http://", "https://", "box-shadow", "gradient("} {
+	for _, bad := range []string{"@import", "http://", "https://"} { // shadows and gradients are for every page in the frame (ADR 0082)
 		if strings.Contains(css, bad) {
 			t.Errorf("messenger.css has %q", bad)
 		}
@@ -291,16 +364,16 @@ func TestChatBidiIsolation(t *testing.T) {
 	}
 }
 
-// TestChatAutoLabel: the pool's model menu names "auto" for what the router picks on each box, a
-// model the box has loaded, else its smallest chat model: "fastest available", with the count of
-// online boxes.
+// TestChatAutoLabel (#408, ADR 0058): the pool's model menu names "auto" for what the router weighs, a
+// box's speed, the calls it answers and its model's size: "best available", with the count of online
+// boxes.
 func TestChatAutoLabel(t *testing.T) {
 	js := readChat(t, "messenger.js")
-	if !strings.Contains(js, `return "auto (fastest available · " + n + (n === 1 ? " box" : " boxes") + ")";`) {
-		t.Error(`messenger.js does not label auto "fastest available" with the count of boxes`)
+	if !strings.Contains(js, `return "auto (best available · " + n + (n === 1 ? " box" : " boxes") + ")";`) {
+		t.Error(`messenger.js does not label auto "best available" with the count of boxes`)
 	}
-	if strings.Contains(js, "best available") {
-		t.Error(`messenger.js still says "best available"`)
+	if strings.Contains(js, "fastest available") {
+		t.Error(`messenger.js still says "fastest available"`)
 	}
 }
 
@@ -317,28 +390,28 @@ func TestChatCopy(t *testing.T) {
 		`Code under <a rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a> · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>`,
 		`<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">`,
 		"Do not send personal or confidential information.",
-		"Clear conversation", ">Send<", ">Stop<",
+		`aria-label="Clear conversation"`, ">Send<", ">Stop<",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("messenger.html lacks %q", want)
 		}
 	}
-	for _, c := range []struct{ name, avatar, system string }{
-		{"Creative Assistant", "bunny-128.png",
+	for _, c := range []struct{ name, room, system string }{
+		{"Creative Assistant", "creative",
 			"You are a creative assistant: help with ideas, design and storytelling. Keep answers short and friendly."},
-		{"Engineering Assistant", "bear-128.png",
+		{"Engineering Assistant", "engineering",
 			"You are an engineering assistant: help with systems, infrastructure and scale. Be precise and brief."},
-		{"Coding Assistant", "critter-128.png",
+		{"Coding Assistant", "coding",
 			"You are a coding assistant: help write, debug and explain code. Prefer short, working examples."},
-		{"Research Assistant", "logo-128.png",
+		{"Research Assistant", "research",
 			"You are a research assistant: help explore questions and summarize what is known, and say when you are unsure."},
 	} {
 		if !strings.Contains(js, `"`+c.system+`"`) {
 			t.Errorf("messenger.js lacks the %s system message %q", c.name, c.system)
 		}
-		if !regexp.MustCompile(`<button[^>]*class="contact"[^>]*>\s*<img src="/_/img/` + regexp.QuoteMeta(c.avatar) +
-			`"[^>]*>\s*<span class="contact-name">` + c.name + `</span>`).MatchString(html) {
-			t.Errorf("messenger.html has no %s contact with %s", c.name, c.avatar)
+		if !regexp.MustCompile(`<button class="contact" type="button" data-preset="` + c.room + `"[^>]*>\s*<span class="pane"><img class="walls" src="/_/img/room-` + c.room +
+			`.webp"[^>]*><img class="pet[^"]*"[^>]*></span>\s*<span class="contact-plate"><span class="contact-name">` + c.name + `</span>`).MatchString(html) {
+			t.Errorf("messenger.html has no %s at home in the room %s", c.name, c.room)
 		}
 	}
 	for _, want := range []string{`"Connected to the "`, `" is offline"`, `" prompt and "`, `" completion tokens"`,
@@ -368,13 +441,13 @@ func TestChatCopy(t *testing.T) {
 			t.Errorf("messenger.js lacks %s", want)
 		}
 	}
-	leftOut := regexp.MustCompile(`(?i)\b(harrison|churchill|icq|msn|windows|microsoft|wallet|coins?|earn|earned|immutable|` +
+	leftOut := regexp.MustCompile(`(?i)\b(churchill|icq|msn|windows|microsoft|wallet|coins?|earn|earned|immutable|` +
 		`recycle bin|start menu|xp|invaders?)\b`)
-	if m := leftOut.FindAllString(html+js+css+read(t, "window-buttons.js"), -1); m != nil { // the window script runs here too
+	if m := leftOut.FindAllString(messengerSource+js+read(t, "window-buttons.js"), -1); m != nil { // the page's own words; the window script runs here too
 		t.Errorf("the messenger has %q", m)
 	}
 	filler := regexp.MustCompile(`(?i)\b(just|really|basically|actually|simply)\b`)
-	for name, s := range map[string]string{"messenger.html": html, "messenger.js": js, "messenger.css": css} {
+	for name, s := range map[string]string{"messenger.html": messengerSource, "messenger.js": js, "messenger.css": css} {
 		if strings.ContainsRune(s, '—') {
 			t.Errorf("%s has an em dash", name)
 		}
@@ -384,24 +457,14 @@ func TestChatCopy(t *testing.T) {
 	}
 }
 
-// TestChatFont: Pixelify Sans and its licence are the files at google/fonts commit
-// 0bedc6c6c759146230b4ccf176ae6e2054dd5ea2, ofl/pixelifysans/PixelifySans[wght].ttf and OFL.txt
-// (git blobs 2d7eb388ee499fbcf3e992723ec409c095640104 and 6aa5bfbae9e8654b83e5fff942b9540830403022), unchanged.
-func TestChatFont(t *testing.T) {
-	for name, want := range map[string]string{
-		"fonts/PixelifySans.ttf":     "9ba86cd010a4de309d263ceff8e8044092c9db7efda869620cb9ff1c4389e8a5",
-		"fonts/OFL-PixelifySans.txt": "b66ba46f511a851ab09998b5a5a9fdbb102545a3864cb993095e1745996873a7",
-	} {
-		sum := sha256.Sum256([]byte(readChat(t, name)))
-		if got := hex.EncodeToString(sum[:]); got != want {
-			t.Errorf("%s: sha256 %s, want %s", name, got, want)
+// TestChatLetters: the pixel font joins f and i into something that reads as an A. The messenger keeps them apart
+// with the rule that the pages in the frame have, after a font shorthand and in what a sheet writes too.
+func TestChatLetters(t *testing.T) {
+	const rule = "*,\n::before,\n::after,\n::placeholder,\n::file-selector-button {\n  font-variant-ligatures: none !important;\n}"
+	for name, css := range map[string]string{"messenger.css": readChat(t, "messenger.css"), "frame.css": read(t, "frame.css")} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("%s lets the pixel font join f and i", name)
 		}
-	}
-	if !strings.Contains(readChat(t, "fonts/OFL-PixelifySans.txt"), "SIL OPEN FONT LICENSE Version 1.1") {
-		t.Error("the licence is not the OFL")
-	}
-	if path.Ext("PixelifySans.ttf") != ".ttf" || chatTypes[".ttf"] != "font/ttf" {
-		t.Error("the font's type")
 	}
 }
 
@@ -591,8 +654,11 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 			t.Errorf("%s does not open or post through roomPost", name)
 		}
 	}
+	if !strings.Contains(chatFunc(t, js, "needKey"), `"Paste an API key first."`) {
+		t.Error("needKey does not ask for a key")
+	}
 	needsKey := chatFunc(t, js, "roomNeedsKey")
-	for _, want := range []string{`"Paste an API key first."`, `"Get a key"`, `ui.getKey.href`, `ui.roomMeta.replaceChildren(`} {
+	for _, want := range []string{`needKey()`, `"Get a key"`, `ui.getKey.href`, `ui.roomMeta.replaceChildren(`} {
 		if !strings.Contains(needsKey, want) {
 			t.Errorf("roomNeedsKey lacks %s", want)
 		}
@@ -604,15 +670,15 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 	}
 
 	refusal := chatFunc(t, js, "roomRefusal")
-	for _, want := range []string{"if (r.status === 401) {\n        forgetKey(\"The gateway refused this key. Paste another one.\");",
-		`return (r.data && r.data.error && r.data.error.message) || fallback;`} {
+	for _, want := range []string{"if (r.status === 401) {\n        forgetKey(\"We do not know this key. Paste another one.\");",
+		`return CT.inWords(errorOf(r.data)) || fallback;`} {
 		if !strings.Contains(refusal, want) {
 			t.Errorf("roomRefusal lacks %s", want)
 		}
 	}
 	for name, want := range map[string]string{
-		"createNewRoom": `updateRoomUI(roomRefusal(r, "Could not create a room right now."));`,
-		"postToRoom":    `note(groupPreset, "system", roomRefusal(r, "Could not send to room."));`,
+		"createNewRoom": `updateRoomUI(roomRefusal(r, "The room did not open. Try again in a minute."));`,
+		"postToRoom":    `note(groupPreset, "system", roomRefusal(r, "Your message did not reach the room. Send it again."));`,
 	} {
 		if !strings.Contains(chatFunc(t, js, name), want) {
 			t.Errorf("%s does not show the gateway's refusal: want %s", name, want)
@@ -655,9 +721,42 @@ func TestChatRoomsTakeAKey(t *testing.T) {
 	if !strings.Contains(join, `". Messages stay in the gateway's memory until the room is idle for 45 minutes, and anyone with the room code can read them.`) {
 		t.Error("the join note does not say what the gateway holds")
 	}
-	hint := regexp.MustCompile(`for example ([a-z]+-[23456789abcdefghjkmnpqrstuvwxyz]{8})\)`).FindStringSubmatch(join)
+	hint := regexp.MustCompile(`looks like ([a-z]+-[23456789abcdefghjkmnpqrstuvwxyz]{8})\.`).FindStringSubmatch(join)
 	if hint == nil {
 		t.Error("the room hint's example code is not a word, a hyphen and 8 code characters")
+	}
+}
+
+// TestChatRoomLiveText: the room bar tells a stream the gateway refused, which an EventSource
+// never opens again, from one that dropped and reconnects. The browser hides why a stream was
+// refused, so the page reads the room once and words its advice by that answer.
+// TestChatRoomStreamRefused in test/browser walks it in Chrome.
+func TestChatRoomLiveText(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for name, want := range map[string][]string{
+		"roomLiveText": {
+			`readyState === EventSource\.CLOSED\) \{\s+return state\.room\.stopped \|\| "Live updates stopped\."`,
+			`readyState === EventSource\.CONNECTING \? "Reconnecting\.\.\." : "Connected live"`,
+		},
+		"roomStoppedText": {
+			`status === 404\) \{\s+return "This room has closed\. Copy what you want to keep: leaving clears it from this page\."`,
+			`status === 429\) \{\s+return "Live updates stopped\. Leave the room, wait a minute, then join again\."`,
+			`status === 200\) \{\s+return "Live updates stopped\. Too many people may be watching from this address\. Leave the room and join again later\."`,
+			`return "Live updates stopped, and this room may have closed\. Copy what you want to keep: leaving clears it from this page\."`,
+		},
+		"joinRoom": {
+			`addEventListener\("error", \(\) => roomStreamError\(es, snap\.code\)\);`,
+			`state\.room\.es\.close\(\);[^\n]*\n\s+\}\n\s+const es = new EventSource`,
+		},
+		"roomStreamError": {`updateRoomUI\(roomLiveText\(\)\);`},
+		"postToRoom":      {`updateRoomUI\(roomLiveText\(\)\);`},
+	} {
+		body := chatFunc(t, js, name)
+		for _, re := range want {
+			if !regexp.MustCompile(re).MatchString(body) {
+				t.Errorf("%s does not match %s", name, re)
+			}
+		}
 	}
 }
 
@@ -667,7 +766,23 @@ func TestChatCouncilSupport(t *testing.T) {
 	js := readChat(t, "messenger.js")
 	for _, want := range []string{
 		`name: "council"`, `usage: "/council <prompt>"`, `async function runCouncil(`,
-		`Promise.allSettled(jobs)`, `Council Consensus (via `,
+		`await askPanel(panel, ctl.signal, `, `await askPanel(reviewers, ctl.signal, `, `Council Consensus (via `,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+}
+
+// TestChatPanelDeadlines pins how long quorum, peer review and hands-free speech wait (ADR 0055).
+// The browser tests in test/browser/voice_test.go shorten these waits by their values.
+func TestChatPanelDeadlines(t *testing.T) {
+	js := readChat(t, "messenger.js")
+	for _, want := range []string{
+		`const PANEL_SIZE = 5;`, `const PANEL_ENOUGH = 2;`, `const PANEL_GRACE_MS = 8000;`,
+		`const PANEL_ORDER_WAIT_MS = 2000;`, `const PANEL_WAIT_MS = 45000;`, `const PANEL_LAST_WAIT_MS = 150000;`,
+		`const SYNTHESIS_WAIT_MS = 45000;`, `const SYNTHESIS_TRIES = 3;`, `const VOICE_SPEECH_WAIT_MS = 60000;`,
+		`const VOICE_CHAT_WAIT_MS = 120000;`, `const VOICE_HEAR_WAIT_MS = 120000;`, `const VOICE_IMAGE_WAIT_MS = 300000;`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("messenger.js lacks %q", want)
@@ -719,8 +834,8 @@ func TestChatUnifiedPoolMultimodalAndMobile(t *testing.T) {
 func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
 	for _, want := range []string{
-		`id="mode-image"`, `id="mode-video"`, `id="options-toggle"`, `id="options-panel"`,
-		`class="foot-details"`,
+		`id="mode-image"`, `id="mode-video"`, `href="#options-panel"`, `id="options-panel"`,
+		`id="about"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("messenger.html lacks %q", want)
@@ -736,8 +851,8 @@ func TestChatNaturalMultimodalAndAppShell(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		`.btn-mode[aria-pressed="true"]`, `.options-panel`, `.foot-details`,
-		`overflow: hidden;`, `grid-template-rows: auto minmax(0, 1fr);`,
+		`.btn-mode[aria-pressed="true"]`, `.options-panel`, `#about`,
+		`height: 100dvh;`, `overflow: hidden;`, `grid-template-rows: auto minmax(0, 1fr);`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("messenger.css lacks %q", want)
@@ -897,7 +1012,7 @@ func TestChatQuickStartOnboarding(t *testing.T) {
 			t.Errorf("messenger.js lacks %q", want)
 		}
 	}
-	for _, want := range []string{`.quick-start`, `.quick-start-btn`, `.show-key-paste`} {
+	for _, want := range []string{`.quick-start`, `.quick-start-actions`, `.show-key-paste`} {
 		if !strings.Contains(css, want) {
 			t.Errorf("messenger.css lacks %q", want)
 		}
@@ -1000,6 +1115,75 @@ func TestChatVoiceAndSimpleMode(t *testing.T) {
 	}
 	for _, want := range []string{
 		`.chat-mode-switch`, `.compose-advanced`, `.voice-stage`, `.voice-talk-btn`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
+
+// TestChatPersonalizationAndIdentityAnchors verifies decoupled assistant display name, Kokoro
+// voice separation, opt-in local preference persistence, and built-in Identity Anchor examples.
+func TestChatPersonalizationAndIdentityAnchors(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="identity-panel"`, `id="assistant-name"`, `id="user-name"`,
+		`id="identity-template"`, `value="harrison"`, `value="welcome"`,
+		`id="identity-anchor"`, `id="identity-use-prompt"`, `id="identity-remember"`,
+		`id="identity-apply"`, `id="identity-reset"`, `id="identity-status"`,
+		`id="voice-stage-engine"`, `src="/img/showcase/cast-wizard.webp"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`const IDENTITY_STORAGE_KEY = "ct.messenger.identity.v1";`,
+		`const IDENTITY_TEMPLATES =`,
+		`function assistantDisplayName(`,
+		`function buildIdentityBlock(`,
+		`function readStoredIdentity(`,
+		`function saveStoredIdentity(`,
+		`function clearStoredIdentity(`,
+		`function applyIdentitySettings(`,
+		`"Underlying voice: "`,
+		`avatar: "/_/img/wizard-128.png"`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.identity-panel`, `.voice-stage-engine`} {
+		if !strings.Contains(css, want) {
+			t.Errorf("messenger.css lacks %q", want)
+		}
+	}
+}
+
+// TestChatWin95DialogUX verifies #388: Options opens as a classic Win95 dialog with titlebar [x],
+// property-sheet tabs, Apply & Close, OK / Cancel footer, Escape dismissal, chat-header identity
+// pill, and a Back button on developer key paste.
+func TestChatWin95DialogUX(t *testing.T) {
+	html, js, css := readChat(t, "messenger.html"), readChat(t, "messenger.js"), readChat(t, "messenger.css")
+	for _, want := range []string{
+		`id="options-close"`, `id="options-ok"`, `id="options-cancel"`,
+		`id="identity-apply-close"`, `id="identity-badge"`, `id="key-cancel"`,
+		`role="dialog"`, `role="tablist"`, `role="tabpanel"`, `aria-controls="options-body"`, `data-opt-tab="identity"`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("messenger.html lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`function openOptions(`, `function closeOptions(`, `function setOptionsTab(`,
+		`function cancelKeyPaste(`, `e.key !== "Escape" || e.defaultPrevented`, `optionsOpenVoice`, `ui.identityApplyClose`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("messenger.js lacks %q", want)
+		}
+	}
+	for _, want := range []string{
+		`.options-titlebar`, `.options-tabs`, `.options-footer`, `.identity-badge`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("messenger.css lacks %q", want)

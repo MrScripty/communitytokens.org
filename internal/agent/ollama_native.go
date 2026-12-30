@@ -860,8 +860,8 @@ func noAnswer(err error, wait time.Duration) string {
 // and never reaches the engine. Like the passthrough it prints counts, never text, tool names or
 // arguments, and aborts the engine's work when ctx ends.
 func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, req proto.Frame,
-	body map[string]json.RawMessage, model string) {
-	nr, err := toNative(body, model, rl.native[model])
+	body map[string]json.RawMessage, model string, numCtx int) {
+	nr, err := toNative(body, model, numCtx)
 	if err != nil {
 		reply(send, req.ID, http.StatusBadRequest, err.Error())
 		return
@@ -923,6 +923,9 @@ func (rl *relay) serveNative(ctx context.Context, send func(proto.Frame) error, 
 			msg = fmt.Sprintf("engine answered %d", resp.StatusCode)
 		}
 		jsonHead.Status = resp.StatusCode
+		if ra := proto.RetryAfter(resp.StatusCode, resp.Header.Get("Retry-After")); ra != "" {
+			jsonHead.Header["Retry-After"] = ra // the gateway rests the box this long (#298)
+		}
 		if frames(jsonHead, proto.Frame{T: "body", ID: req.ID, Body: openAIError(resp.StatusCode, msg)}, proto.Frame{T: "end", ID: req.ID}) {
 			done(resp.StatusCode, nil)
 		}

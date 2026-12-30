@@ -1,0 +1,1961 @@
+/* The heroes: the shop where the figure of every computer stands in a carton on a shelf, and the page of one
+   computer, which begins in front of its window. cases.css draws the badges and stands before this sheet.
+   --p is how large one pixel of a figure and its room is on the screen. */
+
+/* The shelf and the page of a hero come with the script. Until then the street waits below the first screen. Where
+   scripts are off it stands below the note that says so. */
+@media (scripting: enabled) {
+  #main {
+    min-height: 100svh;
+  }
+}
+
+/* ---- A room and who is in it, as rooms.js fills it ---- */
+
+.room {
+  position: relative;
+  display: block;
+  width: calc(138 * var(--p));
+  height: calc(108 * var(--p));
+  overflow: hidden;
+  background: #0a0c2a;
+}
+
+.room img {
+  position: absolute;
+  max-width: none;
+  image-rendering: pixelated;
+}
+
+.room .interior {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.room .laurel {
+  left: calc(50% - 14 * var(--p));
+  top: calc(15 * var(--p));
+  width: calc(28 * var(--p));
+  height: calc(26 * var(--p));
+}
+
+/* The computer stands clear of the thing at the side of its room. In its cape its step is half as wide again, and
+   the computer stands 48 pixels in. */
+.room .pet,
+.room .caped {
+  --at: -13;
+  left: calc(50% + (var(--at) - 48) * var(--p));
+  bottom: calc(8 * var(--p));
+  width: calc(96 * var(--p));
+  height: calc(84 * var(--p));
+  object-fit: cover;
+  object-position: 0 0;
+  pointer-events: none;
+}
+
+.room .caped {
+  --at: 15;
+  left: calc(50% + (var(--at) - 96) * var(--p));
+  width: calc(144 * var(--p));
+}
+
+.room.to-right .pet {
+  --at: 13;
+}
+
+.room.two .pet,
+.room.two .caped {
+  --at: -20;
+}
+
+.room .pet.beside-it {
+  --at: 34;
+  bottom: calc(2 * var(--p));
+}
+
+.room.vacant .pet {
+  --at: 28;
+  bottom: calc(6 * var(--p));
+}
+
+.room.off .laurel {
+  filter: brightness(0.35) saturate(0.6);
+}
+
+.room.off .beside-it {
+  filter: brightness(0.5) saturate(0.7);
+}
+
+/* ---- The shop ---- */
+
+.shop,
+.home-of {
+  --wall: url("/img/showcase/brick.webp");
+  --wall-size: 256px 256px;
+  --wall-colour: #251322;
+}
+
+/* bulbs on a wire along the front */
+.strand {
+  position: absolute;
+  inset: 40px 0 auto;
+  z-index: -1;
+  height: 80px;
+  background: url("/img/showcase/bulbs.webp") 50% 0 / 180px 60px repeat-x, url("/img/showcase/bulbs-glow.webp") 50% 0 / 180px 80px repeat-x;
+  image-rendering: pixelated;
+}
+
+.shop .lintel {
+  z-index: 4;
+}
+
+.shop .lintel .pet {
+  margin-bottom: -12px;
+}
+
+/* over the notice they stand on its edge, where there is no awning */
+.shop .lintel:has(~ .notice:not([hidden])) .pet {
+  margin-bottom: -4px;
+}
+
+.shopfront {
+  position: relative;
+}
+
+.shopfront:has(.is-max) {
+  z-index: 39;
+}
+
+.awning.amber {
+  position: relative;
+  background-image: url("/img/showcase/awning-amber.webp");
+}
+
+.awning + #directory-window:not(.is-max) {
+  padding-top: 26px;
+}
+
+#directory-window .tools {
+  justify-content: space-between;
+  gap: 2rem;
+}
+
+#directory-window .tools .lede {
+  max-width: 46rem;
+  padding: 0.25rem 0.3rem 0.5rem;
+}
+
+.hero-directory {
+  position: relative;
+  z-index: 1;
+  border-top: 3px solid #fff;
+  padding: 8px;
+}
+
+.trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  padding: 0.6rem 0.5rem;
+}
+
+.trouble:has(> p:empty) {
+  display: none;
+}
+
+.shelf-note {
+  padding: 1rem;
+  background: #02031a;
+  color: #dfe4ff;
+  font: 1.5rem/1.15 var(--term);
+  text-align: center;
+}
+
+.shelf-note:empty {
+  display: none;
+}
+
+/* A plank wall with one shelf after the other. A carton and the ticket under it take two rows, so the names and
+   the tickets of neighbours line up. */
+.hero-dir-list {
+  --p: 2px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(138 * var(--p) + 36px), 1fr));
+  padding-bottom: 1.6rem;
+  background: #0b1a70 url("/img/showcase/wall.webp") 50% 0 / 480px 192px;
+  overflow-x: clip;
+  image-rendering: pixelated;
+}
+
+.hero-dir-item,
+.hero-dir-item > a {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+
+.hero-dir-item > a {
+  color: #000;
+  text-decoration: none;
+}
+
+.toy {
+  position: relative;
+  align-self: stretch;
+  display: grid;
+  align-content: end;
+  justify-items: center;
+  padding: 72px 0 14px;
+}
+
+/* the board of the shelf, from wall to wall: the wall cuts it, also behind the last computer of a row */
+.toy::before {
+  content: "";
+  position: absolute;
+  inset: auto -100vw 0 0;
+  height: 38px;
+  background: url("/img/showcase/board.webp") 50% 100% / auto 76px repeat-x;
+  box-shadow: 0 6px 0 rgb(3 4 24 / 0.45);
+}
+
+.spot {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 78px;
+  height: 30px;
+  margin-left: -39px;
+  background: url("/img/showcase/spot.webp");
+  filter: brightness(0.4);
+}
+
+.on .spot,
+.free .spot {
+  filter: none;
+}
+
+.on .toy::after,
+.free .toy::after {
+  content: "";
+  position: absolute;
+  inset: 26px 0 0;
+  background: url("/img/showcase/cone.webp") 50% 0 / 100% 118% no-repeat;
+  opacity: 0.8;
+}
+
+/* A carton, seen a little from the left and from above */
+.carton {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: calc(138 * var(--p) + 16px);
+  margin-left: 14px;
+  padding: 0 6px 6px;
+  background: var(--side-colour);
+  color: var(--ink);
+  border: 2px solid #05061a;
+  box-shadow: inset 2px 2px 0 rgb(255 255 255 / 0.28), inset -2px -2px 0 rgb(0 0 10 / 0.35);
+}
+
+.carton::before,
+.carton::after {
+  content: "";
+  position: absolute;
+  background: var(--side-colour);
+  filter: brightness(0.6);
+}
+
+.carton::before {
+  left: -16px;
+  top: -12px;
+  bottom: -2px;
+  width: 14px;
+  clip-path: polygon(0 0, 100% 10px, 100% 100%, 0 calc(100% - 10px));
+}
+
+.carton::after {
+  left: -16px;
+  right: -2px;
+  top: -12px;
+  height: 10px;
+  filter: brightness(1.35);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 100%, 14px 100%);
+}
+
+.who {
+  display: grid;
+  place-content: center;
+  min-height: 2.6rem;
+  padding: 0.3rem 0.4rem 0.4rem;
+  font: 500 1.375rem/1.1 var(--pixel);
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.carton .room {
+  outline: 2px solid #05061a;
+}
+
+[data-side="1"] {
+  --side-colour: #1b3f73;
+  --ink: #d5f3f8;
+}
+
+[data-side="2"] {
+  --side-colour: #6b2130;
+  --ink: #ffd9a0;
+}
+
+[data-side="3"] {
+  --side-colour: #1f5c4a;
+  --ink: #d6ffe0;
+}
+
+[data-side="4"] {
+  --side-colour: #4b2a6e;
+  --ink: #ffd9f4;
+}
+
+[data-side="5"] {
+  --side-colour: #7a3b12;
+  --ink: #ffe9b0;
+}
+
+[data-side="6"] {
+  --side-colour: #0f5a66;
+  --ink: #d8fbff;
+}
+
+[data-side="7"] {
+  --side-colour: #3f4d1c;
+  --ink: #f2ffb8;
+}
+
+[data-side="8"] {
+  --side-colour: #82265a;
+  --ink: #ffe0ee;
+}
+
+.hero-dir-item.off {
+  --side-colour: #2b2d4e;
+  --ink: #c3c8ea;
+}
+
+.hero-dir-item.free {
+  --side-colour: #14550a;
+  --ink: #eaffe4;
+}
+
+/* It takes what is left of its row, and stands in the middle of it (hero.js). */
+.free[data-span="2"] {
+  grid-column: span 2;
+}
+
+.free[data-span="3"] {
+  grid-column: span 3;
+}
+
+.free[data-span="4"] {
+  grid-column: span 4;
+}
+
+.free[data-span="5"] {
+  grid-column: span 5;
+}
+
+.free[data-span="6"] {
+  grid-column: span 6;
+}
+
+.free[data-span="7"] {
+  grid-column: span 7;
+}
+
+.free[data-span="8"] {
+  grid-column: span 8;
+}
+
+.free .ticket {
+  justify-self: center;
+  width: min(100% - 16px, 19rem);
+}
+
+.free .carton {
+  outline: 3px solid var(--lime);
+  outline-offset: 1px;
+}
+
+.today {
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  z-index: 2;
+  padding: 0.05rem 0.8rem 0.2rem;
+  background: #ffe66b;
+  color: #000;
+  border: 2px solid #1a0a10;
+  font: 500 1.125rem/1.2 var(--pixel);
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+/* The ticket hangs from the shelf */
+.ticket {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0 8px 1rem;
+  padding: 0 0.45rem 0.7rem;
+  background: var(--paper);
+  border: 2px solid #05061a;
+  box-shadow: 4px 4px 0 rgb(3 4 24 / 0.5);
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.state {
+  margin: 0 -0.45rem;
+  padding: 0.25rem 0.5rem 0.3rem;
+  background: #b9b6c8;
+  border-bottom: 2px solid #05061a;
+  font: 700 1rem/1.4 var(--title);
+}
+
+.on .state,
+.free .state {
+  background: var(--lime);
+}
+
+.deed {
+  color: var(--navy);
+  font: 500 1.25rem/1.2 var(--pixel);
+  overflow-wrap: anywhere;
+}
+
+.hero-dir-sub {
+  font: 1.25rem/1.1 var(--term);
+  overflow-wrap: anywhere;
+}
+
+.hero-dir-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hero-dir-badges img {
+  width: 88px;
+  height: 31px;
+  image-rendering: auto;
+}
+
+.badge-more {
+  display: grid;
+  place-content: center;
+  min-width: 88px;
+  height: 31px;
+  padding-inline: 0.35rem;
+  background: #fff;
+  color: var(--navy);
+  border: 1px solid #000;
+  font: 700 1rem/1 var(--title);
+  white-space: nowrap;
+}
+
+.ticket .btn {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding-inline: 0.6rem;
+}
+
+.hero-dir-item > a:focus-visible {
+  outline: none;
+  box-shadow: none !important;
+}
+
+.hero-dir-item > a:focus-visible .ticket {
+  outline: 3px solid #000;
+  box-shadow: 0 0 0 8px var(--lime);
+}
+
+@media (hover: hover) {
+  .hero-dir-item > a:hover .ticket {
+    background: #fff;
+  }
+
+  .hero-dir-item > a:hover .deed {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .hero-dir-item > a:hover .carton {
+    translate: 0 -4px;
+  }
+}
+
+/* ---- A name that nobody has, and a page that did not come ---- */
+
+.notice {
+  margin-bottom: 3rem;
+}
+
+.notice-in {
+  --p: 2px;
+  display: flex;
+  align-items: center;
+  gap: 1.6rem;
+  padding: 1rem 1.2rem 1.1rem 1rem;
+}
+
+.notice-in > div {
+  min-width: 0;
+}
+
+.notice .room {
+  flex: none;
+  box-sizing: content-box;
+}
+
+.notice .message,
+.notice-lead {
+  margin-bottom: 0.5rem;
+  color: #000;
+  font: 500 1.625rem/1.2 var(--pixel);
+  overflow-wrap: anywhere;
+}
+
+.notice .acts {
+  margin-top: 1rem;
+}
+
+/* ---- In front of the window of one computer ---- */
+
+.home-of .lintel {
+  gap: 1rem;
+}
+
+.home-of .way-back {
+  order: 3;
+  flex: none;
+  margin: 0 0 1.4rem auto;
+}
+
+.lintel .neon.long {
+  font-size: 1.875rem;
+}
+
+.lintel .neon.longest {
+  font-size: 1.375rem;
+}
+
+.lintel .neon:is(.long, .longest) {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ribbon {
+  position: relative;
+  margin-bottom: 2rem;
+  padding: 0.3rem 1rem 0.45rem;
+  background: #ffe66b;
+  color: #000;
+  border: 2px solid #1a0a10;
+  box-shadow: 0 0 22px 4px rgb(255 214 107 / 0.35);
+  font: 500 1.25rem/1.2 var(--pixel);
+  white-space: nowrap;
+}
+
+.at-home {
+  --p: 4px;
+  display: grid;
+  grid-template-columns: calc(138 * var(--p) + 20px) minmax(0, 1fr);
+  align-items: start;
+  gap: 2rem;
+}
+
+.at-home:has(.is-max) .stands {
+  position: static;
+}
+
+.stands {
+  position: sticky;
+  top: 1.2rem;
+}
+
+.pane {
+  position: relative;
+  border: 10px solid;
+  border-color: #6a5a72 #4a3d55 #3a2e46 #5c4d66;
+  box-shadow: 0 0 0 3px #0b0714;
+}
+
+.pane:has(.on) {
+  box-shadow: 0 0 0 3px #0b0714, 0 0 60px 20px rgb(255 190 100 / 0.4);
+}
+
+/* the light of the room on the brick */
+.pane:has(.on)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -7rem -9rem -9rem;
+  background: radial-gradient(closest-side, rgb(255 181 96 / 0.4), rgb(255 181 96 / 0.16) 70%, transparent);
+  -webkit-mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  pointer-events: none;
+}
+
+.home-of .room {
+  min-height: calc(108 * var(--p));
+}
+
+.sill {
+  display: block;
+  height: 18px;
+  margin: 0 -10px;
+  background: linear-gradient(#cfc8d8 0 4px, #9a92aa 4px 70%, #4e4660 70%);
+  box-shadow: 0 0 0 3px #0b0714;
+}
+
+.yours {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  margin-top: 1.1rem;
+  padding: 0.7rem 0.8rem 0.8rem 1rem;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #1a0a10;
+  box-shadow: 5px 5px 0 rgb(3 4 24 / 0.5);
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.yours .btn {
+  flex: none;
+}
+
+.next-door {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-top: 1rem;
+}
+
+.next-door .btn {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.next-door bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#hero-before::before,
+#hero-after::after {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 14px;
+  background: #000;
+  clip-path: polygon(100% 0, 100% 100%, 0 50%);
+}
+
+#hero-after::after {
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+/* ---- HeroProfile.exe ---- */
+
+/* the name of the window, and the box that it is about */
+.home-of .titlebar h2 {
+  flex: none;
+}
+
+.title-of {
+  flex: 1;
+  margin-left: -0.25rem;
+  min-width: 0;
+  overflow: hidden;
+  font: 700 1.0625rem/1.25 var(--title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-body {
+  min-height: 24rem;
+}
+
+#hero-wait {
+  font: 1.375rem/1.2 var(--term);
+}
+
+.hero-profile,
+.hero-edit-panel {
+  display: grid;
+  gap: 1rem;
+}
+
+.hero-card {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.9rem 1.1rem 1.1rem;
+  line-height: 1.45;
+}
+
+.hero-card > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hero-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 1rem;
+}
+
+.hero-name {
+  margin-right: auto;
+  min-width: 0;
+  font-size: 2.125rem;
+}
+
+.hero-name.long {
+  font-size: 1.5rem;
+}
+
+.hero-shields:empty {
+  display: none;
+}
+
+.hero-shields .lb-shield {
+  width: auto;
+  height: 40px;
+  image-rendering: auto;
+}
+
+.hero-status {
+  font: 700 1rem/1.3 var(--title);
+}
+
+.hero-card .deed {
+  font-size: 1.625rem;
+}
+
+.hero-why {
+  margin: 0.3rem 0;
+  padding: 0.1rem 0 0.2rem 0.9rem;
+  border-left: 5px solid var(--navy);
+}
+
+.hero-why figcaption {
+  font: 700 1rem/1.5 var(--title);
+}
+
+.hero-why blockquote {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.hero-stickers {
+  margin-top: 0.2rem;
+}
+
+.hero-stickers a {
+  display: block;
+}
+
+.hero-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.hero-stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hero-stat dt {
+  margin-bottom: 0.2rem;
+  font: 700 1rem/1.3 var(--title);
+}
+
+.hero-stat dd {
+  padding: 0 0.7rem;
+  background: #02031a;
+  color: #cfd6ff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 1.25rem/1.15 var(--term);
+  overflow-wrap: anywhere;
+}
+
+.hero-stat .hero-stat-val {
+  flex: 1;
+  padding-block: 0.45rem 0.5rem;
+  color: var(--lime);
+  font-size: 1.75rem;
+  line-height: 1.05;
+}
+
+.hero-stat-val:has(+ .hero-stat-sub) {
+  flex: none;
+  padding-bottom: 0.15rem;
+  border-bottom: 0;
+  box-shadow: inset 2px 2px 0 #0a0a0a, inset -2px 0 0 #dfdfdf;
+}
+
+.hero-stat .hero-stat-sub {
+  flex: 1;
+  padding-bottom: 0.5rem;
+  border-top: 0;
+  box-shadow: inset 2px 0 0 #0a0a0a, inset -2px -2px 0 #dfdfdf;
+}
+
+.hero-actions {
+  gap: 0.6rem;
+}
+
+.hero-actions .btn {
+  flex: 1 1 40%;
+  padding-inline: 0.6rem;
+}
+
+.to-friends {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.4rem 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 2px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
+  font-size: 1rem;
+}
+
+.to-friends p {
+  flex: 1 0 100%;
+}
+
+.to-friends .code {
+  flex: 1 1 14rem;
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  padding: 0.4rem 0.6rem;
+}
+
+.home-of .code,
+.gallery .code,
+.back-room .code {
+  background: #000;
+  color: #b8ffa8;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 1.25rem/1.2 var(--term);
+  overflow-wrap: anywhere;
+}
+
+.hero-edit-panel {
+  padding: 1rem;
+}
+
+.hero-edit-intro {
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.hero-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1rem;
+}
+
+.hero-edit-grid .wide {
+  grid-column: 1 / -1;
+}
+
+.hero-edit-grid textarea {
+  field-sizing: content; /* a phone shows the whole sentence */
+  min-height: 5.75rem;
+  padding-block: 0.5rem;
+}
+
+.message {
+  font-size: 1rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.message:empty {
+  display: none;
+}
+
+/* ---- What it did ---- */
+
+.study {
+  --wall: url("/img/showcase/wall.webp");
+  --wall-size: 480px 192px;
+  --wall-colour: #0b1a70;
+}
+
+.story-body,
+.computer-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 1rem 1.5rem;
+}
+
+.story-body > .hero-made,
+.story-body:has(> .hero-works[hidden]) > *,
+.story-body:has(> #hero-days-part[hidden]) > * {
+  grid-column: 1 / -1;
+}
+
+#computer-window {
+  margin-top: 1.8rem;
+}
+
+#story-window[hidden] + #computer-window {
+  margin-top: 0;
+}
+
+:is(.story-body, .computer-body, .embed-gen, .own-body, .own-content) h3 {
+  font: 700 1.0625rem/1.3 var(--title);
+}
+
+.hero-made {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+
+.hero-made li {
+  flex: 1 1 14rem;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.6rem 0.9rem;
+  background: #02031a;
+  color: #cfd6ff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 1.375rem/1.1 var(--term);
+}
+
+.hero-made b {
+  color: var(--lime);
+  font-weight: 400;
+  font-size: 2.25rem;
+}
+
+.story-body > .hero-works {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-works ul {
+  flex: 1;
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  margin-top: 0.5rem;
+  padding: 0.9rem;
+  background: #5a3a1c url("/img/showcase/board.webp") 0 0 / auto 152px;
+  border: 4px solid;
+  border-color: #c98a48 #4a2a10 #4a2a10 #c98a48;
+  image-rendering: pixelated;
+}
+
+/* From four stories on they lie across the window, with the days under them. */
+.story-body:has(> .hero-works li:nth-child(4)) > * {
+  grid-column: 1 / -1;
+}
+
+.hero-works ul:has(> li:nth-child(4)) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+}
+
+.hero-works li {
+  display: grid;
+}
+
+.hero-works a {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.6rem 0.8rem;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #1a0a10;
+  font-size: 1rem;
+  line-height: 1.4;
+  text-decoration: none;
+}
+
+.hero-works a:hover {
+  background: #fff;
+}
+
+.hero-works .says {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.hero-works b {
+  color: var(--navy);
+  font: 500 1.375rem/1.2 var(--pixel);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.hero-works .cover {
+  flex: none;
+  width: 81px;
+  height: 108px;
+  object-fit: cover;
+  image-rendering: auto;
+  box-shadow: 4px 4px 0 rgb(0 0 10 / 0.35);
+}
+
+.hero-works .cloth {
+  background: linear-gradient(90deg, rgb(0 0 10 / 0.35) 0 6px, transparent 6px), linear-gradient(#e7c97a, #e7c97a) 50% 26px / 46px 4px no-repeat, linear-gradient(#e7c97a, #e7c97a) 50% 36px / 32px 4px no-repeat, #6b2130;
+}
+
+.hero-days {
+  display: grid;
+  margin-top: 0.5rem;
+  padding: 0.4rem 1rem;
+  background: var(--paper);
+  color: #000;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+/* a lime cable through its days, with a plug at each */
+.hero-days li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 11.2rem minmax(0, 1fr);
+  gap: 0 0.8rem;
+  padding: 0.55rem 0 0.55rem 1.7rem;
+}
+
+.hero-days li::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--lime-dark);
+}
+
+.hero-days li:first-child::before {
+  top: 1.1rem;
+}
+
+.hero-days li:last-child::before {
+  bottom: calc(100% - 1.1rem);
+}
+
+.hero-days li:only-child::before {
+  display: none;
+}
+
+.hero-days li::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.8rem;
+  width: 14px;
+  height: 14px;
+  background: var(--lime);
+  border: 2px solid #000;
+}
+
+.hero-hardware,
+#hero-models {
+  margin-top: 0.5rem;
+}
+
+.hero-hardware {
+  padding: 0.6rem 0.8rem 0.7rem;
+  font-size: 1.375rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.hero-hardware b {
+  display: block;
+  font-size: 1.875rem;
+}
+
+#hero-models .lead {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#hero-caps {
+  margin-top: 0.7rem;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Its badges ---- */
+
+.gallery {
+  --wall: url("/img/cases/paper.webp");
+  --wall-size: 96px 96px;
+  --wall-colour: #33101f;
+}
+
+/* a brass plate on the wall */
+.plate {
+  min-width: 0;
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.9rem 0.6rem;
+  background: #dcb35a linear-gradient(#f0cf7c, #d3a548);
+  color: #241500;
+  border: 2px solid;
+  border-color: #fff0c0 #7a5410 #7a5410 #fff0c0;
+  outline: 2px solid #1a0a10;
+  font-size: 1rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+#hero-badges-list {
+  padding-top: 1.6rem;
+}
+
+#hero-badges-list .label a {
+  min-height: 1.5rem;
+  color: #000;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.pinned .badge-kind {
+  margin-bottom: 0.3rem;
+}
+
+#hero-embed-window {
+  margin-top: 1.8rem;
+}
+
+.embed-gen {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: 1rem 1.2rem;
+}
+
+.embed-gen > .lede {
+  grid-column: 1 / -1;
+}
+
+.embed-picks {
+  align-self: start;
+  padding: 0.6rem 0.9rem 0.8rem;
+}
+
+.embed-picks legend {
+  float: left;
+  width: 100%;
+  font: 700 1rem/1.5 var(--title);
+}
+
+.embed-checks {
+  clear: both;
+}
+
+.embed-check {
+  min-height: 2.1rem;
+}
+
+.embed-gen .tick input {
+  flex: none;
+}
+
+.outcome {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.embed-preview {
+  padding: 0.9rem;
+}
+
+.embed-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.embed-strip img {
+  width: 88px;
+  height: 31px;
+  image-rendering: auto;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.outcome .code {
+  display: block;
+  min-height: 4rem;
+  max-height: 16rem;
+  padding: 0.6rem 0.75rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  scrollbar-color: #c0c0c0 #1a1a1a;
+}
+
+/* ---- For its owner ---- */
+
+.back-room {
+  --wall: url("/img/tower/wires.webp");
+  --wall-size: 480px 224px;
+  --wall-colour: #0a1550;
+  --shade: rgb(5 6 26 / 0.3);
+}
+
+.own-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto 1fr;
+  gap: 1.2rem 2rem;
+}
+
+.own-share {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  padding-left: 2rem;
+  border-left: 2px solid #808080;
+  box-shadow: inset 2px 0 0 #fff;
+}
+
+.own-half,
+#own-form,
+.own-invite,
+.own-share,
+.own-invite-ready,
+.own-invite-part {
+  display: grid;
+  align-content: start;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.own-invite {
+  padding-top: 1.1rem;
+  border-top: 2px solid #808080;
+  box-shadow: inset 0 2px 0 #fff;
+}
+
+.own-body p,
+.own-body li,
+.own-content p,
+.own-content li {
+  font-size: 1rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.own-body h4 {
+  font: 700 1rem/1.4 var(--title);
+}
+
+.own-notes {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.own-notes li {
+  position: relative;
+  padding-left: 1.2rem;
+}
+
+.own-notes li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.55em;
+  width: 6px;
+  height: 6px;
+  background: #000;
+}
+
+.copyable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.6rem;
+}
+
+.own-invite .copyable .code {
+  flex-basis: 100%;
+}
+
+.copyable .code {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: 0.5rem 0.7rem;
+}
+
+.copy-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.own-invite-list {
+  background: #fff;
+}
+
+.own-invite-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid #d4d4d4;
+}
+
+.own-invite-list li > span {
+  flex: 1 1 12rem;
+}
+
+.own-friend {
+  font-weight: 700;
+}
+
+.own-windows {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1.5rem;
+  margin-top: 1.8rem;
+}
+
+.own-windows:has(> [hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.own-windows:not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.own-content {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+}
+
+.own-content .hero-stats {
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+}
+
+#own-hw .hero-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.own-content .hero-stat .hero-stat-val {
+  font-size: 1.5rem;
+}
+
+.own-content .grid :is(th, td) {
+  white-space: normal;
+}
+
+.own-content .grid tbody td {
+  vertical-align: top;
+}
+
+.own-two {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.own-week {
+  color: #404040;
+}
+
+.own-top {
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+}
+
+.own-content .own-top li {
+  padding: 0.25rem 0.8rem;
+}
+
+.own-top .yours {
+  display: list-item;
+  margin: 0;
+  background: var(--navy);
+  color: #fff;
+  border: 0;
+  box-shadow: none;
+}
+
+.own-place {
+  display: inline-block;
+  min-width: 2.6rem;
+  font-weight: 700;
+}
+
+/* Each kind of work is a slip of paper at every width: the command needs the room. */
+#own-hw .grid :is(tr, tbody, td, th) {
+  display: block;
+  border: 0;
+}
+
+#own-hw .grid,
+#own-hw .grid tbody {
+  display: block;
+}
+
+#own-hw .grid thead {
+  display: none;
+}
+
+#own-hw .grid tr {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem 1rem;
+  padding: 0.7rem 0.8rem 0.8rem;
+  border-bottom: 2px solid #808080;
+}
+
+#own-hw .grid :is(td, th) {
+  padding: 0;
+}
+
+#own-hw .grid tbody tr:hover > * {
+  background: none;
+}
+
+#own-hw .grid [data-label]::before {
+  content: attr(data-label);
+  display: block;
+  color: #404040;
+}
+
+#own-hw .grid :is(.lead, td:last-child) {
+  grid-column: 1 / -1;
+}
+
+#own-hw .grid .lead {
+  font: 500 1.25rem/1.2 var(--pixel);
+}
+
+.own-content .own-credit {
+  color: #333;
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1920px) {
+  .at-home {
+    --p: 5px;
+  }
+}
+
+@media (max-width: 1360px) {
+  .at-home {
+    --p: 3px;
+    gap: 1.5rem;
+  }
+
+  .yours {
+    display: grid;
+    gap: 0.7rem;
+  }
+
+  .embed-gen {
+    grid-template-columns: 15rem minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1130px) {
+  #directory-window .tools {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 0.2rem;
+  }
+
+  .hero-dir-list {
+    --p: 1.5px;
+  }
+
+  .story-body,
+  .computer-body,
+  .own-windows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-edit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  .at-home {
+    --p: 4px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stands {
+    display: contents;
+  }
+
+  .pane,
+  .sill {
+    justify-self: center;
+    width: calc(138 * var(--p) + 20px);
+  }
+
+  .sill {
+    width: calc(138 * var(--p) + 40px);
+    margin-top: -1.5rem;
+  }
+
+  .at-home > .window {
+    order: 1;
+  }
+
+  .yours {
+    order: 2;
+    display: flex;
+    margin: 0;
+  }
+
+  .next-door {
+    order: 3;
+    margin: 0;
+  }
+
+  .own-body,
+  .embed-gen {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .own-share {
+    grid-column: 1;
+    grid-row: auto;
+    padding: 1.1rem 0 0;
+    border-left: 0;
+    border-top: 2px solid #808080;
+    box-shadow: inset 0 2px 0 #fff;
+  }
+}
+
+@media (max-width: 700px) {
+  .at-home {
+    --p: calc((100vw - 1rem - 24px) / 138);
+    gap: 1.2rem;
+  }
+
+  .pane {
+    border-width: 8px;
+    width: calc(138 * var(--p) + 16px);
+  }
+
+  .sill {
+    width: 100%;
+    height: 14px;
+    margin: -1.2rem 0 0;
+  }
+
+  .home-of .lintel {
+    flex-wrap: wrap;
+    gap: 0 0.6rem;
+  }
+
+  .home-of .way-back {
+    margin-bottom: 1.1rem;
+  }
+
+  .lintel .neon.long {
+    font-size: 1.25rem;
+  }
+
+  .lintel .neon.longest {
+    font-size: 1.125rem;
+  }
+
+  .home-of .lintel .neon:is(.long, .longest) {
+    flex-basis: 100%;
+  }
+
+  .ribbon {
+    margin-bottom: 1.1rem;
+    padding: 0.15rem 0.6rem 0.3rem;
+    font-size: 1.125rem;
+  }
+
+  .hero-body {
+    padding: 0.6rem;
+  }
+
+  .hero-card {
+    padding: 0.7rem 0.75rem 0.9rem;
+  }
+
+  .hero-name {
+    font-size: 1.75rem;
+  }
+
+  .hero-card .deed {
+    font-size: 1.375rem;
+  }
+
+  .hero-stats,
+  .own-content .hero-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .hero-stat dd {
+    padding-inline: 0.5rem;
+  }
+
+  .hero-stat .hero-stat-val {
+    font-size: 1.5rem;
+  }
+
+  .hero-days li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-works ul {
+    gap: 0.6rem;
+    padding: 0.5rem;
+  }
+
+  .hero-works a {
+    gap: 0.7rem;
+    padding: 0.6rem;
+  }
+
+  .hero-works b {
+    font-size: 1.125rem;
+  }
+
+  #directory-window .tabs {
+    width: 100%;
+  }
+
+  /* On a phone a badge lies beside its label. */
+  #hero-badges-list .velvet {
+    gap: 0.8rem;
+  }
+
+  #hero-badges-list .pinned {
+    --s: 1;
+    flex-flow: row wrap;
+    align-items: flex-start;
+    gap: 0 0.6rem;
+  }
+
+  #hero-badges-list .cushion {
+    flex: 0 0 96px;
+    align-content: start;
+    min-height: 0;
+    background: none;
+  }
+
+  #hero-badges-list .label {
+    flex: 1 1 10rem;
+    margin: 0;
+  }
+
+  #hero-badges-list .badge-art-cell {
+    order: 3;
+    flex: 1 0 100%;
+  }
+
+  .gallery .lintel {
+    flex-wrap: wrap;
+    padding-top: 80px;
+  }
+
+  .gallery .plate {
+    order: 3;
+    flex: 1 0 100%;
+  }
+
+  .yours {
+    display: grid;
+  }
+
+  .notice-in {
+    --p: 1px;
+    display: block;
+    padding: 0.7rem;
+  }
+
+  .notice .room {
+    float: left;
+    margin: 0 0.8rem 0.4rem 0;
+  }
+
+  .notice .acts {
+    clear: both;
+  }
+
+  .notice .message {
+    font-size: 1.25rem;
+  }
+
+  /* A computer on a phone's shelf: its carton at the left, its words beside it, its badges under both. */
+  .hero-directory {
+    padding: 4px;
+  }
+
+  .hero-dir-list {
+    --p: 1px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 12px 8px 16px;
+  }
+
+  .hero-dir-item,
+  .hero-dir-item > a {
+    grid-row: auto;
+    grid-template-rows: none;
+  }
+
+  .hero-dir-item > a {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+    column-gap: 0.7rem;
+    background: var(--paper);
+    border: 2px solid #05061a;
+    box-shadow: 4px 4px 0 rgb(3 4 24 / 0.5);
+    font-size: 1rem;
+  }
+
+  .toy {
+    grid-row: 1 / span 3;
+    align-self: start;
+    padding: 0;
+  }
+
+  .toy::before,
+  .toy::after,
+  .spot,
+  .carton::before,
+  .carton::after {
+    display: none;
+  }
+
+  .carton {
+    margin: -2px 0 0 -2px;
+  }
+
+  .who {
+    min-height: 2rem;
+    font-size: 1.125rem;
+  }
+
+  .free .carton {
+    outline: 0;
+  }
+
+  .ticket {
+    display: contents;
+  }
+
+  .state {
+    margin: 0 0 0.4rem -0.7rem;
+    padding-left: 0.7rem;
+  }
+
+  .deed,
+  .hero-dir-sub {
+    margin: 0 0.5rem 0.4rem 0;
+  }
+
+  .ticket .deed {
+    font-size: 1.125rem;
+  }
+
+  .hero-dir-badges {
+    grid-column: 1 / -1;
+    padding: 0.6rem;
+  }
+
+  .ticket .btn {
+    margin: 0 0.5rem 0.6rem 0;
+    padding-inline: 0.4rem;
+    font-size: 1.0625rem;
+    line-height: 1.1;
+    white-space: normal;
+  }
+
+  .hero-dir-item > a:focus-visible {
+    outline: 3px solid #000;
+    box-shadow: 0 0 0 6px var(--lime) !important;
+  }
+
+  .hero-dir-item > a:hover .carton {
+    translate: none;
+  }
+}
+
+/* On a laptop at 200 % the taskbar has its short words. */
+@media (min-width: 701px) and (max-width: 860px) {
+  .task .long {
+    display: none;
+  }
+
+  .task .brief {
+    display: inline;
+  }
+}
+
+@media (max-width: 374px) {
+  #directory-window .tabs button {
+    padding-inline: 0.35rem;
+  }
+
+  .shop .lintel .second {
+    display: none;
+  }
+
+  .hero-dir-item > a {
+    column-gap: 0.45rem;
+  }
+
+  .state {
+    margin-left: -0.45rem;
+    padding-left: 0.45rem;
+  }
+
+  /* The carton takes half of so small a screen: the name and the place stay beside it, and its line lies below. */
+  .hero-dir-item > a {
+    grid-template-rows: auto 1fr;
+  }
+
+  .toy {
+    grid-row: 1 / span 2;
+  }
+
+  .hero-dir-sub {
+    grid-area: 2 / 2;
+    margin-right: 0;
+    font-size: 1.125rem;
+  }
+
+  .hero-dir-item .deed {
+    grid-column: 1 / -1;
+    margin: 0.7rem 0.4rem 0.2rem;
+  }
+
+  .free .btn {
+    grid-column: 1 / -1;
+    justify-self: start;
+    margin: 0.4rem 0.4rem 0.6rem;
+  }
+
+  .hero-dir-badges {
+    padding: 0.4rem;
+  }
+
+  .hero-works a {
+    display: grid;
+    justify-items: start;
+  }
+
+  .hero-stats,
+  .own-content .hero-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .notice .room {
+    display: none;
+  }
+}
+
+/* ---- Motion ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .carton {
+    transition: translate 0.15s steps(3);
+  }
+
+  .room .pet {
+    animation: at-home 3.2s steps(8) infinite;
+  }
+
+  .room .caped {
+    animation: caped 1.6s steps(8) infinite;
+  }
+
+  .room.off :is(.pet, .caped) {
+    animation-duration: 5s;
+  }
+
+  /* Neighbours blink one after the other. */
+  .hero-dir-item:nth-child(4n + 2) .pet {
+    animation-delay: -0.8s;
+  }
+
+  .hero-dir-item:nth-child(4n + 3) .pet {
+    animation-delay: -2.1s;
+  }
+
+  .hero-dir-item:nth-child(4n) .pet {
+    animation-delay: -1.5s;
+  }
+
+  @keyframes at-home {
+    to {
+      object-position: calc(-768 * var(--p)) 0;
+    }
+  }
+
+  @keyframes caped {
+    to {
+      object-position: calc(-1152 * var(--p)) 0;
+    }
+  }
+}

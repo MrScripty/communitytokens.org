@@ -1,8 +1,8 @@
 // BrowserNode.exe: WebGPU + WebAssembly (WebLLM) worker supporting SmolLM2 and Qwen 2.5
 // instruction-tuned chat models on the browser's GPU, plus Chrome built-in AI and a first-party
 // CPU WebAssembly Llama2 fallback. Runs locally for anyone; community sharing requires a
-// peer-vouched key or box owner key.
-import { CreateWebWorkerMLCEngine, CreateMLCEngine, prebuiltAppConfig } from "/vendor/web-llm.js";
+// peer-vouched key or box owner key. WebLLM itself comes with the first model for the GPU
+// (browser-node-engine.js).
 
 // Mirror the worker's Cache.add() -> fetch() + Cache.put() + one-shot quota fallback for the
 // main-thread WebGPU fallback path so multi-GB Hugging Face downloads never abort on quota.
@@ -63,7 +63,7 @@ document.addEventListener("DOMContentLoaded", () => {
     "stories15M-wasm": {
       label: "TinyStories 15M (CPU WASM)",
       weightsURL: "https://huggingface.co/karpathy/tinyllamas/resolve/main/stories15M.bin",
-      tokURL: "https://huggingface.co/karpathy/tinyllamas/resolve/main/tokenizer.bin",
+      tokURL: "https://raw.githubusercontent.com/karpathy/llama2.c/c02865df300f3bd9e567ce061000dc23bf785a17/tokenizer.bin",
       cacheName: "ct-browser-node-v1",
     },
   };
@@ -98,10 +98,56 @@ document.addEventListener("DOMContentLoaded", () => {
   let hasWebGPU = false;
   let detectedGPU = "Browser CPU";
   let builtInAvailable = false;
-  let activeEngine = null; // { kind, modelName, engineLabel, unload?, generate(messages, maxTokens, temp, onToken) }
+  // What the page asks of the browser's own model. availability() answers for the same options that
+  // create() takes: https://developer.chrome.com/docs/ai/prompt-api
+  const BUILT_IN = {
+    expectedInputs: [{ type: "text", languages: ["en"] }],
+    expectedOutputs: [{ type: "text", languages: ["en"] }],
+  };
+  // { kind, modelName, engineLabel, unload?, generate(messages, maxTokens, temp, onToken, signal) }.
+  // generate returns { content, promptTokens?, completionTokens? }: a count its engine reported or
+  // counted itself, undefined without one, never an estimate (ADR 0014). When signal aborts it ends
+  // early, with what it has or an error.
+  let activeEngine = null;
   let shareWS = null;
   let wakeLock = null;
-  let busy = false;
+  // The answer the engine is writing, null while it is idle: { ws, reqId, stop, ended }. A served call
+  // has its socket and request id, and a local test has neither. stop is its AbortController, and
+  // ended settles when the engine is done.
+  let running = null;
+  let loading = false; // a model is loading
+  let joining = false; // a share is opening, up to the gateway's welcome
+  let ownTab = ""; // the id of this tab while the pool has it
+  let tested = false; // the model has answered a local prompt
+
+  // syncButtons enables Run locally and Share this tab while the page has a model that no load is
+  // about to replace. A step that is done has a lime number, the button of the next one is lime, and the
+  // computer on the sill is awake while there is a model.
+  function syncButtons() {
+    const ready = !loading && !!activeEngine;
+    $("bn-test-run").disabled = !ready;
+    $("bn-share-start").disabled = !ready || joining;
+    const done = { "bn-load-step": ready, "bn-test-step": ready && tested, "bn-share-step": !!ownTab };
+    for (const id of Object.keys(done)) {
+      $(id).classList.toggle("done", done[id]);
+    }
+    $("bn-load").classList.toggle("go", !activeEngine);
+    $("bn-test-run").classList.toggle("go", ready && !tested && !ownTab);
+    $("bn-share-start").classList.toggle("go", ready && tested);
+    $("bn-pc").classList.toggle("lit", ready);
+    if (ready) {
+      $("bn-share-how").open = true; // now there is something to share
+    }
+  }
+
+  // A link to the third step opens what lies folded in it.
+  const openShare = () => {
+    if (location.hash === "#bn-share-step") {
+      $("bn-share-how").open = true;
+    }
+  };
+  openShare();
+  window.addEventListener("hashchange", openShare);
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -120,9 +166,157 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  // cap shows what the browser can do: its words, and a shape for them out of frame.css.
+  function cap(id, words, shape) {
+    setText($(id), words);
+    $(id).className = shape ? "mark " + shape : "";
+  }
+
+  // ---- The model that somebody chooses ----
+
+  const chosen = () => document.querySelector('[name="bn-model"]:checked');
+
+  // The note beside the button says what the first load of the model that is chosen downloads. NOTES are the words
+  // for the choices that are not from Hugging Face, or not from there alone.
+  const FROM_THE_HUB = $("bn-load-note").textContent;
+  const NOTES = {
+    "browser-ai": "The browser brings its own model, and may download it first.",
+    "local-bin-wasm": "Pick both files first. They stay on this computer.",
+    "stories15M-wasm": "The first load downloads ~61 MB. The model comes from Hugging Face and its word list from GitHub, and this browser keeps both for the next time while it has room.",
+  };
+
+  // Two choices download nothing of ours, so their rows have no size and their notes no place for one.
+  const firstLoad = (words) => words.replace(/~[\d.]+ [MG]B/, () => chosen().closest(".row").querySelector(".first").textContent);
+
+  function showChoice() {
+    const choice = chosen().value;
+    $("bn-local-files").hidden = choice !== "local-bin-wasm";
+    const row = chosen().closest(".row");
+    setText($("bn-picked").querySelector("b"), row.querySelector("b").textContent);
+    setText($("bn-picked").querySelector("span"), row.closest("ul").previousElementSibling.textContent + ".");
+    setText($("bn-load-note"), firstLoad(NOTES[choice] || FROM_THE_HUB));
+  }
+
+  // pickForCPU chooses the model that runs without a GPU, so that the first press works in this browser too.
+  // It leaves a choice that somebody has made alone.
+  function pickForCPU() {
+    if (!chosen().defaultChecked) return;
+    const small = document.querySelector('[value="stories15M-wasm"]');
+    const list = small.closest(".models");
+    small.checked = true;
+    list.scrollTop += small.closest(".row").getBoundingClientRect().bottom - list.getBoundingClientRect().bottom + list.clientTop;
+    showChoice();
+    setText($("bn-load-note"), firstLoad("WebGPU is unavailable here, so a small model for the CPU is chosen. The first load downloads ~0 MB. It goes on with a story that you begin."));
+    const prompt = $("bn-test-prompt");
+    if (prompt.value === prompt.defaultValue) prompt.value = "Once upon a time, a computer";
+  }
+
+  // What the console says before the first answer.
+  const LOAD_FIRST = $("bn-test-out").textContent;
+  const RUN_IT = "The model is awake. Press Run locally, and it answers here.";
+
+  // ---- The wait for a model ----
+
+  // While a model loads, what loads now, how much of it there is and how long it has taken stand in place of
+  // the list. Each figure is the engine's own or was counted here, and one that nobody gives is a dash. Only
+  // the first and the last word of a load go to #bn-load-status, which a screen reader reads aloud.
+  const wait = { began: 0, shows: 0, ticks: 0, mb: 0, fetched: false };
+
+  // lasted is a time in words. Under a minute it has tenths when fine is set.
+  function lasted(ms, fine) {
+    const s = Math.floor(ms / 1000);
+    if (fine && ms < 100) return "under 0.1 s";
+    if (s >= 60) return Math.floor(s / 60) + " min " + (s % 60) + " s";
+    return (fine ? (ms / 1000).toFixed(1) : s) + " s";
+  }
+
+  // waitSays writes what loads now, its size in MB as far as it has come, and which part of it that is, from
+  // 0 to 1. Without a part the bar only says that something is under way.
+  function waitSays(now, mb, part) {
+    const known = typeof part === "number" && part >= 0 && part <= 1;
+    const size = [mb ? window.CT.num(mb) + " MB" : "", known ? Math.floor(part * 100 + 1e-6) + "%" : ""];
+    setText($("bn-wait-now"), now);
+    setText($("bn-wait-size"), size.filter(Boolean).join(", ") || "–");
+    if (known) $("bn-bar").value = part;
+    else $("bn-bar").removeAttribute("value");
+    if (mb) wait.mb = mb;
+  }
+
+  function beginWait() {
+    const time = () => setText($("bn-wait-time"), lasted(performance.now() - wait.began));
+    Object.assign(wait, { began: performance.now(), mb: 0, fetched: false });
+    setText($("bn-wait-title"), "Loading " + chosen().closest(".row").querySelector("b").textContent);
+    setText($("bn-load-took"), "");
+    waitSays("Getting ready");
+    time();
+    wait.ticks = window.setInterval(time, 1000);
+    wait.shows = window.setTimeout(() => { // a load that is over at once leaves the list where it is
+      $("bn-others").hidden = true;
+      $("bn-picked").hidden = true;
+      $("bn-wait").hidden = false;
+    }, 250);
+  }
+
+  function endWait(loaded) {
+    window.clearTimeout(wait.shows);
+    window.clearInterval(wait.ticks);
+    $("bn-others").hidden = false;
+    $("bn-picked").hidden = false;
+    $("bn-wait").hidden = true;
+    if (!loaded) return "";
+    const took = "Loaded in " + lasted(performance.now() - wait.began, true);
+    const from = wait.fetched ? "This browser keeps them for the next time while it has room." : "They came from this browser's own store.";
+    setText($("bn-load-took"), took + (wait.mb ? ": " + window.CT.num(wait.mb) + " MB of model files. " + from : "."));
+    return took;
+  }
+
+  // What WebLLM says of a load, in plainer words. What is not here shows as WebLLM wrote it.
+  const WEBLLM_SAYS = [
+    [/^Start to fetch params/, "Fetching the model's files"],
+    [/^Fetching param cache\[(\d+)\/(\d+)\]: (\d+)MB/, "Downloading the model, part "],
+    [/^Loading model from cache\[(\d+)\/(\d+)\]: (\d+)MB/, "Moving the model onto the GPU, part "],
+    [/^Loading GPU shader modules\[(\d+)\/(\d+)\]/, "Building the GPU's programs, "],
+  ];
+
+  function webLLMSays(report) {
+    for (const [words, plain] of WEBLLM_SAYS) {
+      const m = words.exec(report.text);
+      if (!m) continue;
+      if (m[0].startsWith("Fetching")) wait.fetched = true;
+      if (m[1]) waitSays(plain + m[1] + " of " + m[2], Number(m[3]) || 0, report.progress);
+      else waitSays(plain);
+      return;
+    }
+    waitSays(report.text, 0, report.progress);
+  }
+
+  // webLLM fetches the library with the first model that needs it.
+  let library = null;
+  function webLLM() {
+    library = library || new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.type = "module";
+      s.src = "/browser-node-engine.js";
+      s.addEventListener("load", () => (window.CTWebLLM ? resolve(window.CTWebLLM) : s.dispatchEvent(new Event("error"))));
+      s.addEventListener("error", () => reject(new Error("The WebLLM engine did not load. Check the connection, then reload the page and try again.")));
+      document.head.append(s);
+    });
+    return library;
+  }
+
+  // orLate waits for a check of the browser, which may take long or never end. After eight seconds the page says
+  // so in the check's place and goes on. An answer that comes later still counts.
+  async function orLate(check, id) {
+    const PATIENCE = 8000;
+    const late = {};
+    const first = await Promise.race([check, new Promise((ok) => { window.setTimeout(ok, PATIENCE, late); })]);
+    if (first === late) cap(id, "The browser has not answered yet", "off");
+    return first !== late;
+  }
+
   async function initWasmKernel() {
     if (typeof WebAssembly !== "object") {
-      setText($("cap-wasm"), "Unavailable");
+      cap("cap-wasm", "Unavailable", "off");
       return;
     }
     try {
@@ -134,17 +328,17 @@ document.addEventListener("DOMContentLoaded", () => {
       const check = instance.exports.dot(0, 16, 4);
       if (Math.abs(check - 70) < 0.001) {
         wasmKernel = { mem, f32, dot: instance.exports.dot };
-        setText($("cap-wasm"), "Verified (WASM + WebLLM ready)");
+        cap("cap-wasm", "Verified (WASM ready)", "on");
       } else {
-        setText($("cap-wasm"), "Self-test mismatch");
+        cap("cap-wasm", "Self-test mismatch", "bad");
       }
     } catch (e) {
-      setText($("cap-wasm"), "Blocked by browser");
+      cap("cap-wasm", "Blocked by browser", "bad");
     }
   }
 
   async function probeHardware() {
-    setText($("cap-cores"), navigator.hardwareConcurrency ? String(navigator.hardwareConcurrency) + " logical cores" : "Unknown");
+    cap("cap-cores", navigator.hardwareConcurrency ? String(navigator.hardwareConcurrency) + " logical cores" : "Unknown");
     if (navigator.gpu && typeof navigator.gpu.requestAdapter === "function") {
       try {
         const adapter = await navigator.gpu.requestAdapter();
@@ -153,27 +347,31 @@ document.addEventListener("DOMContentLoaded", () => {
           const info = adapter.info || (typeof adapter.requestAdapterInfo === "function" ? await adapter.requestAdapterInfo() : null);
           const name = info ? [info.vendor, info.architecture, info.description].filter(Boolean).join(" ") : "";
           detectedGPU = name ? name + " (WebGPU)" : "WebGPU GPU";
-          setText($("cap-webgpu"), detectedGPU);
+          cap("cap-webgpu", detectedGPU, "on");
         } else {
-          setText($("cap-webgpu"), "Unavailable (use CPU WASM fallback)");
+          cap("cap-webgpu", "Unavailable (use CPU WASM fallback)", "off");
         }
       } catch (e) {
-        setText($("cap-webgpu"), "Unavailable (use CPU WASM fallback)");
+        cap("cap-webgpu", "Unavailable (use CPU WASM fallback)", "off");
       }
     } else {
-      setText($("cap-webgpu"), "Unavailable in this browser");
+      cap("cap-webgpu", "Unavailable in this browser", "off");
     }
+    if (!hasWebGPU) pickForCPU();
+  }
 
-    if (typeof window.LanguageModel === "object" && typeof window.LanguageModel.availability === "function") {
+  // probeBuiltIn stands on its own: a browser may take long to answer for its model.
+  async function probeBuiltIn() {
+    if (window.LanguageModel && typeof window.LanguageModel.availability === "function") {
       try {
-        const avail = await window.LanguageModel.availability();
-        builtInAvailable = avail === "available" || avail === "readily" || avail === "downloadable";
-        setText($("cap-builtin"), "LanguageModel (" + avail + ")");
+        const avail = await window.LanguageModel.availability(BUILT_IN);
+        builtInAvailable = avail !== "unavailable"; // available, downloadable or downloading
+        cap("cap-builtin", "LanguageModel (" + avail + ")", builtInAvailable ? "on" : "off");
       } catch (e) {
-        setText($("cap-builtin"), "Unavailable in this browser");
+        cap("cap-builtin", "Unavailable in this browser", "off");
       }
     } else {
-      setText($("cap-builtin"), "Unavailable (use WebGPU model)");
+      cap("cap-builtin", "Unavailable (use WebGPU model)", "off");
     }
   }
 
@@ -199,15 +397,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function createWebLLMEngine(modelId) {
     if (!hasWebGPU) {
-      throw new Error("WebGPU is unavailable in this browser. Use Chrome, Edge, or Safari with WebGPU enabled, or select the CPU WASM fallback.");
+      throw new Error("This browser cannot use the graphics chip here (WebGPU). Pick TinyStories 15M, which runs without it, or open this page in Chrome or Edge.");
     }
+    waitSays("Fetching the WebLLM engine");
+    const { CreateWebWorkerMLCEngine, CreateMLCEngine, prebuiltAppConfig } = await webLLM();
+    if (wasmKernel) cap("cap-wasm", "Verified (WASM + WebLLM ready)", "on");
     let lastProgress = 0;
     const onProgress = (report) => {
       if (report && typeof report.progress === "number" && report.progress > lastProgress) {
         lastProgress = report.progress;
       }
       if (report && typeof report.text === "string") {
-        say($("bn-load-status"), report.text, false);
+        webLLMSays(report);
       }
     };
     // Use Cache Storage backed by our fetch() + Cache.put() shim so multi-GB models (3B-9B)
@@ -237,7 +438,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (worker) {
         try { worker.terminate(); } catch (e) {}
       }
-      throw new Error("Model load aborted before finishing (browser storage quota or network interrupted). Free disk space or choose a smaller model.");
+      throw new Error("The model stopped loading. Check the connection and the free space on the disk, then try again, or pick a smaller model.");
     }
     return {
       kind: "webgpu-webllm",
@@ -249,8 +450,9 @@ document.addEventListener("DOMContentLoaded", () => {
           try { worker.terminate(); } catch (e) {}
         }
       },
-      async generate(messages, maxTokens, temp, onToken) {
+      async generate(messages, maxTokens, temp, onToken, signal) {
         const msgs = normalizeMessages(messages);
+        signal.addEventListener("abort", () => mlc.interruptGenerate());
         const chunks = await mlc.chat.completions.create({
           messages: msgs,
           max_tokens: Math.max(1, Math.min(maxTokens || 256, 1024)),
@@ -259,9 +461,10 @@ document.addEventListener("DOMContentLoaded", () => {
           stream_options: { include_usage: true },
         });
         let content = "";
-        let promptTokens = 0;
-        let completionTokens = 0;
+        let promptTokens;
+        let completionTokens;
         for await (const chunk of chunks) {
+          if (signal.aborted) mlc.interruptGenerate(); // WebLLM forgets an interrupt from before its first token
           const delta = chunk && chunk.choices && chunk.choices[0] && chunk.choices[0].delta
             ? (chunk.choices[0].delta.content || "")
             : "";
@@ -270,12 +473,9 @@ document.addEventListener("DOMContentLoaded", () => {
             if (onToken) onToken(delta);
           }
           if (chunk && chunk.usage) {
-            promptTokens = chunk.usage.prompt_tokens || promptTokens;
-            completionTokens = chunk.usage.completion_tokens || completionTokens;
+            if (Number.isInteger(chunk.usage.prompt_tokens)) promptTokens = chunk.usage.prompt_tokens;
+            if (Number.isInteger(chunk.usage.completion_tokens)) completionTokens = chunk.usage.completion_tokens;
           }
-        }
-        if (!completionTokens && content) {
-          completionTokens = Math.max(1, Math.round(content.length / 4));
         }
         return { content, promptTokens, completionTokens };
       },
@@ -320,6 +520,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const tView = new DataView(tokBuf);
     const decoder = new TextDecoder("utf-8");
+    const encoder = new TextEncoder();
     let toff = 4;
     const vocab = new Array(vocabSize);
     const scores = new Float32Array(vocabSize);
@@ -343,7 +544,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (id !== undefined) {
           tokens.push(id);
         } else {
-          const bytes = new TextEncoder().encode(ch);
+          const bytes = encoder.encode(ch);
           for (const b of bytes) tokens.push(b + 3);
         }
       }
@@ -367,12 +568,12 @@ document.addEventListener("DOMContentLoaded", () => {
       return tokens;
     }
 
-    function decodeToken(prev, tok) {
+    // tokenBytes is a token's text in UTF-8. A byte token holds one byte, often a part of a character.
+    function tokenBytes(prev, tok) {
       let piece = vocab[tok] || "";
       if (prev === 1 && piece.startsWith(" ")) piece = piece.slice(1);
       const m = /^<0x([0-9A-Fa-f]{2})>$/.exec(piece);
-      if (m) return String.fromCharCode(parseInt(m[1], 16));
-      return piece;
+      return m ? Uint8Array.of(parseInt(m[1], 16)) : encoder.encode(piece);
     }
 
     const maxRow = Math.max(dim, hiddenDim);
@@ -512,34 +713,58 @@ document.addEventListener("DOMContentLoaded", () => {
       kind: "wasm-llama2",
       modelName,
       engineLabel: useWasmDot ? "WebAssembly dot_f32 (CPU)" : "Browser CPU",
-      async generate(messages, maxTokens, temp, onToken) {
+      async generate(messages, maxTokens, temp, onToken, signal) {
         const prompt = promptFromMessages(messages);
         const promptTokens = encode(prompt);
         const steps = Math.min(seqLen - 1, promptTokens.length + Math.max(1, Math.min(maxTokens || 96, 160)));
         let token = promptTokens[0];
+        const utf8 = new TextDecoder("utf-8"); // holds a character's bytes until its last one comes
         let outText = "";
+        const write = (piece) => {
+          outText += piece;
+          if (piece && onToken) onToken(piece);
+        };
         let generated = 0;
-        for (let pos = 0; pos < steps; pos++) {
+        let paused = performance.now();
+        for (let pos = 0; pos < steps && !signal.aborted; pos++) {
           forward(token, pos);
           const next = pos < promptTokens.length - 1 ? promptTokens[pos + 1] : sample(temp === undefined ? 0.7 : temp);
           if (pos >= promptTokens.length - 1) {
             if (next === 1 || next === 2) break;
-            const piece = decodeToken(token, next);
-            outText += piece;
+            write(utf8.decode(tokenBytes(token, next), { stream: true }));
             generated++;
-            if (onToken) onToken(piece);
             if (generated % 4 === 0) {
               await new Promise((r) => setTimeout(r, 0));
             }
+          } else if (performance.now() - paused > 500) { // a long prompt: let the page answer a ping or take a cancel
+            await new Promise((r) => setTimeout(r, 0));
+            paused = performance.now();
           }
           token = next;
         }
+        write(utf8.decode()); // a character cut short shows as a replacement mark
         return { content: outText, promptTokens: promptTokens.length, completionTokens: generated };
       },
     };
   }
 
-  async function fetchCachedBuffer(cacheName, url, label) {
+  // counted reads a download to its end and says how far it has come. count holds the bytes of all files of
+  // one load; whole is unknown as soon as one of them does not say how long it is.
+  async function counted(resp, count) {
+    const length = Number(resp.headers.get("content-length"));
+    count.whole += length > 0 ? length : NaN;
+    if (!resp.body || typeof resp.body.getReader !== "function") return resp.arrayBuffer();
+    const reader = resp.body.getReader();
+    const parts = [];
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      parts.push(r.value);
+      count.got += r.value.byteLength;
+      waitSays("Downloading the model", Math.ceil(count.got / (1024 * 1024)), count.got / count.whole);
+    }
+    return new Blob(parts).arrayBuffer();
+  }
+
+  async function fetchCachedBuffer(cacheName, url, label, count) {
     const canCache = typeof caches === "object" && typeof caches.open === "function";
     if (canCache) {
       const cache = await caches.open(cacheName);
@@ -552,9 +777,10 @@ document.addEventListener("DOMContentLoaded", () => {
     say($("bn-load-status"), "Downloading " + label + " into local browser cache...", false);
     const resp = await fetch(url);
     if (!resp.ok) {
-      throw new Error("Download failed (" + resp.status + ") for " + label);
+      throw new Error("The download of " + label + " stopped (" + resp.status + "). Check the connection, then press Load model again.");
     }
-    const buf = await resp.arrayBuffer();
+    wait.fetched = true;
+    const buf = await counted(resp, count);
     if (canCache) {
       try {
         const cache = await caches.open(cacheName);
@@ -567,10 +793,21 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function loadSelectedModel() {
-    const choice = $("bn-model").value;
     const loadBtn = $("bn-load");
+    let loaded = false;
     loadBtn.disabled = true;
+    loading = true;
+    tested = false;
+    syncButtons();
+    await probed; // a press may come before the page knows its GPU
+    const choice = chosen().value;
+    beginWait();
     try {
+      if (shareWS) stopSharing("Stopped sharing to load another model.");
+      if (running) { // an unloaded engine would never end its answer
+        running.stop.abort();
+        await running.ended;
+      }
       if (activeEngine && typeof activeEngine.unload === "function") {
         await activeEngine.unload();
         activeEngine = null;
@@ -579,94 +816,135 @@ document.addEventListener("DOMContentLoaded", () => {
         say($("bn-load-status"), "Initializing WebGPU + WebAssembly for " + choice + "...", false);
         activeEngine = await createWebLLMEngine(choice);
       } else if (choice === "browser-ai") {
-        if (!builtInAvailable || typeof window.LanguageModel !== "object") {
-          throw new Error("Browser built-in AI (LanguageModel) is unavailable here. Pick a WebGPU or CPU WASM model instead.");
+        if (!builtInAvailable) {
+          throw new Error("This browser has no AI model of its own. Pick another model from the list.");
         }
         say($("bn-load-status"), "Starting browser built-in on-device AI session...", false);
-        const session = await window.LanguageModel.create();
+        const first = await window.LanguageModel.create({
+          ...BUILT_IN,
+          monitor(m) {
+            m.addEventListener("downloadprogress", (e) => { // also says 0 and 1 when there is no download
+              if (e.loaded > 0 && e.loaded < 1) {
+                waitSays("Downloading the browser's own model", 0, e.loaded);
+              }
+            });
+          },
+        });
         activeEngine = {
           kind: "browser-ai",
           modelName: "browser-ondevice-ai",
           engineLabel: "Browser Built-in On-Device AI",
-          async generate(messages, _maxTokens, _temp, onToken) {
+          unload() {
+            first.destroy();
+          },
+          async generate(messages, _maxTokens, _temp, onToken, signal) {
             const prompt = promptFromMessages(messages);
+            const session = await first.clone({ signal }); // a session remembers its prompts, so each call has its own
             let full = "";
-            if (typeof session.promptStreaming === "function") {
-              const stream = session.promptStreaming(prompt);
-              for await (const chunk of stream) {
-                const delta = chunk.startsWith(full) ? chunk.slice(full.length) : chunk;
-                full = chunk.startsWith(full) ? chunk : full + chunk;
-                if (delta && onToken) onToken(delta);
+            try {
+              for await (const chunk of session.promptStreaming(prompt, { signal })) {
+                full += chunk;
+                if (chunk && onToken) onToken(chunk);
               }
-            } else {
-              full = await session.prompt(prompt);
-              if (onToken) onToken(full);
+            } finally {
+              session.destroy();
             }
-            return {
-              content: full,
-              promptTokens: Math.max(1, Math.round(prompt.length / 4)),
-              completionTokens: Math.max(1, Math.round(full.length / 4)),
-            };
+            return { content: full }; // the API reports no token counts for a call
           },
         };
       } else if (choice === "local-bin-wasm") {
         const wf = $("bn-model-file").files && $("bn-model-file").files[0];
         const tf = $("bn-tok-file").files && $("bn-tok-file").files[0];
         if (!wf || !tf) {
-          throw new Error("Select both a llama2.c weights .bin file and tokenizer.bin first.");
+          throw new Error("Pick both files first: the weights (.bin, llama2.c format) and tokenizer.bin.");
         }
         say($("bn-load-status"), "Reading local model files into WebAssembly memory...", false);
         const [wBuf, tBuf] = await Promise.all([wf.arrayBuffer(), tf.arrayBuffer()]);
         activeEngine = createLlama2Engine(wf.name.replace(/\.bin$/i, "") + "-wasm", wBuf, tBuf);
       } else {
         const spec = CPU_CATALOG[choice];
+        const count = { got: 0, whole: 0 };
         const [wBuf, tBuf] = await Promise.all([
-          fetchCachedBuffer(spec.cacheName, spec.weightsURL, spec.label + " weights"),
-          fetchCachedBuffer(spec.cacheName, spec.tokURL, spec.label + " tokenizer"),
+          fetchCachedBuffer(spec.cacheName, spec.weightsURL, spec.label + " weights", count),
+          fetchCachedBuffer(spec.cacheName, spec.tokURL, spec.label + " tokenizer", count),
         ]);
+        waitSays("Starting the model", Math.ceil((wBuf.byteLength + tBuf.byteLength) / (1024 * 1024)));
         activeEngine = createLlama2Engine(choice, wBuf, tBuf);
       }
+      loaded = true;
       say($("bn-load-status"), "Ready: " + activeEngine.modelName + " (" + activeEngine.engineLabel + ").", false);
-      $("bn-test-run").disabled = false;
-      $("bn-share-start").disabled = false;
-      addLog("Model ready: " + activeEngine.modelName);
     } catch (e) {
-      say($("bn-load-status"), e && e.message ? e.message : "Could not load model.", true);
+      const cut = e && /^(Failed to fetch|NetworkError|Load failed)/.test(e.message); // the words of the browsers
+      const why = cut ? "The download stopped. Check the connection, then press Load model again." : e && e.message ? e.message : "The model did not load. Try again, or pick a smaller one.";
+      const left = activeEngine ? why.replace(/\.?$/, ". ") + activeEngine.modelName + " is still loaded." : why;
+      say($("bn-load-status"), left, true);
     } finally {
+      const took = endWait(loaded);
+      const out = $("bn-test-out");
+      if (out.textContent === LOAD_FIRST || out.textContent === RUN_IT) setText(out, activeEngine ? RUN_IT : LOAD_FIRST);
+      if (loaded) addLog("Model ready: " + activeEngine.modelName + took.replace("Loaded", ", loaded"));
+      loading = false;
       loadBtn.disabled = false;
+      syncButtons();
+    }
+  }
+
+  // logRun writes an answer's log line, with a token count only when the engine gave one.
+  function logRun(kind, res, started, withRate) {
+    const secs = ((performance.now() - started) / 1000).toFixed(2);
+    if (!Number.isInteger(res.completionTokens)) {
+      addLog(kind + ": done in " + secs + " s, no token count from the engine");
+      return;
+    }
+    const tps = withRate && Number(secs) > 0 ? " (" + (res.completionTokens / Number(secs)).toFixed(1) + " tok/s)" : "";
+    addLog(kind + ": " + res.completionTokens + " tokens in " + secs + " s" + tps);
+  }
+
+  // run has the engine write one answer. ws and reqId are a served call's, and null for a local test.
+  async function run(ws, reqId, stop, messages, maxTokens, temp, onToken) {
+    const answer = activeEngine.generate(messages, maxTokens, temp, onToken, stop.signal);
+    running = { ws, reqId, stop, ended: answer.catch(() => {}) };
+    try {
+      return await answer;
+    } finally {
+      running = null;
     }
   }
 
   async function runLocalTest() {
-    if (!activeEngine || busy) return;
+    const outEl = $("bn-test-out");
+    if (!activeEngine) return;
+    if (running) { // the button is off during a local test, so this is a call from the pool
+      setText(outEl, "This tab is answering a call. Try again when it ends.");
+      return;
+    }
     const prompt = $("bn-test-prompt").value.trim();
     if (!prompt) return;
-    busy = true;
     $("bn-test-run").disabled = true;
-    const outEl = $("bn-test-out");
     outEl.textContent = "";
     const started = performance.now();
     try {
-      const res = await activeEngine.generate([{ role: "user", content: prompt }], 256, 0.7, (delta) => {
+      const res = await run(null, null, new AbortController(), [{ role: "user", content: prompt }], 256, 0.7, (delta) => {
         outEl.textContent += delta;
       });
-      const secs = ((performance.now() - started) / 1000).toFixed(2);
-      const tps = Number(secs) > 0 ? " (" + (res.completionTokens / Number(secs)).toFixed(1) + " tok/s)" : "";
-      addLog("Local test: " + res.completionTokens + " tokens in " + secs + " s" + tps);
+      logRun("Local test", res, started, true);
+      tested = true;
     } catch (e) {
-      outEl.textContent = "Error: " + (e && e.message ? e.message : "generation failed");
+      outEl.textContent = "The answer stopped. Press Run locally to try again." + (e && e.message ? " (" + e.message + ")" : "");
     } finally {
-      busy = false;
-      $("bn-test-run").disabled = false;
+      syncButtons();
     }
   }
 
-  function setShareUI(sharing, label) {
-    const pill = $("bn-share-pill");
-    $("bn-share-start").hidden = sharing;
-    $("bn-share-stop").hidden = !sharing;
-    pill.textContent = label || (sharing ? "LIVE · VOUCHED TAB" : "LOCAL ONLY");
-    pill.className = sharing ? "bn-pill online" : "bn-pill";
+  // setShareUI shows that the pool has this tab under id, or that it has not when id is "".
+  function setShareUI(id) {
+    ownTab = id;
+    $("bn-share-start").hidden = !!id;
+    $("bn-share-stop").hidden = !id;
+    setText($("bn-share-pill"), id ? "LIVE · " + id : "LOCAL ONLY");
+    $("bn-share-pill").className = id ? "mark on" : "mark off";
+    for (const c of cards.values()) c.mine(id);
+    syncButtons();
   }
 
   async function acquireWakeLock() {
@@ -692,7 +970,8 @@ document.addEventListener("DOMContentLoaded", () => {
       shareWS = null;
     }
     releaseWakeLock();
-    setShareUI(false, "LOCAL ONLY");
+    joining = false;
+    setShareUI("");
     $("bn-endpoint-line").hidden = true;
     if (note) {
       say($("bn-share-status"), note, false);
@@ -701,19 +980,21 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function startSharing() {
-    if (!activeEngine) {
-      say($("bn-share-status"), "Load a local model first.", true);
+    const engine = activeEngine;
+    if (!engine) {
+      say($("bn-share-status"), "Load a model first, in step 1.", true);
       return;
     }
     const key = $("bn-share-key").value.trim();
     if (!key) {
-      say($("bn-share-status"), "Paste a peer-vouched key or box owner key first.", true);
+      say($("bn-share-status"), "Paste your vouched key first, or a box's owner key.", true);
       $("bn-share-key").focus();
       return;
     }
     const displayName = $("bn-display-name").value.trim();
-    $("bn-share-start").disabled = true;
-    say($("bn-share-status"), "Verifying vouch and opening browser worker session...", false);
+    joining = true;
+    syncButtons();
+    say($("bn-share-status"), "Checking your key and connecting this tab...", false);
 
     try {
       const resp = await fetch("/api/browser-nodes/session", {
@@ -724,15 +1005,22 @@ document.addEventListener("DOMContentLoaded", () => {
         },
         body: JSON.stringify({
           display_name: displayName,
-          model: activeEngine.modelName,
-          engine: activeEngine.engineLabel,
+          model: engine.modelName,
+          engine: engine.engineLabel,
         }),
       });
       const data = await resp.json().catch(() => null);
       if (!resp.ok || !data || !data.session_token) {
-        const msg = data && data.error && data.error.message ? data.error.message : "Session request rejected.";
+        const msg = window.CT.inWords(window.CT.errorOf(data)) || "This tab could not join. Try again in a minute.";
         say($("bn-share-status"), msg, true);
-        $("bn-share-start").disabled = false;
+        joining = false;
+        syncButtons();
+        return;
+      }
+      if (loading || activeEngine !== engine) {
+        say($("bn-share-status"), "The model changed. Press Share this tab again once it is ready.", true);
+        joining = false;
+        syncButtons();
         return;
       }
 
@@ -744,9 +1032,9 @@ document.addEventListener("DOMContentLoaded", () => {
         ws.send(JSON.stringify({
           type: "auth",
           token: data.session_token,
-          model: activeEngine.modelName,
+          model: engine.modelName,
           display_name: displayName,
-          engine: activeEngine.engineLabel,
+          engine: engine.engineLabel,
           gpu: detectedGPU,
         }));
       });
@@ -761,26 +1049,35 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (msg.type === "welcome") {
           await acquireWakeLock();
+          if (shareWS !== ws) { // stopped meanwhile
+            releaseWakeLock();
+            return;
+          }
+          joining = false;
           const vouched = Array.isArray(msg.vouched_by) && msg.vouched_by.length ? " · Voucher: " + msg.vouched_by.join(", ") : "";
-          setShareUI(true, "LIVE · " + msg.id);
+          setShareUI(msg.id);
           say($("bn-share-status"), "Connected as " + msg.id + " (" + msg.trust_label + vouched + "). Keep this tab open to serve community calls.", false);
-          const epLine = $("bn-endpoint-line");
           const apiBase = msg.api_base || (location.origin + "/api/browser-nodes/" + encodeURIComponent(msg.id) + "/v1");
-          epLine.textContent = "OpenAI API base: " + apiBase;
-          epLine.hidden = false;
+          setText($("bn-endpoint"), apiBase);
+          $("bn-endpoint-line").hidden = false;
           addLog("Online as " + msg.id + vouched);
           pollPool();
           return;
         }
+        if (msg.type === "cancel") { // the caller left or the call ran out of time; done or error answers it
+          if (running && running.ws === ws && running.reqId === msg.req_id) running.stop.abort();
+          return;
+        }
         if (msg.type === "req" && msg.req_id) {
-          if (busy || !activeEngine) {
+          if (running || !activeEngine) {
             ws.send(JSON.stringify({ type: "error", req_id: msg.req_id, message: "browser tab busy" }));
             return;
           }
-          busy = true;
           const started = performance.now();
+          const stop = new AbortController();
+          const stopped = "Served call: stopped before its end";
           try {
-            const res = await activeEngine.generate(msg.messages, msg.max_tokens || 256, msg.temperature, (delta) => {
+            const res = await run(ws, msg.req_id, stop, msg.messages, msg.max_tokens || 256, msg.temperature, (delta) => {
               if (ws.readyState === WebSocket.OPEN && delta) {
                 ws.send(JSON.stringify({ type: "chunk", req_id: msg.req_id, delta }));
               }
@@ -791,12 +1088,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 req_id: msg.req_id,
                 content: res.content,
                 finish_reason: "stop",
-                prompt_tokens: res.promptTokens,
+                prompt_tokens: res.promptTokens, // left out of the frame when undefined
                 completion_tokens: res.completionTokens,
               }));
             }
-            const secs = ((performance.now() - started) / 1000).toFixed(2);
-            addLog("Served call: " + res.completionTokens + " tokens in " + secs + " s");
+            if (stop.signal.aborted) addLog(stopped);
+            else logRun("Served call", res, started, false);
           } catch (err) {
             if (ws.readyState === WebSocket.OPEN) {
               ws.send(JSON.stringify({
@@ -805,76 +1102,151 @@ document.addEventListener("DOMContentLoaded", () => {
                 message: err && err.message ? err.message : "generation failed",
               }));
             }
-            addLog("Call failed locally");
+            addLog(stop.signal.aborted ? stopped : "Served call: this tab could not finish it");
           } finally {
-            busy = false;
             pollPool();
           }
         }
       });
 
       ws.addEventListener("close", (ev) => {
+        if (running && running.ws === ws) running.stop.abort(); // its answer has nowhere to go
         if (shareWS === ws) {
           shareWS = null;
           releaseWakeLock();
-          setShareUI(false, "LOCAL ONLY");
-          $("bn-share-start").disabled = false;
+          joining = false;
+          setShareUI("");
           $("bn-endpoint-line").hidden = true;
           const reason = ev && ev.reason ? " (" + ev.reason + ")" : "";
-          say($("bn-share-status"), "Disconnected from community pool" + reason + ".", false);
+          say($("bn-share-status"), "This tab is no longer shared" + reason + ". Press Share this tab to share it again.", false);
           addLog("Disconnected" + reason);
           pollPool();
         }
       });
     } catch (e) {
-      say($("bn-share-status"), "Could not reach the gateway.", true);
-      $("bn-share-start").disabled = false;
+      say($("bn-share-status"), "Cannot reach the server. Check the connection and try again.", true);
+      joining = false;
+      syncButtons();
     }
+  }
+
+  // ---- The tabs that others share: each is a window of the house with its light on ----
+
+  const ROOMS = 5; // the lit rooms of rooms.webp; the dark one stands for a window that waits for a tab
+  const cards = new Map(); // by the id of the tab
+
+  // roomFor finds a room by the id, so a name keeps its room from one visit to the next. While another tab
+  // lives there it is the next free one.
+  function roomFor(id) {
+    let sum = 0;
+    for (const c of id) sum = (sum * 31 + c.codePointAt(0)) % 9973;
+    const taken = new Set([...cards.values()].map((c) => c.room));
+    for (let i = 0; i < ROOMS; i++) {
+      if (!taken.has((sum + i) % ROOMS)) return (sum + i) % ROOMS;
+    }
+    return sum % ROOMS;
+  }
+
+  // What a name may hold without showing anything: spaces, controls, marks alone and the letters that are blank.
+  const UNSEEN = /[\s\p{C}\p{M}\u115f\u1160\u2800\u3164\uffa0]/gu;
+
+  // apart keeps letters that turn the writing around from reaching past the words of a stranger.
+  const apart = (words) => "\u2068" + words + "\u2069";
+
+  // newCard is the lit window of one tab. show writes only what has changed since the last read, so a
+  // selection in the card lasts.
+  function newCard(id) {
+    const li = el("li");
+    const view = el("div", "room");
+    const name = el("bdi");
+    const title = el("h3");
+    const own = el("span", "own", "This tab");
+    const bar = el("div", "bar");
+    const icon = Object.assign(el("img"), { src: "/img/showcase/mac-on.svg", width: 22, height: 20, alt: "" });
+    const state = el("span", "mark");
+    const lines = [el("p"), el("p"), el("p")];
+    const pad = el("div", "pad");
+    const win = el("div", "win");
+    const room = roomFor(id);
+    li.dataset.tab = id;
+    li.dataset.room = String(room);
+    view.setAttribute("aria-hidden", "true");
+    view.append(el("i"));
+    title.append(name);
+    bar.append(icon, title);
+    pad.append(el("p"), ...lines);
+    pad.firstChild.append(state);
+    win.append(bar, pad);
+    li.append(view, win);
+    window.CTFrame.rest([li]);
+    return {
+      li, room,
+      mine(tab) {
+        if (id !== tab) own.remove();
+        else if (!own.isConnected) bar.append(own);
+      },
+      show(n) {
+        const trust = n.trust_label || "Vouched browser tab";
+        const vouched = Array.isArray(n.vouched_by) && n.vouched_by.length ? " · Voucher: " + n.vouched_by.join(", ") : "";
+        setText(name, String(n.display_name || "").replace(UNSEEN, "") ? n.display_name : n.id);
+        setText(state, n.busy ? "BUSY (1/1)" : "WASM TAB");
+        state.className = n.busy ? "mark away" : "mark tab";
+        view.toggleAttribute("data-on", !!n.busy);
+        setText(lines[0], trust + vouched);
+        setText(lines[1], "Model: " + apart(n.model || "wasm") + " · Engine: " + apart(n.engine || "WebGPU + WASM"));
+        setText(lines[2], "Device: " + apart(n.gpu || "Browser") + " · Calls served: " + (Number.isInteger(n.calls_served) ? window.CT.num(n.calls_served) : "–"));
+      },
+    };
   }
 
   function renderPool(nodes) {
     const list = $("bn-pool-list");
-    const empty = $("bn-pool-empty");
-    if (!list || !empty) return;
-    const valid = Array.isArray(nodes) ? nodes : [];
-    empty.hidden = valid.length > 0;
-    const cards = valid.map((n) => {
-      const card = el("article", "bn-card");
-      const head = el("div", "bn-card-head");
-      head.append(el("strong", "", n.display_name || n.id));
-      head.append(el("span", n.busy ? "bn-pill busy" : "bn-pill online", n.busy ? "BUSY (1/1)" : "WASM TAB"));
-      const vouchText = Array.isArray(n.vouched_by) && n.vouched_by.length
-        ? (n.trust_label || "Vouched browser tab") + " · Voucher: " + n.vouched_by.join(", ")
-        : (n.trust_label || "Vouched browser tab");
-      card.append(
-        head,
-        el("p", "bn-card-trust", vouchText),
-        el("p", "bn-card-meta", "Model: " + (n.model || "wasm") + " · Engine: " + (n.engine || "WebGPU + WASM")),
-        el("p", "bn-card-meta", "Device: " + (n.gpu || "Browser") + " · Calls served: " + String(n.calls_served || 0))
-      );
-      return card;
+    const here = nodes.filter((n) => n && typeof n.id === "string");
+    for (const [id, c] of cards) {
+      if (here.some((n) => n.id === id)) continue;
+      c.li.remove();
+      cards.delete(id);
+    }
+    here.forEach((n, i) => {
+      if (!cards.has(n.id)) cards.set(n.id, newCard(n.id));
+      const c = cards.get(n.id);
+      c.show(n);
+      c.mine(ownTab);
+      if (list.children[i] !== c.li) list.insertBefore(c.li, list.children[i]); // the dark window stays last
     });
-    list.replaceChildren(...cards);
   }
 
+  // The last list stays while the gateway does not answer, and after two reads without an answer the page says
+  // how old it is.
+  let failed = 0;
+  let readAt = null;
   async function pollPool() {
     const r = await call("GET", "/api/browser-nodes");
     if (r.ok && Array.isArray(r.data)) {
+      failed = 0;
+      readAt = new Date();
       renderPool(r.data);
+    } else {
+      failed++;
     }
+    const stale = $("bn-pool-stale");
+    stale.hidden = failed < 2;
+    if (stale.hidden) return;
+    const at = readAt && readAt.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hour12: false });
+    setText(stale, at ? "The list has not refreshed since " + at + "." : "The list of shared tabs has not loaded yet. The page tries again every few seconds.");
   }
 
-  $("bn-model").addEventListener("change", () => {
-    $("bn-local-files").hidden = $("bn-model").value !== "local-bin-wasm";
-  });
+  $("bn-model").addEventListener("change", showChoice);
   $("bn-load").addEventListener("click", loadSelectedModel);
   $("bn-test-run").addEventListener("click", runLocalTest);
   $("bn-share-start").addEventListener("click", startSharing);
   $("bn-share-stop").addEventListener("click", () => stopSharing("Stopped sharing this browser tab."));
 
+  showChoice(); // a reload may bring back a choice
   initWasmKernel();
-  probeHardware();
-  const poolPoller = poller(pollPool, 4000);
-  poolPoller.start();
-  window.CT.siteInfo();
+  const probed = orLate(probeHardware(), "cap-webgpu").then((came) => came || pickForCPU());
+  orLate(probeBuiltIn(), "cap-builtin");
+  poller(pollPool, 4000).start();
+  syncButtons();
+  $("bn-load").disabled = false; // from here on a press does something
 });

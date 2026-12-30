@@ -158,6 +158,7 @@ func connectTestBrowserNode(t *testing.T, e *gwEnv, ownerKey, model string) (str
 // <box>.gateway.communitytokens.org alongside legacy <box>.communitytokens.org:
 // reserved name, on-demand TLS approval, per-box proxy and messenger compatibility.
 func TestGatewaySubdomainAndLegacyRouting(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.Site = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("site")) })
 		g.Chat = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("messenger")) })
@@ -248,6 +249,7 @@ func TestGatewaySubdomainAndLegacyRouting(t *testing.T) {
 // auth check, deduplication with replica counts, auto alias, vouched-only visibility,
 // and exclusion of offline, disabled and test-* boxes.
 func TestUnifiedModelsListing(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	cChat := unifiedCard("box-a", []string{"qwen3:8b"}, []string{"chat"})
 	cChat2 := unifiedCard("box-b", []string{"qwen3:8b", "llama3:8b"}, []string{"chat"})
@@ -352,6 +354,7 @@ func TestUnifiedModelsListing(t *testing.T) {
 // two boxes serving the same model, automatic failover when a box disconnects before first byte,
 // and single rate-limit consumption across failover.
 func TestUnifiedLoadBalancingAndFailover(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.hub.Slots = 1
 	})
@@ -468,6 +471,7 @@ func TestUnifiedLoadBalancingAndFailover(t *testing.T) {
 // TestUnifiedAutoModelAndAllModalities verifies model="auto" routing and rewriting across
 // chat, images, speech, transcriptions (multipart) and async videos on both unified hostnames.
 func TestUnifiedAutoModelAndAllModalities(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	cChat := unifiedCard("chat-h", []string{"qwen3:8b"}, []string{"chat"})
 	cImg := unifiedCard("img-h", []string{"z-image-turbo"}, []string{"images"})
@@ -576,6 +580,7 @@ func TestUnifiedAutoModelAndAllModalities(t *testing.T) {
 // TestUnifiedVouchedAndAllowToolsFiltering verifies that unified routing respects --vouched-only
 // and routes tool-calling requests only to boxes that allow tools.
 func TestUnifiedVouchedAndAllowToolsFiltering(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	cNoTools := unifiedCard("notools-h", []string{"qwen3:8b"}, []string{"chat"}, func(c *proto.Card) {
 		c.AllowTools = false
@@ -637,6 +642,7 @@ func TestUnifiedVouchedAndAllowToolsFiltering(t *testing.T) {
 // TestUnifiedBrowserNodeOptIn verifies that BrowserNode.exe (wasm-tab) workers stay out of
 // default unified routing and are used only when the caller explicitly opts in.
 func TestUnifiedBrowserNodeOptIn(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	enOwner := e.enroll("ownerbox", testCard("owner-h"), "")
 	callerKey := issueConsumerKey(t, e)
@@ -683,6 +689,7 @@ func TestUnifiedBrowserNodeOptIn(t *testing.T) {
 // tool-call refusal when no box allows tools, loopback X-CT-Box compatibility, and zero prompt/key
 // persistence in SQLite.
 func TestUnifiedEdgeCasesAndPrivacy(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.hub.Slots = 1
 		g.proxy.PerMinute = 10
@@ -844,6 +851,7 @@ func TestUnifiedEdgeCasesAndPrivacy(t *testing.T) {
 // TestUnifiedRateLimitCountedOnceAcrossFailover verifies a failover across two boxes consumes
 // exactly one rate-limit slot.
 func TestUnifiedRateLimitCountedOnceAcrossFailover(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.proxy.PerMinute = 2
 	})
@@ -884,6 +892,7 @@ func TestUnifiedRateLimitCountedOnceAcrossFailover(t *testing.T) {
 // boxes (kokoro + whisper), exclusion of legacy empty-capability image boxes from auto chat, and
 // key-scoped ownership checks on unified async video job follow-ups.
 func TestUnifiedReviewHardening(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 
 	cAudio := unifiedCard("audio-h", []string{"kokoro", "whisper"}, []string{"speech", "transcriptions"})
@@ -996,6 +1005,7 @@ func TestUnifiedReviewHardening(t *testing.T) {
 // top-level nodes summary (with each node's models and capabilities), and that unified JSON/SSE
 // responses include the serving communitytokens.{node,model,node_kind} attribution in the body.
 func TestUnifiedNodeListAndBodyAttribution(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	cA := unifiedCard("host-a", []string{"qwen3:8b"}, []string{"chat"})
 	cB := unifiedCard("host-b", []string{"qwen3:8b", "llama3:8b"}, []string{"chat"})
@@ -1185,6 +1195,7 @@ func unifiedVisionBody(model string) []byte {
 // unaffected), recovers after the cooldown expires, and still returns 400 when every replica
 // rejects the request.
 func TestUnifiedVisionFailoverAndCooldown(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, func(g *Gateway) {
 		g.hub.PingEvery = 0
@@ -1290,6 +1301,7 @@ func TestUnifiedVisionFailoverAndCooldown(t *testing.T) {
 // has all slots busy and the cooled text-only replica is idle, a new vision call queues on the
 // healthy replica rather than hammering the cooled fast-failing replica.
 func TestUnifiedFastFailAvoidsCooledWhileHealthyBusy(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	cText := unifiedCard("host-text", []string{"qwen3.5:4b"}, []string{"chat"})
@@ -1377,6 +1389,7 @@ func TestUnifiedFastFailAvoidsCooledWhileHealthyBusy(t *testing.T) {
 // TestUnified5xxFailoverAndCooldown verifies that a replica returning HTTP 500 fails over to a
 // healthy replica and enters a short cooldown so subsequent calls avoid it.
 func TestUnified5xxFailoverAndCooldown(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	cBad := unifiedCard("host-bad", []string{"qwen3:8b"}, []string{"chat"})
@@ -1416,6 +1429,7 @@ func TestUnified5xxFailoverAndCooldown(t *testing.T) {
 //  2. HTTP 404/405/415 responses fail over transparently to the next candidate box and cool down
 //     only that (box, model, capability) so the box continues serving chat normally.
 func TestUnified415And404FailoverAndCapRanking(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 
@@ -1534,6 +1548,7 @@ func TestUnified415And404FailoverAndCapRanking(t *testing.T) {
 }
 
 func TestLMStudioCapsStrippedAndUnsupportedCap503(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 
 	cLMS := unifiedCard("host-lms", []string{"gemma-4-e4b-it"}, []string{"chat", "images", "speech", "transcriptions", "videos"})
@@ -1588,5 +1603,68 @@ func TestLMStudioCapsStrippedAndUnsupportedCap503(t *testing.T) {
 	got := e.serve(trReq2)
 	if got.status != http.StatusServiceUnavailable || !strings.Contains(string(got.body), "no online box currently supports transcriptions") {
 		t.Fatalf("sole 415 candidate = %d body=%s, want 503 clean unsupported-cap message", got.status, got.body)
+	}
+}
+
+// TestAutoSpeech400OnUnmatchedModelQueuesOnBusyTTS: when real TTS boxes are busy and an unmatched
+// chat box claiming speech returns 400 ("not a text-to-speech model"), auto speech queues on the
+// busy TTS box instead of bubbling 400, and cools down (chatbox, speech) afterward.
+func TestAutoSpeech400OnUnmatchedModelQueuesOnBusyTTS(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, newFakeClock())
+
+	cTTS := unifiedCard("host-tts", []string{"kokoro"}, []string{"speech"}, func(c *proto.Card) {
+		c.Slots = 1
+	})
+	cChatMis := unifiedCard("host-mis", []string{"Qwen4-35B-A3B-oQ3e-mtp"}, []string{"chat", "speech"})
+	enTTS := e.enroll("apr", cTTS, "")
+	enMis := e.enroll("xenonite", cChatMis, "")
+
+	release := make(chan struct{})
+	firstIn := make(chan struct{})
+	var ttsCalls atomic.Int32
+	serveFakeAgent(t, e.connectCard("apr", enTTS.token, true, &cTTS), func(proto.Frame) (int, map[string]string, [][]byte) {
+		if ttsCalls.Add(1) == 1 {
+			close(firstIn)
+			<-release
+		}
+		return 200, map[string]string{"Content-Type": "audio/mpeg"}, [][]byte{[]byte("ID3ok")}
+	})
+	var misHits atomic.Int32
+	serveFakeAgent(t, e.connectCard("xenonite", enMis.token, true, &cChatMis), func(proto.Frame) (int, map[string]string, [][]byte) {
+		misHits.Add(1)
+		return http.StatusBadRequest, map[string]string{"Content-Type": "application/json"},
+			[][]byte{[]byte(`{"error":{"message":"Model 'Qwen4-35B-A3B-oQ3e-mtp' is not a text-to-speech model"}}`)}
+	})
+
+	key := issueConsumerKey(t, e)
+	sendSpeech := func() apiResp {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/audio/speech",
+			strings.NewReader(`{"model":"auto","input":"hello","voice":"af_bella","response_format":"mp3"}`))
+		r.Host = "gateway.communitytokens.org"
+		r.Header.Set("Authorization", "Bearer "+key)
+		r.Header.Set("Content-Type", "application/json")
+		return e.serve(r)
+	}
+
+	// Occupy apr's single slot with call 1, then send call 2 while apr is busy.
+	ch1 := make(chan apiResp, 1)
+	go func() { ch1 <- sendSpeech() }()
+	<-firstIn
+
+	ch2 := make(chan apiResp, 1)
+	go func() { ch2 <- sendSpeech() }()
+	waitFor(t, "xenonite 400 attempt", func() bool { return misHits.Load() == 1 })
+	close(release)
+
+	r1, r2 := <-ch1, <-ch2
+	if r1.status != 200 || r1.hdr.Get("X-CT-Box") != "apr" {
+		t.Fatalf("call 1: %d box=%q body=%s", r1.status, r1.hdr.Get("X-CT-Box"), r1.body)
+	}
+	if r2.status != 200 || r2.hdr.Get("X-CT-Box") != "apr" {
+		t.Fatalf("call 2 while apr busy: %d box=%q body=%s, want queued 200 on apr", r2.status, r2.hdr.Get("X-CT-Box"), r2.body)
+	}
+	if !e.gw.replicaHealth.inCooldown("xenonite", "Qwen4-35B-A3B-oQ3e-mtp", proto.CapSpeech, false, e.gw.proxy.now()) {
+		t.Fatalf("expected xenonite speech to be cooled down after 400 superseded by apr 200")
 	}
 }

@@ -1,0 +1,4101 @@
+/* The landing page: the network at night. It is loaded after frame.css and showcase.css, whose sign, shelf and
+   hall it uses, and it may draw shadows and gradients as they do (ADR 0077). What moves stands at its foot, for
+   visitors who take motion. */
+:root {
+  --page: 1500px;
+  --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));
+  --col: 30rem;
+  --gap: 2rem;
+}
+
+.desk,
+.road .in {
+  max-width: var(--page);
+}
+
+html {
+  scroll-padding: 1rem 0 5rem;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* A closed window comes back from the taskbar: Recent Activity from a small button that is there while it is
+   closed. The button of the form lights up when something happened behind its door. */
+.task .tile {
+  display: none;
+}
+
+.task .parts .tile.gone {
+  flex: none;
+  display: inline-flex;
+  padding-inline: 0.6rem;
+}
+
+.task .parts .calls {
+  background: var(--lime);
+}
+
+/* ---- The lime wire: 6 px with a dark edge and a white bead that runs along it ---- */
+
+/* The straight pieces hang between two parts of the page. Each one reaches under its neighbours. */
+.v,
+.h {
+  position: absolute;
+  display: block;
+  background-color: var(--lime);
+  box-shadow: 0 0 0 2px #05061a, 0 0 14px 3px rgb(57 255 20 / 0.4);
+}
+
+.v {
+  left: 50%;
+  width: 6px;
+  margin-left: -3px;
+  background-image: linear-gradient(#fff 0 10px, transparent 0);
+  background-size: 100% 160px;
+}
+
+.h {
+  height: 6px;
+}
+
+/* Where two pieces meet, the lime of one covers the dark edge of the other. */
+.fork,
+.lines {
+  filter: drop-shadow(2px 0 0 #05061a) drop-shadow(-2px 0 0 #05061a) drop-shadow(0 2px 0 #05061a) drop-shadow(0 -2px 0 #05061a) drop-shadow(0 0 7px rgb(57 255 20 / 0.45));
+}
+
+.fork > i,
+.lines > i {
+  box-shadow: none;
+}
+
+/* From the gateway on the map to the sign the way depends on where they stand, so home.js draws it. */
+.lead {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 0 7px rgb(57 255 20 / 0.45));
+}
+
+.lead path {
+  fill: none;
+  stroke-width: 6;
+  stroke-linejoin: miter;
+}
+
+.lead .edge {
+  stroke: #05061a;
+  stroke-width: 10;
+}
+
+.lead .core {
+  stroke: var(--lime);
+}
+
+.lead .bead {
+  stroke: #fff;
+  stroke-dasharray: 10 150;
+}
+
+.lead rect {
+  visibility: hidden;
+  fill: #d9dde8;
+  stroke: #202020;
+  stroke-width: 2;
+}
+
+.lead rect[x] {
+  visibility: visible;
+}
+
+.to-games {
+  z-index: 1;
+}
+
+.to-games rect {
+  fill: #202020;
+  stroke: #808080;
+}
+
+.has-max .to-games {
+  visibility: hidden;
+}
+
+/* ---- The head ---- */
+
+.headbar {
+  z-index: 6;
+  border: 0;
+  border-bottom: 3px solid #404040;
+  box-shadow: inset 0 3px 0 #fff;
+}
+
+.headbar .in {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.9rem;
+  width: 100%;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0.6rem var(--edge) 0;
+}
+
+.headbar .logo {
+  width: 56px;
+  image-rendering: auto;
+}
+
+.wordmark {
+  font: 500 2.625rem/1 var(--pixel);
+}
+
+.tagline {
+  padding-left: 1.1rem;
+  border-left: 2px solid #808080;
+  box-shadow: inset 2px 0 0 #fff;
+  font: 500 1.0625rem/1.35 var(--pixel);
+}
+
+.tagline span,
+.tagline b {
+  white-space: nowrap;
+}
+
+/* the promise, on a lit display like those of the counters */
+.tagline b {
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0.1rem 0.6rem 0.2rem;
+  border: 2px solid;
+  border-color: var(--sunk);
+  background: #000018;
+  color: var(--lime);
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.headbar .donate-head {
+  display: block;
+  margin: 0;
+}
+
+.headbar .donate-head img {
+  width: 135px;
+  height: 45px;
+  image-rendering: auto;
+}
+
+@media (hover: hover) {
+  .headbar .donate-head:hover img,
+  .gift:hover img {
+    outline: 3px solid var(--lime-dark);
+    outline-offset: 2px;
+  }
+}
+
+.headbar nav {
+  grid-column: 1 / -1;
+  margin-top: 0.3rem;
+  border-top: 2px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
+}
+
+.menubar {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.2rem;
+  margin: 0 -0.3rem;
+}
+
+.menubar a {
+  display: block;
+  padding: 0.4rem 0.3rem 0.45rem;
+  color: var(--navy);
+  font: 500 1.125rem/1.1 var(--pixel);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.menubar a:hover {
+  background: var(--navy);
+  color: #fff;
+}
+
+/* The two for giving and for help, one above the other behind a groove (showcase.css does the same) */
+.menubar {
+  align-items: center;
+}
+
+.menubar .aid {
+  display: grid;
+  padding: 0 0 0 0.3rem;
+  border-left: 2px solid #808080;
+  box-shadow: inset 1px 0 0 #fff;
+}
+
+.menubar .aid a {
+  padding-block: 0.2rem 0.25rem;
+  font-size: 1rem;
+}
+
+.menu-toggle {
+  display: none;
+}
+
+.headbar .presence-bar {
+  margin: 0.3rem var(--side) 0.4rem;
+  border: 2px solid #808080;
+}
+
+/* ---- The first screen: the city, quiet behind the words, bright at both sides and in the strip under the windows ---- */
+
+.night {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background: #1b1a45;
+}
+
+.night .sky {
+  z-index: -2;
+  background-image: url("/img/showcase/city-night.webp");
+}
+
+.night::before {
+  --across: linear-gradient(90deg, transparent calc(var(--side) - 60px), #000 calc(var(--side) - 8px), #000 calc(100% - var(--side) + 8px), transparent calc(100% - var(--side) + 60px));
+  --down: linear-gradient(#000 calc(100% - 200px), transparent calc(100% - 178px));
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(6 8 34 / 0.56);
+  -webkit-backdrop-filter: saturate(0.45) brightness(0.72);
+  backdrop-filter: saturate(0.45) brightness(0.72);
+  -webkit-mask: var(--across), var(--down);
+  -webkit-mask-composite: source-in;
+  mask: var(--across), var(--down);
+  mask-composite: intersect;
+}
+
+.night::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: -60px;
+  width: 1200px;
+  height: 390px;
+  translate: -50% 0;
+  background: url("/img/showcase/neon.webp") 0 0 / 100% 100%;
+  image-rendering: pixelated;
+  opacity: 0.8;
+}
+
+.opening {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template: "map say" auto "map ways" 1fr / minmax(0, 1fr) var(--col);
+  gap: 0.7rem var(--gap);
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0.8rem var(--edge) 0;
+}
+
+/* A maximized window stands over the head, and the part of the page that holds it with it. */
+.night:has(.window.is-max),
+.opening:has(.window.is-max),
+.facade:has(.window.is-max) {
+  z-index: 39;
+}
+
+.say {
+  grid-area: say;
+  padding: 0.6rem 1.1rem 0.75rem;
+  background: #060824;
+  box-shadow: inset 0 0 0 2px #1d2472;
+}
+
+.say h1 {
+  font-size: 2.8125rem;
+  line-height: 1;
+}
+
+.say p {
+  margin-top: 0.45rem;
+  font-size: 1.0625rem;
+  line-height: 1.35;
+  color: #dfe4ff;
+}
+
+.ways {
+  grid-area: ways;
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+/* The window of the map. Its counts stand at both sides of the wire, which runs down between them. */
+.netwin {
+  grid-area: map;
+  background: none;
+  box-shadow: 0 0 0 1px #05061a, 8px 8px 0 rgb(3 4 24 / 0.55);
+  scroll-margin-top: 14rem;
+}
+
+.netwin.is-min,
+.home-activity.is-min {
+  align-self: start;
+}
+
+.netwin .window-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.net {
+  flex: 1 0 19rem;
+  overflow: hidden;
+  background: linear-gradient(rgb(5 9 44 / 0.7), rgb(3 5 30 / 0.9) 76px);
+  border: solid var(--grey);
+  border-width: 7px 8px 0;
+  color: #fff;
+  touch-action: auto;
+  cursor: auto;
+}
+
+.net::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 2px 2px 0 #808080, inset -2px -2px 0 #fff, inset 4px 4px 0 #0a0a0a, inset -4px -4px 0 #dfdfdf;
+}
+
+.is-max .net {
+  background: #04061f;
+}
+
+.net noscript {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.net-base {
+  position: relative;
+  padding: 0.6rem 0.9rem 0.5rem;
+  background: var(--grey);
+}
+
+.net-figures {
+  display: flex;
+  gap: 1.1rem;
+}
+
+.net-figures li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 1rem;
+  line-height: 1.15;
+}
+
+.net-figures .all {
+  position: absolute;
+  left: calc(50% + 1.6rem);
+}
+
+.net-figures strong {
+  min-width: 2.3rem;
+  padding: 0 0.55rem 0.05rem;
+  background: #02031a;
+  color: var(--lime);
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 2.25rem/1.05 var(--term);
+  text-align: center;
+}
+
+.net-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.2rem 1rem;
+  min-height: 1.75rem;
+  margin-top: 0.45rem;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.net-foot > a {
+  margin-left: auto;
+}
+
+/* the lime wire runs behind these words */
+.net-foot > :is(#net-empty, #net-status, .net-list) {
+  position: relative;
+  z-index: 2;
+  background: var(--grey);
+}
+
+.net-base a,
+.home-activity a,
+.steps a:not(.btn),
+.under a,
+.hint a,
+.proposal a {
+  padding: 3px 0;
+  color: var(--navy);
+}
+
+.legend-keys {
+  gap: 0 1rem;
+}
+
+.legend-keys > span {
+  display: flex;
+  align-items: center;
+}
+
+/* The open list, and the line of a read that failed, take a row of their own, and the wire goes behind it. */
+.net-list[open],
+.net-foot .error {
+  position: relative;
+  z-index: 2;
+  order: 5;
+  flex: 1 0 100%;
+  background: var(--grey);
+}
+
+.net-foot .error {
+  font-weight: 700;
+  color: #8b0000;
+}
+
+#net-status:empty,
+#home-events-status:empty,
+#gateway-status:empty {
+  position: absolute;
+}
+
+/* While the first figures are on their way, their word takes what room there is, so the bar keeps to one row, the map
+   to its height and what stands below to its place. */
+#net-status:not(.error, :empty) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.net-list summary {
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.net-list ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+  gap: 0 1rem;
+  margin-top: 0.3rem;
+}
+
+.net-list li a {
+  display: inline-block;
+  min-width: 26px;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 760px) {
+  .net-figures {
+    gap: 0.8rem;
+  }
+
+  .net-figures strong {
+    font-size: 1.875rem;
+  }
+
+  .net-foot {
+    column-gap: 0.6rem;
+    font-family: var(--title);
+  }
+}
+
+@container (max-width: 660px) {
+  .net-figures {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.35rem 1.9rem;
+  }
+
+  .net-figures li {
+    grid-column: 1;
+    gap: 0.4rem;
+    font-family: var(--title);
+    letter-spacing: -0.01em;
+  }
+
+  .net-figures br {
+    display: none;
+  }
+
+  .net-figures strong {
+    min-width: 2.6rem;
+    padding: 0 0.35rem;
+    font-size: 1.625rem;
+  }
+
+  .net-figures .all {
+    position: static;
+    grid-area: 1 / 2 / 3 / 3;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.2rem;
+  }
+
+  .net-figures .all br {
+    display: inline;
+  }
+}
+
+/* The four ways on from here */
+.begin {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.begin .btn {
+  min-height: 3.6rem;
+  padding: 0.3rem 0.3rem 0.45rem;
+  box-shadow: 0 0 0 1px #05061a;
+  line-height: 1.08;
+  text-align: center;
+}
+
+.begin .big {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  gap: 1rem;
+  min-height: 4.4rem;
+  padding: 0.3rem 1.2rem 0.4rem;
+  text-align: left;
+}
+
+.begin .big img {
+  width: 52px;
+}
+
+.begin b {
+  display: block;
+  font-size: 1.875rem;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.begin small {
+  display: block;
+  margin-top: 0.25rem;
+  font: 1rem/1.25 var(--body);
+  white-space: normal;
+}
+
+/* Recent activity (ADR 0075). The window has the height of its lines from the first paint, so they push
+   nothing down when they come. Beside the map there is room for three of the five, and for two on a small
+   laptop. */
+.home-activity {
+  flex: 1 0 auto;
+}
+
+.home-activity.is-min {
+  flex: none;
+  align-self: stretch;
+}
+
+.home-activity .window-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 9.1rem;
+  padding: 0.45rem 0.65rem 0.4rem;
+  font: 1rem/1.5 var(--title);
+  container-type: inline-size;
+}
+
+.home-activity.is-max .window-body {
+  font-size: 1.25rem;
+}
+
+.home-events {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  gap: 0 0.5rem;
+  margin-bottom: 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-events li {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+
+.home-events .did {
+  grid-column: 1 / 4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.home-events .calls {
+  display: contents;
+}
+
+.home-events b {
+  min-width: 0;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+
+.home-events .n {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* What the engine did not report is a dash in the column of the tokens. It says so in words where they have
+   the room, on a second row or in a maximized window, and always to a screen reader. */
+.home-events .some {
+  position: relative;
+}
+
+.home-events .whole {
+  position: absolute;
+  right: 0;
+  clip-path: inset(50%);
+}
+
+.home-events .brief::before {
+  content: attr(data-brief);
+}
+
+.home-events time {
+  grid-column: 4;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.last-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+  margin-top: auto;
+  padding-top: 0.25rem;
+  border-top: 1px solid #808080;
+}
+
+.last-line a {
+  margin-left: auto;
+}
+
+.last-line .error {
+  font-weight: 700;
+  color: #8b0000;
+}
+
+/* A narrow window has two rows to a line: who and when, then how much. */
+@container (max-width: 415px) {
+  .home-events {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.2rem 0.8rem;
+  }
+
+  .home-events li {
+    row-gap: 0;
+    line-height: 1.35;
+  }
+
+  .home-events .did,
+  .home-events b {
+    grid-column: 1 / 3;
+  }
+
+  .home-events time {
+    grid-area: 1 / 3;
+  }
+
+  .home-events .n {
+    grid-row: 2;
+    text-align: left;
+  }
+
+  .home-events .some {
+    white-space: normal;
+  }
+}
+
+@container (max-width: 415px) or (min-width: 700px) {
+  .home-events .whole {
+    position: static;
+    clip-path: none;
+  }
+
+  .home-events .brief {
+    display: none;
+  }
+}
+
+@media (max-width: 1359px) {
+  .home-activity .window-body {
+    min-height: 12rem;
+  }
+}
+
+@media (min-width: 481px) and (max-width: 999px) {
+  .home-activity .window-body {
+    min-height: 12.1rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .home-activity .home-events li:nth-child(n + 4) {
+    display: none;
+  }
+}
+
+@media (min-width: 1000px) and (max-height: 999px) {
+  .home-activity:not(.is-max) .home-events li:nth-child(n + 4) {
+    display: none;
+  }
+}
+
+@media (min-width: 1360px) and (min-height: 1000px) {
+  .home-activity .window-body {
+    min-height: 12.1rem;
+  }
+}
+
+@media (min-width: 1000px) and (max-width: 1359px) and (min-height: 1000px) {
+  .home-activity .window-body {
+    min-height: 17.8rem;
+  }
+}
+
+/* ---- The sign on the roof, with the four small ones beside it ---- */
+
+.signwrap {
+  position: relative;
+  z-index: 2;
+  height: 212px;
+}
+
+.signwrap::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 48px;
+  background: url("/img/showcase/cornice.webp") 50% 0 / 32px 48px repeat-x;
+  image-rendering: pixelated;
+}
+
+.signwrap > img {
+  position: absolute;
+  bottom: 48px;
+  max-width: none;
+}
+
+.signwrap .chimney {
+  left: calc(var(--side) - 1rem);
+}
+
+.signwrap .tank {
+  right: calc(var(--side) - 1.5rem);
+}
+
+.signwrap .neon {
+  z-index: 3;
+  bottom: 62px;
+  padding: 0.75rem 2rem 0.9rem;
+  font-size: 3.375rem;
+  scroll-margin-top: 4rem;
+}
+
+.from-sign {
+  z-index: 2;
+  bottom: 0;
+  height: 80px;
+}
+
+.mascots {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: 43px;
+  display: flex;
+  gap: 22px;
+}
+
+.mascots img {
+  width: 80px;
+  max-width: none;
+  image-rendering: auto;
+  filter: drop-shadow(0 0 1px #05061a) drop-shadow(0 0 1px #05061a);
+}
+
+.mascots picture:nth-child(1) {
+  margin-left: -478px;
+}
+
+.mascots picture:nth-child(3) {
+  margin-left: 552px;
+}
+
+/* ---- One lit shelf ---- */
+
+.facade {
+  padding-bottom: 7rem;
+  background: linear-gradient(rgb(16 8 24 / 0.52), rgb(16 8 24 / 0.52)), #251322 url("/img/showcase/brick.webp") 50% 0 / 256px 256px;
+}
+
+.facade .desk {
+  padding-inline: var(--edge);
+}
+
+.facade .glowing::before {
+  inset: -4rem calc(var(--edge) * -0.9) -5rem;
+  background: radial-gradient(closest-side, rgb(255 176 92 / 0.5), rgb(255 176 92 / 0.24) 72%, transparent);
+}
+
+.store {
+  width: min(100vw - 32px, 1560px);
+  margin: 0 auto;
+}
+
+.store .awning {
+  margin-inline: -16px;
+}
+
+/* clip, so what slid on a phone stands at its start again */
+.store .shop {
+  overflow: clip;
+}
+
+.store .bar {
+  min-height: 2.6rem;
+}
+
+.store .sheet {
+  border-top: 0;
+  padding-bottom: 0;
+}
+
+.turn {
+  display: none;
+}
+
+.one {
+  --wood: 66px;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0 18px 0 14px;
+}
+
+.one .slot {
+  --box-w: 240px;
+  --art-h: 300px;
+  --strip-h: 32px;
+  --box-d: 58px;
+  --above: 78px;
+  --lamp: 0px;
+  flex: 0 0 25%;
+  padding: var(--above) 0 24px 20px;
+}
+
+.one .slot:first-child {
+  --box-w: 320px;
+  --art-h: 400px;
+  --strip-h: 36px;
+  --box-d: 84px;
+  --above: 62px;
+  flex-basis: 400px;
+  padding-left: 24px;
+}
+
+.one .slot:nth-child(-n + 4):not(:where(:first-child)) {
+  --above: 166px;
+  --lamp: 104px;
+  flex-basis: calc((100% - 400px) / 3);
+}
+
+/* The wire runs on along the front of each board, and each lamp hangs over its own box from a cord. */
+.one .board::after {
+  content: "";
+  position: absolute;
+  inset: calc(var(--wood) * 0.527 + 27px) 0 auto;
+  height: 4px;
+  background: var(--lime);
+  box-shadow: 0 0 0 2px #05061a, 0 0 18px 4px rgb(57 255 20 / 0.45);
+}
+
+.one .board::before {
+  content: "";
+  position: absolute;
+  left: calc(50% + 8px);
+  top: calc(var(--wood) * 0.527 - var(--above) - var(--box-h));
+  width: 4px;
+  height: calc(var(--lamp) + 3px);
+  background: #05061a;
+}
+
+.one .slot::before {
+  top: var(--lamp);
+  width: 420px;
+  height: calc(var(--above) - var(--lamp) + var(--box-h) + 6px);
+  margin-left: -200px;
+  background-size: 78px 30px, 420px calc(100% - 26px);
+  background-position: 50% 0, 50% 26px;
+}
+
+.one .slot::after {
+  width: 360px;
+  margin-left: -168px;
+}
+
+.one .slot:first-child::before {
+  width: 560px;
+  margin-left: -268px;
+  background-size: 78px 30px, 560px calc(100% - 26px);
+}
+
+.one .slot:first-child::after {
+  width: 520px;
+  margin-left: -248px;
+}
+
+.one .cover .lime {
+  gap: 0.5rem;
+  font-size: 1.1875rem;
+}
+
+.one .cover .lime .pc {
+  display: none;
+}
+
+.one .slot:first-child .cover .lime {
+  font-size: 1.375rem;
+}
+
+.one .slot:first-child .cover .lime .pc {
+  display: block;
+}
+
+.one .spine b {
+  font-size: 26px;
+}
+
+.one .slot:first-child .spine b {
+  font-size: 34px;
+}
+
+.one .prop {
+  display: none;
+}
+
+.one .tag {
+  width: min(calc(100% - 16px), 300px);
+  margin-top: 26px;
+  gap: 5px 8px;
+  padding: 15px 12px 18px 15px;
+}
+
+.one .slot:first-child .tag {
+  width: 340px;
+  max-width: calc(100% - 16px);
+}
+
+.one .tag h3 {
+  font-size: 1.375rem;
+}
+
+.one .slot:first-child .tag h3 {
+  font-size: 1.4375rem;
+}
+
+.one [data-entry="bear-bunny-lizard"] .tag h3,
+.one [data-entry="solnechnogorsk-pixels"] .tag h3 {
+  font-size: 1.1875rem;
+  letter-spacing: -0.02em;
+}
+
+.one .tag p {
+  line-height: 1.4;
+}
+
+.one .room-for .wide,
+.makers .slim {
+  display: none;
+}
+
+.one .room-for .slim {
+  display: inline;
+}
+
+.one .blank {
+  gap: 12px;
+  font-size: 28px;
+}
+
+.till-bar {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.75rem 0.75rem 0.85rem;
+}
+
+.till-bar > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.till-bar .btn {
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.till-bar small {
+  font: 1rem/1.2 var(--body);
+}
+
+.till-bar .key {
+  justify-content: flex-start;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.makers {
+  margin-top: 0.3rem;
+  font-size: 1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Down the wall ---- */
+
+.strung {
+  position: relative;
+  height: 8.5rem;
+}
+
+.strung .bulbs {
+  position: absolute;
+  inset: 2.4rem 0 auto;
+  margin: 0;
+}
+
+.strung::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -6rem;
+  background: linear-gradient(transparent, rgb(255 181 96 / 0.3) 40%, transparent);
+  -webkit-mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+  mask: repeating-conic-gradient(#000 0 25%, transparent 0 50%) 0 0 / 4px 4px;
+}
+
+.strung .v {
+  top: -4px;
+  bottom: -4px;
+}
+
+/* ---- How it works: the wire is the drawing ---- */
+
+.how .window-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.plan {
+  position: relative;
+  margin: 8px 8px 0;
+  padding: 2.4rem 1.5rem 1.7rem;
+  background: #04062a url("/img/stars.svg");
+  border: 3px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  color: #fff;
+}
+
+.plan ol {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem;
+  text-align: center;
+}
+
+.lines {
+  position: absolute;
+  inset: 0;
+}
+
+.lines .into {
+  top: 0;
+  height: 2.6rem;
+}
+
+.lines .h {
+  left: 16.66%;
+  right: 16.66%;
+  top: calc(2.4rem + 80px);
+}
+
+.art {
+  display: grid;
+  place-items: center;
+  width: 168px;
+  height: 150px;
+  margin: 0 auto;
+  background: #04062a;
+}
+
+.art img {
+  width: 148px;
+  image-rendering: auto;
+}
+
+.words {
+  max-width: 24rem;
+  margin: 0.9rem auto 0;
+  background: #04062a;
+}
+
+.plan h3 {
+  font-size: 1.625rem;
+}
+
+.plan .words p {
+  max-width: 21rem;
+  margin: 0.5rem auto 0;
+  text-wrap: balance;
+}
+
+.says {
+  position: absolute;
+  top: calc(2.4rem + 80px);
+  left: 33.3%;
+}
+
+.says.second {
+  left: 66.6%;
+}
+
+.says b {
+  position: absolute;
+  left: 0;
+  translate: -50% 0;
+  font: 1.5rem/1 var(--term);
+  white-space: nowrap;
+}
+
+.says .ask {
+  bottom: 14px;
+}
+
+.says .back {
+  top: 20px;
+  color: var(--lime);
+}
+
+.says .ask::after,
+.says .back::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 14px;
+  background: currentcolor;
+}
+
+.says .ask::after {
+  margin-left: 0.5rem;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+.says .back::before {
+  margin-right: 0.5rem;
+  clip-path: polygon(100% 0, 0 50%, 100% 100%);
+}
+
+.slip {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 0.8rem 1.5rem 0.9rem;
+}
+
+.slip picture {
+  flex: none;
+  width: 72px;
+}
+
+.slip img {
+  image-rendering: auto;
+}
+
+.slip .btn {
+  flex: none;
+  margin-left: auto;
+}
+
+.slip h3 {
+  font-size: 1.5rem;
+}
+
+.slip p {
+  margin-top: 0.3rem;
+}
+
+/* ---- The two doors ---- */
+
+.fork {
+  position: relative;
+  height: 6rem;
+}
+
+.fork .v {
+  top: -4px;
+  height: calc(3rem + 4px);
+}
+
+.fork .h {
+  left: calc(25% - 0.625rem - 3px);
+  right: calc(25% - 0.625rem - 3px);
+  top: calc(3rem - 6px);
+}
+
+.fork .left,
+.fork .right {
+  top: calc(3rem - 6px);
+  height: calc(3rem + 24px);
+  background-image: none;
+}
+
+.fork .left {
+  left: calc(25% - 0.625rem);
+}
+
+.fork .right {
+  left: calc(75% + 0.625rem);
+}
+
+/* Where one door stands over the other, the wire goes on between them. */
+.between {
+  display: none;
+  top: -2.6rem;
+  height: 3.2rem;
+}
+
+.has-open .door:not(.open) > .between {
+  display: block;
+}
+
+.doors {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2.5rem;
+}
+
+.door {
+  position: relative;
+  min-width: 0;
+}
+
+.doors .glowing {
+  height: 100%;
+}
+
+.doors .win {
+  height: calc(100% - 30px);
+}
+
+.doors .awning {
+  margin-inline: -10px;
+}
+
+.doors .bar {
+  min-height: 2.75rem;
+  padding-top: 0.4rem;
+}
+
+.door-in {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 13.5rem minmax(0, 1fr);
+  padding: 8px;
+}
+
+.scene {
+  position: relative;
+  min-height: 21rem;
+  overflow: hidden;
+  background: linear-gradient(rgb(2 3 26 / 0.5), rgb(2 3 26 / 0.5)), #0b1a70 url("/img/showcase/wall.webp");
+  border: 2px solid;
+  border-color: var(--sunk-picture);
+  box-shadow: var(--well-picture);
+  image-rendering: pixelated;
+}
+
+.scene .light {
+  position: absolute;
+  inset: 0 auto auto 50%;
+  width: 320px;
+  height: 100%;
+  margin-left: -160px;
+  background: url("/img/showcase/spot.webp") 50% 0 / 78px 30px no-repeat, url("/img/showcase/cone.webp") 50% 26px / 320px calc(100% - 60px) no-repeat;
+}
+
+.scene .plank {
+  position: absolute;
+  inset: auto 0 34px;
+  height: 56px;
+  background: url("/img/showcase/board.webp") 0 0 / auto 56px;
+  box-shadow: 0 10px 0 rgb(2 4 28 / 0.55);
+}
+
+.scene picture {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 66px;
+  width: 164px;
+  margin-left: -82px;
+}
+
+.scene img {
+  image-rendering: auto;
+}
+
+.invite {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0.9rem 0.9rem 0.8rem 1.4rem;
+}
+
+.invite h2,
+.steps h2 {
+  font-size: 2.125rem;
+}
+
+.invite > p {
+  margin-top: 0.6rem;
+  line-height: 1.45;
+}
+
+.needs {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.8rem 0 1.1rem;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.needs li {
+  position: relative;
+  padding-left: 1.6rem;
+}
+
+.needs li::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 0.25rem;
+  width: 13px;
+  height: 13px;
+  background: var(--lime);
+  border: 2px solid #000;
+}
+
+.heeds {
+  margin-bottom: 0.8rem;
+  font-weight: 700;
+}
+
+.invite .acts {
+  display: grid;
+  gap: 0.6rem;
+  margin-top: auto;
+}
+
+.invite .btn {
+  padding-inline: 0.5rem;
+}
+
+.invite .go,
+.invite .default {
+  min-height: 3.4rem;
+  font-size: 1.5rem;
+}
+
+.btn.shut {
+  min-height: 1.9rem;
+  padding: 0 0.7rem 0.1rem;
+  font-size: 1rem;
+}
+
+/* Closed, a door shows what somebody needs. Open, it takes the whole width with the steps beside the picture,
+   and the wire goes straight down to it. data-now is the number of the step in sight. */
+.door:not(.open) :is(.steps, .shut, .todo, .who),
+.js .door:not(.open) .under,
+.door.open .invite {
+  display: none;
+}
+
+.has-open {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.open .door-in {
+  grid-template-columns: 19rem minmax(0, 1fr);
+}
+
+.open .scene {
+  min-height: 34rem;
+  padding: 308px 10px 12px;
+}
+
+.open .scene .light {
+  height: 280px;
+  background-size: 78px 30px, 320px 254px;
+}
+
+.open .scene .plank {
+  inset: 238px 0 auto;
+}
+
+.open .scene picture {
+  top: 100px;
+  bottom: auto;
+}
+
+.facade:has(.door.open) .fork > :is(.h, .left, .right) {
+  display: none;
+}
+
+.facade:has(.door.open) .fork > .v {
+  top: -4px;
+  height: calc(100% + 24px);
+}
+
+.door[data-now="1"] [data-step]:not([data-step="1"]),
+.door[data-now="2"] [data-step]:not([data-step="2"]),
+.door[data-now="3"] [data-step]:not([data-step="3"]),
+.door[data-now="4"] [data-step]:not([data-step="4"]) {
+  display: none;
+}
+
+.todo {
+  display: grid;
+  gap: 0.4rem;
+  margin: 10px 0 0 4px;
+  color: #dfe4ff;
+  font: 1.375rem/1.1 var(--term);
+  counter-reset: step;
+}
+
+.todo li {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  counter-increment: step;
+}
+
+.todo li::before {
+  content: counter(step);
+  width: 1.7rem;
+  padding: 0.15rem 0 0.2rem;
+  background: #02031a;
+  border: 2px solid #5b66c4;
+  text-align: center;
+}
+
+.door[data-now="1"] .todo li:nth-child(1),
+.door[data-now="2"] .todo li:nth-child(2),
+.door[data-now="3"] .todo li:nth-child(3),
+.door[data-now="4"] .todo li:nth-child(4) {
+  color: var(--lime);
+}
+
+.door[data-now="1"] .todo li:nth-child(1)::before,
+.door[data-now="2"] .todo li:nth-child(-n + 2)::before,
+.door[data-now="3"] .todo li:nth-child(-n + 3)::before,
+.door[data-now="4"] .todo li:nth-child(-n + 4)::before {
+  background: var(--lime);
+  border-color: #02031a;
+  color: #021a00;
+}
+
+/* The card of the box fills in as somebody types its name, and the list makes room for it. */
+.scene .who {
+  display: block;
+  width: auto;
+  margin: 0 0 18px;
+  padding: 12px 10px 14px;
+  overflow-wrap: anywhere;
+}
+
+.who b {
+  display: block;
+  font: 500 1.25rem/1.15 var(--pixel);
+}
+
+.who span {
+  display: block;
+  color: #14143c;
+  font: 1.125rem/1.05 var(--term);
+}
+
+/* ---- The forms behind the doors ---- */
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-width: 0;
+  padding: 1.1rem 1.4rem 0.9rem 2rem;
+}
+
+.steps form,
+.steps fieldset,
+.panel,
+.last,
+.once,
+.taken,
+.waiting,
+.confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+}
+
+.steps > form,
+.last {
+  flex: 1;
+  align-content: space-between;
+}
+
+.walk:not(:has(> :not([hidden]))),
+.door:not([data-now="1"]) .steps > :is(#referral-note, .joining),
+.door:is([data-now="3"], [data-now="4"]) #invite-lost {
+  display: none;
+}
+
+/* With an invite in place from its link, the steps leave out how to get one and where to join. */
+.placed :is(.ask-code, .for-code),
+.placed .gateway-choice > :not(legend, #enroll-gateway, #invite-placed),
+.door:not(.placed) #invite-placed {
+  display: none;
+}
+
+/* Many begin on a phone, and the command is hard to carry from there to the computer. Whoever has an invite has its
+   link in a message already. */
+.over-there {
+  display: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  [data-now="1"] .over-there {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
+  }
+
+  #send-page {
+    max-width: 100%;
+    line-height: 1.1;
+    white-space: normal;
+  }
+
+  .placed #send-page {
+    display: none;
+  }
+}
+
+/* the command for each system lies behind a tab */
+.system .leaf {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  padding-top: 0.9rem;
+}
+
+#command-windows {
+  max-height: 11rem;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* the computer at home, once it has joined */
+.arrived {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1.2rem;
+}
+
+.arrived h3 {
+  margin-bottom: 0.4rem;
+}
+
+.lit {
+  position: relative;
+  width: 220px;
+  height: 172px;
+  overflow: hidden;
+  border: 4px solid #6a5a80;
+  box-shadow: 0 0 0 3px #0c0818, 0 0 0 5px var(--lime);
+}
+
+.lit .walls {
+  width: 100%;
+  height: 100%;
+}
+
+.lit .pet {
+  --k: 1;
+  position: absolute;
+  left: calc(50% - 48px);
+  bottom: 8px;
+}
+
+@media (max-width: 700px) {
+  .arrived {
+    gap: 0.9rem;
+  }
+
+  .lit {
+    width: 146px;
+    height: 116px;
+  }
+
+  .lit .pet {
+    bottom: 2px;
+  }
+}
+
+#invite-placed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  padding: 0.7rem 1rem;
+  background: var(--paper);
+  border: 2px solid #1c1420;
+  font-weight: 700;
+}
+
+.joining {
+  font-weight: 700;
+}
+
+.invite > .joining {
+  margin: 0 0 0.9rem;
+}
+
+/* One press selects the whole address. */
+.mail {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+/* ---- The request for an invite code: a window over the page, and the whole screen on a phone ---- */
+
+.ask-in {
+  min-height: 0;
+  padding: 1rem 1.2rem 1.2rem;
+  overflow: auto;
+}
+
+.ask-in :is(form, #ask-sent, #ask-letter) {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.ask-in .groupbox {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem 1.2rem;
+}
+
+.ask-in :is(label, legend) {
+  font-weight: 700;
+}
+
+.ask-in .acts {
+  margin: 0;
+}
+
+.ask-in .wide {
+  grid-column: 1 / -1;
+}
+
+.ask-in textarea {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  resize: vertical;
+}
+
+.ask-in ::placeholder {
+  color: #5a5a5a;
+}
+
+.ask-in input[aria-invalid="true"] {
+  border-color: #8b0000;
+  box-shadow: none;
+}
+
+.ask-in h3 {
+  font-size: 1.5rem;
+}
+
+.ask-in ul {
+  display: grid;
+  gap: 0.4rem;
+  padding-left: 1.2rem;
+  list-style: square;
+}
+
+#ask-to {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .ask-invite {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+  }
+
+  .ask-invite .title-buttons {
+    display: flex;
+  }
+
+  .ask-in {
+    padding: 0.9rem 0.9rem calc(1.2rem + env(safe-area-inset-bottom));
+  }
+
+  .ask-in .groupbox {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 0.6rem;
+    border-top: 2px solid #808080;
+  }
+
+  .ask-in legend {
+    padding: 0 0.5rem 0.2rem 0;
+  }
+}
+
+/* Once a computer ran the command, only the word on the wait stays of it, under the facts of that computer. */
+#enroll-command:has(~ #enroll-machine:not([hidden])) {
+  order: 1;
+}
+
+#enroll-command:has(~ #enroll-machine:not([hidden])) :not(.waiting, #waiting-status) {
+  display: none;
+}
+
+.last {
+  display: flex;
+  flex-direction: column;
+}
+
+.last > .walk {
+  order: 2;
+  margin-top: auto;
+}
+
+.steps legend {
+  margin-bottom: 0.8rem;
+  font: 500 1.5625rem/1.1 var(--pixel);
+}
+
+.steps h3 {
+  font-size: 1.5625rem;
+}
+
+.steps h4 {
+  margin: 0.4rem 0 0;
+  font: 500 1.25rem/1.1 var(--pixel);
+}
+
+.steps p,
+.under p {
+  overflow-wrap: anywhere;
+}
+
+.steps .label,
+.under .label {
+  font-weight: 700;
+}
+
+.steps .panel > .btn {
+  justify-self: start;
+}
+
+.count {
+  font: 1.3125rem/1 var(--term);
+}
+
+.count b {
+  font-weight: 400;
+}
+
+.engines {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+}
+
+.engines li {
+  display: grid;
+  align-content: center;
+  min-height: 4rem;
+  padding: 0.5rem;
+  background: #02031a;
+  color: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 500 1.375rem/1.1 var(--pixel);
+  text-align: center;
+}
+
+.engines small {
+  display: block;
+  color: var(--lime);
+  font: 1.125rem/1.1 var(--term);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem 1.2rem;
+}
+
+.ask-code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.7rem 1rem;
+  background: var(--paper);
+  border: 2px solid #1c1420;
+}
+
+.gateway-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.7rem;
+}
+
+.gateway-option {
+  display: grid;
+  align-content: start;
+  height: 100%;
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  border: 3px solid;
+  border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
+  font-size: 1rem;
+  line-height: 1.45;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.steps a.gateway-option {
+  padding: 0.7rem 0.8rem;
+  color: #000;
+}
+
+.steps a.gateway-option:hover {
+  background: var(--light);
+}
+
+.gateway-option[aria-current="true"] {
+  background: #fff;
+  border-color: var(--navy);
+  border-image: none;
+}
+
+.gateway-name {
+  font-weight: 700;
+}
+
+a.gateway-option .gateway-name {
+  color: var(--navy);
+  text-decoration: underline;
+}
+
+.gateway-chosen {
+  margin-top: 0.2rem;
+  color: #0c5c00;
+  font-weight: 700;
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.half {
+  max-width: 30rem;
+}
+
+.steps label {
+  font-weight: 700;
+}
+
+.steps input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.9rem;
+  padding: 0.4rem 0.7rem;
+  background: #fff;
+  color: #000;
+  border: 2px solid;
+  border-color: var(--sunk);
+  border-radius: 0;
+  box-shadow: var(--well);
+  font: 1.0625rem/1.3 var(--body);
+}
+
+.steps input[aria-invalid="true"] {
+  border-color: #8b0000;
+  box-shadow: none;
+}
+
+.steps #confirm-code {
+  max-width: 14rem;
+  font: 1.75rem/1.1 var(--term);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.steps #why {
+  field-sizing: content; /* a phone shows the whole sentence */
+  min-height: 5.75rem;
+  padding: 0.4rem 0.7rem;
+  font-size: 1.0625rem;
+}
+
+#why-form .acts {
+  margin-top: 0;
+}
+
+.secret-field,
+.confirm-row,
+.inline-form,
+.link-row,
+.vouch-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.steps .inline-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  align-items: start;
+  gap: 0.9rem 1.2rem;
+}
+
+.inline-form .btn {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.secret-field {
+  flex-wrap: nowrap;
+}
+
+.secret-field .btn,
+.copyable .btn {
+  min-height: 2.9rem;
+  padding: 0 0.8rem 0.1rem;
+  font-size: 1.125rem;
+}
+
+.hint {
+  color: #1c1c1c;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.addr {
+  display: inline-block;
+  max-width: 100%;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.again summary,
+.under summary {
+  min-height: 24px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.again .field {
+  margin-top: 0.7rem;
+}
+
+.note {
+  padding-left: 0.8rem;
+  border-left: 5px solid var(--navy);
+}
+
+/* Two notes side by side: each says what to do next, and neither is a thing to press. */
+.pair .note p {
+  margin-top: 0.25rem;
+  line-height: 1.45;
+}
+
+.notice {
+  padding: 0.8rem 1rem;
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.message {
+  font-weight: 700;
+}
+
+.message:empty {
+  display: none;
+}
+
+.message.error,
+.warn {
+  color: #8b0000;
+  font-weight: 700;
+}
+
+.message.strong {
+  font-size: 1.15rem;
+}
+
+.copyable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0;
+}
+
+.code {
+  flex: 1 1 20rem;
+  display: block;
+  min-width: 0;
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  background: #000;
+  color: var(--lime);
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 1.3125rem/1.2 var(--term);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code code {
+  font: inherit;
+}
+
+.copy-actions {
+  display: flex;
+  gap: 0.6rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.8rem 1.4rem;
+}
+
+.facts .wide {
+  grid-column: 1 / -1;
+}
+
+.facts dt {
+  font-weight: 700;
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.vouch-status p:empty {
+  position: absolute;
+}
+
+.vouch-share {
+  display: grid;
+  gap: 0.7rem;
+  padding-top: 0.6rem;
+  border-top: 2px solid #808080;
+}
+
+.walk {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  padding-top: 0.9rem;
+  border-top: 2px solid #808080;
+}
+
+.walk .btn {
+  min-width: 7.5rem;
+}
+
+.under {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0 1.4rem;
+  padding: 0.8rem 0 1.1rem;
+  border-top: 2px solid #808080;
+  font-size: 1rem;
+}
+
+.under details[open] > * + * {
+  margin-top: 0.6rem;
+}
+
+/* ---- The hall: the wire ends at the computers in it ---- */
+
+.join {
+  z-index: 3;
+}
+
+.join .left,
+.join .right {
+  top: -6px;
+  height: calc(3rem + 6px);
+}
+
+.join .down {
+  --pane: min(100% - 29.75rem, 820px);
+  left: calc(var(--pane) / 2 + 36px);
+  top: calc(3rem - 4px);
+  height: calc(3rem + 31px);
+}
+
+.facade:has(.door.open) .join > .down {
+  top: -6px;
+  height: calc(100% + 33px);
+}
+
+.join .down::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  bottom: -4px;
+  width: 20px;
+  height: 8px;
+  background: #d9dde8;
+  border: 2px solid #202020;
+}
+
+.facade .next {
+  margin-top: 0;
+}
+
+.next .glowing {
+  grid-template-columns: minmax(0, min(100% - 29.75rem, 820px)) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 2.25rem;
+}
+
+.pane {
+  box-shadow: inset 0 4px 0 #d49a54, 8px 8px 0 rgb(8 3 14 / 0.45);
+}
+
+.pane::after {
+  left: -14px;
+  right: -14px;
+}
+
+.hall {
+  height: 32rem;
+}
+
+.view {
+  position: absolute;
+  left: calc(50% - 384px);
+  top: -4px;
+  width: 768px;
+  height: 512px;
+}
+
+.hall .view img,
+.hall .view svg {
+  display: block;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.view .lands {
+  left: 54.7%;
+  top: 0;
+  height: 36.4%;
+  background-image: none;
+  clip-path: inset(0 -20px -20px);
+}
+
+.view .lands::after {
+  content: "";
+  position: absolute;
+  left: -7px;
+  bottom: -6px;
+  width: 20px;
+  height: 12px;
+  background: #202020;
+  border: 2px solid #808080;
+}
+
+.node-light {
+  position: absolute;
+  left: 54.7%;
+  top: 60.3%;
+  width: 90px;
+  height: 70px;
+  translate: -50% -50%;
+  background: radial-gradient(closest-side, rgb(140 255 110 / 0.75), transparent);
+  mix-blend-mode: screen;
+}
+
+.beside {
+  margin: 0;
+}
+
+.beside .in {
+  padding: 1.1rem 1.4rem 1.2rem;
+}
+
+.beside h2 {
+  font-size: 2.125rem;
+}
+
+.beside .in > p {
+  margin-top: 0.7rem;
+}
+
+.beside .acts {
+  margin-top: 1rem;
+  gap: 0.7rem;
+}
+
+.proposal {
+  margin-top: 1.2rem;
+  padding-top: 0.9rem;
+  border-top: 2px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
+}
+
+.proposal h3 {
+  font-size: 1.375rem;
+}
+
+.proposal p {
+  margin-top: 0.4rem;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.gift {
+  display: block;
+  width: fit-content;
+  margin-top: 0.9rem;
+}
+
+.gift img {
+  width: 240px;
+  height: 80px;
+  image-rendering: auto;
+}
+
+/* ---- The foot ---- */
+
+.marks {
+  flex: none;
+  display: flex;
+  gap: 0.75rem;
+}
+
+.road .partner-logo {
+  image-rendering: auto;
+}
+
+.ground .robot {
+  left: calc(var(--side) + 18%);
+}
+
+.for-people {
+  color: var(--lime);
+  font: 500 1.25rem/1.4 var(--pixel);
+}
+
+.road summary {
+  display: inline-block;
+  padding: 3px 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1921px) {
+  .night .sky {
+    background-image: var(--vancouver-pixels-large);
+    background-size: 2560px 1440px;
+  }
+}
+
+/* On a big screen the page is drawn larger: 20 px to the letter, larger boxes and a larger hall. The figures in
+   px are those of the drawings. */
+@media (min-width: 1920px) {
+  :root {
+    --page: 1840px;
+  }
+
+  html {
+    font-size: 20px;
+  }
+
+  .headbar .logo {
+    width: 70px;
+  }
+
+  .headbar .donate-head img {
+    width: 180px;
+    height: 60px;
+  }
+
+  .title-buttons button {
+    width: 1.875rem;
+    height: 1.75rem;
+  }
+
+  .title-buttons button > span {
+    background-size: 24px 22px;
+  }
+
+  .calm img {
+    width: 20px;
+  }
+
+  .begin .big img {
+    width: 63px;
+  }
+
+  .signwrap {
+    height: 236px;
+  }
+
+  .mascots {
+    gap: 24px;
+  }
+
+  .mascots img {
+    width: 96px;
+  }
+
+  .mascots picture:nth-child(1) {
+    margin-left: -571px;
+  }
+
+  .mascots picture:nth-child(3) {
+    margin-left: 690px;
+  }
+
+  .store {
+    width: min(100vw - 32px, 1880px);
+  }
+
+  .one .slot:nth-child(n) {
+    --box-w: 320px;
+    --art-h: 400px;
+    --strip-h: 40px;
+    --box-d: 78px;
+    --above: 74px;
+    --lamp: 0px;
+    flex-basis: 25%;
+    padding-left: 24px;
+  }
+
+  .one .slot:nth-child(n)::before {
+    width: 560px;
+    margin-left: -268px;
+    background-size: 78px 30px, 560px calc(100% - 26px);
+  }
+
+  .one .slot:nth-child(n)::after {
+    width: 520px;
+    margin-left: -248px;
+  }
+
+  .one .slot:nth-child(n) .cover .lime {
+    font-size: 1.125rem;
+  }
+
+  .one .slot:nth-child(n) .cover .lime .pc {
+    display: block;
+  }
+
+  .one .slot:nth-child(n) .spine b {
+    font-size: 32px;
+  }
+
+  .one .slot:nth-child(n) .tag {
+    width: min(100% - 16px, 400px);
+  }
+
+  .one .blank {
+    font-size: 36px;
+  }
+
+  .art {
+    width: 210px;
+    height: 176px;
+  }
+
+  .art img {
+    width: 176px;
+  }
+
+  .lines .h,
+  .says {
+    top: calc(2.4rem + 94px);
+  }
+
+  .slip picture {
+    width: 90px;
+  }
+
+  .next .glowing {
+    grid-template-columns: minmax(0, min(100% - 29.75rem, 1012px)) minmax(0, 1fr);
+  }
+
+  .view {
+    left: calc(50% - 480px);
+    width: 960px;
+    height: 640px;
+  }
+
+  .join .down {
+    --pane: min(100% - 29.75rem, 1012px);
+    left: calc(var(--pane) / 2 + 45px);
+  }
+
+  .marks img {
+    width: 80px;
+    height: 80px;
+  }
+}
+
+@media (max-width: 1439px) {
+  .menubar a,
+  .tagline {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 1359px) {
+  :root {
+    --col: 26.5rem;
+    --gap: 1.5rem;
+  }
+
+  .wordmark {
+    font-size: 2.25rem;
+  }
+
+  .say {
+    padding-inline: 1rem;
+  }
+
+  .say h1 {
+    font-size: 2.5rem;
+  }
+
+  .say p,
+  .begin small {
+    font-family: var(--title);
+  }
+
+  .begin b {
+    font-size: 1.625rem;
+  }
+
+  .door-in {
+    grid-template-columns: 12.25rem minmax(0, 1fr);
+  }
+
+  .invite {
+    padding-left: 1rem;
+  }
+
+  .one .slot:nth-child(n) {
+    --box-w: 240px;
+    --art-h: 300px;
+    --strip-h: 32px;
+    --box-d: 50px;
+    --above: 70px;
+    --lamp: 0px;
+    flex-basis: 25%;
+    padding-left: 14px;
+  }
+
+  .one .slot:nth-child(n) .tag {
+    width: calc(100% - 14px);
+  }
+
+  .one .slot:nth-child(n) .cover .lime {
+    font-size: 1.1875rem;
+  }
+
+  .one .slot:nth-child(n) .cover .lime .pc {
+    display: none;
+  }
+
+  .one .slot:nth-child(n) .spine b {
+    font-size: 26px;
+  }
+
+  .one .slot:nth-child(n) .tag h3 {
+    font-size: 1.25rem;
+  }
+
+  .mascots {
+    gap: 8px;
+  }
+
+  .mascots picture:nth-child(1) {
+    margin-left: -450px;
+  }
+}
+
+@media (max-width: 1239px) {
+  .one .slot:nth-child(n) {
+    --above: 78px;
+    --box-w: 160px;
+    --art-h: 200px;
+    --strip-h: 36px;
+    --box-d: 34px;
+  }
+
+  .one .slot:nth-child(-n + 4):not(:where(:first-child)) {
+    --above: 160px;
+    --lamp: 100px;
+    flex-basis: calc((100% - 290px) / 3);
+  }
+
+  .one .slot:first-child {
+    --above: 62px;
+    --box-w: 240px;
+    --art-h: 300px;
+    --strip-h: 34px;
+    --box-d: 58px;
+    flex-basis: 290px;
+    padding-left: 20px;
+  }
+
+  .one .slot:not(:where(:first-child)) .cover .lime {
+    font-size: 1.125rem;
+    line-height: 0.86;
+    text-align: center;
+  }
+
+  .one .slot:not(:where(:first-child)) .cover .lime br {
+    display: inline;
+  }
+
+  .one .slot:not(:where(:first-child))::before {
+    width: 270px;
+    margin-left: -128px;
+    background-size: 52px 20px, 270px calc(100% - 18px);
+    background-position: 50% 0, 50% 18px;
+  }
+
+  .one .slot:not(:where(:first-child))::after {
+    width: 220px;
+    margin-left: -103px;
+  }
+
+  .one .slot:not(:where(:first-child)) .spine b {
+    font-size: 18px;
+  }
+
+  .one .slot:nth-child(n) .tag {
+    display: flex;
+    flex-direction: column;
+    width: calc(100% - 12px);
+    padding: 14px 10px 16px 12px;
+  }
+
+  .one .tag :is(h3, .till) {
+    align-self: start;
+  }
+
+  .one .tag h3 a {
+    display: inline-block;
+    min-height: 24px;
+  }
+
+  .one .slot .tag .btn {
+    order: 9;
+    width: 100%;
+    margin-top: auto;
+  }
+
+  .one .blank {
+    padding: 0 10px;
+    font-size: 22px;
+  }
+
+  .one .plus {
+    width: 44px;
+    height: 44px;
+    background-size: 12px 44px, 44px 12px;
+  }
+
+  .one .on-wood {
+    left: -8px;
+    right: -12px;
+    bottom: -5px;
+    height: 16px;
+  }
+}
+
+/* The three aims stand on one line beside the site's name. */
+@media (min-width: 1250px) and (max-width: 1299px) {
+  .wordmark {
+    font-size: 2rem;
+  }
+
+  .tagline {
+    padding-left: 0.8rem;
+  }
+}
+
+@media (max-width: 1249px) {
+  .tagline {
+    display: none;
+  }
+
+  .headbar .in {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
+
+/* The eleven words of the menu and the two behind the groove stand on one row, closer together where it is tight: from
+   1250 px on, and again from 1440 px on, where the letters have 18 px. Under 1250 px they lack the room, and the menu
+   stands folded behind a button. */
+@media (min-width: 1250px) and (max-width: 1339px), (min-width: 1440px) and (max-width: 1479px) {
+  .menubar {
+    gap: 0.1rem;
+    margin-inline: -0.2rem;
+  }
+
+  .menubar a {
+    padding-inline: 0.2rem;
+  }
+}
+
+@media (min-width: 1250px) and (max-width: 1279px) {
+  .menubar {
+    margin-inline: -0.15rem;
+  }
+
+  .menubar a {
+    padding-inline: 0.15rem;
+  }
+}
+
+@media (max-width: 1249px) {
+  .headbar .in {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    padding-bottom: 0.5rem;
+  }
+
+  .menu-toggle {
+    display: inline-flex;
+    width: 48px;
+    min-height: 45px;
+    padding: 0;
+  }
+
+  .menu-toggle i {
+    width: 20px;
+    height: 16px;
+    background: linear-gradient(#000, #000) 0 0 / 100% 4px no-repeat, linear-gradient(#000, #000) 0 50% / 100% 4px no-repeat, linear-gradient(#000, #000) 0 100% / 100% 4px no-repeat;
+  }
+
+  /* the button opens the Start menu, which has all of these places and works without scripts */
+  .headbar nav {
+    display: none;
+  }
+}
+
+@media (max-width: 1140px) {
+  .doors:not(.has-open) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.5rem;
+  }
+
+  .doors .win {
+    height: auto;
+  }
+
+  .doors:not(.has-open) .door + .door > .between {
+    display: block;
+  }
+
+  .door-in {
+    grid-template-columns: 15rem minmax(0, 1fr);
+  }
+
+  .open .door-in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .open .scene {
+    display: none;
+  }
+
+  .scene {
+    min-height: 18.6rem;
+  }
+
+  .steps {
+    padding-inline: 1rem;
+  }
+
+  .fork {
+    height: 4rem;
+  }
+
+  .fork > :is(.h, .left, .right) {
+    display: none;
+  }
+
+  .fork > .v {
+    left: 50%;
+    top: -4px;
+    height: calc(100% + 24px);
+  }
+
+  .next .glowing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* the whole table, and the wire comes out from under the door over the monitor that it lands on */
+  .hall {
+    height: auto;
+    aspect-ratio: 3 / 2;
+  }
+
+  .view {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .fork.join > .down,
+  .facade:has(.door.open) .join > .down {
+    left: calc(50% + 0.047 * (100% - 52px));
+  }
+
+  .beside {
+    grid-area: auto;
+    margin: 2.6rem 0 0;
+  }
+}
+
+/* The taskbar has five parts here. The small computers give way first, then some of the space, then the long
+   names. */
+@media (max-width: 1799px), (min-width: 1920px) and (max-width: 2199px) {
+  .tray {
+    gap: 0.5rem;
+    padding-right: 0.6rem;
+  }
+
+  .tray .set {
+    display: none;
+  }
+
+  .task .parts .btn {
+    gap: 0.4rem;
+    padding-inline: 0.5rem 0.55rem;
+  }
+}
+
+@media (min-width: 1241px) and (max-width: 1499px) {
+  .tray {
+    gap: 0.35rem;
+  }
+
+  .task .cut {
+    margin-inline: 0;
+  }
+
+  .task .parts .btn {
+    gap: 0.35rem;
+    padding-inline: 0.35rem;
+  }
+}
+
+@media (max-width: 1240px) {
+  .task .long {
+    display: none;
+  }
+
+  .task .brief {
+    display: inline;
+  }
+}
+
+/* The button of a closed Recent Activity takes the room that the long names leave on a larger laptop. */
+@media (max-width: 1599px), (min-width: 1920px) and (max-width: 1999px) {
+  .task:has(.tile.gone) .long {
+    display: none;
+  }
+
+  .task:has(.tile.gone) .brief {
+    display: inline;
+  }
+}
+
+/* On a small laptop and a tablet all of them move closer together, so that their words stay whole at ten o'clock
+   too, when the time has one more digit. */
+@media (min-width: 701px) and (max-width: 1240px) {
+  .task:has(.tile.gone) .parts {
+    gap: 0.25rem;
+  }
+
+  .task:has(.tile.gone) .parts .btn {
+    gap: 0.35rem;
+    padding-inline: 0.35rem;
+  }
+}
+
+/* The list beside the steps says which one it is. The questions keep the count as their description. */
+@media (min-width: 1141px) {
+  .count {
+    display: none;
+  }
+}
+
+@media (min-width: 1000px) and (max-width: 1140px) {
+  :root {
+    --col: 25rem;
+    --gap: 1.25rem;
+  }
+
+  .say h1 {
+    font-size: 2rem;
+  }
+
+  .say p {
+    font-size: 1rem;
+  }
+
+  .begin .big {
+    gap: 0.7rem;
+    padding-inline: 0.8rem;
+  }
+}
+
+@media (min-width: 1000px) and (max-width: 1359px) and (max-height: 800px) {
+  .home-activity .window-body {
+    min-height: 9.1rem;
+  }
+
+  .home-activity:not(.is-max) .home-events li:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+/* A laptop's low window: the head and the words give the map some of theirs. */
+@media (min-width: 1000px) and (max-height: 760px) {
+  .headbar .in {
+    padding-top: 0.35rem;
+  }
+
+  .headbar .logo {
+    width: 48px;
+  }
+
+  .say h1 {
+    font-size: 2.25rem;
+  }
+
+  .begin .btn {
+    min-height: 3.1rem;
+  }
+
+  .begin .big {
+    min-height: 3.9rem;
+  }
+
+  .net {
+    flex-basis: 15rem;
+  }
+}
+
+/* One column: what this is, the map, the ways on, the activity. The wire passes behind them. */
+@media (max-width: 999px) {
+  .opening {
+    grid-template: "say" auto "map" auto "ways" auto / minmax(0, 1fr);
+  }
+
+  .say {
+    text-align: center;
+  }
+
+  .net {
+    flex: none;
+    height: max(15rem, 100svh - 39.3rem);
+  }
+
+  /* the activity begins under the first screen (ADR 0075) */
+  .is-max .net {
+    flex: 1 0 15rem;
+    height: auto;
+  }
+
+  .signwrap {
+    margin-top: 1rem;
+  }
+
+  .signwrap > img {
+    display: none;
+  }
+
+  .mascots {
+    left: 0;
+    right: 0;
+    justify-content: space-between;
+    gap: 0;
+    padding: 0 1rem;
+  }
+
+  .mascots img {
+    width: 72px;
+  }
+
+  .mascots picture:nth-child(n) {
+    margin-left: 0;
+  }
+
+  .mascots picture:nth-child(2) {
+    margin-right: auto;
+  }
+
+  .mascots picture:nth-child(3) {
+    margin-right: 0;
+  }
+}
+
+/* The three pictures stand under each other at the left, on the wire, with the words beside them. */
+@media (max-width: 900px) {
+  .signwrap .neon {
+    font-size: 2.75rem;
+  }
+
+  .one .slot:nth-child(n) {
+    --above: 62px;
+    --lamp: 0px;
+    --box-w: 144px;
+    --art-h: 180px;
+    --strip-h: 36px;
+    --box-d: 22px;
+    flex-basis: 25%;
+    padding-left: 8px;
+  }
+
+  .one .slot:first-child .cover .lime {
+    font-size: 1.125rem;
+    line-height: 0.86;
+    text-align: center;
+  }
+
+  .one .slot:first-child .cover .lime br {
+    display: inline;
+  }
+
+  .one .slot:first-child .spine b {
+    font-size: 18px;
+  }
+
+  .one .slot:first-child::before {
+    width: 270px;
+    margin-left: -128px;
+    background-size: 52px 20px, 270px calc(100% - 18px);
+    background-position: 50% 0, 50% 18px;
+  }
+
+  .one .slot:first-child::after {
+    width: 220px;
+    margin-left: -103px;
+  }
+
+  .one .slot:nth-child(n) .tag h3 {
+    font-size: 1.125rem;
+  }
+
+  .one .slot[data-entry="solnechnogorsk-pixels"] .tag h3 {
+    font-size: 1rem;
+  }
+
+  .one .wide {
+    display: none;
+  }
+
+  .one .slim {
+    display: inline;
+  }
+
+  .plan {
+    padding: 1.3rem 1rem 1.2rem;
+  }
+
+  .plan ol {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.4rem;
+    text-align: left;
+  }
+
+  .plan li {
+    position: relative;
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .art {
+    width: 96px;
+    height: 88px;
+    margin: 0;
+  }
+
+  .art img {
+    width: 84px;
+  }
+
+  .words {
+    max-width: none;
+    margin: 0;
+  }
+
+  .plan .words p {
+    max-width: none;
+    margin: 0.35rem 0 0;
+    text-wrap: pretty;
+  }
+
+  .plan h3 {
+    font-size: 1.4375rem;
+  }
+
+  .lines .h,
+  .says {
+    display: none;
+  }
+
+  .lines .into {
+    left: calc(1rem + 48px);
+    top: 3rem;
+    bottom: 4rem;
+    height: auto;
+  }
+
+  .plan li + li::before,
+  .plan li + li::after {
+    position: absolute;
+    top: -2rem;
+    font: 1.375rem/1 var(--term);
+    white-space: nowrap;
+  }
+
+  .plan li + li::before {
+    content: "\2193\00a0 your question" / "";
+    left: 72px;
+  }
+
+  .plan li + li::after {
+    content: "\2191\00a0 the answer" / "";
+    left: 226px;
+    color: var(--lime);
+  }
+
+  .engines {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .headbar .in {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 0 0.5rem;
+    padding: 0.35rem 0.6rem 0.25rem;
+  }
+
+  .headbar .logo {
+    width: 34px;
+  }
+
+  .wordmark {
+    font-size: 1.0625rem;
+  }
+
+  .headbar .donate-head img {
+    width: 84px;
+    height: 28px;
+  }
+
+  .menu-toggle {
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .btn.shut {
+    min-height: 2.75rem;
+  }
+
+  .headbar .presence-bar {
+    margin-inline: 0.6rem;
+  }
+
+  .night .sky {
+    background: var(--vancouver-pixels-phone) 50% 100% / 900px 1600px no-repeat #0f1130;
+  }
+
+  .night::before {
+    --down: linear-gradient(#000 calc(100% - 190px), transparent calc(100% - 150px));
+    background: rgb(6 8 34 / 0.72);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    -webkit-mask: var(--down);
+    mask: var(--down);
+  }
+
+  .opening {
+    gap: 0.6rem;
+    padding: 0 0.6rem;
+  }
+
+  .say {
+    margin: 0 -0.6rem;
+    padding: 0.6rem 0.75rem 0.65rem;
+    box-shadow: 0 3px 0 #1d2472;
+    text-align: left;
+  }
+
+  .say h1 {
+    font-size: 1.8125rem;
+    line-height: 1.04;
+  }
+
+  .say p {
+    margin-top: 0.3rem;
+    font: 1rem/1.35 var(--title);
+  }
+
+  .netwin {
+    box-shadow: 0 0 0 1px #05061a;
+  }
+
+  .net {
+    height: clamp(14rem, 100svh - 34rem, 26rem);
+    border-width: 4px 4px 0;
+  }
+
+  /* a name may stand 2 px from the edge */
+  .net::before {
+    box-shadow: inset 2px 2px 0 #808080, inset -2px -2px 0 #fff, inset 4px 4px 0 #0a0a0a;
+  }
+
+  .net-base {
+    padding: 0.5rem 0.6rem 0.3rem;
+  }
+
+  .net-foot {
+    margin-top: 0.3rem;
+  }
+
+  .begin {
+    gap: 0.45rem;
+  }
+
+  .begin .btn:not(.big) {
+    min-height: 3.4rem;
+    font-size: 1.125rem;
+  }
+
+  .begin .big {
+    gap: 0.75rem;
+    min-height: 4rem;
+    padding-inline: 0.8rem;
+  }
+
+  .begin .big img {
+    width: 42px;
+  }
+
+  .begin small {
+    font-family: var(--title);
+    letter-spacing: -0.01em;
+  }
+
+  .ways {
+    gap: 0.6rem;
+  }
+
+  .signwrap {
+    height: 246px;
+    margin-top: 1rem;
+  }
+
+  .signwrap .neon {
+    bottom: 110px;
+    padding: 0.55rem 1.2rem 0.75rem;
+    font-size: 2.5rem;
+    scroll-margin-top: 1rem;
+  }
+
+  .signwrap .neon::after {
+    height: 62px;
+  }
+
+  .from-sign {
+    height: 124px;
+  }
+
+  .mascots {
+    justify-content: space-around;
+    padding: 0 0.5rem;
+  }
+
+  .mascots img {
+    width: 62px;
+  }
+
+  .mascots picture:nth-child(2) {
+    margin-right: 14px;
+  }
+
+  .facade {
+    padding-bottom: 5.6rem;
+  }
+
+  .facade .desk {
+    padding-inline: 0;
+  }
+
+  .store {
+    width: 100%;
+  }
+
+  .store .awning,
+  .doors .awning {
+    margin-inline: 0;
+  }
+
+  .store .sheet {
+    padding: 0;
+  }
+
+  .js .turn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .turn b {
+    margin-right: 0.4rem;
+    font: 1.25rem/1 var(--term);
+  }
+
+  .turn .btn {
+    width: 44px;
+    padding: 0;
+  }
+
+  .turn i {
+    width: 10px;
+    height: 16px;
+    background: #000;
+    clip-path: polygon(100% 0, 0 50%, 100% 100%);
+  }
+
+  .turn .btn:last-child i {
+    transform: scaleX(-1);
+  }
+
+  .turn .btn:disabled i {
+    background: #808080;
+  }
+
+  .store .shop {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+
+  .one {
+    flex-wrap: nowrap;
+    width: max-content;
+    padding: 0 10px 0 4px;
+    overflow: clip;
+  }
+
+  .one .slot:nth-child(n) {
+    --box-w: 160px;
+    --art-h: 200px;
+    --box-d: 26px;
+    --above: 58px;
+    flex: 0 0 170px;
+    padding: var(--above) 0 14px 8px;
+    scroll-snap-align: start;
+  }
+
+  .one .slot:nth-child(n) .tag {
+    width: calc(100% - 8px);
+    margin-top: 22px;
+    padding: 12px 8px 12px 10px;
+  }
+
+  .one .tag p:not(.site, .costs) {
+    display: none;
+  }
+
+  .one .how-to {
+    position: absolute;
+    inset: auto 0 22px;
+    display: block;
+    color: #3a1f0c;
+    font: 700 1rem/1.2 var(--body);
+    text-align: center;
+  }
+
+  .one .board::after {
+    inset-block-start: calc(var(--wood) * 0.527 + 25px);
+    height: 3px;
+  }
+
+  .makers .wide {
+    display: none;
+  }
+
+  .makers .slim {
+    display: inline;
+  }
+
+  .till-bar {
+    display: grid;
+    gap: 0.7rem;
+    padding: 0.7rem 0.75rem 0.8rem;
+  }
+
+  .till-bar .key {
+    padding: 0;
+  }
+
+  .till-bar .btn {
+    padding-inline: 0.6rem;
+    line-height: 1.15;
+    text-align: center;
+    text-wrap: balance;
+    white-space: normal;
+  }
+
+  .strung {
+    height: 5.6rem;
+  }
+
+  .strung .bulbs {
+    top: 0.9rem;
+  }
+
+  .how {
+    border-inline: 0;
+  }
+
+  .plan {
+    margin: 4px 4px 0;
+    padding-inline: 0.6rem;
+  }
+
+  .plan li {
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 0.7rem;
+  }
+
+  .art {
+    width: 84px;
+  }
+
+  .art img {
+    width: 78px;
+  }
+
+  .lines .into {
+    left: calc(0.6rem + 42px);
+  }
+
+  .plan h3 {
+    font-size: 1.3125rem;
+  }
+
+  .plan .words p {
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+
+  .plan li + li::before {
+    left: 60px;
+  }
+
+  .plan li + li::after {
+    left: 208px;
+  }
+
+  .slip {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr);
+    align-items: start;
+    gap: 0.6rem 0.8rem;
+    padding: 0.8rem;
+  }
+
+  .slip picture {
+    width: 52px;
+  }
+
+  .slip h3 {
+    font-size: 1.25rem;
+  }
+
+  .slip p {
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+
+  .slip .btn {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .fork {
+    height: 2.7rem;
+  }
+
+  .doors .win {
+    border-inline: 0;
+  }
+
+  .door-in {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+  }
+
+  .scene {
+    position: absolute;
+    z-index: 1;
+    top: calc(2.75rem + 36px);
+    right: 10px;
+    width: 96px;
+    height: 96px;
+    min-height: 0;
+  }
+
+  .scene picture {
+    top: 6px;
+    bottom: auto;
+    width: 84px;
+    margin-left: -42px;
+  }
+
+  .scene .light {
+    width: 180px;
+    height: 96px;
+    margin-left: -90px;
+    background: url("/img/showcase/cone.webp") 50% 0 / 180px 100px no-repeat;
+  }
+
+  .scene .plank {
+    inset: 74px 0 auto;
+    height: 24px;
+    background-size: auto 24px;
+    box-shadow: none;
+  }
+
+  .invite {
+    padding: 0.8rem 0.75rem;
+  }
+
+  .invite h2 {
+    display: grid;
+    align-content: center;
+    min-height: 84px;
+    padding-right: 108px;
+    font-size: 1.875rem;
+  }
+
+  .invite > p {
+    margin-top: 0.7rem;
+    font-size: 1rem;
+  }
+
+  .invite .acts a {
+    display: none;
+  }
+
+  .needs {
+    margin: 0.6rem 0 0.9rem;
+  }
+
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ask-code {
+    flex-wrap: wrap;
+  }
+
+  .steps {
+    padding: 0.9rem 0.75rem 0.8rem;
+  }
+
+  .steps h2 {
+    font-size: 1.875rem;
+  }
+
+  .walk {
+    flex-wrap: wrap;
+  }
+
+  .walk .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 0.5rem;
+  }
+
+  .code {
+    flex-basis: 100%;
+  }
+
+  .under {
+    margin: 0 0.8rem;
+  }
+
+  .next .glowing {
+    padding: 0;
+  }
+
+  .pane {
+    margin: 0 0.5rem;
+  }
+
+  .pane::after {
+    left: -8px;
+    right: -8px;
+    height: 20px;
+  }
+
+  .hall {
+    height: 14.5rem;
+    aspect-ratio: auto;
+  }
+
+  .fork.join > .down,
+  .facade:has(.door.open) .join > .down {
+    left: 50%;
+  }
+
+  .view {
+    left: calc(50% - 420px);
+    top: -108px;
+    width: 768px;
+    height: 512px;
+  }
+
+  .beside {
+    margin: 2.1rem 0.6rem 0;
+  }
+
+  .beside .in {
+    padding: 1rem 0.9rem 1.1rem;
+  }
+
+  .beside h2 {
+    font-size: 1.5rem;
+  }
+
+  .beside .in > p {
+    margin-top: 0.5rem;
+    font-size: 1rem;
+    line-height: 1.4;
+  }
+
+  .beside .acts {
+    gap: 0.5rem;
+  }
+
+  .beside .acts .btn {
+    flex: 1 1 auto;
+    padding-inline: 0.2rem;
+    font-size: 1rem;
+    letter-spacing: -0.02em;
+  }
+
+  .gift {
+    margin-inline: auto;
+  }
+
+  .gift img {
+    width: 210px;
+    height: 70px;
+  }
+
+  .road .in {
+    position: relative;
+    display: block;
+    padding-top: 1rem;
+    line-height: 1.5;
+  }
+
+  .marks {
+    position: absolute;
+    right: 1rem;
+    top: 1rem;
+    gap: 0.4rem;
+  }
+
+  .road .marks img {
+    width: 40px;
+    height: 40px;
+    padding: 3px;
+  }
+
+  .for-people {
+    margin-bottom: 0.7rem;
+    font-size: 1.0625rem;
+    line-height: 2.4;
+    letter-spacing: -0.02em;
+  }
+
+  .road p + p {
+    margin-top: 0.15rem;
+  }
+
+  .ground .lamp {
+    bottom: 34px;
+  }
+
+  .ground .bear {
+    left: 19%;
+  }
+
+  .task .how-part:not(.gone),
+  .task .parts .tile.gone {
+    display: none;
+  }
+
+  /* Each button is as wide as its word needs, and what is left over goes to all of them alike. */
+  .task .parts {
+    grid-auto-columns: auto;
+  }
+
+  .task .parts .btn {
+    gap: 0.2rem;
+    padding-inline: 0;
+  }
+
+  .task .start,
+  .task .parts span {
+    letter-spacing: 0;
+  }
+}
+
+/* A short phone has the ways in ahead of the map, so that the lime button is on its first screen. */
+@media (max-width: 700px) and (max-height: 780px) {
+  .opening {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .ways {
+    display: contents;
+  }
+
+  .begin {
+    order: 1;
+  }
+
+  .netwin {
+    order: 2;
+  }
+
+  .home-activity {
+    order: 3;
+  }
+
+  .say {
+    padding-block: 0.3rem 0.4rem;
+  }
+
+  .say h1 {
+    font-size: 1.625rem;
+  }
+
+  .begin .big {
+    min-height: 3.4rem;
+  }
+
+  .net-base {
+    padding-block: 0.4rem 0.2rem;
+  }
+
+  .net-figures {
+    row-gap: 0.2rem;
+  }
+
+  .net-figures strong {
+    font-size: 1.5rem;
+  }
+}
+
+@media (max-width: 374px) {
+  /* the names need the height that the width lacks */
+  .net {
+    height: clamp(15.4rem, 100svh - 34rem, 26rem);
+  }
+
+  .opening {
+    row-gap: 0.45rem;
+  }
+
+  .wordmark {
+    font-size: 1.125rem;
+  }
+
+  .headbar .donate-head {
+    display: none;
+  }
+
+  .headbar .in {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .say h1 {
+    font-size: 1.5rem;
+  }
+
+  .say p {
+    letter-spacing: -0.03em;
+  }
+
+  .net-figures {
+    gap: 0.35rem 1.2rem;
+  }
+
+  .net-figures li {
+    gap: 0.35rem;
+    font-size: 1rem;
+    letter-spacing: -0.03em;
+  }
+
+  .net-figures strong {
+    min-width: 2.2rem;
+    padding: 0 0.3rem;
+    font-size: 1.5rem;
+  }
+
+  .begin .btn:not(.big) {
+    font-size: 1rem;
+    letter-spacing: -0.02em;
+  }
+
+  .begin .big {
+    gap: 0.6rem;
+  }
+
+  .begin b {
+    font-size: 1.5rem;
+  }
+
+  .begin small {
+    letter-spacing: -0.03em;
+  }
+
+  .signwrap .neon {
+    font-size: 2.25rem;
+  }
+
+  .mascots img {
+    width: 54px;
+  }
+
+  .plan h3,
+  .slip h3 {
+    font-size: 1.1875rem;
+  }
+
+  .plan li + li::before,
+  .plan li + li::after {
+    font-size: 1.1875rem;
+  }
+
+  .plan li + li::after {
+    left: 186px;
+  }
+
+  .for-people {
+    max-width: 10rem;
+    line-height: 1.3;
+  }
+
+  .ground .bear {
+    display: none;
+  }
+
+  .invite h2 {
+    font-size: 1.5rem;
+  }
+
+  .invite .go,
+  .invite .default {
+    font-size: 1.25rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .v,
+  .h,
+  .one .board::after,
+  .todo {
+    forced-color-adjust: none;
+  }
+}
+
+/* With room, what stands at the foot of a window is its status bar, each word of it in a field. The wire of the map
+   crosses the first one. The field of a status that has nothing to say keeps the bar whole. */
+@media (min-width: 701px) {
+  .net-foot,
+  .last-line {
+    align-items: stretch;
+    gap: 3px;
+    padding: 0;
+    border: 0;
+  }
+
+  .net-foot {
+    margin: 0.45rem -0.55rem -0.2rem;
+  }
+
+  .last-line {
+    margin: auto -0.35rem -0.1rem;
+  }
+
+  :is(.net-foot, .last-line) > :not(:empty),
+  .last-line:not(:has(> p:not(:empty, [hidden])))::before {
+    display: flex;
+    align-items: center;
+    min-height: 2rem;
+    margin: 0;
+    padding: 0.1rem 0.6rem;
+    border: 1px solid;
+    border-color: var(--sunk);
+  }
+
+  .net-list[open] {
+    display: block;
+  }
+
+  #net-status:not(.error, :empty) {
+    display: block;
+    line-height: 1.75rem;
+  }
+
+  .last-line:not(:has(> p:not(:empty, [hidden])))::before {
+    content: "";
+    flex: 1;
+  }
+
+  :is(.net-foot, .last-line) > a:last-of-type {
+    margin-left: auto;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 900px) {
+  .one .slot:nth-child(n) .cover .lime {
+    font-size: 1rem;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 800px) {
+  /* Bunny and Bear need the room beside the sign. */
+  .signwrap .neon br {
+    display: inline;
+  }
+
+  .wordmark {
+    font-size: 1.875rem;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 767px) {
+  .one .slot:nth-child(n) {
+    --box-w: 132px;
+    --art-h: 165px;
+  }
+
+  .one .slot:nth-child(n) .tag {
+    padding-inline: 8px 4px;
+  }
+
+  .one .slot[data-entry="solnechnogorsk-pixels"] .tag h3 {
+    letter-spacing: -0.06em;
+  }
+}
+
+@media (min-width: 901px) and (max-width: 999px) {
+  .one .slot:nth-child(n + 2) {
+    --box-d: 24px;
+  }
+}
+
+@media (min-width: 1360px) and (max-width: 1439px) {
+  .one .slot:not(:where(:first-child)) .tag h3 {
+    font-size: 1.1875rem;
+  }
+}
+
+@media (min-width: 375px) and (max-width: 389px) {
+  .wordmark {
+    letter-spacing: -0.04em;
+  }
+}
+
+@media (max-width: 340px) {
+  .net {
+    height: max(16.5rem, 100svh - 34rem); /* the names need the height that the width lacks */
+  }
+
+  .is-max .net {
+    height: auto;
+  }
+
+  .task .start {
+    flex-basis: 3rem;
+  }
+
+  .task:has(.how-part.gone),
+  .task:has(.how-part.gone) .parts {
+    gap: 2px;
+  }
+
+  .task:has(.how-part.gone) .start {
+    flex-basis: auto;
+    padding-inline: 0;
+  }
+
+  .net-foot {
+    letter-spacing: -0.04em;
+  }
+}
+
+/* ---- Motion ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .v {
+    animation: bead 1.6s linear infinite;
+  }
+
+  .lead .bead {
+    animation: run 1.6s linear infinite;
+  }
+
+  /* No spark runs to the sign here, so it lights at once. */
+  .neon {
+    animation-delay: 0.2s, 1.25s;
+  }
+
+  .fork .left,
+  .fork .right,
+  .lands,
+  .begin .btn.big,
+  .one .slot::before,
+  .one .slot .cube {
+    animation: none;
+  }
+
+  .node-light {
+    animation: hum 3s steps(5) infinite alternate;
+  }
+
+  @keyframes bead {
+    to {
+      background-position: 0 160px;
+    }
+  }
+
+  @keyframes run {
+    to {
+      stroke-dashoffset: -160;
+    }
+  }
+}

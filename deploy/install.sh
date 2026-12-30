@@ -15,12 +15,14 @@
 # agent and SHA256SUMS changed together on the server are refused, with --update as well. Then it
 # runs `ct-agent enroll CODE` and `ct-agent run`. It needs no administrator rights and writes only
 # inside ~/.communitytokens. To serve again later, run ~/.communitytokens/bin/ct-agent run. When a
-# ct-agent run is already serving this computer's box, it takes the new enrollment from the
-# configuration, and the run here says so and exits 0.
+# ct-agent run is already serving this computer's box on this gateway, it takes the new enrollment
+# from the configuration, and the run here says so and exits 0. When it serves another box or
+# gateway, or is too old to say which gateway, it stays there: the run here prints the commands that
+# restart the agent and exits 1.
 #
 # The copy in the repository, deploy/install.sh, leaves the release blank and refuses to run.
 #
-# CT_SERVER changes the server for local tests: https://HOST[:PORT], or http://127.0.0.1:PORT.
+# CT_SERVER names another gateway: https://HOST[:PORT], or http://127.0.0.1:PORT in local tests.
 #
 # Everything happens in main, called on the last line, so a download cut short runs nothing.
 
@@ -36,45 +38,55 @@ fail() {
 	exit 1
 }
 
-# proto_of URL: prints the curl --proto value for URL, https://HOST[:PORT][/PATH] or
-# http://127.0.0.1:PORT[/PATH] (local tests), and prints nothing for any other URL.
-proto_of() {
-	case $1 in
+main() {
+	server=${CT_SERVER:-https://communitytokens.org}
+	server=${server%/}
+	case ${server} in
 	https://*)
-		rest=${1#https://}
-		p='=https'
+		proto='=https'
+		hostport=${server#https://}
 		;;
 	http://127.0.0.1:*)
-		rest=${1#http://127.0.0.1:}
-		port=${rest%%/*}
-		case ${port} in
-		'' | *[!0-9]*) return 0 ;;
+		proto='=http'
+		hostport=${server#http://}
+		case ${hostport#127.0.0.1:} in
+		'' | *[!0-9]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
 		*) ;;
 		esac
-		p='=http'
 		;;
-	*) return 0 ;;
+	*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
 	esac
-	hostport=${rest%%/*}
 	case ${hostport} in
-	'' | *[!A-Za-z0-9.:-]*) return 0 ;;
+	'' | *[!A-Za-z0-9.:-]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
 	*) ;;
 	esac
-	case ${rest} in
-	*/*)
-		case /${rest#*/} in
-		*[!A-Za-z0-9._/-]* | *//* | */../* | */..) return 0 ;;
+	host=${hostport%%:*}
+	case ${hostport} in
+	*:*)
+		portpart=${hostport#*:}
+		case ${portpart} in
+		'' | *[!0-9]*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
 		*) ;;
 		esac
 		;;
 	*) ;;
 	esac
-	printf '%s\n' "${p}"
-}
+	# Gateways are reached by DNS name, loopback aside.
+	if [ "${proto}" = "=https" ] && [ "${host}" != "127.0.0.1" ]; then
+		lastlabel=${host##*.}
+		case ${lastlabel} in
+		'' | *[!0-9]*) ;;
+		*) fail "CT_SERVER must name a host by DNS, such as https://communitytokens.org" ;;
+		esac
+		case ${host} in
+		0[xX]*[!0-9A-Fa-f]* | *[!.0-9xXa-fA-F]*) ;;
+		0[xX]*) fail "CT_SERVER must name a host by DNS, such as https://communitytokens.org" ;;
+		*) ;;
+		esac
+	fi
 
-main() {
 	if [ "$#" -ne 1 ] || [ -z "$1" ]; then
-		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from https://communitytokens.org: it ends with the code."
+		fail "install.sh needs the enrollment code as its one argument. Copy the whole command from ${server}: it ends with the code."
 	fi
 	mode=enroll
 	code=$1
@@ -82,33 +94,30 @@ main() {
 		mode=update
 	else
 		case ${code} in
-		-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from https://communitytokens.org again." ;;
+		-* | *[!A-Za-z0-9_-]*) fail "the enrollment code has characters codes never have. Copy the whole command from ${server} again." ;;
 		*) ;;
 		esac
 	fi
 
 	if [ -z "${release_version}" ] || [ -z "${release_commit}" ] || [ -z "${release_sums}" ]; then
-		fail "this copy of install.sh names no release, so nothing was installed. scripts/build.sh fills one in; use the command from https://communitytokens.org."
+		fail "this copy of install.sh names no release, so nothing was installed. scripts/build.sh fills one in; use the command from ${server}."
 	fi
-
-	server=${CT_SERVER:-https://communitytokens.org}
-	server=${server%/}
-	case ${server#*://} in
-	*/*) fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT" ;;
-	*) ;;
-	esac
-	proto=$(proto_of "${server}")
-	if [ -z "${proto}" ]; then fail "CT_SERVER must be https://HOST[:PORT] or http://127.0.0.1:PORT"; fi
-	source=${release_url:-${server}/dl}
-	proto=$(proto_of "${source}")
-	if [ -z "${proto}" ]; then fail "this install.sh names a download URL it cannot use, so nothing was installed."; fi
+	source=${server}/dl
+	if [ -n "${release_url}" ]; then
+		# scripts/stamp-install.sh takes a GitHub release over https, or 127.0.0.1 for local tests.
+		source=${release_url}
+		case ${source} in
+		http://127.0.0.1:*) proto='=http' ;;
+		*) proto='=https' ;;
+		esac
+	fi
 
 	system=$(uname -s)
 	machine=$(uname -m)
 	case ${system} in
 	Darwin) os=darwin ;;
 	Linux) os=linux ;;
-	MINGW* | MSYS* | CYGWIN*) fail "ct-agent runs on Windows from the steps in the README, https://github.com/economyofwisdom/communitytokens.org#share-from-windows; install.sh is for macOS and Linux." ;;
+	MINGW* | MSYS* | CYGWIN*) fail "install.sh is for macOS and Linux; ct-agent runs on Windows from the steps at https://github.com/economyofwisdom/communitytokens.org/blob/main/docs/windows.md: set \$server to ${server} there." ;;
 	*) fail "ct-agent runs on macOS and Linux; this system reports ${system}." ;;
 	esac
 	case ${machine} in

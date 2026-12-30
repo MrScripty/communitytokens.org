@@ -65,18 +65,27 @@ type Starting struct {
 }
 
 // EngineDetected: run read the engine and found shared models on it, at start or after a new
-// enrollment, or a call reached the engine again after EngineLost.
+// enrollment, or a call or a rescan reached the engine again after EngineLost.
 type EngineDetected struct {
 	Engine       Engine `json:"engine"`
 	Models       List   `json:"models"`       // the shared models the engine has
 	Capabilities List   `json:"capabilities"` // the endpoints the card offers
 }
 
-// EngineLost: a call could not reach the engine. Run writes it once, until a call reaches the
-// engine again.
+// EngineLost: a call, or a rescan of the engine's models, could not reach the engine. Run writes it
+// once, until a call or a rescan reaches the engine again.
 type EngineLost struct {
 	EngineURL string `json:"engine_url"`
 	Reason    string `json:"reason"`
+}
+
+// ModelsChanged: a rescan withdrew or shared models while run serves; the next hello carries the
+// set. Models is the models shared now. Withdrawn and Returned, what changed, give the human lines
+// alone.
+type ModelsChanged struct {
+	Models    List     `json:"models"`
+	Withdrawn []string `json:"-"`
+	Returned  []string `json:"-"`
 }
 
 // Connected: the gateway welcomed the agent, and the box is online.
@@ -168,6 +177,55 @@ type Configured struct {
 	Config string `json:"config"`
 }
 
+// Gateways is the result of ct-agent gateways: the community gateways the hub lists. Names and
+// places hold no control or direction characters. LeftOut names the entries that broke the rules.
+type Gateways struct {
+	Hub      string      `json:"hub"`
+	Gateways GatewayList `json:"gateways"`
+	LeftOut  LeftOutList `json:"left_out"`
+}
+
+// Gateway is one gateway of the list. OnlineBoxes and TotalBoxes are nil when the hub gave none.
+// RoundTripMS is the time one HTTPS request to it took from this computer, nil when none was sent
+// or answered; Quickest marks the shortest.
+type Gateway struct {
+	ID            string `json:"id"` // what enroll --gateway takes; the hub's own is self
+	Name          string `json:"name"`
+	Location      string `json:"location,omitempty"`
+	URL           string `json:"url"`
+	Status        string `json:"status"` // online or offline
+	OnlineBoxes   *int   `json:"online_boxes,omitempty"`
+	TotalBoxes    *int   `json:"total_boxes,omitempty"`
+	OpenToMembers bool   `json:"open_to_members"`
+	RoundTripMS   *int64 `json:"round_trip_ms,omitempty"`
+	Quickest      bool   `json:"quickest"`
+}
+
+// LeftOut is an entry of the hub's list the agent does not offer, and why.
+type LeftOut struct {
+	ID     string `json:"id,omitempty"`
+	Reason string `json:"reason"`
+}
+
+// GatewayList is written as [] when empty, as List is.
+type GatewayList []Gateway
+
+// MarshalJSON writes an empty list as [].
+func (l GatewayList) MarshalJSON() ([]byte, error) { return jsonList(l) }
+
+// LeftOutList is written as [] when empty, as List is.
+type LeftOutList []LeftOut
+
+// MarshalJSON writes an empty list as [].
+func (l LeftOutList) MarshalJSON() ([]byte, error) { return jsonList(l) }
+
+func jsonList[T any](l []T) ([]byte, error) {
+	if l == nil {
+		return []byte("[]"), nil
+	}
+	return json.Marshal(l)
+}
+
 // Updated is update's result.
 type Updated struct {
 	CurrentVersion string `json:"current_version,omitempty"`
@@ -204,6 +262,7 @@ type Failure struct {
 func (*Starting) Type() string       { return "starting" }
 func (*EngineDetected) Type() string { return "engine_detected" }
 func (*EngineLost) Type() string     { return "engine_lost" }
+func (*ModelsChanged) Type() string  { return "models_changed" }
 func (*Connected) Type() string      { return "connected" }
 func (*Disconnected) Type() string   { return "disconnected" }
 func (*Call) Type() string           { return "call" }
@@ -212,6 +271,7 @@ func (*Stopped) Type() string        { return "stopped" }
 func (*Confirm) Type() string        { return "confirm" }
 func (*Enrolled) Type() string       { return "enrolled" }
 func (*Configured) Type() string     { return "configured" }
+func (*Gateways) Type() string       { return "gateways" }
 func (*Updated) Type() string        { return "updated" }
 func (*UpdateNotice) Type() string   { return "update_notice" }
 func (*Failure) Type() string        { return "error" }
@@ -220,6 +280,17 @@ func (*Starting) Text() string       { return "" }
 func (*EngineDetected) Text() string { return "" }
 func (*EngineLost) Text() string     { return "" }
 func (*Call) Text() string           { return "" }
+
+func (e *ModelsChanged) Text() string {
+	var lines []string
+	for _, m := range e.Withdrawn {
+		lines = append(lines, "rescan: "+m+" is no longer served; withdrawn")
+	}
+	for _, m := range e.Returned {
+		lines = append(lines, "rescan: "+m+" is served again; shared")
+	}
+	return strings.Join(lines, "\n")
+}
 
 func (e *Connected) Text() string {
 	return fmt.Sprintf("connected: %s is online at %s, sharing %s. Press Ctrl-C or run ct-agent stop to stop sharing.",
@@ -271,6 +342,58 @@ func (e *Enrolled) Text() string {
 
 func (e *Configured) Text() string {
 	return "Updated " + e.Config + ".\nStart or restart ct-agent run to publish the updated card."
+}
+
+func (e *Gateways) Text() string {
+	var b strings.Builder
+	if len(e.Gateways) == 0 {
+		fmt.Fprintf(&b, "%s lists no gateway.", e.Hub)
+	} else {
+		fmt.Fprintf(&b, "Community gateways listed by %s\n\n", e.Hub)
+	}
+	for _, g := range e.Gateways {
+		b.WriteString(g.ID)
+		if g.ID == "self" {
+			b.WriteString(" (the hub)")
+		}
+		b.WriteString("\n  " + g.Name)
+		if g.Location != "" {
+			b.WriteString(", " + g.Location)
+		}
+		facts := []string{g.Status}
+		if g.OnlineBoxes != nil && g.TotalBoxes != nil {
+			facts = append(facts, fmt.Sprintf("%d of %d boxes online", *g.OnlineBoxes, *g.TotalBoxes))
+		}
+		if g.RoundTripMS != nil {
+			facts = append(facts, fmt.Sprintf("%d ms", *g.RoundTripMS))
+		}
+		if g.Quickest {
+			facts = append(facts, "quickest from here")
+		}
+		if !g.OpenToMembers {
+			facts = append(facts, "members chosen by its steward")
+		}
+		b.WriteString("\n  " + g.URL + "\n  " + strings.Join(facts, ", ") + "\n\n")
+	}
+	if len(e.Gateways) == 0 && len(e.LeftOut) > 0 {
+		b.WriteString("\n\n")
+	}
+	for i, l := range e.LeftOut {
+		who := l.ID
+		if who == "" {
+			who = "an entry"
+		}
+		fmt.Fprintf(&b, "Left out %s: %s", who, l.Reason)
+		if i < len(e.LeftOut)-1 {
+			b.WriteString("\n")
+		} else if len(e.Gateways) > 0 {
+			b.WriteString("\n\n")
+		}
+	}
+	if len(e.Gateways) > 0 {
+		b.WriteString("You choose the gateway. Get a code from its own page, then run: ct-agent enroll CODE --gateway ID")
+	}
+	return b.String()
 }
 
 func (e *Updated) Text() string {
@@ -332,7 +455,7 @@ const (
 	CodeBoxDisabled        = "box_disabled"        // the operator disabled the box
 	CodeUnsupportedVersion = "unsupported_version" // the gateway requires a newer ct-agent version
 	CodeConfirmTimeout     = "confirm_timeout"     // nobody pressed Confirm within 10 minutes
-	CodeLocked             = "locked"              // another run serves another box from this configuration
+	CodeLocked             = "locked"              // another run holds this configuration, and serves another box or gateway or does not say which
 	CodeStopped            = "stopped"             // a signal stopped the command before it finished
 	CodeInternal           = "internal"            // anything else
 )

@@ -33,7 +33,9 @@ func ParseDarwin(cpu, memBytes string, spDisplaysJSON []byte) proto.Hardware {
 }
 
 // ParseDarwinWithWiredLimit extends ParseDarwin with the optional output of
-// `sysctl -n iogpu.wired_limit_mb` to populate GPUAllocatableGB on Apple Silicon unified memory.
+// `sysctl -n iogpu.wired_limit_mb`. A positive value is a limit the Mac's owner set, and goes into
+// GPUAllocatableGB in whole GiB, rounded down. A stock Mac answers 0: GPUAllocatableGB then stays
+// 0, because nothing was detected, and recommend.Classify estimates Metal's default.
 func ParseDarwinWithWiredLimit(cpu, memBytes string, spDisplaysJSON []byte, wiredLimitMB string) proto.Hardware {
 	h := proto.Hardware{Chip: strings.TrimSpace(cpu)}
 	if n, err := strconv.ParseFloat(strings.TrimSpace(memBytes), 64); err == nil {
@@ -64,10 +66,7 @@ func ParseDarwinWithWiredLimit(cpu, memBytes string, spDisplaysJSON []byte, wire
 			h.GPUCount = 1
 		}
 		if mb, err := strconv.ParseFloat(strings.TrimSpace(wiredLimitMB), 64); err == nil && mb > 0 {
-			h.GPUAllocatableGB = int(math.Round(mb / 1024))
-		} else if h.MemoryGB > 0 {
-			// macOS defaults to roughly 75% of unified memory wired for Metal GPU allocations.
-			h.GPUAllocatableGB = int(math.Round(float64(h.MemoryGB) * 0.75))
+			h.GPUAllocatableGB = max(1, int(mb/1024)) // at least 1, since 0 means unset
 		}
 	}
 	return h
@@ -148,10 +147,19 @@ func WindowsOS(major, minor, build uint32) string {
 	return fmt.Sprintf("%s (build %d)", name, build)
 }
 
+// smiOutput is nvidia-smi's output as text, "" when it exited with an error: what it printed then
+// names no GPU.
+func smiOutput(out []byte, err error) string {
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
 // parseNvidiaGPUStats reads every line of `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`,
 // groups identical (name, VRAM) cards with counts, orders groups by total VRAM descending so
 // compute GPUs appear ahead of display cards, and returns the formatted string, total GPU count
-// and total discrete VRAM in GB.
+// and total discrete VRAM in GB. An error nvidia-smi printed in place of a GPU counts for none.
 func parseNvidiaGPUStats(nvidiaSMI string) (label string, totalCount, totalVRAMGB int) {
 	type gpuKey struct {
 		name   string
@@ -166,7 +174,7 @@ func parseNvidiaGPUStats(nvidiaSMI string) (label string, totalCount, totalVRAMG
 	var groups []gpuGroup
 	for idx, line := range strings.Split(nvidiaSMI, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || proto.NVIDIAError(line) {
 			continue
 		}
 		rawName, rawMem, _ := strings.Cut(line, ",")

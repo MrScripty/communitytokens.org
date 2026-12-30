@@ -203,11 +203,12 @@ fi
 fake_dist() { # fake_dist DIR: every file deploy.sh needs, with SHA256SUMS and BUILDINFO to match
 	local f version
 	mkdir -p "$1"
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS}; do printf '#!/bin/sh\necho %s\n' "${f}" >"$1/${f}"; done
+	for f in ${GATEWAYS} ${AGENTS} ${EXECS}; do printf '#!/bin/sh\necho %s\n' "${f}" >"$1/${f}"; done
 	chmod 0755 "$1"/ct-*
 	version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' "${root}/internal/agent/agent.go")
 	"${root}/scripts/stamp-install.sh" "$1" "${version}" "${sha:0:7}" >"$1/install.sh"
-	(cd "$1" && shasum -a 256 ct-* install.sh >SHA256SUMS)
+	for f in ${LICENCES}; do printf 'licence texts\n' >"$1/${f}"; done
+	(cd "$1" && shasum -a 256 ct-* install.sh LICENSE THIRD_PARTY_NOTICES >SHA256SUMS)
 	printf 'revision %s\n' "${sha:0:7}" >"$1/BUILDINFO"
 }
 dist_check_run() { # dist_check_run DIR: local_checks with a green gate, on dist DIR

@@ -1,0 +1,1041 @@
+/* The leaderboard: the arcade of the city, with the podium on the Hall of Fame and a machine for every computer.
+   It is loaded after frame.css. */
+
+.arcade {
+  --wall: url("/img/arcade/wall.webp");
+  --wall-size: 320px 240px;
+  --wall-colour: #170b33;
+}
+
+/* ---- The podium, and the sign beside it ---- */
+
+.marquee,
+.scores {
+  display: grid;
+  grid-template-columns: minmax(0, 0.55fr) minmax(0, 0.45fr);
+  gap: 1.2rem;
+}
+
+.marquee {
+  align-items: end;
+}
+
+/* the podium stands on the left-hand board, and the sign hangs over the right-hand one */
+.lintel.marquee .neon {
+  grid-area: 1 / 2;
+  margin: 0 0 4rem;
+  font-size: 3.125rem;
+  white-space: normal;
+}
+
+.podium {
+  --k: 2;
+  position: relative;
+  grid-area: 1 / 1;
+  justify-self: center;
+  display: flex;
+  align-items: flex-end;
+  width: 31.5rem;
+  height: 15.4rem;
+}
+
+/* the light on whoever came first */
+.podium::before {
+  content: "";
+  position: absolute;
+  inset: 0 -40px;
+  background: url("/img/showcase/cone.webp") 50% 100% / 100% 100% no-repeat;
+  opacity: 0.55;
+  image-rendering: pixelated;
+}
+
+.confetti {
+  position: absolute;
+  inset: 0 -9%;
+  overflow: hidden;
+}
+
+.confetti::before {
+  content: "";
+  position: absolute;
+  inset: -192px 0 0;
+  background: url("/img/arcade/confetti.svg") 50% 0 / 240px 192px;
+  image-rendering: pixelated;
+}
+
+/* the steps show who joined first, and the board beside them who answered most */
+.podium-plate {
+  position: absolute;
+  top: 0.4rem;
+  left: 0;
+  z-index: 1;
+  padding: 0.15rem 0.6rem 0.25rem;
+  background: #120a14;
+  border: 2px solid #ffb84a;
+  color: #fff3d6;
+  font: 500 1.125rem/1.2 var(--pixel);
+}
+
+.step {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+
+.winner {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: calc(96px * var(--k));
+  height: calc(84px * var(--k));
+  margin-bottom: -4px;
+}
+
+.winner .pet {
+  --k: inherit;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: var(--high);
+  padding: 0.6rem 0.4rem 0;
+  background: linear-gradient(90deg, #5d4a92 4px, transparent 4px calc(100% - 4px), #251a44 0) 0 12px no-repeat, #40306a;
+  border: 2px solid #0c0818;
+  border-bottom: 0;
+  box-shadow: inset 0 2px 0 #c9bce0, inset 0 12px 0 #8d7cab;
+  color: #fff;
+}
+
+.block b {
+  color: var(--medal);
+  font: 700 2.25rem/0.9 var(--pixel);
+  text-shadow: 3px 3px 0 #0c0818;
+}
+
+.step-name {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font: 500 1.1875rem/1.5 var(--pixel);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.step-name:empty {
+  display: none;
+}
+
+.step[data-place="1"] {
+  --high: 6rem;
+  --medal: #ffce2e;
+}
+
+.step[data-place="2"] {
+  --high: 5.1rem;
+  --medal: #e6edf6;
+}
+
+.step[data-place="3"] {
+  --high: 4.4rem;
+  --medal: #f0a868;
+}
+
+/* ---- Two of them together: whoever stands beside a computer comes to its front ---- */
+
+:is(.winner, .cab-screen):has(.beside-it) .pet {
+  translate: calc(-14px * var(--k)) 0;
+}
+
+:is(.winner, .cab-screen) .pet.beside-it {
+  translate: calc(30px * var(--k)) 0;
+}
+
+.seat:has(.beside-it) {
+  width: calc(118px * var(--k));
+  height: calc(70px * var(--k));
+}
+
+.seat .pet.beside-it {
+  left: calc(36px * var(--k));
+}
+
+.asleep .beside-it,
+.off .beside-it {
+  filter: brightness(0.5) saturate(0.7);
+}
+
+/* ---- The two boards ---- */
+
+.scores {
+  align-items: start;
+}
+
+.side {
+  display: grid;
+  gap: 1.2rem;
+  min-width: 0;
+}
+
+.lb-top .lede {
+  padding: 0.6rem 0.9rem 0.1rem;
+}
+
+.lb-screen {
+  margin: 8px;
+  padding: 0.6rem 0.7rem 0.7rem;
+  background: #02031a;
+  color: #fff;
+}
+
+.lb-sub {
+  display: table;
+  margin: 0 auto;
+  padding: 0.15rem 0.9rem 0.3rem;
+  background: #5b1fa8;
+  color: #fff;
+  font-size: 1.1875rem;
+  line-height: 1.2;
+}
+
+.lb-order {
+  margin: 0.3rem 0 0.2rem;
+  color: #b9bfe8;
+  font: 1.25rem/1.1 var(--term);
+  text-align: center;
+}
+
+.lb {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0 4px;
+}
+
+.lb thead th {
+  padding: 0.1rem 0.4rem 0.2rem;
+  color: #b9bfe8;
+  font: 500 1.0625rem/1.2 var(--pixel);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.lb tbody :is(td, th) {
+  height: 3.625rem;
+  padding: 0 0.4rem;
+  background: #0a0c30;
+  border: solid var(--line, #262b66);
+  border-width: 1px 0;
+  font: 1.3125rem/1 var(--term);
+  text-align: left;
+}
+
+.lb tbody tr > :first-child {
+  border-left: 6px solid var(--line, #3b4190);
+}
+
+.lb tbody tr > :last-child {
+  border-right-width: 1px;
+}
+
+.lb tbody tr:hover > * {
+  background: #171b56;
+}
+
+.lb .num {
+  padding-inline: 0.3rem 0.5rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.lb tbody :is(.num, .lb-rank) {
+  color: var(--lime);
+}
+
+.place-gold {
+  --line: #ffce2e;
+}
+
+.place-silver {
+  --line: #c8d2e0;
+}
+
+.place-bronze {
+  --line: #d98a45;
+}
+
+.lb tbody .num {
+  font-size: 1.25rem;
+}
+
+.hall .lb-rank {
+  width: 4.6rem;
+  white-space: nowrap;
+}
+
+.scoring .lb-rank {
+  width: 2.6rem;
+}
+
+.lb-mark {
+  display: inline-block;
+  width: 32px;
+  height: 32px;
+  margin-left: 0.4rem;
+  vertical-align: middle;
+}
+
+.lb-who {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* The whole computer, at the size it is drawn */
+.seat {
+  --k: 1;
+  position: relative;
+  align-self: flex-end;
+  flex: none;
+  width: calc(88px * var(--k));
+  height: calc(56px * var(--k));
+  overflow: hidden;
+}
+
+.seat .pet {
+  --k: inherit;
+  position: absolute;
+  left: calc(-4px * var(--k));
+  bottom: 0;
+}
+
+/* the numbers want the room there */
+.scoring .seat:has(.beside-it) {
+  width: calc(100px * var(--k));
+}
+
+.scoring .seat .pet.beside-it {
+  left: calc(20px * var(--k));
+}
+
+/* a free place: the shadow of a computer */
+.lb-open .seat::before {
+  content: "";
+  position: absolute;
+  inset: 8px 24px 7px 10px;
+  border: 2px dashed #6a72b8;
+}
+
+.lb-id {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.lb-name {
+  color: #fff;
+  font: 500 1.1875rem/1.1 var(--pixel);
+  overflow-wrap: anywhere;
+}
+
+a.lb-name {
+  color: #fff;
+  padding: 0.1rem 0;
+  text-decoration: none;
+}
+
+a.lb-name:hover {
+  text-decoration: underline;
+}
+
+.lb .mark {
+  color: #cfd6ff;
+  font: 1.1875rem/1 var(--term);
+}
+
+.lb .mark::before {
+  width: 12px;
+  height: 12px;
+}
+
+.lb-shield {
+  width: 46px;
+  height: 40px;
+  max-width: none;
+  image-rendering: auto;
+}
+
+.lb-who picture {
+  flex: none;
+  margin-left: auto;
+}
+
+.lb tbody .lb-class {
+  width: 7.3rem;
+  font: 1rem/1.2 var(--body);
+}
+
+.lb-open :is(.lb-name, .lb-class) {
+  color: #a9b0e4;
+}
+
+.lb tbody .lb-badges {
+  width: 13rem;
+}
+
+.lb-icons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lb-icons img {
+  flex: none;
+}
+
+.lb .badge-more {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 28px;
+  color: #fff;
+  font: 1.25rem/1 var(--term);
+}
+
+.lb-unit {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.lb-empty {
+  padding: 1.4rem 0.8rem;
+  color: #cfd6ff;
+  font: 1.375rem/1.2 var(--term);
+  text-align: center;
+}
+
+/* The place that the next computer takes */
+.lb-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+  margin: 0.5rem 0 0.4rem;
+  padding: 0.45rem 0.6rem;
+  border: 2px dashed var(--lime);
+  color: #fff;
+  font: 500 1.1875rem/1.2 var(--pixel);
+}
+
+.lb-next p {
+  flex: 1 1 8rem;
+}
+
+/* A line that has nothing to say yet takes no room, and a screen reader still knows where it is. */
+.lb-hall .statusbar p:empty {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ask {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+}
+
+.ask .acts {
+  margin-top: 0.8rem;
+}
+
+.newcomer {
+  --k: 1.5;
+  flex: none;
+  width: calc(76px * var(--k));
+  height: calc(60px * var(--k));
+  overflow: hidden;
+}
+
+.newcomer .pet {
+  --k: inherit;
+  margin: calc(-24px * var(--k)) 0 0 calc(-10px * var(--k));
+}
+
+/* ---- Everybody plays: a machine for every computer ---- */
+
+#players .lintel {
+  justify-content: center;
+}
+
+.count {
+  display: table;
+  margin: 0 auto;
+  padding: 0.3rem 1rem 0.4rem;
+  font-size: 1.5rem;
+  text-align: center;
+}
+
+.aisle {
+  position: relative;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 var(--edge);
+}
+
+.machines {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.8rem 0.75rem;
+  padding: 1.6rem 0 2.2rem;
+}
+
+/* the room that fifteen computers take, so little moves once they have come */
+.js .waits .machines {
+  align-items: flex-start;
+  min-height: 46rem;
+}
+
+.machines > li {
+  --k: 1;
+  --body: #1f5fc4;
+  --lamp: #bfe6ff;
+  --scene: 4;
+  flex: none;
+  width: 9.4rem;
+}
+
+.machines > :nth-child(8n + 1) { --body: #c62a62; --lamp: #ffd166; --scene: 0; }
+.machines > :nth-child(8n + 2) { --body: #1f7a3a; --lamp: #c8ff8a; --scene: 1; }
+.machines > :nth-child(8n + 3) { --body: #6a3fb5; --lamp: #ffd9f0; --scene: 2; }
+.machines > :nth-child(8n + 4) { --body: #c2410c; --lamp: #ffe08a; --scene: 3; }
+.machines > :nth-child(8n + 6) { --body: #0f7f8c; --lamp: #d8fbff; --scene: 5; }
+.machines > :nth-child(8n + 7) { --body: #8a6a10; --lamp: #fff0a0; --scene: 6; }
+.machines > :nth-child(8n) { --body: #4a6b1c; --lamp: #e2ffb0; --scene: 7; }
+
+/* the cabinet: a painted side, the dark front, and a lit head over it */
+.machines a {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0 0.55rem 0.7rem;
+  background: linear-gradient(90deg, transparent 0.55rem, #1a1430 0.55rem calc(100% - 0.55rem), rgb(12 8 24 / 0.45) 0) var(--body);
+  border: 2px solid #0c0818;
+  border-radius: 6px 6px 0 0;
+  box-shadow: inset 2px 2px 0 var(--lamp), 6px 6px 0 rgb(3 4 24 / 0.5);
+  color: #fff;
+  text-align: center;
+  text-decoration: none;
+}
+
+.cab-name {
+  display: grid;
+  place-content: center;
+  height: 3.1rem;
+  margin: 0 -0.25rem;
+  padding: 0.1rem 0.3rem 0.2rem;
+  overflow-wrap: anywhere;
+  background: var(--lamp);
+  border: solid #0c0818;
+  border-width: 0 2px 4px;
+  box-shadow: 0 0 18px -2px var(--lamp);
+  color: #14082e;
+  font: 500 1.0625rem/1.05 var(--pixel);
+}
+
+/* A name may have 64 letters. Two lines of it show, and the title has the rest. */
+.cab-name bdi {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.cab-screen {
+  position: relative;
+  display: block;
+  height: 6.25rem;
+  overflow: hidden;
+  background: url("/img/arcade/scenes.webp") calc(var(--scene) * 100% / 7) 100% / auto 7rem;
+  border: 5px solid #05040f;
+  box-shadow: 0 0 0 1px #4a4366;
+  image-rendering: pixelated;
+}
+
+.cab-screen .pet {
+  --k: inherit;
+  position: absolute;
+  left: calc(50% - 48px * var(--k));
+  bottom: 9px;
+}
+
+/* the lines of the tube */
+.cab-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(rgb(5 4 15 / 0.22) 0 1px, transparent 1px 3px);
+  border-top: 2px solid rgb(255 255 255 / 0.35);
+}
+
+/* the panel, with its stick and buttons */
+.cab-panel {
+  display: block;
+  height: 1.75rem;
+  margin: 0.35rem -0.25rem 0;
+  background:
+    linear-gradient(#ff4757 0 0) 18% 4px / 14px 10px,
+    linear-gradient(#d6d6e0 0 0) calc(18% + 1px) 10px / 4px 12px,
+    linear-gradient(#ffd93d 0 0) 52% 11px / 12px 6px,
+    linear-gradient(#39ff14 0 0) 68% 11px / 12px 6px,
+    linear-gradient(#46b0ff 0 0) 84% 11px / 12px 6px,
+    linear-gradient(#0c0818 0 0) 52% 15px / 12px 6px,
+    linear-gradient(#0c0818 0 0) 68% 15px / 12px 6px,
+    linear-gradient(#0c0818 0 0) 84% 15px / 12px 6px,
+    linear-gradient(#3b2f5c 70%, #6a5a92 0);
+  background-repeat: no-repeat;
+  border: solid #0c0818;
+  border-width: 2px 0;
+}
+
+.cab-line {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  min-height: 5.6rem;
+  margin: 0.55rem -0.25rem 0;
+  padding: 0.35rem 0.15rem 0.45rem;
+  background: #221a3c;
+  border: 2px solid;
+  border-color: #0c0818 #4a4366 #4a4366 #0c0818;
+  color: #e4deff;
+  font: 1.1875rem/1.05 var(--term);
+  overflow-wrap: anywhere;
+}
+
+/* the name that the maps have for it, where its plate says another */
+.cab-box {
+  display: block;
+  margin: 0.3rem -0.25rem 0;
+  color: #bdb5ea;
+  font: 1.0625rem/1 var(--term);
+  overflow-wrap: anywhere;
+}
+
+/* somebody sleeps here: the lamp is out, and the screen dark */
+.off .cab-name {
+  background: #2c2450;
+  color: #cfcaf0;
+  box-shadow: none;
+}
+
+.off .cab-screen {
+  background-color: #0a0a26;
+  background-blend-mode: luminosity;
+}
+
+.off .cab-screen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(8 8 34 / 0.72);
+}
+
+/* the free machine asks for the next player */
+.cab-free .cab-screen {
+  display: grid;
+  place-content: center;
+  background: #02031a;
+}
+
+.cab-free .cab-screen b {
+  color: var(--lime);
+  font: 500 1.375rem/1.1 var(--pixel);
+  text-shadow: 0 0 10px rgb(57 255 20 / 0.6);
+}
+
+.cab-free a {
+  --body: #178a00;
+  --lamp: var(--lime);
+  box-shadow: inset 2px 2px 0 #d9ffd0, 0 0 26px 4px rgb(57 255 20 / 0.4);
+}
+
+.machines a:hover .cab-name {
+  text-decoration: underline;
+}
+
+/* the carpet that the machines stand on */
+#players::before {
+  background:
+    linear-gradient(rgb(5 6 26 / 0.45), rgb(5 6 26 / 0.45)) 0 100% / 100% 10rem no-repeat,
+    linear-gradient(#6a3fb5 0 0) 0 calc(100% - 10rem) / 100% 4px no-repeat,
+    repeating-linear-gradient(90deg, #3a1f78 0 16px, #4a2790 16px 32px) 0 100% / 100% 10rem no-repeat,
+    var(--wall) 50% 0 / var(--wall-size);
+}
+
+#join-window {
+  width: min(32rem, 100%);
+  margin: 0 auto;
+}
+
+#join-window .window-body {
+  text-align: center;
+}
+
+#join-window .acts {
+  justify-content: center;
+  margin-top: 0.8rem;
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1920px) {
+  .podium {
+    height: 14.4rem;
+  }
+}
+
+/* one board under the other */
+@media (max-width: 1290px) {
+  .scores {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lintel.marquee .neon {
+    font-size: 2.5rem;
+  }
+}
+
+@media (max-width: 1100px) {
+  .machines {
+    column-gap: 0.4rem;
+  }
+
+  .machines > li {
+    width: 9.2rem;
+  }
+}
+
+@media (max-width: 960px) {
+  /* the badges stand in two lines, so the names have room */
+  .lb tbody .lb-badges {
+    width: 7.9rem;
+  }
+
+  .lb-icons {
+    flex-wrap: wrap;
+  }
+
+  .marquee {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    padding-top: 6rem;
+  }
+
+  .lintel.marquee .neon {
+    grid-area: 1 / 1;
+    margin: 0;
+    font-size: 2.25rem;
+  }
+
+  .podium {
+    grid-area: 2 / 1;
+  }
+}
+
+@media (max-width: 700px) {
+  .marquee {
+    gap: 0.6rem;
+    padding: 5rem 0 0;
+  }
+
+  .lintel.marquee .neon {
+    font-size: 1.5rem;
+  }
+
+  .podium {
+    --k: 1;
+    width: 100%;
+    height: 11.9rem;
+  }
+
+  .block {
+    gap: 0.2rem;
+    padding: 0.6rem 0.15rem 0;
+  }
+
+  .block b {
+    font-size: 1.875rem;
+  }
+
+  .step-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 1rem;
+    line-height: 1.05;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .step[data-place="1"] {
+    --high: 5.9rem;
+  }
+
+  .step[data-place="2"] {
+    --high: 5.2rem;
+  }
+
+  .step[data-place="3"] {
+    --high: 4.7rem;
+  }
+
+  .lb-screen {
+    margin: 5px;
+    padding: 0.5rem 0.35rem;
+  }
+
+  /* a row becomes a slip */
+  .lb,
+  .lb tbody {
+    display: block;
+  }
+
+  .lb thead {
+    display: none;
+  }
+
+  .lb tbody tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: 2rem minmax(0, 1fr);
+    align-items: center;
+    margin-top: 5px;
+    padding: 0.15rem 0.4rem 0.5rem 0.3rem;
+    background: #0a0c30;
+    border: 1px solid var(--line, #262b66);
+    border-left: 6px solid var(--line, #3b4190);
+  }
+
+  .lb tbody tr:hover {
+    background: #171b56;
+  }
+
+  .lb tbody :is(td, th),
+  .lb tbody tr > :is(:first-child, :last-child) {
+    width: auto;
+    height: auto;
+    padding: 0;
+    background: none;
+    border: 0;
+  }
+
+  .hall tbody :is(.lb-class, .lb-badges) {
+    grid-column: 2;
+    width: auto;
+    padding-top: 0.35rem;
+  }
+
+  .lb tbody .lb-badges:empty {
+    display: none;
+  }
+
+  .lb-icons {
+    flex-wrap: nowrap;
+  }
+
+  .lb-mark {
+    position: absolute;
+    right: 0.4rem;
+    bottom: 0.5rem;
+  }
+
+  .scoring tbody tr {
+    grid-template-columns: 2rem minmax(5.8rem, auto) minmax(0, 1fr);
+    column-gap: 0.4rem;
+  }
+
+  .scoring tbody th {
+    grid-column: 2 / -1;
+  }
+
+  .scoring tbody .lb-figure {
+    padding: 0.35rem 0 0;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .scoring tbody .lb-figure:nth-child(3) {
+    grid-column: 2;
+  }
+
+  .scoring tbody .lb-figure:nth-child(5) {
+    grid-column: 2 / -1;
+  }
+
+  .lb-unit {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    color: #cfd6ff;
+  }
+
+  .ask {
+    gap: 0.8rem;
+  }
+
+  .newcomer {
+    --k: 1;
+  }
+
+  .confetti {
+    inset: 0;
+  }
+
+  /* the two who cheer stand close, so the edge of the screen cuts neither */
+  #players .lintel {
+    gap: 0;
+  }
+
+  .cheer {
+    margin-right: -1.1rem;
+  }
+
+  .sign + .cheer {
+    margin: 0 0 0 -1.1rem;
+  }
+
+  /* the machines stand in one row, which slides */
+  .aisle {
+    padding: 0;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    scroll-padding: 0 0.75rem;
+  }
+
+  .machines {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    column-gap: 0.75rem;
+    width: max-content;
+    padding: 1.2rem 0.75rem 1.8rem;
+  }
+
+  .machines > li {
+    width: 9.4rem;
+    scroll-snap-align: start;
+  }
+
+  .js .waits .machines {
+    min-height: 23rem;
+  }
+
+  /* until then, or the free machine would hold the aisle to its end */
+  .waits .aisle {
+    scroll-snap-type: none;
+  }
+}
+
+@media (max-width: 374px) {
+  .cheer {
+    display: none;
+  }
+
+  .count {
+    text-wrap: balance;
+  }
+
+  .seat {
+    --k: 0.75;
+  }
+
+  .lb-who {
+    gap: 0.4rem;
+  }
+
+  .scoring tbody .lb-figure:nth-child(n) {
+    grid-column: 2 / -1;
+  }
+}
+
+@media (forced-colors: active) {
+  .cab-screen,
+  .cab-panel,
+  .block,
+  .seat {
+    forced-color-adjust: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .confetti::before {
+    animation: confetti 9s linear infinite;
+  }
+
+  .step[data-place="1"] .pet,
+  .lb-row:nth-child(3n + 2) .pet,
+  .machines > :nth-child(3n + 2) .pet {
+    animation-delay: -1.4s;
+  }
+
+  .step[data-place="3"] .pet,
+  .lb-row:nth-child(3n) .pet,
+  .machines > :nth-child(3n) .pet {
+    animation-delay: -2.2s;
+  }
+
+  /* whoever one points at jumps */
+  .winner:hover,
+  .lb-row:hover .seat {
+    animation: hop 0.5s steps(5) 2;
+  }
+
+  .machines a:hover .cab-screen .pet {
+    animation: pet 3.2s steps(8) infinite, hop 0.5s steps(5) 2;
+  }
+
+  .cab-free .cab-screen b {
+    animation: ask 1.4s steps(1) infinite;
+  }
+
+  .cheer {
+    animation-duration: 2.4s;
+  }
+
+  @keyframes confetti {
+    to {
+      transform: translateY(192px);
+    }
+  }
+
+  @keyframes hop {
+    50% {
+      transform: translateY(-10px);
+    }
+  }
+
+  @keyframes ask {
+    60% {
+      opacity: 0.25;
+    }
+  }
+}

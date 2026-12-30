@@ -3,6 +3,11 @@
 Date: 2026-12-11. Status: approved approach (Sev, 2026-12-11); design awaiting Sev's review.
 
 Update 2026-12-11: Sev moved the Genesis Member deadline to the end of 31 December 2026, Vancouver time. The text below keeps the earlier 16 December date as history.
+
+Update 2026-12-23: eleven more rule badges and new art for the modality stickers (#407), after April's badge sheets (#148). See "The first set from April's sheets" below. Later that day three badges for speed, calls without a failure and time online joined them (#392). See "Performance badges" below.
+
+Update 2026-12-29: First Light, for the computers that join from 1 January to 31 March 2027 (ADR 0098). See "The badges for the day of joining" below.
+
 ## Intent
 
 Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-1990s look, reusable across the project, and badges awarded to producers on their cards. Ryan's two mock-ups ("Community Membership Badges" and "Pixel Icon Library") set the look. The badges recognise what a producer has contributed, from data the site records, and the room sees them at the Vancouver AI Meetup on Wednesday 16 December 2026. Badges for every person, consumers included, need a person record first and are issue #27.
@@ -61,11 +66,11 @@ Sev wants a standard library of pixel icons and 88×31 badges in Ryan's late-199
 
 | id | Label | Kind | How it is earned |
 |---|---|---|---|
-| compute-provider | Compute Provider | rule | The box answered its first call (a 2xx ledger row). |
+| compute-provider | Compute Provider | rule | The box answered its first call made with a key other than its own. |
 | genesis-member | Genesis Member | rule | The box was enrolled by the end of 16 December 2026, Vancouver time. |
 | gpu-contributor | GPU Contributor | rule | The box's card reports a GPU. |
 | network-node | Network Node | rule | The box has been online for 24 hours in total. |
-| public-ai-supporter | Public AI Supporter | rule | The box has answered 100 calls. |
+| public-ai-supporter | Public AI Supporter | rule | The box has answered 100 calls made with keys other than its own. |
 | eow-founder | EoW Founder | admin | Granted by the Foundation. |
 | community-builder | Community Builder | admin | Granted by the Foundation. |
 
@@ -119,12 +124,56 @@ Chosen for the awards (plan Task 3, 11 December 2026):
 
 Chosen for the display (plan Task 4, 11 December 2026):
 
-- **Cards.** `/api/boxes` and `/api/boxes/{name}` carry `badges`: id, label, how_earned, awarded_at, image and image_2x, in award order, revoked ones left out. They are read with the card's other whole-table figures, at most once every 2 seconds. A test box's card carries none, though the rules award test boxes as any other, and an award of a badge the manifest no longer lists is left out. The dashboard sets the row as the card's first fact at 88×31, the 2x file on dense screens, and hides it when the box holds none. Each badge links to `/badges?box=<name>#<id>`; its accessible name and tooltip read "Compute Provider. The box answered its first call (a 2xx ledger row). Awarded 11 December 2026."
+- **Cards.** `/api/boxes` and `/api/boxes/{name}` carry `badges`: id, label, how_earned, awarded_at, image and image_2x, in award order, revoked ones left out. They are read with the card's other whole-table figures, at most once every 2 seconds. A test box's card carries none, though the rules award test boxes as any other, and an award of a badge the manifest no longer lists is left out. The dashboard sets the row as the card's first fact at 88×31, the 2x file on dense screens, and hides it when the box holds none. Each badge links to `/badges?box=<name>#<id>`; its accessible name and tooltip read "Compute Provider. The box answered its first call made with a key other than its own. Awarded 11 December 2026."
 - **Recent Activity.** A `badge_awarded` event carries the box, the badge's id and its label; the note, the source and the location stay out. Its line reads "sevslaptop received the Compute Provider badge". The site's wording rules keep the word "earn" out of every file in web/ (`TestPageCopy`), so the line says received. Badge events keep the 24-hour window of box events and hide test and disabled boxes.
 - **`/api/badges`.** The library in manifest order: id, label, kind, how_earned, image, image_2x and image_4x. It names no box.
 - **`/badges`.** Two windows. Badges: each entry has its image at 176×62 (the 4x file on dense screens), its label, a "Rule badge" or "Foundation badge" tag, the how-earned sentence, and the embed code with Copy. Icon library: read from `icons.json`, grouped in this design's order, each master at 96 px with its alt text and id. Task 1 drew no skyline banner, so the page has none.
 - **Embed code.** `<a href="<site>/dashboard#<name>"><img src="<site>/img/badges/<id>.png" width="88" height="31" alt="<label>"></a>`, where `<site>` is the page's own origin: `https://communitytokens.org` in production, where www redirects. The link is `/dashboard#<name>`, the card address the agent prints and the dashboard scrolls to. The plan's `#box-<name>` is the card element's own id, which `scrollToCard` leaves to the browser, and the browser looks for it before the cards arrive, so that link opens the dashboard at the top. Without `?box=`, or with a value that is no box name, the code holds YOUR-BOX in its place.
 - **Nav.** The landing page's menu bar and the dashboard's buttons link to `/badges`.
+
+## The first set from April's sheets
+
+Added 23 December 2026 (#407). April designed the sheets, and Sev approved this set and its artwork on 23 December 2026; April's own review is still to come. Each icon is redrawn by hand (`tools/art/README.md`). The nine earlier badges keep their images, labels, ids and rules.
+
+| id | Rule | Reads | On record since |
+|---|---|---|---|
+| ai-worker | 1,000 counted calls | the ledger and the journal | the first call |
+| image-generator, video-generator, voice-generator, transcribe-bot | a counted call of that kind | `usage.media_kind`, which the gateway sets from the answer it relayed | the release that brought media units (13 December 2026); a recording of unknown length, this release (ADR 0014) |
+| cuda-runner | an NVIDIA GPU, and a counted call | the card: `gpu_vendor`; on a card from an older agent, a GPU named on Linux or Windows, where nvidia-smi was the one source | the first enrollment |
+| multi-gpu-operator | two or more GPUs, and a counted call | the card's count, read as the shared totals read it | the first enrollment |
+| memory-contributor | 64 GB of memory or more, and a counted call | the card's figure: 64, or 62 on Linux | the first enrollment |
+| seed-recruiter, network-weaver, growth-ambassador | 3, 10 and 15 activated referrals | `boxes.referred_by`, counted as Friend Bringer counts it | the invite link (13 December 2026), and the invites that owners make (28 December 2026, ADR 0086) |
+
+- **Dates.** Each badge dates from the moment its rule was first met. A hardware badge needs two facts, so it dates from the later: the Confirm of the first enrollment whose card shows the hardware, or the first counted call. Hardware that arrived with a later card dates from the check that found it. The start sweep awards what the records already show.
+- **Memory.** The Linux kernel keeps some memory back and reports the rest, so a Linux computer with 64 GB fitted shows 62 or 63 GB on its card. It counts from 62; macOS and Windows count from 64.
+- **GPU errors.** nvidia-smi can print an error in place of a list, and agents up to 0.1.21 sent that text as a GPU. CUDA Runner and Multi-GPU Operator count the GPUs left once those texts are out (`proto.NVIDIAError`). From 0.1.22 the agent drops them, and all output of an nvidia-smi that exits with an error. GPU Contributor's rule stays as it was.
+- **Words.** A counted call is one made with a key other than the box's own, the owner key its producer got at enrollment. The sentences say that and no more: a producer who calls their own box with a second key counts too, and the gateway cannot tell.
+- **Recordings.** A transcription counts once the gateway sees a transcript, with or without a length. Two kinds stay off the record: streamed transcripts and JSON answers over 1 MiB, which the gateway cannot check. Rows from before this release with no length carry no kind, and what they were cannot be recovered.
+- **Left out.** Compute Novice has Compute Provider's rule, the first counted call. Compute Pooler needs a record of which calls the pool sent, and the ledger row is the same for a pool call and a direct one. RDNA Runner and Xe Runner need an AMD or Intel GPU the agent detected, and the agent looks for NVIDIA's on Linux and Windows and reads a Mac's by name alone. The performance badges came next (#392), in the section after this one.
+- **Media badges and stickers.** A sticker says what a box can do now and goes when the box stops offering it. A media badge says the box did it, with the day, and stays. Stickers have cut corners, a dithered ground and a bold label, and stand under "Can do"; badges are square and stand under "Badges".
+- **Stickers.** Chat Buddy, Pixel Creator, Sound Crafter and Film Maker replace the four 98 designs. Ids, file names, sizes, labels and meaning stay, so cards, the README and embedded images show the new art.
+- **Reads.** The rules run after every served call on the store's one connection, so the gateway keeps a tally of each box's counted calls in memory (`internal/gateway/tallies.go`): when the earliest 1,000 finished, and the first of each media kind. It walks a box's calls once after it starts, 5,000 at a time, and then reads only the journal rows written since the last check. A check after a call reads one page at most, about 4 ms. The start sweep reads on to the end, and the 10-minute sweep picks up whatever a check missed. The recruiting rules read each friend's tally, and wait while one is still being read, so their dates are right.
+- **Transcribe Bot's B.** The label font's B reads as a G in "Bot". That label sets a B with square corners. The nine earlier badges keep the font's.
+- **Many badges.** A card shows 8 badges and a leaderboard row 6 icons. A box that holds more shows the first by `show_order`, still in award order, then a link, "+4 more", to its hero profile, which shows every badge. The order puts the Foundation's badges first, then Genesis Member, then the hardest to come by; a badge that another on the same count goes beyond comes after it. A player's class on the leaderboard comes from the same badges as before.
+
+## Performance badges
+
+Added 23 December 2026 (#392). Sev approved the three rules and the plan (`docs/superpowers/plans/2026-12-23-performance-badges.md`); April's review of the artwork is still to come. ADR 0059 records what they tell the public: the badge and when it was awarded, with no figure. The page shows the day beside the badge; the API and Recent Activity show the moment.
+
+| id | Label | Rule | Reads |
+|---|---|---|---|
+| speed-tuner | Speed Tuner | Of the box's last 100 served chats that report their tokens, at least 90 took 10 seconds or less for a standard answer of 300 tokens | the ledger, through the score's reader |
+| clean-streak | Clean Streak | 100 calls in a row served, with no failure of the box between them | the same |
+| uptime-hero | Uptime Hero | Online for at least 95% of the time over 7 days in a row | `connections` |
+
+- **Fairness.** The 100 calls of the first two come from at least 3 keys. The box's own calls and test calls are left out. An image, speech or video box can hold Clean Streak and Uptime Hero.
+- **A standard answer** weighs a call's time by its length, as ADR 0058 does. The time runs from the box's slot, so the queue is outside it.
+- **A streak** ends at a failure through the box, one the pool covered included, and at a row from before failures were recorded. A cancelled or abandoned chat, a 429 and a caller's bad request leave it as it is.
+- **Seven days** all lie after the box was enrolled, and overlapping connections count once.
+- **Dates.** Each badge dates from the end of the call, or of the 7 days, that first met its rule. The rules follow the score's last read of the ledger, and the 10-minute sweep picks up what a check after a call missed.
+- **Order.** On a full card the three stand after AI Worker and ahead of the hardware badges.
+- **Artwork.** The speed gauge, the shield and the heartbeat monitor, drawn by hand (`tools/art/README.md`). The faces are teal, cobalt and purple.
+- **Left out.** Good Handoff needs a record the ledger lacks. Back Online would tell the public that a box had done badly.
 
 ## Calls made for Sev to check
 
@@ -135,3 +184,34 @@ Chosen for the display (plan Task 4, 11 December 2026):
 - The embed code links to `/dashboard#<name>`, the address that reaches the card, where the plan wrote `#box-<name>`.
 - Wallet, coin and chain icons and the personal name badges wait for #1, #6 and #27.
 - GPU Contributor's layout. "Contributor" is 63 pixels wide in the label font, and the column beside the 24-pixel icon holds 57. The composer sets that line across the badge under the graphics card and lifts the card to the top of the face; the other six badges set both lines beside the icon. A label whose lines fit the column would match the rest.
+
+## The page in the frame
+
+Added 28 December 2026. `/badges` stands in the frame of all pages (ADR 0082), in the look that Sev approved that day.
+
+- **Your first day.** A case of its own holds what a computer can have on the day it joins: Genesis Member, Compute Provider and GPU Contributor, each with what its owner does for it, beside the way to the form. The lines there promise what the rules give: ct-agent finds the graphics chip of every Mac, and on Linux and Windows an NVIDIA card alone.
+- **The last day.** `/api/badges` gives Genesis Member two more fields, from its rule: `last_day`, such as 2026-12-31, and `over` once that day has passed in Vancouver. From then on the badge lies on a shelf with the words "Its last day was 31 December 2026". Since ADR 0098 both badges for the day of joining have the two fields.
+- **Shelves.** The other rule badges lie on four shelves: Kinds of work, Steady work, Strong machines, Good company. `TestBadgeShelves` holds each rule badge to one place, and a badge that the page lacks shows on a last shelf.
+- **One window for the code.** A press on a badge shows its embed code in "Code for your site": beside the cases on a screen over 1100 px, and under the badge on a smaller one and in the case in front. `/badges#<id>` picks that badge or sticker, and `?box=` puts the box's name in the code, as before.
+- **The cases are parts.** `web/cases.css` and `web/cases.js` draw a case, its shelves and a badge on its cushion for any page in the frame. The tiles, the cushions and the star are in `web/img/cases/`.
+- **Pictures wait.** Each picture below the first case loads as somebody comes near.
+- **Three answers, three messages.** Badges, stickers and icons load apart. Each says while it waits, and after a failure says why and has a button to try again.
+- **The sentences of two badges.** Compute Provider and Public AI Supporter said "its first call (a 2xx ledger row)" and "100 calls". The gateway counts calls made with a key other than the box's own, so both sentences say that now, here, on the cards and in `badges.json`. The line on what a box's own key is stands over the rule badges, whose labels name it.
+
+## The badges for the day of joining
+
+Added 29 December 2026 (ADR 0098).
+
+| id | Label | Kind | How it is earned |
+|---|---|---|---|
+| genesis-member | Genesis Member | rule | The box was enrolled by the end of 31 December 2026, Vancouver time. |
+| first-light | First Light | rule | The box joined between 1 January and 31 March 2027, Vancouver time. |
+
+- **The look.** First Light is an arched window that looks out on the sun between the Lions, the two
+  peaks north of Vancouver, on a face of deep night blue.
+  Genesis Member keeps its laurel on black.
+- **The place.** `/badges` has the one that can be had today in the case for the first day. In `show_order` both stand
+  after the Foundation's badges, Genesis Member ahead.
+- **The day of an award.** The Hero Profile and the dashboard's cards write it as the day in Vancouver, for every reader.
+- **The days.** `web/badges.js` names both in its case and on the shelf "From the first days". `/api/badges` says
+  which of them it lists today and which day is over.

@@ -13,6 +13,7 @@ import (
 // valid speakers (bunny, bear, critter, wizard) update the live ephemeral bubble, rate-limit rapid
 // posts, sanitize newlines/bidi/length, and never write to SQLite.
 func TestBanterLiveAndAuth(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	apr := e.enroll("apr", testCard("apr-host"), "April Rig")

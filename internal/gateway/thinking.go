@@ -1,10 +1,13 @@
 package gateway
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/past5/communitytokens.org/internal/proto"
 )
@@ -17,7 +20,21 @@ import (
 type ChatLimits struct {
 	Answer   int // the answer cap: the most tokens a call that does not think gets
 	Thinking int // the limit for a call that thinks; 0 raises nothing
+
+	Worked bool                         // nobody set Thinking, so each call's limit is worked out (room)
+	facts  func(proto.Model) modelFacts // what the gateway knows of a model on the box; nil is nothing
 }
+
+// modelFacts is what the gateway has found out about one model on one box, beside its card.
+type modelFacts struct {
+	reasons bool    // it has reasoned on a call judged not to think
+	quiet   bool    // but not on the latest calls that did not ask for it
+	speed   float64 // the answer tokens a second it writes; 0 while unmeasured
+}
+
+// judged is what the gateway made of one call: whether its caller asked for thinking, and whether
+// the model will think.
+type judged struct{ asked, thinks bool }
 
 // Request fields that speak of thinking.
 const (
@@ -34,15 +51,19 @@ var (
 	unswitchedNameRE = regexp.MustCompile(`coder|instruct|thinking|embed|rerank`)
 	// alwaysThinksRE matches the lower-cased names of models that think on every call. On Ollama
 	// gpt-oss and DeepSeek-R1 do so with "think": false too.
-	alwaysThinksRE = regexp.MustCompile(`deepseek-?r1|qwq|gpt-?oss|glm-?5\.3|minimax-?m2|thinking|reasoning`)
+	alwaysThinksRE = regexp.MustCompile(`deepseek-?r1|qwq|gpt-?oss|glm-?5\.3|minimax-?m2|glimmer|thinking|reasoning`)
+	// lowEffortOffRE matches always-thinking models that ignore enable_thinking=false and "none"
+	// across LM Studio/MLX/Ollama, but accept reasoning_effort="low" to keep thinking brief.
+	lowEffortOffRE = regexp.MustCompile(`glimmer`)
 )
 
-// thinkSwitch is how one model's thinking is set. At most one of off, variable and none is set; the zero
+// thinkSwitch is how one model's thinking is set. At most one of off, variable, none and always is set; the zero
 // value is a model whose switch nobody knows.
 type thinkSwitch struct {
 	off      map[string]json.RawMessage // the fields that turn thinking off
 	variable string                     // or the chat template variable that sets it
 	none     bool                       // or the model has no switch
+	always   bool                       // or it has none and thinks on every call
 	proven   bool                       // ct-agent saw the switch work; ThinkOff is no proof, since some Ollama models think through it
 }
 
@@ -53,6 +74,12 @@ func switchOf(m proto.Model, engineName string) thinkSwitch {
 	var off map[string]json.RawMessage
 	if json.Unmarshal(m.ThinkOff, &off) == nil && len(off) > 0 {
 		return thinkSwitch{off: off}
+	}
+	if m.ThinkSwitch == proto.SwitchAlways {
+		return thinkSwitch{always: true}
+	}
+	if m.ThinkSwitch == "" && lowEffortOffRE.MatchString(strings.ToLower(m.Name)) {
+		return thinkSwitch{off: map[string]json.RawMessage{keyEffort: json.RawMessage(`"low"`)}, always: true}
 	}
 	if engineName == proto.EngineOllama {
 		return thinkSwitch{none: true}
@@ -149,22 +176,21 @@ func choicesOf(req, tmpl map[string]json.RawMessage) (fields, vars map[string]ch
 // thinks reports whether the model called name will think on a call, given whether its caller asked
 // for that.
 func (sw thinkSwitch) thinks(name string, asked bool) bool {
-	return asked && !sw.none || !sw.proven && alwaysThinksRE.MatchString(strings.ToLower(name))
+	return sw.always || asked && !sw.none || !sw.proven && alwaysThinksRE.MatchString(strings.ToLower(name))
 }
 
 // shapeThinking puts the caller's choice on thinking in the form of m's switch. A caller who says
 // nothing gets thinking off. A body for a model with no known switch stays as sent, and so does one
-// whose chat_template_kwargs is no object, which the engine answers for. thinks reports whether the
-// model will think on this call.
-func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName string) (thinks bool) {
+// whose chat_template_kwargs is no object, which the engine answers for.
+func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName string) judged {
 	sw := switchOf(m, engineName)
 	var tmpl map[string]json.RawMessage
 	object := req[keyTemplate] == nil || json.Unmarshal(req[keyTemplate], &tmpl) == nil
 	fields, vars, asked := choicesOf(req, tmpl)
 	none := saysNone(req[keyEffort]) || saysNone(field(req[keyReason], "effort"))
-	thinks = sw.thinks(m.Name, asked)
+	how := judged{asked: asked, thinks: sw.thinks(m.Name, asked)}
 	if sw.off == nil && sw.variable == "" || !object {
-		return thinks
+		return how
 	}
 
 	// The caller's own "on" stays for a switch that is a request field, with its level.
@@ -201,7 +227,100 @@ func shapeThinking(req map[string]json.RawMessage, m proto.Model, engineName str
 			req[keyEffort] = json.RawMessage(`"none"`)
 		}
 	}
-	return thinks
+	return how
+}
+
+// maxSights bounds sights, whose keys come from the cards agents send. A model dropped for another
+// is seen again at its next answer.
+const maxSights = 1024
+
+// quietAfter is how many plain answers in a row end the room of calls that did not ask to think.
+const quietAfter = 3
+
+// sights are the models that reasoned on a call judged not to think, by box: their card says "none",
+// or names a switch that did not work. It holds that fact alone, and none of the reasoning.
+type sights struct {
+	mu   sync.Mutex
+	seen map[boxModel]sight
+}
+
+type sight struct {
+	stamp cardStamp // when it was seen; another one ends the sight
+	quiet int       // plain answers since, in a row, to calls that did not ask to think
+}
+
+// cardStamp is a hash of what a card says of a model and the engine that serves it. It leaves out the
+// context, which can change each time the engine loads the model.
+type cardStamp [sha256.Size]byte
+
+func stampOf(m proto.Model, e proto.EngineInfo) cardStamp {
+	m.ContextLength, m.ContextLabel = 0, ""
+	b, _ := json.Marshal([]any{m, e.Name, e.Version})
+	return sha256.Sum256(b)
+}
+
+// look is what was seen of a model whose card now gives stamp.
+func (s *sights) look(k boxModel, stamp cardStamp) modelFacts {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.seen[k]
+	if !ok || v.stamp != stamp {
+		delete(s.seen, k)
+		return modelFacts{}
+	}
+	return modelFacts{reasons: true, quiet: v.quiet >= quietAfter}
+}
+
+// note takes in what m saw of one chat's answer.
+func (s *sights) note(k boxModel, m *meter) {
+	reasoned, known := m.sawReasoning()
+	if !known {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.seen[k]
+	ok = ok && v.stamp == m.req.stamp
+	switch {
+	case reasoned && !ok && !m.req.judged.thinks:
+		v = sight{stamp: m.req.stamp}
+	case !ok || m.req.judged.asked:
+		return
+	case reasoned:
+		v.quiet = 0
+	default:
+		v.quiet = min(v.quiet+1, quietAfter)
+	}
+	if s.seen == nil {
+		s.seen = map[boxModel]sight{}
+	}
+	if _, held := s.seen[k]; !held && len(s.seen) >= maxSights {
+		for old := range s.seen {
+			delete(s.seen, old)
+			break
+		}
+	}
+	s.seen[k] = v
+}
+
+// writeTime is how long a call that thinks may write for. The hub cuts a call off at 10 minutes and
+// its answer is lost, so 2 are left for reading the prompt and for a slower stretch.
+const writeTime = 8 * time.Minute
+
+// room is the limit for a call that thinks on m, which writes speed tokens a second, before the
+// prompt is counted (giveRoom). A limit worked out is what m writes in writeTime, and at least the
+// answer cap. It passes Thinking, four times that cap, only when m's context is one the engine
+// serves: a model's maximum can be more than the engine holds. Without a speed or a context it is
+// Thinking.
+func (lim ChatLimits) room(m proto.Model, speed float64) int {
+	if !lim.Worked || m.ContextLength <= 0 || speed <= 0 {
+		return lim.Thinking
+	}
+	most := lim.Thinking
+	if m.ContextLabel == "served" {
+		most = maxTokensCeiling
+	}
+	return max(int(min(speed*writeTime.Seconds(), float64(most))), lim.Answer)
 }
 
 // contextSpare is the context left free beside the prompt and the answer, for the chat template's
@@ -220,17 +339,21 @@ var (
 )
 
 // giveRoom raises the limit of a call that thinks to limit, so the reasoning leaves room for the
-// answer. A model whose context is known gets what the prompt leaves of it (promptTokens). A call
-// whose own limit is higher keeps it. llama-server also takes a limit on the reasoning alone, which
-// keeps the answer at the length the caller asked for.
-func giveRoom(req map[string]json.RawMessage, m proto.Model, engineName string, limit int) {
+// answer. A model whose context is known gets what the prompt leaves of it (promptTokens). Above
+// usual, the limit of a box nobody measured, the prompt counts for a third more, since some
+// tokenizers read random letters, as in base64, as up to a quarter more tokens than promptTokens
+// does. A call whose own limit is higher keeps it. llama-server also takes a limit on the reasoning
+// alone, which keeps the answer at the length the caller asked for.
+func giveRoom(req map[string]json.RawMessage, m proto.Model, engineName string, limit, usual int) {
 	own := tokenCount(req["max_tokens"])
 	if n := tokenCount(req["max_completion_tokens"]); n > 0 {
 		own = min(own, n)
 	}
 	room := limit
 	if m.ContextLength > 0 {
-		room = min(room, m.ContextLength-promptTokens(req)-contextSpare)
+		prompt := promptTokens(req)
+		left := m.ContextLength - prompt - contextSpare
+		room = min(room, max(min(left, usual), left-prompt/3))
 	}
 	if room <= own {
 		return
@@ -290,14 +413,14 @@ func halfTokens(text []byte) int {
 }
 
 // thinkingTokensOf reads a thinking_tokens setting under an answer cap: "off" is 0, which raises
-// no limit, a whole number from 1 to maxTokensCeiling is itself, and anything else, unset
-// included, is four times the answer cap, at most maxTokensCeiling.
-func thinkingTokensOf(v string, answer int) int {
+// no limit, and a whole number from 1 to maxTokensCeiling is itself. Anything else counts as unset
+// and is four times the answer cap, at most maxTokensCeiling, from which room works a limit out.
+func thinkingTokensOf(v string, answer int) (limit int, set bool) {
 	if v == "off" {
-		return 0
+		return 0, true
 	}
 	if n := boundedSetting(v, 1, maxTokensCeiling); n > 0 {
-		return n
+		return n, true
 	}
-	return min(4*answer, maxTokensCeiling)
+	return min(4*answer, maxTokensCeiling), false
 }

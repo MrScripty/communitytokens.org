@@ -277,8 +277,8 @@ func detectOllama(ctx context.Context, base string) (proto.EngineInfo, []proto.M
 
 // The labels of a model's ContextLength.
 const (
-	ContextServed  = "served"        // the context Ollama serves the model with
-	ContextMaximum = "model maximum" // the longest context the model takes; Ollama may serve less
+	ContextServed  = "served"        // the context the engine serves the model with
+	ContextMaximum = "model maximum" // the longest context the model takes; the engine may serve less
 )
 
 // loadedModels reads /api/ps: the context each loaded model was loaded with, and the set of
@@ -408,6 +408,7 @@ func parameterCount(mi map[string]json.RawMessage) string {
 //	llama-server (ggml-org/llama.cpp, tools/server/README.md): each /v1/models entry has
 //	"owned_by": "llamacpp"; GET /props has default_generation_settings.n_ctx, the context the
 //	server runs with, and model_path.
+//	LM Studio: /v1/models gives no context; ListedContexts reads it from LM Studio's own list.
 func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo, []proto.Model, error) {
 	var list struct {
 		Data []struct {
@@ -465,6 +466,7 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 			info.Version = ver
 		}
 	}
+	contexts := ListedContexts(ctx, info)
 	models := make([]proto.Model, 0, len(list.Data))
 	for _, d := range list.Data {
 		m := proto.Model{Name: d.ID}
@@ -482,9 +484,63 @@ func detectOpenAI(ctx context.Context, base, fallback string) (proto.EngineInfo,
 		if n > 0 {
 			m.ContextLength, m.ContextLabel = n, ContextServed
 		}
+		if c, ok := contexts[d.ID]; ok {
+			m.ContextLength, m.ContextLabel = c.Length, c.Label
+		}
 		models = append(models, m)
 	}
 	return info, models, nil
+}
+
+// Context is a model's context and what the figure is, ContextServed or ContextMaximum.
+type Context struct {
+	Length int
+	Label  string
+}
+
+// ListedContexts reads the context of each model in LM Studio's own list, GET /api/v1/models
+// (lmstudio.ai/docs/developer/rest/list), by the model's key and by the id of each loaded instance:
+// what the instance runs with, the smallest when several are loaded, else the model's maximum. It
+// loads no model. A server no reply names is asked too, since it can be LM Studio on another port.
+// The answer is nil when the engine has no such list.
+func ListedContexts(ctx context.Context, info proto.EngineInfo) map[string]Context {
+	switch info.Name {
+	case proto.EngineOllama, NameVLLM, NameLlama, NameStrata:
+		return nil
+	}
+	var list struct {
+		Models []struct {
+			Key       string          `json:"key"`
+			Max       json.RawMessage `json:"max_context_length"`
+			Instances []struct {
+				ID     string `json:"id"`
+				Config struct {
+					ContextLength json.RawMessage `json:"context_length"`
+				} `json:"config"`
+			} `json:"loaded_instances"`
+		} `json:"models"`
+	}
+	if get(ctx, info.BaseURL, "/api/v1/models", &list) != nil || list.Models == nil {
+		return nil
+	}
+	contexts := map[string]Context{}
+	for _, m := range list.Models {
+		c := Context{wholeNumber(m.Max), ContextMaximum}
+		names := []string{m.Key}
+		for _, i := range m.Instances {
+			names = append(names, i.ID)
+			if n := wholeNumber(i.Config.ContextLength); n > 0 && (c.Label == ContextMaximum || n < c.Length) {
+				c = Context{n, ContextServed}
+			}
+		}
+		if c.Length == 0 {
+			continue
+		}
+		for _, name := range names {
+			contexts[name] = c
+		}
+	}
+	return contexts
 }
 
 // genericHTTPServers are common HTTP runtimes or proxies whose Server header names the web

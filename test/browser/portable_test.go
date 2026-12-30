@@ -173,7 +173,7 @@ func TestChatSaveLoadAndPortablePersonas(t *testing.T) {
 			p.wait("initial reply", `document.querySelector(".convo:not([hidden])").textContent.includes("Hello from the portable community test.")`, 10*time.Second)
 
 			callsBeforeSave := engineCalls.Load()
-			p.click("#options-toggle")
+			p.click(`.task a[href="#options-panel"]`)
 			p.wait("options panel open", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 
 			exportedJSON := captureDownload(t, p, "#save-chat")
@@ -228,7 +228,7 @@ func TestChatSaveLoadAndPortablePersonas(t *testing.T) {
 			}
 
 			// 3. Export Persona (#29): generate summary (hits length -> Continue -> edit -> download).
-			p.click("#options-toggle")
+			p.click(`.task a[href="#options-panel"]`)
 			p.wait("options panel open for persona", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 			p.click("#export-persona")
 			p.wait("persona editor visible", `!document.querySelector("#persona-editor").hidden`, 5*time.Second)
@@ -293,7 +293,7 @@ func TestChatSaveLoadAndPortablePersonas(t *testing.T) {
 			}
 
 			// 5. Save conversation from imported persona, reload, load it -> restores BOTH Harrison contact & turns (#29 AC 9).
-			p.click("#options-toggle")
+			p.click(`.task a[href="#options-panel"]`)
 			p.wait("options open for persona chat save", `!document.querySelector("#options-panel").hidden`, 5*time.Second)
 			personaChatJSON := captureDownload(t, p, "#save-chat")
 			personaChatPath := filepath.Join(tmpDir, "harrison-chat.ctchat.json")

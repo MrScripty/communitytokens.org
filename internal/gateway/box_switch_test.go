@@ -37,6 +37,7 @@ func (e *env) dialRefused(token string) (int, string) {
 
 // TestBoxSwitchUsage: the admin usage lists box-off and box-on.
 func TestBoxSwitchUsage(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{"\n  box-off NAME ", "\n  box-on NAME "} {
 		if !strings.Contains(AdminUsage, line) {
 			t.Errorf("the usage lacks %q:\n%s", line, AdminUsage)
@@ -47,6 +48,7 @@ func TestBoxSwitchUsage(t *testing.T) {
 // TestBoxSwitchRefusals: box-off and box-on name the box they cannot find, and leave a disabled
 // box to disable-box.
 func TestBoxSwitchRefusals(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	for _, cmd := range []string{"box-off", "box-on"} {
 		e.wantAdminError("no box nobody", cmd, "nobody")
@@ -67,6 +69,7 @@ func TestBoxSwitchRefusals(t *testing.T) {
 // The card stays listed, offline, and the ledger keeps the box's rows. box-on lets the same token
 // in again.
 func TestBoxOffAndOn(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	logs := &logLines{}
 	e := newGatewayEnv(t, fc, func(g *Gateway) { g.hub.logf = logs.logf })
@@ -132,6 +135,7 @@ func TestBoxOffAndOn(t *testing.T) {
 // answers 503 "box offline" with a 503 ledger row, as for any offline box, and the pool sends the
 // box no call. box-on routes calls to it again.
 func TestBoxOffRoutesNoCalls(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	key := issueConsumerKey(t, e)
 	chat := string(unifiedChatBody("qwen3:8b"))
@@ -208,6 +212,7 @@ func TestBoxOffRoutesNoCalls(t *testing.T) {
 // 503 "box offline" with a 503 ledger row once the slot frees, and the box's agent never sees it.
 // This holds for the box host and for the pool's queue.
 func TestBoxOffQueuedCalls(t *testing.T) {
+	t.Parallel()
 	for _, route := range []string{"box host", "pool"} {
 		t.Run(route, func(t *testing.T) {
 			e := newGatewayEnv(t, nil)
@@ -274,6 +279,7 @@ func TestBoxOffQueuedCalls(t *testing.T) {
 // box is switched off, the pool answers them 503 "box offline" and sends the box nothing; box-on
 // lets them through again.
 func TestBoxOffVideoFollowUp(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	key := issueConsumerKey(t, e)
 	c := unifiedCard("vid-h", []string{"ltx-video"}, []string{"videos"})
@@ -319,6 +325,7 @@ func TestBoxOffVideoFollowUp(t *testing.T) {
 // TestBoxOffSurvivesReenrollment: enrolling the box again keeps it switched off, so the agent's
 // new token is refused too until box-on.
 func TestBoxOffSurvivesReenrollment(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("studio-host")
 	first := e.enroll("studio", card, "")

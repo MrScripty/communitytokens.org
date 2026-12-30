@@ -23,6 +23,11 @@ func newRateWindow(keep time.Duration) *rateWindow {
 // perMinute hits in the last minute and, when perDay is above 0, fewer than perDay hits inside
 // keep. Once a minute it forgets every id whose hits have all left keep.
 func (w *rateWindow) allow(id string, now time.Time, perMinute, perDay int) bool {
+	return w.wait(id, now, perMinute, perDay) == 0
+}
+
+// wait is allow, and says how long id waits until the window has room: 0 when the hit was recorded.
+func (w *rateWindow) wait(id string, now time.Time, perMinute, perDay int) time.Duration {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if now.Sub(w.swept) >= time.Minute {
@@ -32,15 +37,18 @@ func (w *rateWindow) allow(id string, now time.Time, perMinute, perDay int) bool
 		w.swept = now
 	}
 	hs := w.prune(id, now)
-	minute := 0
-	for j := len(hs) - 1; j >= 0 && now.Sub(hs[j]) < time.Minute; j-- {
-		minute++
+	var wait time.Duration
+	if i := len(hs) - perMinute; i >= 0 {
+		wait = time.Minute - now.Sub(hs[i])
 	}
-	if minute >= perMinute || perDay > 0 && len(hs) >= perDay {
-		return false
+	if i := len(hs) - perDay; perDay > 0 && i >= 0 {
+		wait = max(wait, w.keep-now.Sub(hs[i]))
+	}
+	if wait > 0 {
+		return wait
 	}
 	w.hits[id] = append(hs, now)
-	return true
+	return 0
 }
 
 // prune drops id's hits that have left keep and returns the rest; an id left with none is

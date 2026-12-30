@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,7 +67,9 @@ func waitOut(t *testing.T, out *syncBuf, s string) {
 // /api/chat. It exists only in tests. A chat whose first message is "endless" streams until its
 // caller goes away; one whose first message is "stall" sends nothing until its caller goes away,
 // as a model still reading a long prompt does; one whose first message is "crash" answers 500 with
-// Ollama's error. nativeChat describes the other words /api/chat knows.
+// Ollama's error; one whose first message is "retry-after <status> <value>" answers that status
+// with that Retry-After header, on both chat paths (retryAfterAnswer). nativeChat describes the
+// other words /api/chat knows.
 type stubEngine struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
@@ -81,6 +84,7 @@ type stubEngine struct {
 	numCtx  atomic.Int32 // num_ctx in Qwen4's /api/show parameters; 0 sets none, as Ollama ships it
 	psCtx   atomic.Int32 // Qwen4 loaded per /api/ps with this context; 0 is not loaded
 	psSmall atomic.Bool  // /api/ps leaves qwen2.5 out, as after Ollama unloaded it
+	noQwen4 atomic.Bool  // /api/tags and /v1/models leave Qwen4 out, as before it is pulled or after it is removed
 	// The start check (POST /api/chat with no model): checkDrops of them have their connection
 	// closed with no answer, and checkSlow of them answer after 400 ms.
 	checkDrops, checkSlow atomic.Int32
@@ -114,9 +118,12 @@ func newStubEngine(t *testing.T) *stubEngine {
 		_, _ = io.WriteString(w, `{"version":"`+cmp.Or(v, "0.40.21")+`"}`)
 	})
 	m.HandleFunc("GET /api/tags", func(w http.ResponseWriter, r *http.Request) {
+		qwen4 := `{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},` + "\n"
+		if e.noQwen4.Load() {
+			qwen4 = ""
+		}
 		_, _ = io.WriteString(w, `{"models":[
-{"name":"qwen4:35b-a3b","details":{"parameter_size":"56.8B","quantization_level":"nvfp4"}},
-{"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
+`+qwen4+`{"name":"qwen2.5:0.5b","details":{"parameter_size":"494.03M","quantization_level":"Q4_K_M"}}]}`)
 	})
 	m.HandleFunc("POST /api/show", func(w http.ResponseWriter, r *http.Request) {
 		switch e.show.Load() {
@@ -157,9 +164,12 @@ func newStubEngine(t *testing.T) *stubEngine {
 	})
 	m.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		qwen4 := `{"id":"qwen4:35b-a3b","object":"model","created":1782096515,"owned_by":"library"},` + "\n"
+		if e.noQwen4.Load() {
+			qwen4 = ""
+		}
 		_, _ = io.WriteString(w, `{"object":"list","data":[
-{"id":"qwen4:35b-a3b","object":"model","created":1782096515,"owned_by":"library"},
-{"id":"qwen2.5:0.5b","object":"model","created":1782086785,"owned_by":"library"},
+`+qwen4+`{"id":"qwen2.5:0.5b","object":"model","created":1782086785,"owned_by":"library"},
 {"id":"llama3.2:3b","object":"model","created":1782086000,"owned_by":"library"}]}`)
 	})
 	m.HandleFunc("POST /v1/chat/completions", e.chat)
@@ -244,6 +254,9 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 		e.aborted <- content
 		return
 	}
+	if retryAfterAnswer(w, content) {
+		return
+	}
 	if content == "crash" { // Ollama's OpenAI-compatible error for a model runner that stopped
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -296,6 +309,25 @@ func (e *stubEngine) chat(w http.ResponseWriter, r *http.Request) {
 // index, as Ollama's API documentation shows them, in a line each when streamed. A chat whose
 // last message has the role "tool" gets "It is 11 degrees." in two words.
 // Anything else gets "tok0 tok1 tok2 ".
+// retryAfterAnswer answers a chat whose first message is "retry-after <status> <value>" with that
+// status, a Retry-After header holding value, and an engine error body, and reports whether it did.
+func retryAfterAnswer(w http.ResponseWriter, content string) bool {
+	rest, ok := strings.CutPrefix(content, "retry-after ")
+	if !ok {
+		return false
+	}
+	code, value, _ := strings.Cut(rest, " ")
+	status, err := strconv.Atoi(code)
+	if err != nil {
+		panic("retry-after needs a status: " + content)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", value)
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, `{"error":"server busy, please try again later"}`)
+	return true
+}
+
 func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 	if e.plain.Load() {
 		http.NotFound(w, r)
@@ -346,6 +378,9 @@ func (e *stubEngine) nativeChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	e.started <- content
+	if retryAfterAnswer(w, content) {
+		return
+	}
 	line := func(v map[string]any) []byte {
 		v["model"], v["created_at"] = req.Model, "2026-12-11T10:00:00Z"
 		b, _ := json.Marshal(v)
@@ -640,8 +675,9 @@ type gwConn struct {
 	ws     *websocket.Conn
 	c      *proto.Codec
 	hello  proto.Frame
-	frames chan proto.Frame // everything after hello except pings and loaded frames
+	frames chan proto.Frame // everything after hello except pings, loaded and avail frames
 	loaded chan []string    // the models each loaded frame names
+	avails chan proto.Frame // the avail frames
 	pings  atomic.Int32
 	done   chan struct{} // closed when the connection ends
 	ended  error         // what ended the gateway's read; set before done closes
@@ -676,7 +712,7 @@ func newFakeGateway(t *testing.T) *fakeGateway {
 		g.mu.Lock()
 		g.all = append(g.all, ws)
 		g.mu.Unlock()
-		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), loaded: make(chan []string, 256),
+		c := &gwConn{t: t, ws: ws, c: proto.NewCodec(ws), frames: make(chan proto.Frame, 1024), loaded: make(chan []string, 256), avails: make(chan proto.Frame, 16),
 			done: make(chan struct{})}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
@@ -721,6 +757,10 @@ func (c *gwConn) read(ctx context.Context, g *fakeGateway) {
 		}
 		if f.T == "loaded" {
 			c.loaded <- f.Loaded
+			continue
+		}
+		if f.T == "avail" {
+			c.avails <- f
 			continue
 		}
 		c.frames <- f
@@ -807,8 +847,11 @@ func (c *gwConn) waitHead(id uint64) proto.Frame {
 
 var testHardware = proto.Hardware{Chip: "Apple M4 Max", MemoryGB: 48, GPU: "Apple M4 Max", GPUCores: 40, OS: "macOS 26.1", Arch: "arm64"}
 
-// newTestEnv is an agent environment with this machine's hardware and hostname stood in for, its
-// configuration in a temporary folder, and engineURL as the engine enroll finds.
+// testMachineID is the machine id of the tests' computer.
+const testMachineID = "0123456789abcdef0123456789abcdef"
+
+// newTestEnv is an agent environment with this machine's hardware, hostname and machine id stood in
+// for, its configuration in a temporary folder, and engineURL as the engine enroll finds.
 func newTestEnv(t *testing.T, engineURL string) (Env, *syncBuf) {
 	out := &syncBuf{}
 	return Env{
@@ -817,6 +860,7 @@ func newTestEnv(t *testing.T, engineURL string) (Env, *syncBuf) {
 		EngineURL:  engineURL,
 		Hardware:   func(context.Context) (proto.Hardware, error) { return testHardware, nil },
 		Hostname:   func() string { return "sevs-mbp" },
+		MachineID:  func(context.Context) (string, error) { return testMachineID, nil },
 		PollEvery:  10 * time.Millisecond,
 	}, out
 }
@@ -982,6 +1026,40 @@ func TestModelsListFiltered(t *testing.T) {
 	}
 	if strings.Contains(a.body(), "qwen2.5") || strings.Contains(a.body(), "llama") {
 		t.Fatalf("unshared models listed: %s", a.body())
+	}
+}
+
+// TestRelaysRetryAfter (#298): an engine's Retry-After in whole seconds reaches the gateway on a
+// 503 or a 429, through the /v1 passthrough (qwen2.5) and Ollama's native chat (Qwen4). A date,
+// a value that is not whole seconds, or another status leaves it out.
+func TestRelaysRetryAfter(t *testing.T) {
+	eng, gw := newStubEngine(t), newFakeGateway(t)
+	env, _ := newTestEnv(t, "")
+	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen2.5:0.5b", "qwen4:35b-a3b")
+	startRun(t, env)
+	c := gw.next(t)
+	id := uint64(1)
+	for _, model := range []string{"qwen2.5:0.5b", "qwen4:35b-a3b"} {
+		for _, tc := range []struct {
+			status      int
+			value, want string
+		}{
+			{503, "600", "600"},
+			{429, "30", "30"},
+			{503, "0", "0"},
+			{503, "Wed, 23 Dec 2026 07:28:00 GMT", ""},
+			{503, "-5", ""},
+			{503, "1.5", ""},
+			{503, "12345678901", ""},
+			{500, "600", ""},
+		} {
+			a := c.do(id, "POST", "/v1/chat/completions", chatJSON(model, fmt.Sprintf("retry-after %d %s", tc.status, tc.value), false))
+			id++
+			got, has := a.head.Header["Retry-After"]
+			if a.head.Status != tc.status || got != tc.want || has != (tc.want != "") {
+				t.Errorf("%s, %d with Retry-After %q: head %+v, want Retry-After %q", model, tc.status, tc.value, a.head, tc.want)
+			}
+		}
 	}
 }
 
@@ -1194,9 +1272,9 @@ func TestSingleRunPerConfig(t *testing.T) {
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
 	err = Run(ctx, second)
 	cancel()
-	want = fmt.Sprintf("another ct-agent run (process %d) is serving sevslaptop from %s, which now names studio: "+
-		"stop it, then run ct-agent run again", os.Getpid(), env.ConfigPath)
-	if err == nil || err.Error() != want {
+	want = fmt.Sprintf("another ct-agent run (process %d) is serving sevslaptop on %s. %s now names studio on %s. To serve that, "+
+		"restart ct-agent:\n", os.Getpid(), gw.srv.URL, env.ConfigPath, gw.srv.URL)
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("second run for another box: %v, want %q", err, want)
 	}
 	saveTestConfig(t, env, gw.srv.URL, eng.srv.URL, "qwen4:35b-a3b") // back to the box the first run serves
@@ -1682,6 +1760,7 @@ type testGateway struct {
 	polls     atomic.Int32
 	answered  atomic.Int32 // token polls the gateway has answered, counted after it wrote the answer
 	pollCodes []string     // each token poll's query string and X-Enroll-Code header, as "query|header"
+	atRedeem  func()       // called as a redeem arrives, before the gateway reads it; nil calls nothing
 }
 
 func newTestGateway(t *testing.T) *testGateway {
@@ -1701,6 +1780,9 @@ func newTestGateway(t *testing.T) *testGateway {
 			_ = json.Unmarshal(b, &m)
 			tg.mu.Lock()
 			tg.redeems = append(tg.redeems, m)
+			if tg.atRedeem != nil {
+				tg.atRedeem()
+			}
 			tg.mu.Unlock()
 			r.Body = io.NopCloser(bytes.NewReader(b))
 		case "/api/enroll/token":

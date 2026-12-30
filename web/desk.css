@@ -1,0 +1,1042 @@
+/* The steward's desk (ADR 0090), over frame.css, whose windows, buttons and fields it uses, and showcase.css, whose
+   boxes it shows. Every button is 44 pixels high or more, and the pages work without a script but for the passkey. */
+
+.steward {
+  padding-bottom: 2rem;
+  background: #04083a url("/img/showcase/wall.webp") 0 0 / auto;
+  color: #fff;
+}
+
+.steward :focus-visible {
+  outline: 3px solid #ffe66b;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px #05061a;
+}
+
+.top-bar {
+  position: relative;
+  z-index: 30;
+  box-shadow: 0 4px 0 rgb(3 4 24 / 0.5);
+}
+
+.top-bar .titlebar {
+  flex-wrap: wrap;
+  min-height: 3.25rem;
+}
+
+.top-bar .titlebar > img {
+  width: 28px;
+}
+
+.top-bar p {
+  flex: 1 1 5.5rem;
+  min-width: 0;
+  font: 700 1.0625rem/1.25 var(--title);
+}
+
+.top-bar p a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  color: #fff;
+  text-decoration: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.7rem;
+  background: #ffe66b;
+  color: #000;
+  border: 1px solid #000;
+  font: min(1.25rem, 26px)/1.1 var(--term);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.chip.done {
+  background: #d9ffd0;
+}
+
+/* On a phone the page of an entry begins with what the answer needs. The first page has the way to the shelf. */
+@media (max-width: 799px) {
+  .steward:has(.decide) .top-bar .btn {
+    display: none;
+  }
+
+  .steward main.two:has(.decide) {
+    gap: 12px;
+    padding-top: 8px;
+  }
+}
+
+.btn.small {
+  min-height: 2.75rem;
+  padding: 0.2rem 0.8rem 0.3rem;
+  font-size: 1.0625rem;
+}
+
+.steward main {
+  display: grid;
+  gap: 18px;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 14px 12px;
+}
+
+.steward main.narrow {
+  max-width: 560px;
+}
+
+.steward main.two {
+  padding-bottom: 7rem;
+}
+
+.steward .side {
+  display: grid;
+  gap: 18px;
+  align-content: start;
+  min-width: 0;
+}
+
+.steward .side > form {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.steward .in {
+  padding: 14px 14px 16px;
+}
+
+.steward .in > * + *,
+.steward .in form > * + * {
+  margin-top: 0.8rem;
+}
+
+.steward h1 {
+  text-wrap: balance;
+}
+
+.steward .titlebar h1 {
+  flex: 1;
+  font: 700 1.0625rem/1.25 var(--title);
+}
+
+.steward code {
+  font: 1.1875rem/1.2 var(--term);
+}
+
+.wide-btn {
+  width: 100%;
+}
+
+.top-bar .btn {
+  flex: none;
+}
+
+.notices {
+  display: grid;
+  gap: 8px;
+}
+
+.note {
+  padding: 0.5rem 0.7rem;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #1c1420;
+}
+
+.steward .note a,
+.steward .check a {
+  color: #000080;
+}
+
+.steward .btn {
+  text-align: center;
+  white-space: normal;
+  line-height: 1.1;
+}
+
+.steward .top-bar .btn {
+  font-size: min(1.0625rem, 22px);
+  white-space: nowrap;
+}
+
+.hint {
+  color: #222;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.steward .in a:not(.btn, .card),
+.slip a:not(.btn) {
+  color: #000080;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 0.4rem;
+  background: none;
+  border: 0;
+  color: #000080;
+  font: 1rem/1.3 var(--body);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.fault,
+.check {
+  padding: 0.5rem 0.7rem;
+  background: #ffe66b;
+  color: #000;
+  border: 2px solid #6b5200;
+  overflow-wrap: anywhere;
+}
+
+.good-word {
+  padding: 0.5rem 0.7rem;
+  background: #d9ffd0;
+  border: 2px solid var(--lime-dark);
+}
+
+/* ---- The door ---- */
+
+.steward input[name="code"] {
+  display: block;
+  width: 100%;
+  min-height: 3.25rem;
+  padding: 0 0.8rem;
+  border: 2px solid;
+  border-color: var(--sunk);
+  border-radius: 0;
+  box-shadow: var(--well);
+  background: #fff;
+  color: #000;
+  font: 2rem/1 var(--term);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.steward .in > label:not(.strip),
+.steward .in > form > label:not(.strip) {
+  display: block;
+  font-weight: 700;
+}
+
+/* ---- The lists ---- */
+
+.cards,
+.undos {
+  display: grid;
+  gap: 10px;
+}
+
+.card {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 8px;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #1c1420;
+  text-decoration: none;
+}
+
+.card:hover {
+  background: #fff;
+}
+
+.card img {
+  width: 72px;
+  height: 96px;
+  object-fit: cover;
+}
+
+.card b,
+.card small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.card b {
+  font: 500 1.375rem/1.15 var(--pixel);
+}
+
+.card small {
+  margin-top: 0.2rem;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.flag {
+  grid-column: 2;
+  justify-self: start;
+  padding: 0.15rem 0.5rem;
+  background: var(--lime);
+  border: 1px solid #000;
+  font: 1.125rem/1.2 var(--term);
+}
+
+.undos li {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.leave {
+  text-align: right;
+}
+
+/* ---- The box in its frame ---- */
+
+.stage-win {
+  display: grid;
+  align-self: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stage-win h2 {
+  overflow-wrap: anywhere;
+}
+
+.views {
+  display: flex;
+  flex-wrap: wrap;
+  order: 1;
+  padding: 0 6px 6px;
+}
+
+.views button {
+  flex: 1 0 auto;
+  min-height: 2.75rem;
+  padding: 0 0.55rem;
+  background: var(--grey);
+  color: #000;
+  border: 2px solid;
+  border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
+  border-radius: 0;
+  font: 700 1rem/1 var(--title);
+  cursor: pointer;
+}
+
+.views button[aria-pressed="true"] {
+  background: #fff;
+  border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-thin-down.svg");
+}
+
+.view {
+  position: relative;
+  overflow: hidden;
+  margin: 6px;
+  background: #04083a;
+  container-type: inline-size;
+}
+
+/* The frame is as wide as the screen it stands for, 390 or 1440, and is drawn smaller where the window is
+   narrower. A browser that divides no lengths takes a near value. */
+.view {
+  --wide: 390px;
+  --high: 620px;
+  --fit: 0.89;
+}
+
+.view.page {
+  --high: 740px;
+}
+
+.view.laptop {
+  --wide: 1440px;
+  --high: 700px;
+  --fit: 0.24;
+}
+
+.view iframe {
+  display: block;
+  width: var(--wide);
+  height: var(--high);
+  margin: 0 calc(max(0px, 100cqw - var(--wide)) / 2) calc(var(--high) * (var(--fit) - 1));
+  border: 0;
+  transform: scale(var(--fit));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+@supports (scale: calc(1cqw / 1px)) {
+  .view iframe {
+    --fit: min(1, calc(100cqw / var(--wide)));
+  }
+}
+
+.view.movable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.view.movable:active {
+  cursor: grabbing;
+}
+
+.view.waits iframe {
+  opacity: 0.6;
+}
+
+/* Where a phone is short, the shelf in the frame ends sooner: the front of the box shows above the bar. */
+@media (max-width: 799px) {
+  .stage-win:has(+ .decide) .view.phone {
+    max-height: max(12rem, calc(100svh - 12.25rem));
+  }
+}
+
+.under {
+  display: grid;
+  order: 2;
+  gap: 4px;
+  padding: 0.2rem 0.6rem 0.6rem;
+}
+
+.btn.open {
+  min-height: 3.25rem;
+}
+
+.in-frame {
+  padding: 0;
+  overflow: hidden;
+  background: #04083a;
+}
+
+.in-frame .shop {
+  min-height: 100vh;
+  border: 0;
+}
+
+/* ---- The slip ---- */
+
+.slip {
+  position: relative;
+  padding: 20px 18px 18px;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid #1c1420;
+  box-shadow: inset 0 0 0 3px #fff, 5px 6px 0 rgb(2 4 28 / 0.5);
+}
+
+.slip > * + * {
+  margin-top: 0.8rem;
+}
+
+.slip .stamp {
+  float: right;
+  margin: 0 0 0.4rem 0.8rem;
+  padding: 0.1rem 0.5rem 0.2rem;
+  border: 2px solid #a1140a;
+  color: #a1140a;
+  font: 500 1.125rem/1.2 var(--pixel);
+  rotate: 3deg;
+}
+
+.slip.good .stamp {
+  border-color: #0d5c00;
+  color: #0d5c00;
+}
+
+/* A block of its own beside the stamp, and below it where big words leave no room for both. */
+.slip h1 {
+  display: flow-root;
+  min-width: min(100%, 7rem);
+  margin-top: 0;
+  font: 500 1.625rem/1.15 var(--pixel);
+  overflow-wrap: break-word;
+}
+
+.slip h2 {
+  font: 700 1.0625rem/1.3 var(--title);
+}
+
+.slip .by {
+  margin-top: 0.3rem;
+  overflow-wrap: anywhere;
+}
+
+.slip dl {
+  clear: both;
+  border-top: 2px dotted #8a7a55;
+}
+
+.slip dl div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  padding: 0.45rem 0;
+  border-bottom: 2px dotted #8a7a55;
+}
+
+.slip dt {
+  flex: 0 1 9.5rem;
+  color: #4a3f28;
+}
+
+.slip dd {
+  flex: 1 1 9rem;
+  margin: 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.slip summary {
+  min-height: 2.75rem;
+  padding-top: 0.6rem;
+  cursor: pointer;
+}
+
+.slip details p {
+  margin-top: 0.6rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.slip blockquote {
+  margin: 0.6rem 0 0;
+  padding: 0.5rem 0.8rem;
+  border-left: 4px solid #8a7a55;
+  overflow-wrap: anywhere;
+}
+
+.changes {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.changes th:first-child {
+  width: min(5.5rem, 27%);
+}
+
+.changes th,
+.changes td {
+  padding: 0.35rem 0.4rem 0.35rem 0;
+  border-bottom: 2px dotted #8a7a55;
+  font-size: 1rem;
+  line-height: 1.4;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.changes tbody th {
+  color: #4a3f28;
+  font-weight: 400;
+}
+
+.url {
+  padding: 0.6rem;
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font: 1.1875rem/1.2 var(--term);
+  overflow-wrap: anywhere;
+}
+
+/* An address stands in one piece, on a line of its own where the phone is narrow. */
+#request dd {
+  flex-basis: 14rem;
+}
+
+#answer-to {
+  overflow-wrap: anywhere;
+}
+
+/* An answer with its lines as they are */
+.url.words {
+  font: 1.0625rem/1.45 var(--body);
+  white-space: pre-line;
+}
+
+.steward .btn.big {
+  min-height: 3.75rem;
+}
+
+.pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.pair .btn {
+  flex: 1 1 8.5rem;
+}
+
+.btn.undo {
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.btn.undo small {
+  font: 1.125rem/1 var(--term);
+}
+
+/* ---- The dress ---- */
+
+.dress > summary {
+  flex-wrap: wrap;
+  min-height: 3rem;
+  padding-right: 0.7rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.dress > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dress > summary::before {
+  content: "";
+  flex: none;
+  margin-right: 0.1rem;
+  border: 7px solid transparent;
+  border-left: 10px solid #fff;
+}
+
+.dress[open] > summary::before {
+  rotate: 90deg;
+}
+
+.so {
+  color: #d9ffd0;
+  font: 1.1875rem/1.1 var(--term);
+}
+
+.steward fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.steward fieldset[disabled] {
+  opacity: 0.55;
+}
+
+.steward legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+  font-weight: 700;
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.steward .picks label {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  place-items: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0.3rem 0.7rem;
+  background: var(--grey);
+  border: 2px solid;
+  border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
+  font: 700 1rem/1.2 var(--title);
+  cursor: pointer;
+}
+
+.picks input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.steward .picks label:has(input:checked) {
+  background: #fff;
+  border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-thin-down.svg");
+  outline: 3px solid #000080;
+  outline-offset: 1px;
+}
+
+.steward .picks label:has(input:focus-visible) {
+  box-shadow: 0 0 0 7px #ffe66b;
+}
+
+.steward .letters label {
+  flex: 1 1 calc(33.3% - 8px);
+  min-width: max-content;
+  padding-inline: 0.4rem;
+}
+
+.ab {
+  display: block;
+  width: 100%;
+  height: 46px;
+  background: #070a30;
+  text-align: center;
+}
+
+.ab b {
+  display: block;
+  background: linear-gradient(var(--a) 24%, var(--b) 52%, var(--c) 82%) text;
+  color: transparent;
+  font: 600 32px/44px var(--pixel);
+}
+
+.ab.moonlight {
+  --a: #fff;
+  --b: #a0d0ff;
+  --c: #be78ff;
+}
+
+.ab.sunset {
+  --a: #fff;
+  --b: #ffd646;
+  --c: #ff6230;
+}
+
+.ab.steel {
+  --a: #fff;
+  --b: #70cef0;
+  --c: #2680d6;
+}
+
+.ab.gold {
+  --a: #fff6c4;
+  --b: #f4bc54;
+  --c: #be6e24;
+}
+
+.ab.leaf {
+  --a: #fffcd6;
+  --b: #bef054;
+  --c: #3ab048;
+}
+
+.ab.none {
+  background: repeating-linear-gradient(135deg, #070a30 0 6px, #23285c 6px 12px);
+}
+
+.steward .dots label {
+  width: 3rem;
+  height: 3rem;
+  padding: 0;
+  background: var(--side-colour);
+}
+
+.steward .dots label:has(input:checked) {
+  background: var(--side-colour);
+}
+
+.more summary {
+  min-height: 2.75rem;
+  padding-top: 0.7rem;
+  cursor: pointer;
+}
+
+.crop {
+  display: grid;
+  gap: 0 0.8rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+
+.crop legend {
+  grid-column: 1 / -1;
+}
+
+.steward .crop label {
+  font-weight: 400;
+}
+
+.crop [type="range"] {
+  width: 100%;
+  height: 2.75rem;
+  margin: 0;
+  accent-color: #000080;
+}
+
+/* With the script a choice shows at once. */
+.js .show-it {
+  display: none;
+}
+
+/* ---- What to look at, and the decision ---- */
+
+.checks ul {
+  display: grid;
+  gap: 4px;
+}
+
+.checks li label,
+.steward .strip {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  min-height: 2.75rem;
+  padding: 0.5rem 0;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.steward label.strip,
+.steward p.strip {
+  margin-top: 10px;
+  padding: 12px;
+  background: #d9ffd0;
+  border: 2px solid var(--lime-dark);
+}
+
+.steward p.strip {
+  display: block;
+}
+
+/* On a phone the box has scrolled away while its form is in sight, so a small one goes along. */
+.mini {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: -14px -14px 0;
+  padding: 8px 14px;
+  background: var(--light);
+  border-bottom: 2px solid #808080;
+}
+
+.mini img {
+  width: 72px;
+  height: 96px;
+  border: 2px solid #05061a;
+}
+
+.steward .strip.plainly {
+  background: #e9e9e9;
+  border-color: #808080;
+}
+
+/* The bar keeps to the foot of the screen. A phone set to big words would fill the screen with it, so its
+   words grow to one and a third. */
+.no {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.no .btn {
+  flex: 1 1 8.5rem;
+  min-height: 3.25rem;
+  font-size: min(1.125rem, 24px);
+}
+
+.yes {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  background: var(--grey);
+  border-top: 3px solid #fff;
+}
+
+.yes .btn {
+  min-height: min(3.75rem, 68px);
+  padding: 0.3rem 0.5rem 0.4rem;
+}
+
+.yes .open {
+  font-size: min(1.125rem, 22px);
+}
+
+.yes .open img {
+  flex: none;
+}
+
+.yes .big {
+  font-size: min(1.625rem, 34px);
+}
+
+.sheet-up {
+  max-height: 100dvh;
+  overflow: auto;
+}
+
+dialog.sheet-up {
+  width: 100%;
+  max-width: 560px;
+  margin: auto auto 0;
+  padding: 0;
+}
+
+dialog.sheet-up:not([open]) {
+  display: none;
+}
+
+dialog.sheet-up::backdrop {
+  background: rgb(2 4 28 / 0.65);
+}
+
+.reasons {
+  display: grid;
+  gap: 8px;
+}
+
+.reasons .btn {
+  justify-content: flex-start;
+  font: 700 1rem/1.3 var(--title);
+  text-align: left;
+}
+
+.steward textarea {
+  display: block;
+  padding: 0.6rem;
+  font: 1.0625rem/1.45 var(--body);
+}
+
+@media (min-width: 800px) {
+  .top-bar {
+    position: sticky;
+    top: 0;
+  }
+
+  .steward main.two {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
+    gap: 22px;
+    padding: 22px 22px 7rem;
+  }
+
+  .notices {
+    grid-column: 1 / -1;
+  }
+
+  .steward main.live {
+    grid-template-rows: auto 1fr;
+  }
+
+  .live .side {
+    grid-column: 2;
+  }
+
+  .live .stage-win {
+    grid-row: 1 / span 2;
+    grid-column: 1;
+  }
+
+  .steward main.lists {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 22px;
+    padding: 22px;
+  }
+
+  .stage-win {
+    position: sticky;
+    top: 76px;
+  }
+
+  .mini {
+    display: none;
+  }
+
+  .view {
+    --fit: 1;
+  }
+
+  .view.laptop {
+    --fit: 0.38;
+  }
+
+  .stage-win .titlebar,
+  .views {
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .stage-win h2 {
+    padding-right: 17rem;
+  }
+
+  .views {
+    align-self: center;
+    justify-self: end;
+    order: 0;
+    padding: 0 4px 0 0;
+  }
+
+  .decide {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 40;
+    display: flex;
+    gap: 8px;
+    justify-content: end;
+    padding: 10px 12px;
+    background: var(--grey);
+    border-top: 3px solid #fff;
+  }
+
+  .yes {
+    position: static;
+    display: flex;
+    padding: 0;
+    border: 0;
+  }
+
+  .no .btn,
+  .yes .btn {
+    flex: none;
+    min-height: 3.5rem;
+    padding-inline: 1.4rem;
+  }
+
+  .yes .big {
+    min-width: 16rem;
+  }
+
+  dialog.sheet-up {
+    margin: 12vh auto auto;
+  }
+}
+
+/* The box and Approve show together on a small laptop. */
+@media (min-width: 800px) and (max-height: 860px) {
+  .view:not(.laptop) {
+    --high: 520px;
+  }
+}
+
+@media (max-width: 379px) {
+  .top-bar .btn {
+    display: none;
+  }
+
+  .yes {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .yes .open {
+    font-size: min(1.0625rem, 20px);
+  }
+
+  .yes .big {
+    font-size: min(1.625rem, 28px);
+  }
+}

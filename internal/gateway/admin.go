@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -15,28 +17,52 @@ import (
 
 	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/plugin"
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
 // AdminUsage lists the admin commands Sev runs on the server over SSH.
 const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   invite NOTE              make a producer invite and print it; NOTE says who it is for
+  owner-invites [PLACES [DAYS [BOXES]]]
+                           let each box have PLACES invites out at a time, 0 to 100 (default 3), a new one good for DAYS days, 1 to 365
+                           (default 30), and all owners' invites together bring BOXES boxes in 24 hours, 1 to 10000 (default 50);
+                           0 PLACES turns every owner's invite off at once, the open ones too; alone it shows the numbers
+  owner-invites --clear    return to the defaults
+  invites-off BOX          stop invites from one box; its open ones work until void-invites, and its owner's other boxes go on
+  invites-off BOX --branch stop invites from a box and every box below it in invite-tree, and end their open ones
+  invites-on BOX [--branch]
+                           let that box, or the branch, make invites again
+  void-invites BOX         end every open invite of one box
+  invite-tree [BOX]        who invited whom: each box under the one that brought it, with the day it joined, how, and its first call
+                           for another key, the boxes that left included; with BOX, from that box on
   pause-keys on|off        pause or resume consumer key issuance
   key-rate N               allow N consumer keys an hour from one address (default 5)
   max-tokens N             cap each answer at N tokens, 1 to 32768 (default 4096)
-  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default 4 times max-tokens); off raises no limit
+  thinking-tokens N|off    allow N tokens to a call that thinks, 1 to 32768 (default: by each box's speed and context); off raises no limit
   rate-limit PER_MIN PER_DAY  allow PER_MIN calls/min (1 to 10000) and PER_DAY calls/day (PER_MIN to 1000000) per key (default 120/2000)
   rate-limit --clear       return to the default per-key rate limits (120/min and 2000/day)
   donate-url URL           show a Stripe Donate button on /donate: https://buy.stripe.com/... or https://donate.stripe.com/...
   donate-url --clear       remove the setting, so the --donate-url flag's value (none if unset) applies
-  gateway-name "TEXT"      name the gateway on the site: 1 to 40 letters, digits, spaces, hyphens and apostrophes (default Vancouver Community Gateway)
+  analytics-id G-XXXXXXXXXX  count the visits to this gateway's pages in Google Analytics, under the Measurement ID of its web stream
+  analytics-id off         count none and send Google nothing, as before the first ID
+  gateway-name "TEXT"      name the gateway on the site: 1 to 40 letters, digits, spaces, hyphens and apostrophes (default: serve's --gateway-name, or Vancouver Community Gateway)
   gateway-name --clear     return to the default name
+  gateway-place "PLACE" LAT LON  declare where the gateway is, for the dashboard's map: a text of 1 to 64 characters, then degrees north and degrees east
+  gateway-place --clear    declare no place; the map then draws the gateway beside it
   disable-key ID           disable a key, by id or by the label the ledger shows
-  disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden
+  enable-key ID            enable a disabled key again, by id or label; a box's retired owner key stays disabled
+  key-info ID              print a key's id, label, owner box, times, disabled flag, counting vouches and ledger rows
+                           by box and status, by id or label; it prints no hash, address, note or secret
+  top-keys [DAYS]          rank the 20 keys with the most ledger rows over DAYS UTC days, today included (default 7);
+                           a unified call that fails over writes a row for each box it tried
+  disable-box NAME         disable a box: its agent is turned away; its card and ledger rows are hidden and its open invites end
   box-off NAME             switch a box off: its agent is dropped within 15 s and refused with 503 until box-on; its card shows offline and its ledger rows stay
   box-on NAME              switch a box back on: a running agent connects again at its next try, within 30 s
-  rotate-owner-key NAME    issue a new owner key for a box and disable the old one; badges, token and ledger stay
-  release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows stay
+  feature-off BOX          take a box off the front page from the next request on: the hero of the day, the windows and the lines; its card and its Hero Profile stay
+  feature-on BOX           show it there again, with its place in the queue for hero of the day
+  rotate-owner-key NAME    issue a new owner key for a box and disable the old one; badges, token and ledger stay, and its open invites end
+  release-name NAME        delete a box, its token and its badges so the name can be enrolled again; its ledger rows and showcase pages stay, and its open invites end
   award NAME BADGE [NOTE]  grant an admin badge (eow-founder, eow-member or community-builder), or restore one revoked
   revoke NAME BADGE        revoke a box's badge; the rules leave a revoked badge revoked
   badges NAME              list a box's badges, revoked ones marked
@@ -49,6 +75,13 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   mcp-counts [DAYS]        count directory tool calls by tool, with and without a key, over DAYS UTC days, today included (default 7)
   timings [HOURS]          per box and model, the p50 and p90 of each per-hop time of the 2xx calls in the last HOURS hours (default 24),
                            and the share whose first content came within 3 s; for the operator, served on no public route
+  performance              every shared model by kind of work, in rank order: the score the pool draws its order from, what it is made of,
+                           and the figures each owner sees for their own box; for the operator alone
+  box-health [HOURS]       per box and model over the last HOURS hours (default 24): calls, those that failed through the box, chats
+                           callers abandoned, other cancels, p50 and p90 to the first answer word; and its score, the calls it rests on,
+                           tokens a second, the share of auto's first tries, and why the pool sends it none; for the operator alone
+  box-health-reset BOX     put a box back on the starting score, for all its models, as after a repair; its ledger rows stay
+  health-order on|off      draw better boxes first more often in the pool (default on); off orders it by load alone
   add-node NAME            make an Execution Node and print its token, shown once
   disable-node NAME        disable a node: it gets no tool call from the next one on, its connection closes within one heartbeat (15 s) and it cannot connect
   enable-node NAME         let a disabled node connect again
@@ -62,7 +95,47 @@ const AdminUsage = `usage: ct-gateway admin [--db PATH] COMMAND
   plugins                  list approved plugins: hash, hosts, bound nodes, disabled ones marked
   pause-tools on|off       pause or resume every plugin tool call, from the next call on
   tool-calls [DAYS]        count tool calls by tool, node and status over DAYS UTC days, today included (default 7)
-  tool-refusals            count refusals by key label and step, with every box that vouched for each key`
+  tool-refusals            count refusals by key label and step, with every box that vouched for each key
+  showcase-queue           list what makers sent that waits for a decision, the oldest first, each with its category, its REVISION, its
+                           addresses in full, what its maker says, and marks for what to check
+  showcase-picture REVISION  write a version's cover to standard output, for a file: showcase-picture REVISION > cover.png
+  showcase-approve REVISION [--pool]
+                           put that version on the showcase, in place of the live one; --pool gives the lime strip,
+                           once you have seen the calls to community computers, and a new address drops it
+  showcase-ask REVISION "REASON"
+                           send a version back for a change; its maker reads the reason, at most 500 characters
+  showcase-decline REVISION "REASON"
+                           decline a version; its picture goes after 30 minutes, once showcase-undo is over, and its text after 30 days
+  showcase-decline-key LABEL "REASON"
+                           decline every version from one key that waits or was sent back, by the key's label or id; live ones stay
+  showcase-remove NAME     take an entry off the showcase from the next request on, with a version that waits; the name stays its maker's
+  showcase-dress REVISION|NAME [--letters NAME] [--place top|foot] [--side N] [--closer N] [--at X,Y]
+                           dress a version's box: the title in moonlight, sunset, steel, gold or leaf, or none for a picture that has it,
+                           the side in one of 48 colours, the picture up to 160 per cent closer; without values it prints the ones that hold
+  showcase-box REVISION    write the dressed front of a version's box to standard output, for a file: showcase-box REVISION > box.png
+  showcase-feature NAME [--days N | --until-stopped] [--big]
+                           put an entry first of the makers' boxes, for 14 days unless you say; --big gives it the landing page's first place
+  showcase-unfeature NAME  put it back in its own place
+  showcase-undo NAME       take back the last decision on an entry, for 30 minutes and until its maker sends another version
+  showcase-forget NAME     delete what the last decision on an entry dropped, before the 30 minutes are over
+  desk-code LABEL          make a code for one new passkey of the steward's desk and print it; it works for 10 minutes. LABEL says whose or which
+  desk-passkeys            list the passkeys that open the desk, each with its number
+  desk-passkey-remove N    end one with its sessions, as for a lost phone
+  desk-close               end every session of the desk at once; the passkeys stay
+  desk-log [DAYS]          who decided what on the showcase, over DAYS days, 1 to 400 (default 30)
+  gateway-invite NOTE --id ID --url https://HOST
+                           make a one-time invite for another community gateway to enroll in the Constellation, tied to that one id
+                           and that one address together
+  gateway-invite NOTE --untied
+                           make one tied to neither: whoever holds it picks the id and the address, a city's id excepted
+  gateway-invites          list the unused gateway invites with the id and the address each is tied to; a REF stands for the invite
+  withdraw-gateway-invite REF
+                           withdraw an unused gateway invite, by the REF gateway-invites shows
+  gateway-url ID URL       move an enrolled Constellation gateway to another address; its heartbeats must name the approved one
+  gateways                 list enrolled Constellation gateways with opt-in, status, and URL
+  disable-gateway ID       disable an enrolled Constellation gateway (hides it and refuses heartbeats)
+  enable-gateway ID        re-enable a disabled Constellation gateway
+  remove-gateway ID        remove an enrolled Constellation gateway from this hub`
 
 // tokens is n with its unit.
 func tokens(n int) string {
@@ -78,6 +151,122 @@ func tokens(n int) string {
 // nothing else secret.
 func Admin(ctx context.Context, st *store.Store, args []string, out io.Writer) error {
 	return runAdmin(ctx, st, args, out, time.Now)
+}
+
+// InviteNote says where an invite from this database works: the name the site shows, and its address,
+// both from what serve recorded (Gateway.RecordSite). The admin command prints it on standard error
+// beside a new invite, so standard output still holds the invite alone for a script to read.
+func InviteNote(ctx context.Context, st *store.Store) (string, error) {
+	var set, served, origin string
+	for _, s := range []struct {
+		key string
+		to  *string
+	}{{settingGatewayName, &set}, {settingServedName, &served}, {settingSiteOrigin, &origin}} {
+		var err error
+		if *s.to, err = st.Setting(ctx, s.key); err != nil {
+			return "", err
+		}
+	}
+	name := shownGatewayName(set, served)
+	if origin == "" {
+		return "This invite works on " + name + " alone. Its address shows here once ct-gateway serve has started.", nil
+	}
+	return "This invite works on " + name + " alone. Use it at " + origin, nil
+}
+
+// stewardURL checks an address the hub's steward typed, as enrollment checks a gateway's own. http
+// passes only when serve recorded an http origin, as a local run does.
+func stewardURL(ctx context.Context, st *store.Store, raw string) (string, error) {
+	origin, err := st.Setting(ctx, settingSiteOrigin)
+	if err != nil {
+		return "", err
+	}
+	return validConstellationURL(raw, strings.HasPrefix(origin, "http://"))
+}
+
+// gatewayInviteForms ends each refusal of gateway-invite's arguments.
+const gatewayInviteForms = "gateway-invite takes NOTE --id ID --url https://HOST, or NOTE --untied"
+
+// newGatewayInvite reads gateway-invite's arguments into an invite that lacks its Code and its time.
+// The id and the address go together, and an invite tied to neither takes --untied, so a mistyped
+// flag or a bare address is refused and never ends up in the note of an untied invite.
+func newGatewayInvite(ctx context.Context, st *store.Store, rest []string) (store.GatewayInvite, error) {
+	bad := func(why string) (store.GatewayInvite, error) {
+		return store.GatewayInvite{}, errors.New(why + ": " + gatewayInviteForms)
+	}
+	var words []string
+	flags := map[string]string{}
+	untied := false
+	for i := 0; i < len(rest); i++ {
+		word := rest[i]
+		if !strings.HasPrefix(word, "-") {
+			if strings.Contains(word, "://") {
+				return bad("an address goes after --url")
+			}
+			words = append(words, word)
+			continue
+		}
+		name, v, joined := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(word, "-"), "-"), "=")
+		switch {
+		case name == "untied" && !joined && !untied:
+			untied = true
+			continue
+		case name != "id" && name != "url", flags[name] != "":
+			return bad(fmt.Sprintf("%q is unknown or given twice", word))
+		case !joined && i+1 < len(rest):
+			i++
+			v = rest[i]
+		}
+		if v = strings.TrimSpace(v); v == "" {
+			return bad("--" + name + " needs a value")
+		}
+		flags[name] = v
+	}
+	note := clip(strings.Join(words, " "))
+	switch {
+	case note == "":
+		return bad("the invite needs a NOTE that says who it is for")
+	case untied && len(flags) == 0:
+		return store.GatewayInvite{Note: note}, nil
+	case untied:
+		return bad("--untied goes without --id and --url")
+	case len(flags) != 2:
+		return bad("an invite is tied to an id and an address together")
+	}
+	id := strings.ToLower(flags["id"])
+	if !validConstellationID(id) {
+		return bad("--id must be 3 to 32 lowercase letters, digits or hyphens, and self, gateway, www and api are taken")
+	}
+	approved, err := stewardURL(ctx, st, flags["url"])
+	if err != nil {
+		return store.GatewayInvite{}, fmt.Errorf("gateway-invite --url: %w", err)
+	}
+	return store.GatewayInvite{Note: note, ApprovedID: id, PublicURL: approved}, nil
+}
+
+// GatewayInviteNote says what the invite that gateway-invite made from rest, its arguments, is tied
+// to. The admin command prints it on standard error, so standard output holds the invite alone.
+func GatewayInviteNote(ctx context.Context, st *store.Store, rest []string) (string, error) {
+	inv, err := newGatewayInvite(ctx, st, rest)
+	if err != nil {
+		return "", err
+	}
+	tied := "This gateway invite is tied to the id " + inv.ApprovedID + " at " + inv.PublicURL + ", and enrolls that pair alone."
+	if inv.ApprovedID == "" {
+		tied = "This gateway invite is tied to no id and no address: whoever holds it picks both, except for the ids " +
+			strings.Join(slices.Sorted(maps.Keys(cityNames)), ", ") + "."
+	}
+	return tied + " gateway-invites lists it while it is unused, and withdraw-gateway-invite takes it back.", nil
+}
+
+// gatewayInviteRef is how the admin commands name an invite: the first 12 hex digits of its hash,
+// which tell nothing of the invite.
+func gatewayInviteRef(inv store.GatewayInvite) string { return store.InviteRef(inv.Code) }
+
+// unusedGatewayInvites lists the invites that can still enroll a gateway, newest first.
+func unusedGatewayInvites(ctx context.Context, st *store.Store) ([]store.GatewayInvite, error) {
+	invites, err := st.ListGatewayInvites(ctx)
+	return slices.DeleteFunc(invites, func(inv store.GatewayInvite) bool { return inv.UsedAt != nil }), err
 }
 
 // runAdmin is Admin with now as the clock that dates awards and revokes.
@@ -105,13 +294,15 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		if note == "" {
 			return fmt.Errorf("invite needs a NOTE saying who it is for\n%s", AdminUsage)
 		}
-		inv := newSecret(prefixInvite)
-		if err := st.InsertInvite(ctx, hashSecret(inv), note); err != nil {
+		inv, err := stewardInvite(ctx, st, note)
+		if err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintln(out, inv); err != nil {
 			return fmt.Errorf("the invite was stored, but writing it failed (%w): it is shown nowhere else, so make another", err)
 		}
+	case "owner-invites", "invites-off", "invites-on", "void-invites", "invite-tree":
+		return adminInvites(ctx, st, cmd, rest, out, now())
 	case "pause-keys":
 		a, err := arg()
 		if err != nil {
@@ -125,6 +316,32 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("%s\n", map[string]string{"1": "key issuance paused", "0": "key issuance open"}[v])
+	case "health-order":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		v := map[string]string{"on": "1", "off": "0"}[a]
+		if v == "" {
+			return fmt.Errorf("health-order takes on or off\n%s", AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingHealthOrder, v); err != nil {
+			return err
+		}
+		return done("%s within %.0f seconds\n", map[string]string{"1": "health-order on: the pool draws better boxes first more often",
+			"0": "health-order off: the pool orders by load alone"}[v], scoreEvery.Seconds())
+	case "box-health-reset":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		if err := st.ResetBoxHealth(ctx, a, now()); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no box %s", a)
+		} else if err != nil {
+			return err
+		}
+		return done("box %s starts a new record: it holds the starting score of %.0f within %.0f seconds, and its ledger rows stay\n",
+			a, newScore(proto.CapChat).value(0), scoreEvery.Seconds())
 	case "key-rate":
 		a, err := arg()
 		if err != nil {
@@ -221,6 +438,20 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("donate link set to %s\n", a)
+	case "analytics-id":
+		if len(rest) != 1 {
+			return fmt.Errorf("%w\n%s", checkAnalyticsID(""), AdminUsage)
+		}
+		id, said := rest[0], "visits are counted under "+rest[0]+"\n"
+		if id == "off" {
+			id, said = "", "visits are no longer counted\n"
+		} else if err := checkAnalyticsID(id); err != nil {
+			return fmt.Errorf("%w\n%s", err, AdminUsage)
+		}
+		if err := st.SetSetting(ctx, settingAnalyticsID, id); err != nil {
+			return err
+		}
+		return done("%s", said)
 	case "gateway-name":
 		a, err := arg()
 		if err != nil {
@@ -230,7 +461,7 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			if err := st.SetSetting(ctx, settingGatewayName, ""); err != nil {
 				return err
 			}
-			return done("gateway name setting cleared, now %s\n", DefaultGatewayName)
+			return done("gateway name setting cleared: the site shows the name serve was given, %s unless --gateway-name says otherwise\n", DefaultGatewayName)
 		}
 		if err := checkGatewayName(a); err != nil {
 			return fmt.Errorf("gateway-name: %w\n%s", err, AdminUsage)
@@ -239,6 +470,25 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return done("gateway name set to %s\n", a)
+	case "gateway-place":
+		if len(rest) == 1 && rest[0] == "--clear" {
+			if err := st.SetSetting(ctx, settingGatewayPlace, ""); err != nil {
+				return err
+			}
+			return done("gateway place setting cleared\n")
+		}
+		p, err := parseGatewayPlace(rest)
+		if err != nil {
+			return fmt.Errorf("gateway-place: %w\n%s", err, AdminUsage)
+		}
+		b, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if err := st.SetSetting(ctx, settingGatewayPlace, string(b)); err != nil {
+			return err
+		}
+		return done("gateway place set to %s (%v, %v)\n", p.Place, *p.Lat, *p.Lon)
 	case "disable-key":
 		a, err := arg()
 		if err != nil {
@@ -269,6 +519,12 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 			return err
 		}
 		return switchBox(ctx, st, a, cmd == "box-off", done)
+	case "feature-off", "feature-on":
+		a, err := arg()
+		if err != nil {
+			return err
+		}
+		return featureBox(ctx, st, a, cmd == "feature-off", done)
 	case "rotate-owner-key":
 		a, err := arg()
 		if err != nil {
@@ -296,7 +552,7 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 		} else if err != nil {
 			return err
 		}
-		return done("box %s released with its badges; its ledger rows stay and its agent is dropped within 15 seconds\n", a)
+		return done("box %s released with its badges; its ledger rows and showcase pages stay and its agent is dropped within 15 seconds\n", a)
 	case "award":
 		if len(rest) < 2 {
 			return fmt.Errorf("award needs NAME and BADGE, and takes a NOTE after them\n%s", AdminUsage)
@@ -530,11 +786,23 @@ func runAdmin(ctx context.Context, st *store.Store, args []string, out io.Writer
 				return err
 			}
 		}
+	case "box-health":
+		return adminBoxHealth(ctx, st, rest, out, now())
+	case "performance":
+		return adminPerformance(ctx, st, rest, out, now())
 	case "timings":
 		return adminTimings(ctx, st, rest, out, now())
+	case "enable-key", "key-info", "top-keys":
+		return adminKeys(ctx, st, cmd, rest, out, now())
 	case "add-node", "disable-node", "enable-node", "nodes", "approve-plugin", "disable-plugin", "enable-plugin",
-		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals":
+		"bind-plugin", "unbind-plugin", "plugins", "pause-tools", "tool-calls", "tool-refusals",
+		"gateway-invite", "gateway-invites", "withdraw-gateway-invite", "gateway-url", "gateways", "disable-gateway", "enable-gateway", "remove-gateway":
 		return adminTools(ctx, st, cmd, rest, out, now)
+	case "showcase-queue", "showcase-picture", "showcase-approve", "showcase-ask", "showcase-decline", "showcase-decline-key", "showcase-remove":
+		return adminEntries(ctx, st, cmd, rest, out, now)
+	case "showcase-dress", "showcase-box", "showcase-feature", "showcase-unfeature", "showcase-undo", "showcase-forget",
+		"desk-code", "desk-passkeys", "desk-passkey-remove", "desk-close", "desk-log":
+		return adminDesk(ctx, st, cmd, rest, out, now)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", cmd, AdminUsage)
 	}
@@ -779,6 +1047,139 @@ func adminTools(ctx context.Context, st *store.Store, cmd string, rest []string,
 				return err
 			}
 		}
+	case "gateway-invite":
+		inv, err := newGatewayInvite(ctx, st, rest)
+		if err != nil {
+			return fmt.Errorf("%w\n%s", err, AdminUsage)
+		}
+		code := newSecret(prefixGatewayInvite)
+		inv.Code, inv.CreatedAt = hashSecret(code), now()
+		if err := st.AddGatewayInvite(ctx, inv); err != nil {
+			return err
+		}
+		return done("%s\n", code)
+	case "gateway-invites":
+		if err := noArgs(); err != nil {
+			return err
+		}
+		invites, err := unusedGatewayInvites(ctx, st)
+		if err != nil {
+			return err
+		}
+		if err := done("REF           MADE                  ID                        URL                                       NOTE\n"); err != nil {
+			return err
+		}
+		tiedTo := func(s string) string {
+			if s == "" {
+				return "any"
+			}
+			return s
+		}
+		for _, inv := range invites {
+			if err := done("%s  %s  %-24s  %-40s  %s\n", gatewayInviteRef(inv), inv.CreatedAt.Format(time.RFC3339),
+				tiedTo(inv.ApprovedID), tiedTo(inv.PublicURL), inv.Note); err != nil {
+				return err
+			}
+		}
+	case "withdraw-gateway-invite":
+		a, err := args(1, "REF")
+		if err != nil {
+			return err
+		}
+		invites, err := unusedGatewayInvites(ctx, st)
+		if err != nil {
+			return err
+		}
+		// The message leaves the argument out: it could be an invite, pasted in place of its REF.
+		unknown := errors.New("no unused gateway invite has that REF: gateway-invites lists them")
+		i := slices.IndexFunc(invites, func(inv store.GatewayInvite) bool { return gatewayInviteRef(inv) == a[0] })
+		if i < 0 {
+			return unknown
+		}
+		if err := st.WithdrawGatewayInvite(ctx, invites[i].Code); errors.Is(err, store.ErrNoRows) {
+			return unknown // used since the list was read
+		} else if err != nil {
+			return err
+		}
+		return done("gateway invite %s (%s) withdrawn: it enrolls nothing from now on\n", a[0], invites[i].Note)
+	case "gateway-url":
+		a, err := args(2, "ID and URL")
+		if err != nil {
+			return err
+		}
+		approved, err := stewardURL(ctx, st, a[1])
+		if err != nil {
+			return fmt.Errorf("gateway-url: %w", err)
+		}
+		if err := st.SetConstellationURL(ctx, a[0], approved); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", a[0])
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s moved to %s; its heartbeats are refused until its beacon names that address\n", a[0], approved)
+	case "gateways":
+		if err := noArgs(); err != nil {
+			return err
+		}
+		gws, err := st.ListConstellationGateways(ctx)
+		if err != nil {
+			return err
+		}
+		if err := done("ID                        STATUS    OPT-IN  URL\n"); err != nil {
+			return err
+		}
+		cur := now().UTC()
+		for _, gw := range gws {
+			status := "offline"
+			if gw.Disabled {
+				status = "disabled"
+			} else if gw.LastHeartbeatAt != nil && cur.Sub(*gw.LastHeartbeatAt) <= constellationOnlineWindow {
+				status = "online"
+			}
+			optIn := "no"
+			if gw.OptInDashboard {
+				optIn = "yes"
+			}
+			if err := done("%-24s  %-8s  %-6s  %s\n", gw.ID, status, optIn, gw.PublicURL); err != nil {
+				return err
+			}
+		}
+	case "disable-gateway":
+		a, err := args(1, "ID")
+		if err != nil {
+			return err
+		}
+		id := a[0]
+		if err := st.SetConstellationDisabled(ctx, id, true); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", id)
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s disabled\n", id)
+	case "enable-gateway":
+		a, err := args(1, "ID")
+		if err != nil {
+			return err
+		}
+		id := a[0]
+		if err := st.SetConstellationDisabled(ctx, id, false); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", id)
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s enabled\n", id)
+	case "remove-gateway":
+		a, err := args(1, "ID")
+		if err != nil {
+			return err
+		}
+		id := a[0]
+		if err := st.DeleteConstellationGateway(ctx, id); errors.Is(err, store.ErrNoRows) {
+			return fmt.Errorf("no constellation gateway %s", id)
+		} else if err != nil {
+			return err
+		}
+		return done("constellation gateway %s removed\n", id)
 	}
 	return nil
 }

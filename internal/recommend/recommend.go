@@ -3,6 +3,7 @@ package recommend
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -32,10 +33,13 @@ type ModelPick struct {
 	Headroom            string            `json:"headroom"` // "comfortable" or "tight"
 	ScoreboardMetric    string            `json:"scoreboard_metric"`
 	ScoreboardURL       string            `json:"scoreboard_url"`
+	Score               *float64          `json:"score,omitempty"`        // the Artificial Analysis score the tier was ranked on
+	ScoreMetric         string            `json:"score_metric,omitempty"` // the board and scale of Score
+	AAName              string            `json:"aa_name,omitempty"`      // the Artificial Analysis row Score was read from
 	RunnerCommands      map[string]string `json:"runner_commands"`
 	Reason              string            `json:"reason"`
 	FleetGap            bool              `json:"fleet_gap,omitempty"`
-	score               int
+	rank                int
 }
 
 // ModalityRecommendation groups the ranked fitting picks for one modality.
@@ -47,6 +51,12 @@ type ModalityRecommendation struct {
 	Alternates []ModelPick `json:"alternates,omitempty"`
 }
 
+// Attribution credits the source of the catalog's scores and says whose judgment the tiers are.
+type Attribution struct {
+	Source string `json:"source"`
+	Notice string `json:"notice"`
+}
+
 // Report is the complete hardware profile, classification, backend selection and model
 // recommendations for a compute provider's computer.
 type Report struct {
@@ -54,12 +64,14 @@ type Report struct {
 	CatalogSourceURL string                   `json:"catalog_source_url"`
 	CatalogFetchedAt string                   `json:"catalog_fetched_at"`
 	CatalogWarning   string                   `json:"catalog_warning,omitempty"`
+	Attribution      Attribution              `json:"attribution"`
 	Hardware         proto.Hardware           `json:"hardware"`
 	Classification   MachineClass             `json:"classification"`
 	Backends         []BackendPick            `json:"backends"`
 	BestMultimodal   *ModelPick               `json:"best_multimodal,omitempty"`
 	RecommendedFocus string                   `json:"recommended_focus"`
 	Modalities       []ModalityRecommendation `json:"modalities"`
+	WithoutFit       []string                 `json:"modalities_without_fit,omitempty"` // requested modalities no catalog model fits
 }
 
 // Recommend profiles h, classifies the computer, selects inference backends and picks the strongest
@@ -94,16 +106,20 @@ func Recommend(h proto.Hardware, opts Options) (Report, error) {
 		targetModalities = []string{modFilter}
 	}
 
-	var modRecs []ModalityRecommendation
+	tiers := RankedTiers(cat)
+	modRecs := []ModalityRecommendation{} // an empty array in the JSON when nothing fits
+	var withoutFit []string
 	var bestMultimodal *ModelPick
 	for _, mod := range targetModalities {
-		rec := recommendForModality(class, cat, mod, opts.FleetSupply)
+		rec := recommendForModality(class, cat, tiers, mod, opts.FleetSupply)
 		if mod == "multimodal" && rec.Top != nil {
 			cp := *rec.Top
 			bestMultimodal = &cp
 		}
 		if rec.Top != nil {
 			modRecs = append(modRecs, rec)
+		} else {
+			withoutFit = append(withoutFit, mod)
 		}
 	}
 
@@ -125,12 +141,14 @@ func Recommend(h proto.Hardware, opts Options) (Report, error) {
 		CatalogSourceURL: cat.SourceURL,
 		CatalogFetchedAt: cat.FetchedAt,
 		CatalogWarning:   cat.StaleWarning(time.Now()),
+		Attribution:      Attribution{Source: AttributionLine, Notice: NonEndorsementNotice},
 		Hardware:         h,
 		Classification:   class,
 		Backends:         backends,
 		BestMultimodal:   bestMultimodal,
 		RecommendedFocus: buildRecommendedFocus(class, modRecs, bestMultimodal),
 		Modalities:       modRecs,
+		WithoutFit:       withoutFit,
 	}, nil
 }
 
@@ -151,7 +169,8 @@ func capabilityForModality(mod string) string {
 	}
 }
 
-func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map[string]int) ModalityRecommendation {
+// recommendForModality ranks the fitting entries for mod on tiers, the RankedTiers of cat.
+func recommendForModality(class MachineClass, cat Catalog, tiers map[string]int, mod string, fleet map[string]int) ModalityRecommendation {
 	rec := ModalityRecommendation{Modality: mod}
 	capName := capabilityForModality(mod)
 	if fleet != nil {
@@ -174,7 +193,7 @@ func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map
 			continue
 		}
 		headroom := "tight"
-		score := m.QualityTier * 10
+		score := tiers[m.ID] * 10
 		if m.RecommendedMemoryGB <= class.UsableGPUMemoryGB {
 			headroom = "comfortable"
 			score += 35
@@ -183,13 +202,13 @@ func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map
 		if class.MemoryArchitecture == "unified" && m.Architecture == "moe" {
 			score += 20
 		}
-		// Prefer compact active parameter counts on entry/mid discrete GPUs to stay within the 3-second TTFT target.
-		if class.MemoryArchitecture == "discrete" && class.UsableGPUMemoryGB <= 14 && m.ParamsActiveB <= 9 {
+		// Prefer compact active parameter counts on discrete GPUs up to 16 GB (15 GB usable) to stay within the 3-second TTFT target.
+		if class.MemoryArchitecture == "discrete" && class.UsableGPUMemoryGB <= 15 && m.ParamsActiveB <= 9 {
 			score += 10
 		}
 
-		reason := fmt.Sprintf("Fits %d GB usable budget (%s headroom, %s %s); ranked on %s (%s).",
-			class.UsableGPUMemoryGB, headroom, m.Quantization, m.Architecture, m.ScoreboardMetric, cat.FetchedAt)
+		reason := fmt.Sprintf("Fits %d GB usable budget (%s headroom, %s %s); %s.",
+			class.UsableGPUMemoryGB, headroom, m.Quantization, m.Architecture, tierReason(m))
 		if rec.FleetGap {
 			reason += fmt.Sprintf(" Fills an active network gap: 0 online %s boxes right now.", capName)
 		}
@@ -208,15 +227,18 @@ func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map
 			Headroom:            headroom,
 			ScoreboardMetric:    m.ScoreboardMetric,
 			ScoreboardURL:       m.ScoreboardURL,
+			Score:               m.Score,
+			ScoreMetric:         m.ScoreMetric,
+			AAName:              m.AAName,
 			RunnerCommands:      m.RunnerCommands,
 			Reason:              reason,
 			FleetGap:            rec.FleetGap,
-			score:               score,
+			rank:                score,
 		})
 	}
 
 	slices.SortStableFunc(picks, func(a, b ModelPick) int {
-		if c := cmp.Compare(b.score, a.score); c != 0 {
+		if c := cmp.Compare(b.rank, a.rank); c != 0 {
 			return c
 		}
 		if c := cmp.Compare(b.RecommendedMemoryGB, a.RecommendedMemoryGB); c != 0 {
@@ -234,6 +256,20 @@ func recommendForModality(class MachineClass, cat Catalog, mod string, fleet map
 		}
 	}
 	return rec
+}
+
+// tierReason says where the tier an entry ranks on came from: the order of its Artificial
+// Analysis score on its board (RankedTiers), or, without a score, its quality_tier as the
+// catalog maintainer set it.
+func tierReason(m ModelEntry) string {
+	if m.Score == nil {
+		return "curated tier, declared by the catalog maintainer"
+	}
+	row := m.AAName
+	if row == "" {
+		row = "Artificial Analysis row " + m.AAID
+	}
+	return fmt.Sprintf("tier from %s: %s for %s, read %s", m.ScoreMetric, formatScore(*m.Score), row, m.ScoreFetchedAt)
 }
 
 func buildRecommendedFocus(class MachineClass, mods []ModalityRecommendation, bestMM *ModelPick) string {
@@ -271,7 +307,7 @@ func FormatText(r Report) string {
 		fmt.Fprintf(&b, "  - [%s] %s (%s): %s\n", be.Role, be.Name, strings.Join(be.Modalities, ", "), be.Reason)
 	}
 
-	fmt.Fprintf(&b, "\nRecommended models (%s snapshot %s)\n", r.CatalogSource, r.CatalogFetchedAt)
+	fmt.Fprintf(&b, "\nRecommended models (catalog %s)\n", r.CatalogFetchedAt)
 	if r.BestMultimodal != nil {
 		fmt.Fprintf(&b, "  * Best multimodal: %s [%s, %d GB min / %d GB rec, %s]\n",
 			r.BestMultimodal.Name, r.BestMultimodal.Quantization, r.BestMultimodal.MinMemoryGB,
@@ -285,12 +321,44 @@ func FormatText(r Report) string {
 		if m.FleetGap {
 			gapTag = " [FLEET GAP]"
 		}
-		fmt.Fprintf(&b, "  - %-14s %s (%s, %d GB min, %s)%s\n",
-			m.Modality+":", m.Top.Name, m.Top.Quantization, m.Top.MinMemoryGB, m.Top.Headroom, gapTag)
-		for runner, cmd := range m.Top.RunnerCommands {
+		fmt.Fprintf(&b, "  - %-14s %s (%s, %d GB min, %s, %s)%s\n",
+			m.Modality+":", m.Top.Name, m.Top.Quantization, m.Top.MinMemoryGB, m.Top.Headroom, m.Top.Licence, gapTag)
+		if runner, cmd, ok := commandFor(r.Backends, m.Modality, m.Top.RunnerCommands); ok {
 			fmt.Fprintf(&b, "      %s: %s\n", runner, cmd)
-			break
 		}
 	}
+	if len(r.WithoutFit) > 0 {
+		fmt.Fprintf(&b, "  No catalog model fits this computer (%d GB usable) for: %s\n",
+			r.Classification.UsableGPUMemoryGB, strings.Join(r.WithoutFit, ", "))
+	}
+	fmt.Fprintf(&b, "  %s\n  %s\n", AttributionLine, NonEndorsementNotice)
 	return b.String()
+}
+
+// fallbackRunners orders the runner keys a pick's command is taken from when no recommended
+// backend for its modality has one.
+var fallbackRunners = []string{"ollama", "llama-server", "mlx", "vllm", "bridge"}
+
+// commandFor picks the command to print for a pick: the first backend, in the report's order
+// (primary first), that serves the modality and has a command in cmds; failing that, the first
+// key in fallbackRunners, then the rest in name order. Go's random map order never decides it.
+func commandFor(backends []BackendPick, modality string, cmds map[string]string) (runner, cmd string, ok bool) {
+	for _, be := range backends {
+		if be.RunnerKey == "" || !slices.Contains(be.Modalities, modality) {
+			continue
+		}
+		if c, found := cmds[be.RunnerKey]; found {
+			return be.RunnerKey, c, true
+		}
+	}
+	for _, k := range fallbackRunners {
+		if c, found := cmds[k]; found {
+			return k, c, true
+		}
+	}
+	rest := slices.Sorted(maps.Keys(cmds))
+	if len(rest) == 0 {
+		return "", "", false
+	}
+	return rest[0], cmds[rest[0]], true
 }

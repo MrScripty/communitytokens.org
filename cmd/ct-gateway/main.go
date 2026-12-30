@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -30,8 +31,10 @@ const (
 const usage = `usage:
   ct-gateway serve [--db PATH] [--listen 127.0.0.1:8080] [--internal-listen 127.0.0.1:8081] [--dl DIR]
                    [--domain communitytokens.org] [--origin https://communitytokens.org]
-                   [--donate-url https://buy.stripe.com/...] [--receipt-key PATH]
+                   [--alias vancouver.communitytokens.org] [--gateway-name "TEXT"]
+                   [--donate-url https://buy.stripe.com/...] [--receipt-key PATH] [--showcase-entries [--alert-dir PATH]]
   ct-gateway admin [--db PATH] COMMAND (run "ct-gateway admin" for the commands)
+  ct-gateway beacon COMMAND (opt-in Constellation enrollment and heartbeats)
   ct-gateway version`
 
 // version (the agent version it ships with) and revision (the commit) are stamped by
@@ -51,7 +54,9 @@ func main() {
 	case "serve":
 		err = serve(ctx, os.Args[2:])
 	case "admin":
-		err = admin(ctx, os.Args[2:])
+		err = admin(ctx, os.Args[2:], os.Stdout, os.Stderr)
+	case "beacon":
+		err = beacon(ctx, os.Args[2:])
 	case "version", "--version":
 		fmt.Println(versionLine())
 		return
@@ -73,7 +78,10 @@ func main() {
 
 type serveConfig struct {
 	db, listen, internalListen, dl, domain, origin, donate, receiptKey string
+	alias, gatewayName                                                 string
 	minAgentVersion, latestAgentVersion, updateReason                  string
+	showcaseEntries                                                    bool
+	alertDir                                                           string
 }
 
 // receiptKeyFile is the receipt key's file name beside the database when --receipt-key is unset.
@@ -91,10 +99,18 @@ func parseServe(args []string) (serveConfig, error) {
 	fs.StringVar(&c.domain, "domain", "communitytokens.org", "apex domain; boxes are <box>.<domain>")
 	fs.StringVar(&c.origin, "origin", "", "the site's public URL, scheme://<domain>[:port]; boxes get the same scheme and port\n"+
 		"(default https://<domain>; for a local run: --domain communitytokens.localhost --origin http://communitytokens.localhost:8080)")
+	fs.StringVar(&c.alias, "alias", "", "a second `host` the site answers: a page there goes to the same path on --origin, and the\n"+
+		"API, /install.sh, /dl/ and the agents' connections answer directly")
+	fs.StringVar(&c.gatewayName, "gateway-name", "", "the name the site shows until admin gateway-name sets one\n"+
+		"(default "+gateway.DefaultGatewayName+")")
 	fs.StringVar(&c.donate, "donate-url", "", "Stripe payment link for the page's Donate, https://buy.stripe.com/... or\n"+
 		"https://donate.stripe.com/...; unset, the page shows none")
 	fs.StringVar(&c.receiptKey, "receipt-key", "", "the gateway's Ed25519 receipt key, made with mode 0600 when absent\n"+
 		"(default "+receiptKeyFile+" beside --db)")
+	fs.BoolVar(&c.showcaseEntries, "showcase-entries", false, "take what makers send for the showcase; unset, the gateway\n"+
+		"refuses them with the hub's address and lists none")
+	fs.StringVar(&c.alertDir, "alert-dir", "", "the `folder` through which the gateway mails the steward what waits for the showcase: it writes\n"+
+		"each mail as a file into out/ there, and ct-alert.service sends it; unset, it mails nobody")
 	fs.StringVar(&c.minAgentVersion, "min-agent-version", "", "oldest ct-agent MAJOR.MINOR.PATCH accepted; unset accepts every version")
 	fs.StringVar(&c.latestAgentVersion, "latest-agent-version", "", "latest published ct-agent MAJOR.MINOR.PATCH for advisory update notices\n"+
 		"(default: this gateway's stamped release version)")
@@ -135,13 +151,26 @@ func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.Pr
 		hub.Close()
 		return nil, nil, nil, err
 	}
+	if err := gw.SetAlias(c.alias); err != nil {
+		hub.Close()
+		return nil, nil, nil, err
+	}
+	if err := gw.SetDefaultName(c.gatewayName); err != nil {
+		hub.Close()
+		return nil, nil, nil, err
+	}
 	if err := gw.SetDonateURL(c.donate); err != nil {
+		hub.Close()
+		return nil, nil, nil, err
+	}
+	if err := gw.RecordSite(ctx); err != nil {
 		hub.Close()
 		return nil, nil, nil, err
 	}
 	nodes := gateway.NewNodeHub(st, time.Now, key, c.domain)
 	gw.SetNodes(nodes)
 	gw.DLDir = c.dl
+	gw.ShowcaseEntries, gw.AlertDir = c.showcaseEntries, c.alertDir
 	gw.Site = web.Handler()
 	gw.Chat = web.Chat()
 	return hub, nodes, gw, nil
@@ -187,6 +216,12 @@ func serve(ctx context.Context, args []string) error {
 	// Badges the records show were earned are awarded now, at the times they show, then every 10
 	// minutes the sweep looks again. hub.Close stops it.
 	hub.StartBadgeSweep(ctx)
+	// The boxes' scores, which order the pool: read from the ledger now and every 15 seconds.
+	gw.StartScores(ctx)
+	// The text of showcase entries that went away 30 days ago is cleared now and once a day.
+	gw.StartEntryPrune(ctx)
+	// The steward's desk: mails for what waits, and an end to what Undo no longer needs.
+	gw.StartSteward(ctx)
 	errc := make(chan error, 2)
 	go func() { errc <- pub.Serve(pubLn) }()
 	go func() { errc <- internal.Serve(intLn) }()
@@ -226,7 +261,9 @@ func newServer(h http.Handler) *http.Server {
 	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 }
 
-func admin(ctx context.Context, args []string) error {
+// admin runs one admin command. out takes its result, and note says where a new invite
+// works, or which gateway it enrolls.
+func admin(ctx context.Context, args []string, out, note io.Writer) error {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	db := fs.String("db", defaultDB, "SQLite database the gateway serves from")
 	fs.Usage = func() { _, _ = fmt.Fprintln(fs.Output(), gateway.AdminUsage) }
@@ -241,5 +278,21 @@ func admin(ctx context.Context, args []string) error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
-	return gateway.Admin(ctx, st, fs.Args(), os.Stdout)
+	if err := gateway.Admin(ctx, st, fs.Args(), out); err != nil {
+		return err
+	}
+	var line string
+	switch fs.Arg(0) {
+	case "invite":
+		line, err = gateway.InviteNote(ctx, st)
+	case "gateway-invite":
+		line, err = gateway.GatewayInviteNote(ctx, st, fs.Args()[1:])
+	default:
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the invite is made and works; reading what to say about it failed: %w", err)
+	}
+	_, _ = fmt.Fprintln(note, line)
+	return nil
 }

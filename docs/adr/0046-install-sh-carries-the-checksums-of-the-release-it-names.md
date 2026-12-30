@@ -68,9 +68,10 @@ defends against the host by checking `install.sh` against a release before runni
 - Without immutable releases, anyone with `contents: write` can replace a release asset after
   publishing. Turning them on is a repository setting for Sev (`docs/repo-settings.md`).
 - The one-command path still trusts the host that serves `install.sh`. The enrollment panel shows
-  one command (ADR 0002); a link to the second path there waits for Sev's decision.
-- An SSH signature, as the gates design plans, can come later and covers the same `SHA256SUMS`.
-  The second path and programs that install ct-agent check it; `install.sh` needs no change.
+  one command for each system (ADR 0002); a link to the second path there waits for Sev's decision.
+- A signature, as the gates design plans, can come later and covers the same `SHA256SUMS`.
+  `ct-agent update`, the second path and programs that install ct-agent can check it;
+  `install.sh` needs no change.
 - ADR 0037's "deploy.sh and install.sh behave as before" no longer holds for `install.sh`.
 
 ## Options turned down

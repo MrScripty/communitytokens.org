@@ -45,7 +45,7 @@ Each call a box answers is one row, and so is a call to an offline box: time, bo
 
 ## The cards and the dashboard
 
-communitytokens.org/dashboard shows a card for each box, with its status, the location its producer declared, the hardware, engine and model the agent detected, the context the agent serves the model with, and the calls and tokens the ledger counted. Around the cards sit the community totals, a network map, a live console of calls and the ledger's last 50 calls.
+communitytokens.org/dashboard lists the boxes and shows the card of the one you press, with its status, the location its producer declared, the hardware, engine and model the agent detected, the context the agent serves the model with, and the calls and tokens the ledger counted. Around the list sit the community totals, a network map, a live console of calls and the ledger's last 50 calls.
 
 ## What runs where
 

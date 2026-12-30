@@ -16,6 +16,7 @@ import (
 // keys (even peer-vouched ones) and disabled box owners get 403, and active providers receive
 // classified hardware, backend and multimodal/specific-modality picks with live fleet gaps.
 func TestProviderOnlyRecommendations(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	card := testCard("mac-studio")
@@ -78,4 +79,13 @@ func TestProviderOnlyRecommendations(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(http.MethodGet, "/api/boxes/sev/recommendations", sev.ownerKey, "").want(t, http.StatusForbidden)
+}
+
+// TestRecommendationRefusals (#408): a box's recommendations, which carry its hardware profile, open
+// to its own owner key alone.
+func TestRecommendationRefusals(t *testing.T) {
+	t.Parallel()
+	e := newPerfEnv(t)
+	e.add([]string{"chat"}, nil, "sev", "apr", "quiet")
+	refusesAllButTheOwner(t, e, "/recommendations")
 }

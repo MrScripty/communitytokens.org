@@ -3,11 +3,12 @@
 # against a local ct-gateway serving --dl with stand-in agents (shell scripts that log their
 # arguments) and an install.sh stamped by scripts/stamp-install.sh, as scripts/build.sh ships it.
 # Covers: the right download for each platform, under sh, dash and bash --posix; a tampered
-# download, alone or with SHA256SUMS changed to match (checksum mismatch: exit non-zero, nothing
-# run, nothing installed); the version and commit it prints; a download from the release URL it
-# names; an unstamped copy refused; unsupported platforms; a missing or malformed code; no checksum
-# tool; a script cut short; refused CT_SERVER values; the values stamp-install.sh refuses; --update,
-# held to the same checks. The code never appears in the script's output.
+# download, alone or with SHA256SUMS changed to match, or cut short (checksum mismatch: exit
+# non-zero, nothing run, nothing installed); the version and commit it prints; a download from the
+# release URL it names; an unstamped copy refused; unsupported platforms; a missing or malformed
+# code; no checksum tool; a script cut short; refused CT_SERVER values; the values stamp-install.sh
+# refuses; --update, held to the same checks; and the command a gateway other than
+# communitytokens.org prints, run as it is pasted. The code never appears in the script's output.
 #
 # Usage: scripts/test/test_install.sh
 # bash 3.2 (macOS) or later; needs go, curl, shasum, and dash when it is installed.
@@ -16,7 +17,12 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/ct-install-test.XXXXXX")
 gateway_pid=
+region_pid=
 cleanup() {
+	if [[ -n "${region_pid}" ]]; then
+		kill "${region_pid}" 2>/dev/null || true
+		wait "${region_pid}" 2>/dev/null || true
+	fi
 	if [[ -n "${gateway_pid}" ]]; then
 		kill "${gateway_pid}" 2>/dev/null || true
 		wait "${gateway_pid}" 2>/dev/null || true
@@ -248,11 +254,13 @@ for row in "Linux riscv64" "Linux i686" "Linux armv7l" "FreeBSD amd64" "MINGW64_
 	expect "uname ${s} ${m}: nothing downloaded or run" untouched
 done
 
-# Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps in the README.
+# Git Bash, MSYS2 and Cygwin on Windows: the message points to the Windows steps, which the repo
+# holds at that path (cmd/ct-agent reads them in its tests), and names the gateway to set there.
 for s in MINGW64_NT-10.0-19045 MSYS_NT-10.0-26100 CYGWIN_NT-10.0-22631; do
 	newhome
 	run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" "FAKE_UNAME_S=${s}" "FAKE_UNAME_M=x86_64" -- "${code}"
-	expect "uname ${s} points to the README's Windows steps" failed_with "#share-from-windows"
+	expect "uname ${s} points to the Windows steps" failed_with "/blob/main/docs/windows.md"
+	expect "uname ${s} names the gateway to set there" failed_with "set \$server to ${base}"
 	expect "uname ${s}: nothing downloaded or run" untouched
 done
 
@@ -273,6 +281,19 @@ for bad in "-x" "abc;touch ${work}/pwned" "abc def" '$(id)'; do
 	run_install "${home}" /bin/sh -- "${bad}"
 	expect "code ${bad} is refused" failed_with "characters codes never have"
 	expect "code ${bad}: nothing downloaded or run" untouched
+done
+
+# The message sends a producer back to the gateway they are enrolling at.
+for server in https://frankfurt.communitytokens.org https://frankfurt.communitytokens.org/ ""; do
+	page=${server:-https://communitytokens.org}
+	page=${page%/}
+	newhome
+	run_install "${home}" /bin/sh "CT_SERVER=${server}" --
+	expect "CT_SERVER '${server}': a missing code points to ${page}" failed_with "from ${page}: it ends with the code"
+	newhome
+	run_install "${home}" /bin/sh "CT_SERVER=${server}" -- "bad code!"
+	expect "CT_SERVER '${server}': a malformed code points to ${page}" failed_with "from ${page} again."
+	expect "CT_SERVER '${server}': nothing downloaded or run" untouched
 done
 
 # The checksum tool: either one works; with neither, nothing is installed.
@@ -313,6 +334,14 @@ rm "${dl}/ct-agent-linux-arm64"
 newhome
 run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=aarch64 -- "${code}"
 expect "a missing agent download fails, nothing run or installed" failed_kept_out
+stage
+# An agent cut short on the server.
+half=$(($(wc -c <"${dl}/ct-agent-linux-amd64") / 2))
+head -c "${half}" "${dl}/ct-agent-linux-amd64" >"${work}/half" && mv "${work}/half" "${dl}/ct-agent-linux-amd64"
+newhome
+run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNAME_M=x86_64 -- "${code}"
+expect "an agent cut short fails on its checksum" failed_with "does not match"
+expect "an agent cut short is never run or installed, and leaves no download folder" kept_out
 stage
 
 # The copy in the repository names no release: it refuses before it downloads anything.
@@ -363,9 +392,10 @@ mv "${dl}/ct-agent-linux-arm64" "${work}/held"
 expect "stamp-install.sh refuses a folder missing an agent" stamp_refuses "${version}" "${commit}"
 mv "${work}/held" "${dl}/ct-agent-linux-arm64"
 
-# CT_SERVER: https, or http to 127.0.0.1 with a port (local runs); nothing else.
+# CT_SERVER: https with a DNS name, or http to 127.0.0.1 with a port (local runs); nothing else.
 for server in http://example.com "http://127.0.0.1:${port}@example.com" ftp://127.0.0.1 \
-	https://communitytokens.org/path "http://127.0.0.1" "http://localhost:${port}" "https://a b"; do
+	https://communitytokens.org/path "http://127.0.0.1" "http://localhost:${port}" "https://a b" \
+	https://192.0.2.10 https://192.0.2.10:8443 https://599214757 https://0x23b74aa5; do
 	newhome
 	run_install "${home}" /bin/sh "CT_SERVER=${server}" -- "${code}"
 	expect "CT_SERVER ${server} is refused" failed_with "CT_SERVER"
@@ -422,6 +452,35 @@ run_install "${home}" /bin/sh "PATH=${shim}:${PATH}" FAKE_UNAME_S=Linux FAKE_UNA
 expect "deploy/install.sh as committed refuses --update" failed_with "names no release"
 expect "deploy/install.sh as committed, --update: nothing downloaded or run" untouched
 stage
+
+# The command a gateway other than communitytokens.org prints, run as a producer pastes it, with no
+# CT_SERVER of the producer's own: the download, the checksum and the enrollment all use that gateway.
+# It prints its --origin, whose port is known only once it listens, so the test puts the port in.
+"${work}/ct-gateway" serve --db "${work}/region.db" --listen 127.0.0.1:0 --internal-listen 127.0.0.1:0 \
+	--dl "${dl}" --domain 127.0.0.1 --origin http://127.0.0.1:9 2>"${work}/region.log" &
+region_pid=$!
+port=
+for _ in $(seq 50); do
+	port=$(sed -n 's/.* on 127\.0\.0\.1:\([0-9][0-9]*\), internal on .*/\1/p' "${work}/region.log")
+	if [[ -n "${port}" ]]; then break; fi
+	sleep 0.1
+done
+region=http://127.0.0.1:${port}
+invite=$("${work}/ct-gateway" admin --db "${work}/region.db" invite "a producer")
+printf '{"invite":"%s","box":"regionbox"}' "${invite}" >"${work}/start.json"
+started=$(curl -sS -H 'Content-Type: application/json' --data-binary "@${work}/start.json" "${region}/api/enroll/start")
+command=$(sed -n 's/.*"command":"\([^"]*\)".*/\1/p' <<<"${started}")
+issued=$(sed -n 's/.*"code":"\([^"]*\)".*/\1/p' <<<"${started}")
+want="curl -fsSL http://127.0.0.1:9/install.sh | CT_SERVER=http://127.0.0.1:9 sh -s -- ${issued}"
+expect "another gateway's command names that gateway" test -n "${issued}" -a "${command}" = "${want}"
+newhome
+: >"${agentlog}"
+env -u CT_SERVER HOME="${home}" CT_TEST_LOG="${agentlog}" PATH="${shim}:${PATH}" FAKE_UNAME_S=Darwin FAKE_UNAME_M=arm64 \
+	/bin/sh -c "${command//127.0.0.1:9/127.0.0.1:${port}}" >"${work}/out" 2>&1 || true
+expect "another gateway's command, pasted, enrolls at that gateway" ran "darwin-arm64 enroll ${issued} --server ${region}" "darwin-arm64 run"
+kill "${region_pid}"
+wait "${region_pid}" 2>/dev/null || true
+region_pid=
 
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"
 [[ "${failed}" -eq 0 ]]

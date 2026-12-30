@@ -9,6 +9,7 @@ import (
 // admin rate-limit sets others, read at most once in 2 seconds, and the defaults again once
 // cleared. The landing page shows these numbers.
 func TestSiteRateLimits(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	type limits struct {

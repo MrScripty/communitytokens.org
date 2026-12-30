@@ -1,107 +1,148 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Showcase · Community Tokens</title>
-<meta name="description" content="Civic tools, illustrated guides, and creative work built together by volunteer home computers on CommunityTokens.org.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js" defer></script>
-<script src="/showcase.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to the showcase</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
-
-<div class="page">
-
-<header class="window site-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <h1 class="wordmark">Community Showcase</h1>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<main id="main">
+<section class="hero" id="featured" aria-labelledby="featured-title">
+  <div class="sky"></div>
+  <canvas class="lights" width="960" height="540" aria-hidden="true"></canvas>
+  <div class="front">
+    <div class="hero-name">
+      <p class="kicker">Play, watch or read. Many have AI <br>that runs on computers people share</p>
+      <h1 id="featured-title">Vancouver Pixels</h1>
     </div>
-    <a class="donate-head" href="/donate" aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
-        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
-      </picture>
-    </a>
-    <nav class="menubar-wrap" aria-label="Pages">
-      <ul class="menubar">
-        <li><a href="/">Home</a></li>
-        <li><a href="/#how-it-works">How it works</a></li>
-        <li><a href="/#share-your-computer">Compute provider</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="/messenger">Messenger</a></li>
-        <li><a href="/showcase" aria-current="page">Showcase</a></li>
-        <li><a href="/badges">Badges</a></li>
-        <li><a href="/leaderboard">Leaderboard</a></li>
-        <li><a href="/donate">Support</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
-
-<main id="main" class="page-main">
-
-<section id="showcase-window" class="window" aria-labelledby="showcase-title">
-  <div class="titlebar">
-    <h2 id="showcase-title">CommunityShowcase.exe</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityShowcase.exe"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityShowcase.exe"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityShowcase.exe"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body showcase-body">
-    <p class="lede">Civic tools, illustrated guides, and creative work built together by volunteer home computers on the network.</p>
-    <div id="showcase-stats" class="showcase-stats" aria-label="Measured showcase output" hidden></div>
-    <div class="showcase-toolbar">
-      <button type="button" id="showcase-refresh" class="button">Refresh</button>
-      <p id="showcase-status" class="showcase-status" role="status">Loading community showcase...</p>
+    <div class="hero-words">
+      <p class="say"><b>Featured game.</b> Follow fifteen characters through a living pixel city. They walk, build, talk, and go home when they like. A community computer does the thinking for each one.</p>
+      <div class="acts">
+        <a class="btn go big" href="https://vancouver-pixels.app.communitytokens.org/" target="_blank" rel="noopener noreferrer"><img src="/img/showcase/icon-play.svg" width="21" height="21" alt="">Watch<span class="visually-hidden"> Vancouver Pixels, opens in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="14" height="14" alt=""></a>
+        <a class="btn big" href="/showcase/vancouver-pixels">Look inside</a>
+        {{if .Add.Shown}}<a class="btn own" href="#add"><img src="/img/showcase/icon-add.svg" width="20" height="20" alt="">Add yours</a>{{end}}
+      </div>
     </div>
-    <div id="showcase-list" class="showcase-list"></div>
-    <p class="showcase-sandbox-note">Every preview opens in a script-free browser sandbox. Read the <a href="/security">Security &amp; Privacy FAQ</a> for details.</p>
+    <div class="home-stand">
+      <img class="pet" src="/img/showcase/cast-bunny.webp" width="96" height="84" alt="">
+      <div class="window house" id="house">
+        <div class="titlebar">
+          <img src="/img/showcase/icon-game.svg" width="20" height="20" alt="">
+          <h2>At home in the city</h2>
+          <span class="title-buttons">
+            <button type="button" class="tb-min" aria-label="Minimize At home in the city"><span></span></button>
+            <button type="button" class="tb-max" aria-label="Maximize At home in the city"><span></span></button>
+            <button type="button" class="tb-close" aria-label="Close At home in the city"><span></span></button>
+          </span>
+        </div>
+        <div class="window-body">
+          <ul class="think" aria-label="Computers that thought for the characters that evening">
+            {{range .House.Seats}}<li data-seat="{{.Number}}"{{if .First}} data-on="on"{{end}}><i class="pc sign-{{.Sign}}" aria-hidden="true"></i><span>{{.Kind}}<br>{{.Chip}}</span></li>
+            {{end}}
+          </ul>
+          <div class="rooms" role="img" aria-label="An old brick house with its front open. In the lit rooms are a wizard lizard with a guitar, a knight, a door with a face, a cat, a troll with popcorn and a raccoon.">
+            {{range .House.Rooms}}<div class="room"{{if .Who}} data-who="{{.Who}}" data-turn="{{.Turn}}" data-seat="{{.Seat}}" data-brings="{{.Brings}}" data-line="{{.Line}}"{{end}}{{if eq .Turn 1}} data-on="on"{{end}}><i></i></div>
+            {{end}}
+          </div>
+          <div class="whole" tabindex="0" role="region" aria-label="The whole house, scroll to look around"><div role="img" aria-label="The whole house at night: five floors of three flats, some lit and some dark"></div></div>
+          <p class="now"><span id="now">{{.House.Says}}</span><time class="dated" datetime="{{.House.Seen}}">From the city, {{day .House.Seen}}</time></p>
+          <svg class="wire" aria-hidden="true"><path class="edge"/><path class="trunk"/><path class="branch"/><path class="spark" pathLength="100"/></svg>
+        </div>
+      </div>
+    </div>
   </div>
 </section>
 
+<section id="collection" aria-labelledby="sign">
+  <div class="roof">
+    <div class="smoke" aria-hidden="true"><i></i><i></i><i></i></div>
+    <img class="chimney" src="/img/showcase/chimney.webp" width="88" height="120" alt="">
+    <img class="hut" src="/img/showcase/hut.webp" width="148" height="124" alt="">
+    <img class="tank" src="/img/showcase/tank.webp" width="112" height="168" alt="">
+    <img class="pet" src="/img/showcase/cast-cat.webp" width="96" height="84" alt="">
+    <svg class="wire to-sign" aria-hidden="true"><path class="edge"/><path class="trunk"/><path class="spark" pathLength="100"/></svg>
+    <h2 class="neon" id="sign">Showcase <span>Games, apps, books <br>and creative media</span></h2>
+  </div>
+  <div class="facade">
+    <i class="pipe" aria-hidden="true"></i>
+    <div class="desk"><div class="glowing">
+      <div class="awning" aria-hidden="true"></div>
+      <div class="win shopwin">
+        <div class="bar"><img src="/img/showcase/icon-all.svg" width="20" height="20" alt=""><p>Pick one to play, watch or read</p></div>
+        <div class="tools">
+          <div class="tabs needs-js" role="group" aria-label="Show">
+            <button type="button" aria-pressed="true" data-show="all"><b class="rest">Everything</b><b class="few">All</b> <span></span></button>
+            <button type="button" aria-pressed="false" data-show="games">Games <span>{{.Tally "games"}}</span></button>
+            <button type="button" aria-pressed="false" data-show="apps">Apps <span>{{.Tally "apps"}}</span></button>
+            <button type="button" aria-pressed="false" data-show="books">Books <span data-makers="{{.Tally "books"}}"></span></button>
+            <button type="button" aria-pressed="false" data-show="media"><b class="rest">Creative media</b><b class="few">Media</b> <span>{{.Tally "media"}}</span></button>
+          </div>
+          <p class="key"><i class="swatch" aria-hidden="true"></i><span>Played or made with community computers</span></p>
+        </div>
+        <div class="sheet"><div class="shop">
+          <div class="rack" id="games">
+            <h3 class="visually-hidden">Games, apps and creative media</h3>
+            <p class="shelf-note" id="empty" hidden></p>
+            <ul class="shelf" id="play">
+              {{range .Entries}}{{template "slot" (shelf .)}}{{end}}
+              {{range .Makers}}{{template "guest" (shelf .)}}{{end}}
+              <li class="slot pinned" data-kind="note" data-shelf="note">
+                <span class="board"></span>
+                <div class="pin">
+                  <h3>What the lime strip means</h3>
+                  <p>Community computers play in it, or helped to make it.<span class="wide"> A computer that a volunteer shares does the thinking.{{if or .Makers .Books}} We add the strip once we see the calls.{{end}}</span></p>
+                  <span class="lime" aria-hidden="true"><span>Play with community computers</span></span>
+                </div>
+                <img class="critter" src="/img/critter.webp" width="224" height="224" alt="" loading="lazy">
+              </li>
+              {{if .Add.Shown}}{{template "room" "#add"}}{{end}}
+            </ul>
+          </div>
+          <div class="rack" id="stories">
+            <h3 class="sign">Books, stories and guides</h3>
+            {{with .Books}}<ul class="shelf" id="authors">
+              {{range .}}{{template "guest" (shelf .)}}{{end}}
+            </ul>{{end}}
+            <ul class="shelf books" id="books">{{if .Add.Shown}}{{template "room-book" "#add"}}{{end}}</ul>
+            <div class="shelf-note" id="books-note" hidden><p></p><button type="button" class="btn">Try again</button></div>
+            <noscript><p class="shelf-note">The stories and guides need JavaScript.</p></noscript>
+          </div>
+          {{if or .Left (gt .Page 1)}}<nav class="turns" aria-label="More of the shelves">
+            {{if gt .Page 1}}<a class="btn turn" href="/showcase{{if gt .Back 1}}?page={{.Back}}{{end}}#collection">Back</a>{{end}}
+            {{if .Left}}<a class="btn turn" href="/showcase?page={{.Next}}#collection">{{if eq .More 1}}One more{{else}}{{.More}} more{{end}}</a>{{end}}
+          </nav>{{end}}
+        </div></div>
+      </div>
+    </div></div>
+
+    <div class="bulbs" aria-hidden="true"></div>
+    <section class="desk next" id="next" aria-labelledby="next-title"><div class="glowing">
+      <div class="pane"><div class="hall">
+        <img src="/img/hall.webp" width="1536" height="1024" alt="Neighbours of all ages sit at computers in a community hall at night, joined by lines of green light" loading="lazy">
+        <svg preserveAspectRatio="none" viewBox="0 0 960 640" aria-hidden="true"><path d="M192 328 240 326 300 330 400 352 512 382"/><path d="M548 300 523 318 525 372"/><path d="M748 336 690 350 640 376 540 384"/><path d="M640 430 540 392"/><path d="M306 398 212 370 192 336"/><path d="M462 546 505 568 575 536 620 520"/><path d="M685 636 520 574"/></svg>
+      </div></div>
+      <div class="win beside">
+        <div class="bar"><img src="/img/showcase/icon-app.svg" width="20" height="20" alt=""><p>Next door</p></div>
+        <div class="in">
+          <h2 id="next-title">Where the thinking happens</h2>
+          <p>When a character has to decide, the question goes to a computer that a volunteer shares. The AI model on it answers, and the game goes on.</p>
+          <p>Yours can join them.</p>
+          <div class="acts"><a class="btn" href="/#share-your-computer">Share your computer</a><a class="btn" href="/dashboard">See them all</a></div>
+        </div>
+      </div>
+    </div></section>
+
+    {{if .Add.Shown}}{{template "add" .Add}}{{end}}
+  </div>
+</section>
 </main>
 
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
+<template id="book">
+  <li class="slot">
+    <span class="board"></span>
+    <span class="box" aria-hidden="true"><span class="cube"><span class="lean"><span class="face lid"></span><span class="face spine"><i class="band"></i></span><span class="face cover"><img width="180" height="240" alt="" loading="lazy" hidden><b class="cloth" hidden></b><span class="shine"></span><span class="band" hidden><i class="pc sign-pc lit"></i><span><span class="by">Made by </span><span data-boxes></span><span class="more"></span></span></span></span></span></span><span class="on-wall"></span><span class="on-wood"></span></span>
+    <div class="tag"><h3><a></a></h3><p></p><span class="btn soft" aria-hidden="true">Read</span></div>
+  </li>
+</template>
 
-</div>
-</body>
-</html>
+<dialog class="win reader" id="reader" aria-labelledby="reader-title">
+  <div class="bar"><img src="/img/showcase/icon-story.svg" width="20" height="20" alt=""><h2 id="reader-title" tabindex="-1" autofocus></h2><span class="title-buttons"><button type="button" class="tb-close" aria-label="Close the story"><span></span></button></span></div>
+  <div class="in">
+    <p id="reader-line"></p>
+    <div class="acts"><a class="btn go" id="reader-open" target="_blank" rel="noopener noreferrer">Open in its own tab</a><a class="btn" id="reader-save">Download HTML</a></div>
+    <div id="reader-made"><details><summary></summary><ul class="credits"></ul></details><p class="small"></p></div>
+    <p class="small">The preview runs in a script-free sandbox. Read <a href="/security">Security &amp; Privacy</a> for details.</p>
+  </div>
+</dialog>
