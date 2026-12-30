@@ -770,6 +770,8 @@ waits after a day gets one reminder.
   there at once. As the big box it takes the landing page's first place.
 - **Open it with a premiere:** a tick beside the place in front, on from the start, so the
   same press does both. The premiere is a page of its own at `/showcase/NAME/premiere`.
+  **Premiere**, beside **Its page** under the box, shows how it will look at the end of its
+  opening. While the entry stands in front, a sign on its box leads visitors there.
   After the press its link stands on the entry's page of the desk, with **Copy** and
   **Share**. It works as long as the entry is on the shelf, also after the time in front
   is over or you pressed **Stop it**. **End the premiere** takes it away, and the link then

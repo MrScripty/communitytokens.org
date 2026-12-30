@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Proposed. It adds to ADR 0090 what the press that puts an entry in front does, and a fourth view on the desk.
 
 ## Context
 
@@ -22,16 +22,32 @@ as it is.
   first paint, and the style sheet moves everything by that class. So the page is whole without a script, with reduced
   motion and for whoever paused motion on the site.
 - **It plays on each visit.** Skip stands in the head from the first moment, and Escape and the keyboard's focus on a
-  button end it too. The opening ends with its own animation, so a tab opened in the background plays once
-  somebody looks at it.
+  button end it too. The opening ends with its own animation. That is meant to let a tab opened in the background
+  play once somebody looks at it, which has yet to be tried in a browser.
 - **Each of the nine kinds has its words and its sign.** `Kind.Billed` says "A game by", and `tools/art/premiere.py`
   draws the sign that the parade carries.
 - **The page says what the maker sent.** What the maker left out leaves no line. The button names the site that it opens,
-  and says when the creation costs money.
+  and says when the creation costs money. "Created with", up to 60 letters, is a new line of the makers' form that they
+  may leave out.
+- **The steward's press starts it.** The form that puts an entry in front has a tick, "Open it with a premiere", on from the
+  start. For an entry that stands in front already without one the tick is off, so that a change of the days starts none.
+- **The address outlives the time in front.** `showcase_premieres` holds a name and since when. The row stays when the
+  days are over, since people have shared the link by then. It goes with the entry, once the 30 minutes of Undo are over, or
+  when the steward presses "End the premiere". A live entry without the row sends the visitor on to its page, and an
+  entry that is not live answers 404.
+- **Three ways lead to it:** a sign "Premiere" on the card of a box that stands in front, "See its premiere" on the entry's
+  page as long as there is one, and the link that the desk gives the steward.
+- **The desk shows it before the press,** as a fourth view beside Phone, Laptop and Its page. Frames there run no script, so
+  it shows the last picture of the opening.
 
 ## Consequences
 
-- The landing page, the shelves and the page of an entry load no file of the premiere.
+- The landing page, the shelves and the page of an entry load no file of the premiere. The sign is a few rules in
+  `showcase.css`.
+- The first version is for makers' entries, whose cover stands on the stage. A wide picture, shared computers, our own games and
+  sound have no part in it.
+- The sitemap leaves the premieres out: it names each entry's own page.
+- An older release leaves the table and the new column alone, so a rollback loses neither.
 - The page, its style and its script weigh 13 KB packed, and its own art 7 KB. The rest is on the site already, and
   the city picture is the largest part of it.
 - The footer is a template of its own in `frame.html`, since this page has a street of its own and still owes the
@@ -46,3 +62,5 @@ as it is.
   and one address has one preview.
 - **Starting the opening at the end of the page.** The last picture would flash up before the first one.
 - **An end by a timer.** It would run out in a background tab before anybody had seen anything.
+- **A premiere for as long as the entry stands in front.** Links that people shared would lose it after 14 days.
+- **A permanent redirect where there is none.** Browsers keep it, and the steward may start a premiere later.
