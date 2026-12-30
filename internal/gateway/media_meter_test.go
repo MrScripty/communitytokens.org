@@ -36,6 +36,7 @@ func makeTestWAV(sampleRate uint32, channels, bitsPerSample uint16, durationMS u
 }
 
 func TestWAVDurationSeconds(t *testing.T) {
+	t.Parallel()
 	wav := makeTestWAV(24000, 1, 16, 2500) // 2.5 seconds
 	sec, ok := wavDurationSeconds(wav[:min(len(wav), wavHeaderLimit)], int64(len(wav)))
 	if !ok || store.RoundTenth(sec) != 2.5 {
@@ -137,6 +138,7 @@ func feedIn(m *meter, body []byte, size int) {
 // delivers no image the meter can count records no image units, and the n the consumer asked for is
 // never the count.
 func TestMeterImageCount(t *testing.T) {
+	t.Parallel()
 	huge := strings.Repeat("QUFB", MaxBody/4+64)
 	for _, tc := range []struct {
 		name, mt string
@@ -201,6 +203,7 @@ func TestMeterImageCount(t *testing.T) {
 // gateway parsed, or the request's characters on another audio/* answer. A JSON or text answer
 // with status 200, such as a chat-only box's error, records no speech.
 func TestMeterSpeechUnits(t *testing.T) {
+	t.Parallel()
 	wav := makeTestWAV(24000, 1, 16, 2000)
 	mp3 := []byte("ID3\x04\x00fake-mp3-audio")
 	for _, tc := range []struct {
@@ -232,8 +235,10 @@ func TestMeterSpeechUnits(t *testing.T) {
 
 // TestMeterTranscriptionSeconds: a transcription records the seconds the gateway measured in the
 // upload when it can parse it, whatever the engine reports; the engine's duration counts only for
-// an upload the gateway cannot measure.
+// an upload the gateway cannot measure. A transcript whose length neither gives records its kind
+// with no unit, no quantity and no equivalent.
 func TestMeterTranscriptionSeconds(t *testing.T) {
+	t.Parallel()
 	wavCT, wavForm := makeTranscriptionForm(t, "whisper-large-v3", makeTestWAV(16000, 1, 16, 3000))
 	mp3CT, mp3Form := makeTranscriptionForm(t, "whisper-large-v3", []byte("ID3\x04\x00fake-mp3-audio"))
 	for _, tc := range []struct {
@@ -241,36 +246,45 @@ func TestMeterTranscriptionSeconds(t *testing.T) {
 		form        []byte
 		mt, body    string
 		want        float64 // 0: no seconds
+		unknown     bool    // a transcript whose length nobody gave: the kind alone
 	}{
-		{"WAV upload, engine says 7,000 s", wavCT, wavForm, "application/json", `{"text":"hi","duration":7000}`, 3},
-		{"WAV upload, engine usage says 7,000 s", wavCT, wavForm, "application/json", `{"text":"hi","usage":{"type":"duration","seconds":7000}}`, 3},
-		{"WAV upload, engine says 4.5 s", wavCT, wavForm, "application/json", `{"text":"hi","duration":4.5}`, 3},
-		{"WAV upload, captions", wavCT, wavForm, "application/x-subrip", "1\n00:00:00,000 --> 00:00:03,000\nhi\n", 3},
-		{"MP3 upload, engine says 4.5 s", mp3CT, mp3Form, "application/json", `{"text":"hi","duration":4.5}`, 4.5},
-		{"MP3 upload, engine usage says 4.5 s", mp3CT, mp3Form, "application/json", `{"text":"hi","usage":{"type":"duration","seconds":4.5}}`, 4.5},
-		{"MP3 upload, engine says 9,000 s", mp3CT, mp3Form, "application/json", `{"text":"hi","duration":9000}`, 0},
-		{"MP3 upload, captions", mp3CT, mp3Form, "text/plain", "hi", 0},
+		{"WAV upload, engine says 7,000 s", wavCT, wavForm, "application/json", `{"text":"hi","duration":7000}`, 3, false},
+		{"WAV upload, engine usage says 7,000 s", wavCT, wavForm, "application/json", `{"text":"hi","usage":{"type":"duration","seconds":7000}}`, 3, false},
+		{"WAV upload, engine says 4.5 s", wavCT, wavForm, "application/json", `{"text":"hi","duration":4.5}`, 3, false},
+		{"WAV upload, captions", wavCT, wavForm, "application/x-subrip", "1\n00:00:00,000 --> 00:00:03,000\nhi\n", 3, false},
+		{"MP3 upload, engine says 4.5 s", mp3CT, mp3Form, "application/json", `{"text":"hi","duration":4.5}`, 4.5, false},
+		{"MP3 upload, engine usage says 4.5 s", mp3CT, mp3Form, "application/json", `{"text":"hi","usage":{"type":"duration","seconds":4.5}}`, 4.5, false},
+		{"MP3 upload, engine says 9,000 s", mp3CT, mp3Form, "application/json", `{"text":"hi","duration":9000}`, 0, true},
+		{"MP3 upload, captions", mp3CT, mp3Form, "text/plain", "hi", 0, true},
+		{"WebM upload, as the Messenger sends it", mp3CT, mp3Form, "application/json", `{"text":"hi"}`, 0, true},
+		{"MP3 upload, a chat-only box's JSON error", mp3CT, mp3Form, "application/json", `{"error":{"message":"Unexpected endpoint"}}`, 0, false},
 		// Seconds count only on a transcript, however well the upload measured.
-		{"WAV upload, empty transcript", wavCT, wavForm, "application/json", `{"text":""}`, 3},
-		{"WAV upload, WebVTT", wavCT, wavForm, "text/vtt", "WEBVTT\n\n00:00.000 --> 00:03.000\nhi\n", 3},
-		{"WAV upload, plain text", wavCT, wavForm, "text/plain", "hi", 3},
-		{"WAV upload, a chat-only box's JSON error", wavCT, wavForm, "application/json", `{"error":{"message":"Unexpected endpoint"}}`, 0},
-		{"WAV upload, a chat answer", wavCT, wavForm, "application/json", `{"choices":[{"message":{"content":"hi"}}]}`, 0},
-		{"WAV upload, text is null", wavCT, wavForm, "application/json", `{"text":null,"duration":3}`, 0},
-		{"WAV upload, an HTML page", wavCT, wavForm, "text/html", "<html><body>hi</body></html>", 0},
-		{"WAV upload, a stream", wavCT, wavForm, "text/event-stream", "data: {\"type\":\"transcript.text.done\",\"text\":\"hi\"}\n\n", 0},
-		{"WAV upload, JSON past the buffer", wavCT, wavForm, "application/json", `{"text":"` + strings.Repeat("a", MaxBody) + `"}`, 0},
+		{"WAV upload, empty transcript", wavCT, wavForm, "application/json", `{"text":""}`, 3, false},
+		{"WAV upload, WebVTT", wavCT, wavForm, "text/vtt", "WEBVTT\n\n00:00.000 --> 00:03.000\nhi\n", 3, false},
+		{"WAV upload, plain text", wavCT, wavForm, "text/plain", "hi", 3, false},
+		{"WAV upload, a chat-only box's JSON error", wavCT, wavForm, "application/json", `{"error":{"message":"Unexpected endpoint"}}`, 0, false},
+		{"WAV upload, a chat answer", wavCT, wavForm, "application/json", `{"choices":[{"message":{"content":"hi"}}]}`, 0, false},
+		{"WAV upload, text is null", wavCT, wavForm, "application/json", `{"text":null,"duration":3}`, 0, false},
+		{"WAV upload, an HTML page", wavCT, wavForm, "text/html", "<html><body>hi</body></html>", 0, false},
+		{"WAV upload, a stream", wavCT, wavForm, "text/event-stream", "data: {\"type\":\"transcript.text.done\",\"text\":\"hi\"}\n\n", 0, false},
+		{"WAV upload, JSON past the buffer", wavCT, wavForm, "application/json", `{"text":"` + strings.Repeat("a", MaxBody) + `"}`, 0, false},
 	} {
 		m := meterFor(tc.mt, extractRequestMedia(pathAudioTranscriptions, tc.reqCT, tc.form))
 		m.feed([]byte(tc.body))
-		kind, unit, qty, _ := m.media(200, false)
+		kind, unit, qty, eq := m.media(200, false)
 		got := 0.0
 		if qty != nil {
 			got = *qty
 		}
-		if got != tc.want || (tc.want != 0 && (kind != store.MediaKindTranscription || unit != store.MediaUnitSecond)) ||
-			(tc.want == 0 && (kind != "" || unit != "")) {
-			t.Errorf("%s: %q %q %v, want %v s", tc.name, kind, unit, got, tc.want)
+		wantKind, wantUnit := "", ""
+		switch {
+		case tc.want != 0:
+			wantKind, wantUnit = store.MediaKindTranscription, store.MediaUnitSecond
+		case tc.unknown:
+			wantKind = store.MediaKindTranscription
+		}
+		if got != tc.want || kind != wantKind || unit != wantUnit || (qty == nil) != (tc.want == 0) || (eq == nil) != (tc.want == 0) {
+			t.Errorf("%s: %q %q %v eq %v, want %q %q %v", tc.name, kind, unit, got, eq, wantKind, wantUnit, tc.want)
 		}
 	}
 }
@@ -279,6 +293,7 @@ func TestMeterTranscriptionSeconds(t *testing.T) {
 // Whisper transcription (SRT + verbose_json) calls through the Proxy and verifies SQLite rows,
 // /api/ledger rows + totals + disclosed equivalent_formula, edge cases, and raw token separation.
 func TestMediaAccountingEndToEnd(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("media-host")
 	card.Models = []proto.Model{

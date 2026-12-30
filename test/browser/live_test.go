@@ -68,7 +68,10 @@ func TestLiveWalk(t *testing.T) {
 	p.wait("fonts", `document.fonts.status === "loaded"`, 20*time.Second)
 	w.shot(p, "landing", "", 2500, "communitytokens.org")
 	p.do("go to Share your computer", chromedp.ScrollIntoView(chromedp.CSS("#share-your-computer")))
+	behindDoor(p, "share")
+	p.next()
 	p.typeInto("#invite", invite)
+	p.next()
 	p.typeInto("#box", liveBox)
 	p.typeInto("#display-name", "Walk test")
 	p.typeInto("#location", "Vancouver")
@@ -129,7 +132,7 @@ func TestLiveWalk(t *testing.T) {
 	p.typeInto("#confirm-code", confirm)
 	w.shot(p, "confirm-typed", "#enroll-machine", 2000, "Producer: type the confirmation code, then Confirm")
 	p.click("#confirm-button")
-	w.wait(p, "Your box is live", `!document.querySelector("#enroll-live").hidden`, 20*time.Second)
+	w.wait(p, "Your computer has joined", `!document.querySelector("#enroll-live").hidden`, 20*time.Second)
 	tConfirmed := time.Since(tStart)
 	if got := p.text("#owner-key-value"); !regexp.MustCompile(`^ctk_\x{2022}{32}$`).MatchString(got) {
 		// It may be the key itself: print no more than its first 8 characters.

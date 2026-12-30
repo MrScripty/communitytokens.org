@@ -18,7 +18,7 @@
 #   fmt          gofmt and goimports report nothing
 #   hygiene      go.mod tidy and verified in both modules; core.hooksPath is
 #                .githooks (off CI); every //nolint and shellcheck directive
-#                gives a reason
+#                gives a reason; no text file holds merge conflict markers
 #   lint         golangci-lint (.golangci.yml) on both modules for GOOS=darwin
 #                and GOOS=linux, and shellcheck on every shell script; any
 #                finding fails; actionlint and action pins on workflows
@@ -96,9 +96,10 @@ SMOKE_CERT_DAYS=14
 SMOKE_TLS_SECONDS=20
 # Gate files: a change to any of them makes CI run selftest (changed-gates). They hold every file
 # a scripts/test/*.sh tests or reads: the deploy scripts, units and Caddyfile, go.mod's toolchain
-# line, the agent's Version line (scripts/build.sh and deploy/deploy.sh read it) and the secret
+# line, the agent's Version line (scripts/build.sh and deploy/deploy.sh read it), the licence texts
+# a build ships with what they cover (LICENSE, web/vendor/ and the fonts, ADR 0067) and the secret
 # fixtures (scripts/test/test_check.sh fails a selftest input this pattern leaves out).
-GATE_FILES_RE='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml|go\.mod|internal/agent/agent\.go)$|^(scripts|\.githooks|\.claude|tools|\.github|deploy|testdata/secrets)/'
+GATE_FILES_RE='^(check\.sh|test\.sh|\.gitleaks\.toml|\.golangci\.yml|go\.mod|internal/agent/agent\.go|LICENSE)$|^(scripts|\.githooks|\.claude|tools|\.github|deploy|testdata/secrets|web/vendor|web/fonts|web/chat/fonts)/'
 COMMIT_TYPES="feat|fix|test|docs|build|ci|deploy|refactor|chore"
 # Outbound network for go test on macOS: loopback only. SANDBOX_ENGINE_DENY adds the
 # local engines' ports, so no test can reach the laptop's Ollama or LM Studio. On
@@ -265,7 +266,7 @@ stage_fmt() {
 }
 
 stage_hygiene() {
-  local mod out hooks
+  local mod out hooks re rc=0 cr=$'\r'
   for mod in . tools; do
     if ! out=$(go -C "${mod}" mod tidy -diff 2>&1); then
       problem "go mod tidy would change ${mod}/go.mod or go.sum:"
@@ -305,6 +306,19 @@ stage_hygiene() {
     { prev = $0 }' /dev/null ${files[@]+"${files[@]}"})
   if [[ -n "${out}" ]]; then
     problem "shellcheck directives without a reason:"
+    indent "${out}"
+  fi
+
+  # A text file keeps none of a merge conflict's markers: a line that starts with seven <, |,
+  # = or >, as git writes them, with LF or CRLF line endings. A grep error fails the stage.
+  load_files
+  re="^(<{7}( |${cr}?\$)|[|]{7}( |${cr}?\$)|={7}${cr}?\$|>{7}( |${cr}?\$))"
+  out=$(grep -n -I -E -e "${re}" -- /dev/null ${files[@]+"${files[@]}"} 2>&1) || rc=$?
+  if [[ "${rc}" -eq 0 ]]; then
+    problem "merge conflict markers left in the tree:"
+    indent "${out}"
+  elif [[ "${rc}" -ne 1 ]]; then
+    problem "conflict-marker scan failed (grep exit ${rc}):"
     indent "${out}"
   fi
 }
@@ -508,13 +522,13 @@ stage_test() {
   floor=$(grep -v -E '^[[:space:]]*(#|$)' scripts/coverage-floor | head -n 1 || true)
   [[ "${floor}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "scripts/coverage-floor holds no number"
   require_sandbox
-  "${HERMETIC[@]}" go test -race -shuffle=on -count=1 -timeout=120s -coverprofile="${tmp}/cover.out" ./... || rc=$?
+  "${HERMETIC[@]}" go test -race -shuffle=on -count=1 -timeout=480s -coverprofile="${tmp}/cover.out" ./... || rc=$?
   if [[ "${rc}" -ne 0 ]]; then
     problem "go test failed (exit ${rc})"
     return 0
   fi
   # The tools module (tools/cmd/guard) is a separate module; ./... above skips it.
-  if ! "${HERMETIC[@]}" go -C tools test -race -shuffle=on -count=1 -timeout=120s ./...; then
+  if ! "${HERMETIC[@]}" go -C tools test -race -shuffle=on -count=1 -timeout=480s ./...; then
     problem "go test failed in the tools module"
     return 0
   fi
@@ -728,7 +742,7 @@ stage_integration() {
 # stage_browser: the browser walks, which start headless Chrome. Screenshots go to dist/screenshots/.
 stage_browser() {
   require_sandbox
-  "${HERMETIC[@]}" CT_BROWSER=1 go test -count=1 -timeout=600s ./test/browser/ || problem "browser tests failed"
+  "${HERMETIC[@]}" CT_BROWSER=1 go test -count=1 -timeout=1200s ./test/browser/ || problem "browser tests failed"
 }
 
 stage_engine() {

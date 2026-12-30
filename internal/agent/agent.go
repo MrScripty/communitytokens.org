@@ -17,12 +17,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -44,7 +46,7 @@ import (
 // scripts/build.sh stamps both with
 // -ldflags "-X github.com/past5/communitytokens.org/internal/agent.Version=... -X ...agent.Revision=...".
 var (
-	Version  = "0.1.13"
+	Version  = "0.1.36"
 	Revision = "dev"
 )
 
@@ -128,7 +130,7 @@ func LoadConfig(path string) (Config, error) {
 	b, err := readConfigFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, event.WithCode(event.CodeNotEnrolled, fmt.Errorf("%w: no configuration at %s; run the command from "+
-			"communitytokens.org to enroll this computer", ErrNotEnrolled, path))
+			"your gateway's page, such as %s, to enroll this computer", ErrNotEnrolled, path, enrollPage("")))
 	}
 	var me *privfile.ModeError
 	if errors.As(err, &me) {
@@ -269,15 +271,19 @@ type Env struct {
 	ConfigPath string                                        // "" is ~/.communitytokens/config.json
 	Out        io.Writer                                     // status lines; nil is standard output
 	In         io.Reader                                     // the answer to "Share which model?"; nil takes model 1
+	ReadSecret func(context.Context) (string, error)         // reads one line from the terminal without showing it; leave asks for the owner key with it
 	HTTP       *http.Client                                  // calls to the gateway's API
+	Hub        string                                        // whose list of gateways the agent reads; "" is DefaultServer, and tests alone set another
+	Gateway    string                                        // the id on the hub's list that enroll joins, in place of a server's address
 	EngineURL  string                                        // the engine enroll uses; "" finds Ollama, LM Studio, vLLM or llama-server, in that order, on their usual ports
 	Hardware   func(context.Context) (proto.Hardware, error) // nil is hw.Detect
 	Hostname   func() string                                 // nil is LocalHostName on macOS, os.Hostname elsewhere
+	MachineID  func(context.Context) (string, error)         // nil is hw.MachineID; the agent sends a hash of it, never the id (computerID)
 	Sleep      func(context.Context, time.Duration) error    // the waits between reconnects and token polls
 	PollEvery  time.Duration                                 // token polls during enroll; 0 is 2 s
 	PingEvery  time.Duration                                 // heartbeat; 0 is 15 s
 	Silence    time.Duration                                 // a gateway silent this long is gone; 0 is 45 s
-	ShowWait   time.Duration                                 // how long to wait for a model's details from the engine; 0 is 5 s
+	ShowWait   time.Duration                                 // how long to wait for the engine's model list on a rescan, and for a model's details; 0 is 5 s
 	Now        func() time.Time
 	After      func(time.Duration) <-chan time.Time // the heartbeat's waits, on Now's clock; nil is time.After
 	// KeepAlive is how long Ollama keeps a shared model loaded after each call: each native chat
@@ -346,6 +352,12 @@ func (e Env) withDefaults() (Env, error) {
 		}
 		e.ConfigPath = p
 	}
+	// In full, so it matches the path a service unit holds.
+	path, err := filepath.Abs(e.ConfigPath)
+	if err != nil {
+		return e, err
+	}
+	e.ConfigPath = path
 	if e.Out == nil {
 		e.Out = os.Stdout
 	}
@@ -358,6 +370,9 @@ func (e Env) withDefaults() (Env, error) {
 	}
 	if e.Hostname == nil {
 		e.Hostname = hw.Hostname
+	}
+	if e.MachineID == nil {
+		e.MachineID = hw.MachineID
 	}
 	if e.Sleep == nil {
 		e.Sleep = sleep
@@ -436,17 +451,56 @@ func loopbackHost(h string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// checkServer accepts the gateway's address: https, or http to this computer for local runs. It
-// returns the address as scheme://host[:port].
+// numericIPLiteral reports whether h is a numeric IP address spelling (dotted decimal, octal,
+// hexadecimal, or single integer), which net.ParseIP misses in non-canonical forms.
+func numericIPLiteral(h string) bool {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	if h == "" {
+		return false
+	}
+	parts := strings.Split(h, ".")
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		if strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X") {
+			if len(p) == 2 {
+				return false
+			}
+			for _, r := range p[2:] {
+				if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') {
+					return false
+				}
+			}
+			continue
+		}
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// checkServer accepts the gateway's address: https with a DNS name, or loopback (http or https)
+// for local runs. It returns the address as scheme://host[:port].
 func checkServer(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
 		(u.Path != "" && u.Path != "/") {
 		return "", fmt.Errorf("server %q must be an address such as %s", raw, DefaultServer)
 	}
+	host := u.Hostname()
+	loopback := loopbackHost(host)
 	switch {
 	case u.Scheme == "https":
-	case u.Scheme == "http" && loopbackHost(u.Hostname()):
+		if !loopback && numericIPLiteral(host) {
+			return "", fmt.Errorf("server %q must name a host by DNS, such as %s", raw, DefaultServer)
+		}
+	case u.Scheme == "http" && loopback:
 	default:
 		return "", fmt.Errorf("server %q must use https", raw)
 	}
@@ -527,21 +581,32 @@ func (e Env) call(ctx context.Context, method, u string, body any, hdr map[strin
 	return resp.StatusCode, b, err
 }
 
-// apiError is the gateway's error message as the gateway wrote it.
+// apiError is the gateway's error message, cleaned for a terminal (cleanMessage).
 func apiError(status int, body []byte) error {
 	var e struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
-		return errors.New(e.Error.Message)
+	if json.Unmarshal(body, &e) == nil {
+		if msg := cleanMessage(e.Error.Message); msg != "" {
+			return errors.New(msg)
+		}
 	}
 	return fmt.Errorf("the gateway answered %d", status)
 }
 
+// enrollPage names the page of the gateway at server, where a person enrolls: its host, and an http
+// address whole. "" is the page of DefaultServer.
+func enrollPage(server string) string {
+	if server == "" {
+		server = DefaultServer
+	}
+	return strings.TrimPrefix(server, "https://")
+}
+
 // thinkOff is {"think":false} for an Ollama model whose capabilities include thinking, which the
-// gateway merges into calls that set neither think nor reasoning_effort. Otherwise nil. Ollama
+// gateway puts into calls that do not ask for thinking. Otherwise nil. Ollama
 // 0.40.21's /v1/chat/completions ignores think (probed 2026-12-11: Qwen4 still reasons), so the
 // relay serves a model with ThinkOff through Ollama's native /api/chat with "think": false
 // (ollama_native.go). numCtx is the model's own num_ctx parameter from the same reply, 0 when it
@@ -549,7 +614,7 @@ func apiError(status int, body []byte) error {
 // knows whether the model thinks, its calls keep the /v1 passthrough, and the caller says so.
 func thinkOff(ctx context.Context, client *http.Client, info proto.EngineInfo, model string,
 	wait time.Duration) (off json.RawMessage, numCtx int, read bool) {
-	if info.Name != "Ollama" {
+	if info.Name != proto.EngineOllama {
 		return nil, 0, true
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
@@ -882,6 +947,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if err != nil {
 		return err
 	}
+	if env.Gateway != "" && server != "" {
+		return event.WithCode(event.CodeUsage, errors.New("name the gateway with one of --gateway and --server"))
+	}
 	if server == "" {
 		server = DefaultServer
 	}
@@ -890,8 +958,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	code = strings.TrimSpace(code)
 	if code == "" || len(code) > 128 || strings.ContainsAny(code, " \t\r\n/?#&%") {
-		return event.WithCode(event.CodeUsage,
-			errors.New("the enrollment code is missing or malformed: copy the whole command from communitytokens.org"))
+		page := enrollPage(server)
+		if env.Gateway != "" { // its address comes from the hub's list, which is read only for a good code
+			page = "the gateway's own page"
+		}
+		return event.WithCode(event.CodeUsage, errors.New("the enrollment code is missing or malformed: copy the whole command from "+page))
 	}
 	// A config.json that exists but cannot be read stops enroll before the code is redeemed: taking
 	// the flags' defaults in its place would turn off the producer controls it holds.
@@ -899,6 +970,29 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	if oldErr != nil && !errors.Is(oldErr, ErrNotEnrolled) {
 		return event.WithCode(event.CodeConfigInvalid,
 			fmt.Errorf("%w: fix the file and enroll again; it holds this computer's box token and producer controls", oldErr))
+	}
+	// The person chose the gateway: say its id, its name and its address before anything goes there. The
+	// gateway declares its own name, which may read like an address, so the address has its own line.
+	// The code is redeemed at that address alone.
+	if env.Gateway != "" {
+		g, err := env.chosenGateway(ctx, env.Gateway)
+		if err != nil {
+			return err
+		}
+		server = g.URL
+		env.printf("Enrolling on %s (%s)\nIts address: %s\n", g.ID, g.Name, g.URL)
+	}
+	// A box token, saved or from the supervisor, goes to the server saved beside it alone. With
+	// --gateway and no configuration nobody has said which server the supervisor's token is for, so it
+	// stays here; with --server the supervisor named the server itself.
+	elsewhere := oldErr == nil && old.Server != server
+	keepToken := elsewhere || (env.Gateway != "" && oldErr != nil)
+	if elsewhere {
+		env.printf("%s holds %s on %s. Enrolling on %s replaces it; to keep both, stop here and pass another --config.\n",
+			env.ConfigPath, old.Box, old.Server, server)
+	}
+	if keepToken && env.Token != "" {
+		env.printf("The supervisor's box token stays here: %s does not name %s as its server.\n", env.ConfigPath, server)
 	}
 
 	info, models, err := detectEngine(ctx, env, model)
@@ -944,6 +1038,7 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		if chosen[i].ThinkOff, _, read = thinkOff(ctx, client, info, chosen[i].Name, env.ShowWait); !read {
 			env.printf("Could not read %s's details; thinking stays on.\n", chosen[i].Name)
 		}
+		chosen[i].ThinkSwitch = thinkSwitch(ctx, client, info, chosen[i].Name, env.ShowWait)
 		// The card keeps the context detection read, as run's first hello does: what the engine serves
 		// (the Modelfile's num_ctx, or /api/ps for a loaded model), else the model's maximum. The native
 		// chat asks for no other context, so the two agree whenever the model's load state is the same.
@@ -983,9 +1078,10 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	card := proto.Card{Hostname: host, Hardware: hwInfo, Engine: info, Models: chosen, AgentVersion: Version, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
 	body := map[string]any{"code": code, "card": card}
 	switch {
+	case keepToken:
 	case env.Token != "":
 		body["box_token"] = env.Token
-	case oldErr == nil && old.Server == server && old.Token != "":
+	case oldErr == nil && old.Token != "":
 		body["box_token"] = old.Token
 	}
 	status, resp, err := env.call(ctx, http.MethodPost, server+"/api/enroll/redeem", body, nil)
@@ -1001,6 +1097,9 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 	}
 	if json.Unmarshal(resp, &rd) != nil || rd.RedeemSecret == "" || rd.ConfirmCode == "" {
 		return event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer to the code lacks a secret or a confirmation code"))
+	}
+	if !confirmCodeRE.MatchString(rd.ConfirmCode) {
+		return event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer holds a malformed confirmation code"))
 	}
 	env.report(&event.Confirm{ConfirmCode: formatConfirm(rd.ConfirmCode),
 		ExpiresAt: env.Now().Add(enrollWait).UTC().Format(event.TimeFormat)})
@@ -1022,6 +1121,11 @@ func Enroll(ctx context.Context, env Env, code, server, model string) error {
 		enrolled.BoxToken = token // printed once, for the supervisor to keep (ADR 0021)
 	}
 	env.report(enrolled)
+	// A run that is open with another box or gateway keeps serving that one.
+	if held, running, err := lockHolder(env.ConfigPath + ".lock"); err == nil && running && !held.serves(box, server) {
+		text := held.restartText(env, box, server, env.NoSaveToken)
+		env.printf("\n%s%s\n", strings.ToUpper(text[:1]), text[1:])
+	}
 	return nil
 }
 
@@ -1039,7 +1143,7 @@ func Configure(ctx context.Context, env Env, model string) error {
 	}
 	if cfg.Box == "" || (cfg.Token == "" && !cfg.TokenFromSupervisor) || cfg.Server == "" {
 		return event.WithCode(event.CodeConfigInvalid,
-			fmt.Errorf("%s lacks a box, token or server: enroll again from communitytokens.org", env.ConfigPath))
+			fmt.Errorf("%s lacks a box, token or server: enroll again from %s", env.ConfigPath, enrollPage(cfg.Server)))
 	}
 	info, models, err := detectEngine(ctx, env, model)
 	if err != nil {
@@ -1168,13 +1272,16 @@ func pollToken(ctx context.Context, env Env, server, code, redeem string) (box, 
 			if json.Unmarshal(body, &tk) != nil || tk.Box == "" || tk.Token == "" {
 				return "", "", event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer lacks the box token"))
 			}
+			if !gatewayIDRE.MatchString(tk.Box) || !boxTokenRE.MatchString(tk.Token) {
+				return "", "", event.WithCode(event.CodeGatewayRefused, errors.New("the gateway's answer holds a malformed box name or box token"))
+			}
 			return tk.Box, tk.Token, nil
 		case status == http.StatusAccepted:
 		default:
 			return "", "", event.WithCode(event.CodeGatewayRefused, apiError(status, body))
 		}
 		if !env.Now().Before(deadline) {
-			return "", "", event.WithCode(event.CodeConfirmTimeout, errors.New("no Confirm within 10 minutes: start again on communitytokens.org"))
+			return "", "", event.WithCode(event.CodeConfirmTimeout, errors.New("no Confirm within 10 minutes: start again on "+enrollPage(server)))
 		}
 		if err := env.Sleep(ctx, env.PollEvery); err != nil {
 			return "", "", event.WithCode(event.CodeStopped, errors.New("enrollment stopped before Confirm"))
@@ -1192,7 +1299,7 @@ func Status(ctx context.Context, env Env) error {
 	cfg, err := LoadConfig(env.ConfigPath)
 	if errors.Is(err, ErrNotEnrolled) {
 		env.printf("Not enrolled: no configuration at %s.\n", env.ConfigPath)
-		env.printf("Run the command from communitytokens.org to enroll this computer.\n")
+		env.printf("Run the command from your gateway's page, such as %s, to enroll this computer.\n", enrollPage(""))
 		return ErrNotEnrolled
 	}
 	var me *privfile.ModeError
@@ -1250,7 +1357,7 @@ func Status(ctx context.Context, env Env) error {
 			Status string `json:"status"`
 		}
 		_ = json.Unmarshal(body, &card)
-		env.printf("Box status: %s\n", card.Status)
+		env.printf("Box status: %s\n", cleanText(card.Status))
 	default:
 		env.printf("Box status: %v\n", apiError(status, body))
 	}
@@ -1303,7 +1410,7 @@ func Run(ctx context.Context, env Env) error {
 	}
 	if cfg.Box == "" {
 		return event.WithCode(event.CodeConfigInvalid,
-			fmt.Errorf("%s lacks a box: enroll again from communitytokens.org", env.ConfigPath))
+			fmt.Errorf("%s lacks a box: enroll again from %s", env.ConfigPath, enrollPage(server)))
 	}
 	supervised := env.Token != ""
 	switch {
@@ -1315,14 +1422,14 @@ func Run(ctx context.Context, env Env) error {
 			"--no-save-token, so pass the token to ct-agent run with %s", env.ConfigPath, supervisorFlags))
 	default:
 		return event.WithCode(event.CodeConfigInvalid, fmt.Errorf("%s holds no box token: pass it to ct-agent run with %s, "+
-			"or enroll again from communitytokens.org", env.ConfigPath, supervisorFlags))
+			"or enroll again from %s", env.ConfigPath, supervisorFlags, enrollPage(server)))
 	}
 	// One run per configuration: two on one box token take turns replacing each other's
 	// connection, and every call in flight fails with "box went offline". The lock file names the
-	// holder's process and box.
-	release, holder, err := lockRun(env.ConfigPath+".lock", cfg.Box)
+	// holder's process, box and gateway.
+	release, held, err := lockRun(env.ConfigPath+".lock", cfg.Box, server)
 	if errors.Is(err, errLocked) {
-		return lockedOut(env, cfg, holder)
+		return lockedOut(env, cfg, server, held)
 	}
 	if err != nil {
 		return fmt.Errorf("locking %s.lock: %w", env.ConfigPath, err)
@@ -1357,44 +1464,33 @@ func Run(ctx context.Context, env Env) error {
 	return r.loop(ctx)
 }
 
-// lockedOut is what Run does when another run holds the configuration's lock: holder is the lock
-// file's "PID BOX". Running the install command again while run is open enrolls the box again
-// and then starts a second run. When the open run serves the box the configuration names, it
-// reads the new enrollment from the configuration itself (runner.reload), so the second run says
-// so and returns nil, and install.sh exits 0. When the configuration now names another box, the
-// second run fails and names the box being served. A lock from an agent older than the box in
-// the lock file names no box, and the second run fails as before.
-func lockedOut(env Env, cfg Config, holder string) error {
-	f := strings.Fields(holder)
-	who := "another ct-agent run"
-	if len(f) > 0 {
-		if _, e := strconv.Atoi(f[0]); e == nil {
-			who += " (process " + f[0] + ")"
-		}
-	}
-	switch {
-	case len(f) == 2 && f[1] == cfg.Box:
-		env.report(&event.Stopped{Box: cfg.Box, Reason: event.ReasonAlreadyServing, Holder: who, Config: env.ConfigPath})
+// lockedOut is what Run does when another run holds the configuration's lock, which says held.
+// Running the install command again while run is open enrolls the box again and then starts a second
+// run. When the open run serves the box the configuration names on the gateway it names, it reads
+// the new enrollment from the configuration itself (runner.reload), so the second run says so and
+// returns nil, and install.sh exits 0. Otherwise the open run goes on with the box and gateway it
+// has, since that gateway still accepts its token, so the second run fails and says how to restart.
+// It fails as well when the lock names no gateway, as one from an older agent does: that run may
+// serve another gateway, and success here would hide it.
+func lockedOut(env Env, cfg Config, server string, held lockHeld) error {
+	if held.serves(cfg.Box, server) {
+		env.report(&event.Stopped{Box: cfg.Box, Reason: event.ReasonAlreadyServing, Holder: held.String(), Config: env.ConfigPath})
 		return nil
-	case len(f) == 2 && validBox(f[1]):
-		return event.WithCode(event.CodeLocked, fmt.Errorf("%s is serving %s from %s, which now names %s: stop it, then run "+
-			"ct-agent run again", who, f[1], env.ConfigPath, cfg.Box))
 	}
-	return event.WithCode(event.CodeLocked, fmt.Errorf("%s is already serving %s from %s: stop it first, since two runs on "+
-		"one box token knock each other offline", who, cfg.Box, env.ConfigPath))
+	return event.WithCode(event.CodeLocked, errors.New(held.restartText(env, cfg.Box, server, cfg.TokenFromSupervisor || env.Token != "")))
 }
 
 // validBox reports whether s has a box name's characters, as the gateway names boxes: lowercase
-// letters, digits and hyphens. The lock file is the agent's own, and the check keeps anything
-// else written there out of the message.
+// letters, digits and hyphens.
 func validBox(s string) bool {
 	return s != "" && len(s) <= 63 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
 }
 
 // prepare reads the engine at the configuration's address for the shared models and builds the
 // relay and the card the hello carries. Run calls it at start, and reload again when a new
-// enrollment shares other models or another engine address; no session is open then, so nothing
-// reads the relay or the card while prepare replaces them. Request numbers carry on.
+// enrollment changes more than the token and the controls, such as the models or the engine
+// address; no session is open then, so nothing reads the relay or the card while prepare replaces
+// them. Request numbers carry on.
 func (r *runner) prepare(ctx context.Context) error {
 	env, cfg := r.env, r.cfg
 	base := strings.TrimSuffix(cfg.EngineBaseURL, "/")
@@ -1417,6 +1513,7 @@ func (r *runner) prepare(ctx context.Context) error {
 		if m.ThinkOff, numCtx[m.Name], read = thinkOff(ctx, client, info, m.Name, env.ShowWait); !read {
 			r.say("could not read %s's details; thinking stays on", m.Name) // so a slow or failing engine shows
 		}
+		m.ThinkSwitch = thinkSwitch(ctx, client, info, m.Name, env.ShowWait)
 		shared = append(shared, m)
 	}
 	if cfg.ShareAll && len(shared) == 0 {
@@ -1433,26 +1530,20 @@ func (r *runner) prepare(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("reading this computer's hardware: %w", err)
 	}
-	allowTools := cfg.AllowTools || env.AllowTools
-	if env.AllowToolsSet {
-		allowTools = env.AllowTools
+	machine, err := env.MachineID(ctx)
+	if err != nil {
+		r.say("this box counts as a computer of its own in the network's totals: %v", err)
 	}
-	allowEndpoints := proto.NormalizeCapabilities(cfg.AllowEndpoints)
-	if env.AllowEndpointsSet {
-		allowEndpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
-	}
-	epSet := map[string]bool{}
-	for _, ep := range allowEndpoints {
-		epSet[ep] = true
-	}
+	r.computerID = computerID(machine, r.server)
+	c := r.controls()
 	old := r.relay
-	keep := "" // the model to preload: the first shared one, on Ollama with a keep-alive (warm.go)
-	if env.Preload && info.Name == "Ollama" && env.KeepAlive > 0 {
+	keep := "" // the model to preload: the first shared one, if any, on Ollama with a keep-alive (warm.go)
+	if env.Preload && info.Name == proto.EngineOllama && env.KeepAlive > 0 && len(shared) > 0 {
 		keep = shared[0].Name
 	}
 	r.relay = &relay{base: base, client: client, shared: map[string]bool{}, native: nativeModels(info, shared, numCtx),
-		keepAlive: env.KeepAlive, ollama: info.Name == "Ollama", warm: keep, now: env.Now, allowTools: allowTools,
-		endpoints: epSet, say: r.say, keptAt: map[string]time.Time{}}
+		keepAlive: env.KeepAlive, ollama: info.Name == proto.EngineOllama, v1Off: info.Name == proto.EngineOllama && atLeast(info.Version, 0, 12, 4), warm: keep, now: env.Now, allowTools: c.allowTools,
+		endpoints: c.endpointSet(), say: r.say, keptAt: map[string]time.Time{}}
 	r.preload = keep
 	if old != nil {
 		r.relay.seq.Store(old.seq.Load())
@@ -1460,49 +1551,97 @@ func (r *runner) prepare(ctx context.Context) error {
 	for _, m := range shared {
 		r.relay.shared[m.Name] = true
 	}
-	vouchedOnly := cfg.VouchedOnly || env.VouchedOnly
-	if env.VouchedOnlySet {
-		vouchedOnly = env.VouchedOnly
-	}
 	r.say("engine: %s", engineLine(info))
 	r.say("%s", serverSideToolWarning)
-	for _, line := range shareSummaryLines(shareSummary{
-		Models:         modelNames(shared),
-		AllowEndpoints: allowEndpoints,
-		AllowTools:     allowTools,
-		VouchedOnly:    vouchedOnly,
-	}, true) {
-		r.say("%s", line)
-	}
+	r.sayShared(c, shared)
 	served, why := true, ""
 	if len(r.relay.native) > 0 {
 		served, why = nativeChat(ctx, env, r.say, client, info, base)
 	}
 	for _, m := range shared { // every model keeps the context detection read: what the engine serves
-		_, native := r.relay.native[m.Name]
-		switch {
-		case !native:
-		case served:
-			line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
-			if c := contextText(m); c != "" {
-				line += ", " + c
+		if _, native := r.relay.native[m.Name]; native {
+			r.say("%s", nativeLine(info, m, served, why))
+			if !served {
+				delete(r.relay.native, m.Name)
 			}
-			r.say("%s", line)
+		}
+		switch m.ThinkSwitch {
+		case "", proto.SwitchNone:
+		case proto.SwitchAlways:
+			r.say("%s: reasons on every call, since %s lists no way to turn that off", m.Name, info.Name)
 		default:
-			r.say("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, base, why)
-			delete(r.relay.native, m.Name)
+			r.say("%s: thinking off unless a caller asks for it", m.Name)
 		}
 		r.say("%s: %s", m.Name, loadedFor(info.Name, env.KeepAlive))
 	}
 	if keep != "" {
 		r.say("%s: loads once connected and stays loaded while idle (--no-preload turns this off)", keep)
 	}
-	caps := filterCapabilities(engine.ProbeCapabilities(ctx, client, info), allowEndpoints)
+	r.probed = engine.ProbeCapabilities(ctx, client, info)
+	r.contexts = engine.ListedContexts(engine.WithKey(ctx, env.EngineKey), info) != nil
 	r.card = proto.Card{Hostname: env.Hostname(), Hardware: hwInfo, Engine: info, Models: shared, AgentVersion: Version,
-		Slots: env.Slots, Capabilities: caps, AllowTools: allowTools, VouchedOnly: vouchedOnly}
-	r.engineDown.Store(false)
+		Slots: env.Slots, Capabilities: filterCapabilities(r.probed, c.endpoints), AllowTools: c.allowTools, VouchedOnly: c.vouchedOnly}
+	r.engineMu.Lock()
+	r.engineDown, r.goneAt = false, time.Time{} // the engine_detected below reports it
+	r.engineMu.Unlock()
 	r.report(engineDetected(r.card))
 	return nil
+}
+
+// controls are the producer's choices of who may call the box and for what: the configuration's,
+// or run's own flags where they were passed.
+type controls struct {
+	allowTools  bool
+	endpoints   []string // normalized; empty allows every endpoint
+	vouchedOnly bool
+}
+
+// controls reads them from the configuration run holds and run's flags.
+func (r *runner) controls() controls {
+	env, cfg := r.env, r.cfg
+	c := controls{allowTools: cfg.AllowTools || env.AllowTools, endpoints: proto.NormalizeCapabilities(cfg.AllowEndpoints),
+		vouchedOnly: cfg.VouchedOnly || env.VouchedOnly}
+	if env.AllowToolsSet {
+		c.allowTools = env.AllowTools
+	}
+	if env.AllowEndpointsSet {
+		c.endpoints = proto.NormalizeCapabilities(env.AllowEndpoints)
+	}
+	if env.VouchedOnlySet {
+		c.vouchedOnly = env.VouchedOnly
+	}
+	return c
+}
+
+// endpointSet is the endpoints as the relay looks them up.
+func (c controls) endpointSet() map[string]bool {
+	set := map[string]bool{}
+	for _, ep := range c.endpoints {
+		set[ep] = true
+	}
+	return set
+}
+
+// applyControls puts the controls on the relay and the card prepare built, with no read of the
+// engine. As for prepare, no session is open then.
+func (r *runner) applyControls() {
+	c := r.controls()
+	r.relay.allowTools, r.relay.endpoints = c.allowTools, c.endpointSet()
+	r.card.Capabilities = filterCapabilities(r.probed, c.endpoints)
+	r.card.AllowTools, r.card.VouchedOnly = c.allowTools, c.vouchedOnly
+	r.sayShared(c, r.card.Models)
+}
+
+// sayShared prints what the box shares, and under which controls.
+func (r *runner) sayShared(c controls, shared []proto.Model) {
+	for _, line := range shareSummaryLines(shareSummary{
+		Models:         modelNames(shared),
+		AllowEndpoints: c.endpoints,
+		AllowTools:     c.allowTools,
+		VouchedOnly:    c.vouchedOnly,
+	}, true) {
+		r.say("%s", line)
+	}
 }
 
 // engineDetected is the engine_detected report for card.
@@ -1532,13 +1671,33 @@ func nativeChat(ctx context.Context, env Env, say func(format string, args ...an
 	return true, ""
 }
 
+// nativeLine is the status line for m, a model that thinks on Ollama: its thinking is off when the
+// engine serves the native chat, and otherwise stays on, for why.
+func nativeLine(info proto.EngineInfo, m proto.Model, served bool, why string) string {
+	if !served {
+		return fmt.Sprintf("%s: %s at %s %s, so thinking stays on", m.Name, info.Name, info.BaseURL, why)
+	}
+	line := m.Name + ": thinking off, through " + info.Name + "'s native chat"
+	if c := contextText(m); c != "" {
+		line += ", " + c
+	}
+	return line
+}
+
 type runner struct {
 	env    Env
 	cfg    Config
 	server string
 	card   proto.Card
-	relay  *relay
-	mu     sync.Mutex // card's models, while a session reads the card and rescan replaces them
+	// computerID goes to the gateway beside the card, in each connection's first hello. Neither the
+	// output nor an event holds it.
+	computerID string
+	probed     []string // the endpoints the engine serves, before the producer's allowlist
+	relay      *relay
+	// contexts records that the engine lists its models' contexts (engine.ListedContexts), so each
+	// rescan reads them again.
+	contexts bool
+	mu       sync.Mutex // card's models, while a session reads the card and rescan replaces them
 	// listDown records that the last rescan could not read the engine's models; only the rescan
 	// loop of the one session at a time touches it.
 	listDown bool
@@ -1555,7 +1714,11 @@ type runner struct {
 	// stopping records that shutting_down went out: serve sets it, and loop reads it after serve
 	// returned.
 	stopping   bool
-	engineDown atomic.Bool // a call found the engine gone, and none has reached it since
+	engineMu   sync.Mutex // held over a change of engineDown and its report, so the reports keep its order
+	engineDown bool       // engine_lost went out, and no engine_detected since
+	goneAt     time.Time  // when a call or a rescan last failed to reach the engine
+	seenAt     time.Time  // when the engine last answered one
+	lastNotice string     // avoids repeating the same advisory notice across reconnects
 }
 
 // say prints one timestamped status line.
@@ -1654,10 +1817,11 @@ const rereads = 2
 // while run is open saves a new token there at enroll's next poll after Confirm, and Confirm drops
 // this connection; the wait before reload covers that poll. When the file still holds the refused
 // token, the poll may be late, so reload reads it again after the poll interval plus 1 s, at most
-// rereads times. Run takes the new enrollment for the same box on the same server: the new token,
-// and when the shared models or the engine address changed, those too, reading the engine again
-// (prepare). It ends when the file names another box or server. It returns errStopped when ctx
-// ends, or the wait fails, while it waits or reads the engine.
+// rereads times. Run takes the whole new enrollment for the same box on the same server, so it
+// serves as a restart would: a new token alone changes nothing else, changed controls go on the
+// relay and the card (applyControls), and any other change reads the engine again (prepare), a
+// field added to Config later included. It ends when the file names another box or server. It
+// returns errStopped when ctx ends, or the wait fails, while it waits or reads the engine.
 func (r *runner) reload(ctx context.Context) error {
 	gone := "the gateway no longer accepts this computer's box token for " + r.cfg.Box
 	cfg, err := LoadConfig(r.env.ConfigPath)
@@ -1674,12 +1838,24 @@ func (r *runner) reload(ctx context.Context) error {
 	case err != nil:
 		return refused(err.Error())
 	case cfg.Token == "" || cfg.Token == r.cfg.Token:
-		return refused("the box was enrolled again or its name released; enroll again from communitytokens.org")
-	case cfg.Server != r.cfg.Server || cfg.Box != r.cfg.Box:
+		return refused("the box was enrolled again or its name released; enroll again from " + enrollPage(r.server))
+	case !r.sameServer(cfg.Server) || cfg.Box != r.cfg.Box:
 		return refused(r.env.ConfigPath + " now names another box or server; start ct-agent run again")
 	}
-	if cfg.EngineBaseURL == r.cfg.EngineBaseURL && slices.Equal(cfg.Models, r.cfg.Models) && cfg.ShareAll == r.cfg.ShareAll {
-		r.cfg.Token = cfg.Token
+	was := r.cfg // takes the new fields one kind at a time; once it equals cfg, that kind is all that changed
+	was.Server, was.Token, was.TokenFromSupervisor = cfg.Server, cfg.Token, cfg.TokenFromSupervisor
+	if slices.Equal(was.Models, cfg.Models) {
+		was.Models = cfg.Models // [] and null both share no model, and DeepEqual tells them apart
+	}
+	if reflect.DeepEqual(was, cfg) {
+		r.cfg = cfg
+		return nil
+	}
+	was.AllowTools, was.AllowEndpoints, was.VouchedOnly = cfg.AllowTools, cfg.AllowEndpoints, cfg.VouchedOnly
+	if reflect.DeepEqual(was, cfg) {
+		r.say("%s holds a new enrollment for %s with other controls", r.env.ConfigPath, cfg.Box)
+		r.cfg = cfg
+		r.applyControls()
 		return nil
 	}
 	if err := checkEngineURL(cfg.EngineBaseURL); err != nil {
@@ -1695,6 +1871,13 @@ func (r *runner) reload(ctx context.Context) error {
 		return event.WithCode(event.Code(err), &fatalError{"the new enrollment in " + r.env.ConfigPath + ": " + err.Error()})
 	}
 	return nil
+}
+
+// sameServer reports whether raw, from the configuration, is the gateway run serves. A second run
+// compares its own gateway with the lock's in the same form (lockedOut).
+func (r *runner) sameServer(raw string) bool {
+	server, err := checkServer(raw)
+	return err == nil && server == r.server
 }
 
 // currentCard returns a copy of the card the next hello carries.
@@ -1714,29 +1897,52 @@ func sharedText(ms []proto.Model) string {
 	return strings.Join(modelNames(ms), ", ")
 }
 
-// rescan reads the engine's model list once and shares the configured models it lists now. A
-// model the engine stopped serving is withdrawn, and one it serves again returns, with the card
-// details detection reads. Models the configuration does not name stay unshared. With none left
-// the box stays online with no models, so the gateway refuses their calls with its reason and the
-// next rescan can bring them back. It reports whether the shared set changed; when the engine
-// does not answer, it keeps the set and says why, once until it answers again.
+// rescan reads the engine's model list once and shares the configured models it lists now. A model
+// the engine stopped serving is withdrawn, and one it serves again returns, with the card details
+// detection reads and the thinking setting run reads at start. On LM Studio, which lists a model
+// whether it is loaded or not, a model that stays gets the context it has now. Models the
+// configuration does not name stay unshared. With none left the box stays online with no models, so
+// the gateway refuses their calls with its reason and the next rescan can bring them back. It
+// reports whether the card's models changed; when the engine does not answer, it keeps the set and
+// says why, once until it answers again. A change of the shared set reports models_changed. A rescan
+// that cannot reach the engine reports engine_lost, and the next one that reaches it
+// engine_detected, as calls do.
 func (r *runner) rescan(ctx context.Context) bool {
 	base := strings.TrimSuffix(r.cfg.EngineBaseURL, "/")
 	listed, err := r.listed(ctx, base)
+	at := time.Now()
 	if err != nil {
 		if !r.listDown { // once per outage, not on every tick
 			r.say("rescan: could not read the engine's models, so the shared models stay as they were: %v", err)
 		}
 		r.listDown = true
+		var unreached *url.Error // the request got no answer; an error status or body is an answer
+		switch {
+		case ctx.Err() != nil: // a stop or a drain cut the read off
+		case errors.Is(err, context.DeadlineExceeded): // no answer in time: busy or gone, so it says neither
+		case errors.As(err, &unreached):
+			r.engineGone(at, "a rescan could not reach the engine")
+		default:
+			r.engineBack(at)
+		}
 		return false
 	}
+	defer r.engineBack(at) // reported once the card has the engine's models
 	if r.listDown {
 		r.say("rescan: the engine's models can be read again")
 		r.listDown = false
 	}
-	old := r.currentCard().Models
+	card := r.currentCard()
+	old := card.Models
+	var contexts map[string]engine.Context
+	if r.contexts {
+		contexts = engine.ListedContexts(engine.WithKey(ctx, r.env.EngineKey), card.Engine)
+	}
 	var shared []proto.Model
 	var detected []proto.Model // read once, for a model that returns
+	native := sync.OnceValues(func() (bool, string) {
+		return nativeChat(ctx, r.env, r.say, r.relay.client, card.Engine, base)
+	})
 	for _, name := range sharedNames(r.cfg, listed) {
 		if !slices.Contains(listed, name) {
 			continue
@@ -1751,27 +1957,67 @@ func (r *runner) rescan(ctx context.Context) bool {
 			if i := slices.IndexFunc(detected, func(d proto.Model) bool { return d.Name == name }); i >= 0 {
 				m = detected[i]
 			}
+			m.ThinkOff = r.thinkOffAgain(ctx, card.Engine, m, native)
+			m.ThinkSwitch = thinkSwitch(ctx, r.relay.client, card.Engine, name, r.env.ShowWait)
+		}
+		if c, ok := contexts[name]; ok {
+			m.ContextLength, m.ContextLabel = c.Length, c.Label
 		}
 		shared = append(shared, m)
 	}
-	if slices.Equal(modelNames(shared), modelNames(old)) { // quiet: run polls every 30 s by default
+	if ctx.Err() != nil { // a stop or a drain cut the reads off, so the card stays as it is
+		return false
+	}
+	if slices.EqualFunc(shared, old, func(a, b proto.Model) bool {
+		return a.Name == b.Name && contextText(a) == contextText(b)
+	}) { // quiet: run polls every 30 s by default
 		return false
 	}
 	r.relay.setShared(shared)
 	r.mu.Lock()
 	r.card.Models = shared
 	r.mu.Unlock()
+	changed := &event.ModelsChanged{Models: modelNames(shared)}
 	for _, m := range old {
-		if !slices.Contains(modelNames(shared), m.Name) {
-			r.say("rescan: %s is no longer served; withdrawn", m.Name)
+		if !slices.Contains(changed.Models, m.Name) {
+			changed.Withdrawn = append(changed.Withdrawn, m.Name)
 		}
 	}
+	var contextLines []string
 	for _, m := range shared {
-		if !slices.Contains(modelNames(old), m.Name) {
-			r.say("rescan: %s is served again; shared", m.Name)
+		if i := slices.IndexFunc(old, func(o proto.Model) bool { return o.Name == m.Name }); i < 0 {
+			changed.Returned = append(changed.Returned, m.Name)
+		} else if c := contextText(m); c != contextText(old[i]) {
+			contextLines = append(contextLines, m.Name+": "+c)
 		}
+	}
+	if len(changed.Withdrawn)+len(changed.Returned) > 0 { // a new context or order leaves the set as it was
+		r.report(changed)
+	}
+	for _, line := range contextLines {
+		r.say("rescan: %s", line)
 	}
 	return true
+}
+
+// thinkOffAgain reads the thinking setting of m, a model a rescan is about to share, as prepare
+// reads it at start, and returns it for the card. On Ollama, a model that thinks is served through
+// the native chat with thinking off when native, which asks the engine for that chat, says it is
+// there.
+func (r *runner) thinkOffAgain(ctx context.Context, info proto.EngineInfo, m proto.Model, native func() (bool, string)) json.RawMessage {
+	off, numCtx, read := thinkOff(ctx, r.relay.client, info, m.Name, r.env.ShowWait)
+	if !read && ctx.Err() == nil {
+		r.say("rescan: could not read %s's details; thinking stays on", m.Name)
+	}
+	served := false
+	if len(off) > 0 {
+		var why string
+		if served, why = native(); ctx.Err() == nil {
+			r.say("rescan: %s", nativeLine(info, m, served, why))
+		}
+	}
+	r.relay.setNative(m.Name, numCtx, served)
+	return off
 }
 
 // sharedNames is the models cfg shares out of those the engine serves: every one with ShareAll,
@@ -1783,15 +2029,25 @@ func sharedNames(cfg Config, served []string) []string {
 	return cfg.Models
 }
 
-// listed reads the model names the engine's /v1/models lists now, in its order.
+// listed reads the model names the engine's /v1/models lists now, in its order. It gives up after
+// ShowWait: rescans run one at a time and a session waits for its last one, so an engine that takes
+// the request and never finishes the answer would stop every later rescan and hold up the reconnect.
 func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.env.ShowWait)
+	defer cancel()
+	late := func(err error) error {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("the engine did not send its model list within %s: %w", r.env.ShowWait, ctx.Err())
+		}
+		return err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := r.relay.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, late(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -1803,7 +2059,7 @@ func (r *runner) listed(ctx context.Context, base string) ([]string, error) {
 		} `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
-		return nil, errors.New("the engine sent a model list ct-agent cannot read")
+		return nil, late(errors.New("the engine sent a model list ct-agent cannot read"))
 	}
 	var names []string
 	for _, d := range list.Data {
@@ -1820,8 +2076,8 @@ func reason(err error) string {
 	switch {
 	case err == nil, errors.Is(err, io.EOF), errors.Is(err, net.ErrClosed):
 		return "connection closed"
-	case errors.As(err, &ce) && ce.Reason != "":
-		return "the gateway closed the connection: " + ce.Reason
+	case errors.As(err, &ce) && cleanMessage(ce.Reason) != "":
+		return "the gateway closed the connection: " + cleanMessage(ce.Reason)
 	case errors.As(err, &ce):
 		return "the gateway closed the connection"
 	}
@@ -1838,7 +2094,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	}
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	//nolint:bodyclose // coder/websocket: "You never need to close resp.Body yourself."
-	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPHeader: http.Header{
+	ws, resp, err := websocket.Dial(dctx, wsURL, &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: noRedirect}, HTTPHeader: http.Header{
 		"Authorization": {"Bearer " + r.cfg.Token}, "User-Agent": {"ct-agent/" + Version}}})
 	cancel()
 	if err != nil {
@@ -1848,6 +2104,12 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 				return never, errTokenRefused // loop reads the configuration once more before it gives up
 			case http.StatusForbidden:
 				return never, event.WithCode(event.CodeBoxDisabled, &fatalError{"the operator has disabled " + r.cfg.Box})
+			case http.StatusUpgradeRequired:
+				msg := cleanMessage(readUpgradeBody(resp))
+				if msg == "" {
+					msg = "this ct-agent version (" + Version + ") is no longer supported; run ct-agent update"
+				}
+				return never, event.WithCode(event.CodeUnsupportedVersion, &fatalError{msg})
 			}
 			return never, fmt.Errorf("the gateway answered %d", resp.StatusCode)
 		}
@@ -1858,7 +2120,7 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	codec := proto.NewCodec(ws)
 	hctx, hcancel := context.WithTimeout(ctx, welcomeTimeout)
 	card := r.currentCard()
-	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &card})
+	err = codec.Send(hctx, proto.Frame{T: "hello", Card: &card, ComputerID: r.computerID})
 	var w proto.Frame
 	if err == nil {
 		w, err = codec.Recv(hctx)
@@ -1867,12 +2129,67 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 	if err != nil {
 		return never, err
 	}
+	if w.T == "notice" && w.Notice != nil {
+		return never, r.handleNotice(w.Notice)
+	}
 	if w.T != "welcome" {
 		return never, fmt.Errorf("the gateway answered hello with %q", w.T)
 	}
 	welcomedAt := r.env.Now()
 	r.report(&event.Connected{Box: r.cfg.Box, API: apiAddress(r.server, r.cfg.Box), Models: modelNames(card.Models)})
+	if w.Notice != nil {
+		if fatalErr := r.handleNotice(w.Notice); fatalErr != nil {
+			return welcomedAt, fatalErr
+		}
+	}
 	return welcomedAt, r.serve(ctx, ws, codec)
+}
+
+func readUpgradeBody(resp *http.Response) string {
+	if resp == nil || resp.Body == nil {
+		return ""
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return string(b)
+}
+
+// handleNotice reports the gateway's update notice, each text cleaned for a terminal, and returns the
+// error that ends run when the notice requires an update.
+func (r *runner) handleNotice(sent *proto.Notice) error {
+	if sent == nil {
+		return nil
+	}
+	c := *sent
+	for _, s := range []*string{&c.Level, &c.Code, &c.CurrentVersion, &c.MinVersion, &c.LatestVersion, &c.Message, &c.UpdateCommand, &c.DocsURL} {
+		*s = cleanMessage(*s)
+	}
+	n := &c
+	required := strings.EqualFold(n.Level, "required") || n.Code == "unsupported_version"
+	key := n.Level + "|" + n.Code + "|" + n.MinVersion + "|" + n.LatestVersion + "|" + n.Message
+	if required || key != r.lastNotice {
+		r.lastNotice = key
+		r.report(&event.UpdateNotice{
+			Level:          n.Level,
+			Code:           n.Code,
+			CurrentVersion: n.CurrentVersion,
+			MinVersion:     n.MinVersion,
+			LatestVersion:  n.LatestVersion,
+			Message:        n.Message,
+			UpdateCommand:  n.UpdateCommand,
+			DocsURL:        n.DocsURL,
+		})
+	}
+	if !required {
+		return nil
+	}
+	msg := strings.TrimSpace(n.Message)
+	if msg == "" {
+		msg = "this ct-agent version (" + Version + ") is no longer supported"
+	}
+	if n.UpdateCommand != "" && !strings.Contains(msg, n.UpdateCommand) {
+		msg += " (update with: " + n.UpdateCommand + ")"
+	}
+	return event.WithCode(event.CodeUnsupportedVersion, &fatalError{msg})
 }
 
 // serve reads the gateway's frames until the connection ends or ctx does: it answers pings, relays
@@ -1881,9 +2198,10 @@ func (r *runner) session(ctx context.Context) (time.Time, error) {
 // reports the loaded models and keeps the preloaded one loaded while idle (warm.go). When it returns, every engine call it started has
 // ended or been aborted, and has returned, so nothing keeps generating on this computer.
 //
-// A drain (ctx ends while r.aborted stays open) answers each new req with 503 and closes the connection
-// once the calls in flight end. The gateway's own limits end a call that runs long, with a cancel
-// frame, so a drain waits no longer than the gateway would; r.aborted stops it at once.
+// A drain (ctx ends while r.aborted stays open) tells the gateway that the box is paused (avail.go),
+// answers each req that still comes with 503 and Retry-After, and closes the connection once the calls
+// in flight end. The gateway's own limits end a call that runs long, with a cancel frame, so a drain
+// waits no longer than the gateway would; r.aborted stops it at once.
 func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
 	// Frames and reads take ctx's values without its cancellation: a stop closes the websocket
 	// cleanly (below), which ends the read, and an interrupted write would close it at once.
@@ -1983,9 +2301,13 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		case <-stop:
 			return
 		}
+		drain := !r.stoppedAtOnce()
+		if drain {
+			r.sayDraining(reqCtx, codec) // before the first refusal; a stop at once ends reqCtx
+		}
 		mu.Lock()
 		n := len(inflight)
-		if !r.stoppedAtOnce() { // a drain: the calls in flight finish first
+		if drain { // the calls in flight finish first
 			draining, idle = true, make(chan struct{})
 			if n == 0 {
 				close(idle)
@@ -2035,7 +2357,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 				reqs.Add(1)
 				go func() {
 					defer reqs.Done()
-					reply(sendTimed, f.ID, http.StatusServiceUnavailable, "box is shutting down")
+					refuseDraining(sendTimed, f.ID)
 					r.callEnded(rec, f.Path)
 				}()
 				continue
@@ -2070,8 +2392,15 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 			if cancel != nil {
 				cancel()
 			}
+		case "notice":
+			if fatalErr := r.handleNotice(f.Notice); fatalErr != nil {
+				err = fatalErr
+				_ = ws.Close(websocket.StatusNormalClosure, "update required")
+				goto done
+			}
 		}
 	}
+done:
 	cancelReqs()
 	reqs.Wait()
 	close(stop)
@@ -2083,10 +2412,40 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 // found the engine gone, or back after it was gone.
 func (r *runner) callEnded(rec *callRecord, endpoint string) {
 	r.report(rec.call(endpoint))
-	switch {
-	case rec.lostEngine() && r.engineDown.CompareAndSwap(false, true):
-		r.report(&event.EngineLost{EngineURL: r.card.Engine.BaseURL, Reason: "a call could not reach the engine"})
-	case rec.reachedEngine() && r.engineDown.CompareAndSwap(true, false):
+	if at := rec.reachedEngine(); !at.IsZero() {
+		r.engineBack(at)
+	} else if at := rec.lostEngine(); !at.IsZero() {
+		r.engineGone(at, "a call could not reach the engine")
+	}
+}
+
+// engineGone notes that the engine could not be reached at at, and reports engine_lost, with why,
+// unless the engine is already reported gone. Calls and rescans both report through it and
+// engineBack, so an outage writes one engine_lost. A call reports when it ends, which can be long
+// after at, so a failure older than the engine's last answer says nothing of the engine now.
+func (r *runner) engineGone(at time.Time, why string) {
+	r.engineMu.Lock()
+	defer r.engineMu.Unlock()
+	if at.After(r.goneAt) {
+		r.goneAt = at
+	}
+	if !r.engineDown && r.goneAt.After(r.seenAt) {
+		r.engineDown = true
+		r.report(&event.EngineLost{EngineURL: r.currentCard().Engine.BaseURL, Reason: why})
+	}
+}
+
+// engineBack notes that the engine answered at at, and reports engine_detected, with the card's
+// shared models, when the engine was reported gone before that. An older answer, such as the start
+// of a stream that ends during the outage, says nothing of the engine now.
+func (r *runner) engineBack(at time.Time) {
+	r.engineMu.Lock()
+	defer r.engineMu.Unlock()
+	if at.After(r.seenAt) {
+		r.seenAt = at
+	}
+	if r.engineDown && r.seenAt.After(r.goneAt) {
+		r.engineDown = false
 		r.report(engineDetected(r.currentCard()))
 	}
 }
@@ -2101,9 +2460,10 @@ type relay struct {
 	client     *http.Client
 	sharedMu   sync.RWMutex
 	shared     map[string]bool  // replaced whole by setShared, read through isShared
-	native     map[string]int   // model: the num_ctx its calls ask for
+	native     map[string]int   // model: the num_ctx its calls ask for; under sharedMu once run serves
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
+	v1Off      bool             // Ollama's /v1 reads reasoning_effort "none", as it does from 0.12.4
 	warm       string           // the preloaded model, refreshed while idle and loaded (warm.go); "" for none
 	now        func() time.Time // the agent's clock, which times the refreshes
 	allowTools bool             // producer opt-in for client-side OpenAI tool-calling fields
@@ -2229,9 +2589,16 @@ func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req pr
 
 // reply answers a request with a JSON error in the gateway's own shape.
 func reply(send func(proto.Frame) error, id uint64, status int, msg string) {
+	replyWith(send, id, status, msg, nil)
+}
+
+// replyWith is reply with more headers.
+func replyWith(send func(proto.Frame) error, id uint64, status int, msg string, more map[string]string) {
 	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": msg}})
+	header := map[string]string{"Content-Type": "application/json"}
+	maps.Copy(header, more)
 	for _, f := range []proto.Frame{
-		{T: "head", ID: id, Status: status, Header: map[string]string{"Content-Type": "application/json"}},
+		{T: "head", ID: id, Status: status, Header: header},
 		{T: "body", ID: id, Body: b},
 		{T: "end", ID: id},
 	} {
@@ -2303,6 +2670,27 @@ func (rl *relay) setShared(models []proto.Model) {
 	rl.sharedMu.Lock()
 	rl.shared = m
 	rl.sharedMu.Unlock()
+}
+
+// nativeCtx reports whether model's chats go through Ollama's native chat, and the num_ctx they ask
+// for.
+func (rl *relay) nativeCtx(model string) (numCtx int, ok bool) {
+	rl.sharedMu.RLock()
+	defer rl.sharedMu.RUnlock()
+	numCtx, ok = rl.native[model]
+	return numCtx, ok
+}
+
+// setNative sends model's chats through Ollama's native chat with numCtx when on, and through /v1
+// otherwise. Calls already past the check carry on.
+func (rl *relay) setNative(model string, numCtx int, on bool) {
+	rl.sharedMu.Lock()
+	defer rl.sharedMu.Unlock()
+	if on {
+		rl.native[model] = numCtx
+	} else {
+		delete(rl.native, model)
+	}
 }
 
 // filterModels keeps the entries of an OpenAI model list whose id is shared; other fields stay.
@@ -2380,14 +2768,17 @@ func (rl *relay) chat(ctx context.Context, send func(proto.Frame) error, req pro
 		return
 	}
 	via := ""
-	if _, ok := rl.native[model]; ok {
+	if numCtx, ok := rl.nativeCtx(model); ok {
 		gap := uncarried(body)
 		if gap == "" {
-			rl.serveNative(ctx, send, req, body, model)
+			rl.serveNative(ctx, send, req, body, model, numCtx)
 			return
 		}
-		// A field the native chat would drop: the body goes to /v1 as it came, with the model's
-		// thinking left on, so the field works as it does for every other model. The line names it.
+		// A field the native chat would drop: the body goes to /v1, so the field works as it does for
+		// every other model. The line names it. /v1 ignores think, so "off" goes as an effort.
+		if rl.v1Off {
+			req.Body = effortOff(req.Body, body)
+		}
 		via = ", through Ollama's OpenAI-compatible API: the native chat cannot carry " + gap
 	}
 	rl.forward(ctx, send, req.ID, "/v1/chat/completions", "application/json", req.Body, model+via, model)
@@ -2458,9 +2849,15 @@ func (rl *relay) forwardMethod(ctx context.Context, send func(proto.Frame) error
 		return
 	}
 	defer func() { _ = resp.Body.Close() }() // before EOF this closes the engine connection, which ends the generation
-	head := proto.Frame{T: "head", ID: id, Status: resp.StatusCode}
+	head := proto.Frame{T: "head", ID: id, Status: resp.StatusCode, Header: map[string]string{}}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		head.Header = map[string]string{"Content-Type": ct}
+		head.Header["Content-Type"] = ct
+	}
+	if ra := proto.RetryAfter(resp.StatusCode, resp.Header.Get("Retry-After")); ra != "" {
+		head.Header["Retry-After"] = ra // the gateway rests the box this long (#298)
+	}
+	if len(head.Header) == 0 {
+		head.Header = nil
 	}
 	if send(head) != nil {
 		rl.say("request %d cancelled", n)

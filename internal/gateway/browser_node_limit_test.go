@@ -19,6 +19,7 @@ import (
 // POST /api/browser-nodes/{id}/v1/chat/completions, spends the caller's per-key rate limit, the
 // same count a box call spends. Another key keeps its own count.
 func TestBrowserNodeDirectRouteSpendsLimiter(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	e.mustAdmin("rate-limit", "2", "10")

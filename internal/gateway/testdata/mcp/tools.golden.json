@@ -96,9 +96,10 @@
           "type": "string"
         },
         "status": {
-          "description": "Filter boxes by online status (default: all).",
+          "description": "Filter boxes by status: online serves calls, paused is connected and takes no new work for now (default: all).",
           "enum": [
             "online",
+            "paused",
             "offline",
             "all"
           ],
@@ -123,6 +124,21 @@
       "type": "object"
     },
     "name": "ct_list_browser_nodes"
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "List the Constellation of opted-in community gateways enrolled at this hub, with status, declared place and coordinates, online box counts, capabilities, shared models, and public URLs.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "ct_list_gateways"
   },
   {
     "annotations": {

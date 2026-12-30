@@ -20,6 +20,7 @@ var toolCode = []string{
 }
 
 func TestGatewayLinksNoToolCode(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "go", "list", "-deps",

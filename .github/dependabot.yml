@@ -3,7 +3,9 @@
 # old before Dependabot proposes it; security updates skip the cooldown.
 # Minor and patch updates arrive as one grouped pull request per ecosystem;
 # each major update gets its own. Pinned tool binaries in scripts/tools.lock
-# stay outside Dependabot's reach and move by hand.
+# stay outside Dependabot's reach and move by hand. govulncheck is built from
+# tools/go.mod: when Dependabot moves golang.org/x/vuln there, move its row in
+# scripts/tools.lock in the same pull request (test_tools.sh checks it).
 version: 2
 updates:
   - package-ecosystem: gomod

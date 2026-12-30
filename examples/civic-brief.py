@@ -79,12 +79,15 @@ refuses when more than one summary in twenty failed unless --publish-partial is 
 or later, standard library only; ffmpeg, when present, cuts audio into chunks.
 
 --render-json FILE rebuilds the three outputs from a saved civic-brief.json, with no call to the
-gateway or any model. It computes the ledger again from the saved vote data (with --minutes or
---minutes-map, from those files) and stops when that ledger differs from the saved one; it
-computes the AI record's figures again from the saved calls; and it records the rebuild under
-"renders" in the JSON: the SHA-256 of this file, of the JSON it read and of any hold file. An
-unchanged JSON gives the same page and payload byte for byte. A JSON written before the cards
-were saved takes the --top items with the most votes in opposition, as the run did.
+gateway or any model. It computes the ledger again from the saved vote data and stops when that
+ledger differs from the saved one. With --minutes or --minutes-map, the meetings' minutes addresses
+come from those files, and a meeting they lack keeps its saved address, so a rebuild can add a link
+and keep every saved summary and translation; a reading that differs from the saved one still stops
+it, since the summaries were checked without it. It computes the AI record's figures again from the
+saved calls, and it records the rebuild under "renders" in the JSON: the SHA-256 of this file, of
+the JSON it read, of any hold file and of any minutes files. An unchanged JSON gives the same page
+and payload byte for byte. A JSON written before the cards were saved takes the --top items with the
+most votes in opposition, as the run did.
 
 --hold FILE is a JSON list of holds a review found, for a run or a rebuild: {"item":
 "<meeting>-<vote>", "what": "summary" | "translation", "lang": "<code, for a translation>",
@@ -101,7 +104,10 @@ examples/civic-brief-holds-2026-12-19.json holds the review of the third run's o
 {"<item_id>": {"resolution": "decided" | "referred" | "unresolved", "deciding_vote": "<vote_number>",
 "outcome_text": "<one sentence>", "page_url": "<minutes URL>#page=N", "votes": {"<vote_number>":
 {"role": "...", "what": "..."}}}}}. A reading whose deciding vote is none of the item's votes, or a
-referral whose deciding vote did not carry, stops the run before it writes anything.
+referral whose deciding vote did not carry, stops the run before it writes anything. Every item with
+several votes, or filed under two headings, needs its meeting's address, whether or not a reading
+gives its outcome: a build with no address for one prints a list of such items, and --publish
+refuses that build before it sends any call.
 examples/civic-brief-minutes.json holds the minutes of the five meetings issue #235 links and its
 readings of the six items in its table.
 
@@ -122,6 +128,12 @@ Other uses:
   python3 examples/civic-brief.py --render-json ./civic-brief/civic-brief.json \\
     --hold examples/civic-brief-holds-2026-12-19.json --minutes examples/civic-brief-minutes.json \\
     --out ./civic-brief-held
+  CT_KEY=ctk_your_key python3 examples/civic-brief.py --render-json ./civic-brief/civic-brief.json \\
+    --minutes examples/civic-brief-minutes.json --out ./civic-brief-links --publish
+The last one publishes a saved run with the minutes links of the --minutes file, and makes no model
+call. A fresh fetch can hold meetings the saved run lacks: on 27 December 2026 the export to 15
+December also held meeting 18797, whose item 18797-12080 has two votes, so publishing a fresh run
+needs that meeting's address too.
 
 Data: Contains information licensed under the Open Government Licence - Vancouver.
 macOS python.org tip: set SSL_CERT_FILE=/etc/ssl/cert.pem if the system certificates are unlinked.
@@ -204,7 +216,7 @@ LANGUAGE_NAMES = {
     "ja": "日本語 (Japanese)",
 }
 RTL_LANGUAGES = {"fa", "ar", "he", "ur"}
-MAX_SHOWCASE_HTML = 3_900_000  # under the showcase's 4 MiB cap
+MAX_SHOWCASE_HTML = 3_900_000  # this page's own budget; the showcase takes 25 MiB
 MAX_AUDIO_BYTES = 10 << 20  # the gateway's limit on one transcription upload
 MAX_FAILED_SHARE = 0.05  # --publish refuses a build where more summaries than this share failed
 SPENT = "the model used its whole token limit without answering"
@@ -786,6 +798,12 @@ def load_minutes(path: str) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
     return _url_map(raw.get("meetings") or {}, "--minutes meetings"), readings
 
 
+def given_minutes(args: argparse.Namespace) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """The minutes addresses and readings of --minutes and --minutes-map; --minutes wins."""
+    meetings, readings = load_minutes(args.minutes)
+    return {**load_minutes_map(args.minutes_map), **meetings}, readings
+
+
 def apply_readings(items: list[dict[str, Any]], readings: dict[str, dict[str, Any]]) -> None:
     """Give each item its reading of the minutes, after checking it against the item's votes. An
     item with no single outcome and a decided or referred reading takes the outcome of the vote
@@ -841,6 +859,26 @@ def read_from_minutes(item: dict[str, Any]) -> bool:
 def no_single_outcome(item: dict[str, Any]) -> bool:
     """An item with several votes, or one whose motion the City also files under a second heading."""
     return bool(item["several_votes"] or item.get("same_heading_as"))
+
+
+def lacking_minutes(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The items the data gives no single outcome whose meeting has no minutes address. The page
+    sends their reader to the minutes, and would link the open data records in their place."""
+    return [it for it in items if no_single_outcome(it) and not it["minutes_url"]]
+
+
+def minutes_ready(items: list[dict[str, Any]], publishing: bool) -> bool:
+    """Print the items that lack their minutes address. False when the build may not go on: it is
+    to be published, and issue #235 asks that every such item link the minutes."""
+    lacking = lacking_minutes(items)
+    if not lacking:
+        return True
+    warn(f"[minutes] no minutes address for {counted(len(lacking), 'item', 'items')} with several votes:")
+    for it in lacking:
+        warn(f"[minutes]   {it['id']}: {it['meeting_type'] or 'meeting'}, {it['date']}, {it['heading'][:80]}")
+    if publishing:
+        warn('[minutes] nothing was sent or written: add each meeting to "meetings" in the --minutes file, then publish')
+    return not publishing
 
 
 def _words(text: str) -> list[str]:
@@ -2722,7 +2760,7 @@ def write_and_publish(report: dict[str, Any], cards: list[dict[str, Any]], args:
             log(f"  - {c['box']}: {c['tasks']} tasks ({c['share_pct']}%), {num(c['tokens'])} tokens, avg {c['avg_s']:.2f} s per answered call")
     if args.publish:
         if size > MAX_SHOWCASE_HTML:
-            warn("the page is over the showcase's 4 MiB limit; it was not published")
+            warn("the page is over its 4 MiB budget; it was not published")
             return 1
         lost, asked = ai.get("summaries_failed", 0), ai.get("summaries_asked", 0)
         if asked and lost / asked > MAX_FAILED_SHARE and not args.publish_partial:
@@ -2746,7 +2784,8 @@ LEDGER_FIELDS = (
 def ledger_problems(report: dict[str, Any], args: argparse.Namespace) -> list[str]:
     """Where a saved JSON's ledger differs from the one its own vote data gives: the rows come
     back from each item's votes and positions, and the ledger is built again with the minutes the
-    JSON holds, or with --minutes and --minutes-map when given. Empty when they agree."""
+    JSON holds, or with --minutes and --minutes-map when given. Given files may bring new minutes
+    addresses, so an address is then no difference. Empty when they agree."""
     items = report["items"]
     rows = []
     try:
@@ -2769,9 +2808,10 @@ def ledger_problems(report: dict[str, Any], args: argparse.Namespace) -> list[st
                     )
     except (KeyError, TypeError) as err:
         return [f"the saved items lack their vote data ({type(err).__name__}: {err})"]
+    checked = LEDGER_FIELDS
     if args.minutes or args.minutes_map:
-        meetings, readings = load_minutes(args.minutes)
-        minutes_map = {**load_minutes_map(args.minutes_map), **meetings}
+        minutes_map, readings = given_minutes(args)
+        checked = tuple(f for f in LEDGER_FIELDS if f != "minutes_url")
     else:
         minutes_map = {str(it["meeting_id"]): it["minutes_url"] for it in items if it.get("minutes_url")}
         readings = {it["id"]: it["minutes_reading"] for it in items if it.get("minutes_reading")}
@@ -2786,7 +2826,7 @@ def ledger_problems(report: dict[str, Any], args: argparse.Namespace) -> list[st
         out.append("the items differ in number or order from the ones the vote data gives")
         return out
     for got, saved in zip(ledger["items"], items):
-        fields = [f for f in LEDGER_FIELDS if got.get(f) != saved.get(f)]
+        fields = [f for f in checked if got.get(f) != saved.get(f)]
         if fields:
             out.append(f"item {saved['id']}: {', '.join(fields)} differ from what the vote data gives")
     return out
@@ -2806,10 +2846,12 @@ def render_json(args: argparse.Namespace, key: str, holds: list[dict[str, str]])
     """--render-json: rebuild the page, the JSON and the showcase payload from a saved
     civic-brief.json, with no call to the gateway or any model. The ledger is computed again from
     the saved vote data and must equal the saved one. The cards are the saved ones (a JSON from
-    before they were saved: the --top items with the most votes in opposition). The holds of
-    --hold apply, the AI record's figures are computed again from its calls, and the JSON records
-    the rebuild under "renders": this file's SHA-256, and the names and SHA-256 of the JSON and of
-    the hold file. A rebuild of an unchanged JSON gives the same page and payload byte for byte."""
+    before they were saved: the --top items with the most votes in opposition). The minutes
+    addresses of --minutes and --minutes-map replace the saved ones, and a meeting those files lack
+    keeps its saved address. The holds of --hold apply, the AI record's figures are computed again
+    from its calls, and the JSON records the rebuild under "renders": this file's SHA-256, and the
+    names and SHA-256 of the JSON, of the hold file and of any minutes files. A rebuild of an
+    unchanged JSON gives the same page and payload byte for byte."""
     path = Path(args.render_json).expanduser()
     try:
         raw = path.read_bytes()
@@ -2830,6 +2872,13 @@ def render_json(args: argparse.Namespace, key: str, holds: list[dict[str, str]])
         for p in problems[:20]:
             warn(f"--render-json: {p}")
         return 2
+    minutes_files = [Path(f).expanduser() for f in (args.minutes, args.minutes_map) if f]
+    if minutes_files:
+        addresses, _ = given_minutes(args)
+        for it in items:
+            it["minutes_url"] = addresses.get(str(it["meeting_id"])) or it.get("minutes_url") or ""
+    if not minutes_ready(items, args.publish):
+        return 2
     cards = [by_id[i] for i in saved_cards] if isinstance(saved_cards, list) else pick_cards(items, args.top)
     ai = report.get("ai")
     langs = list((ai or {}).get("languages") or [])
@@ -2844,13 +2893,14 @@ def render_json(args: argparse.Namespace, key: str, holds: list[dict[str, str]])
         report["credits"] = ai["credits"]
     report["cards"] = [it["id"] for it in cards]
     hold_file = Path(args.hold).expanduser() if args.hold else None
-    report.setdefault("renders", []).append(
-        {
-            "generator": {"file": "examples/civic-brief.py", "sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},
-            "from": {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest()},
-            "holds": {"file": hold_file.name, "sha256": hashlib.sha256(hold_file.read_bytes()).hexdigest()} if hold_file else None,
-        }
-    )
+    record: dict[str, Any] = {
+        "generator": {"file": "examples/civic-brief.py", "sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},
+        "from": {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest()},
+        "holds": {"file": hold_file.name, "sha256": hashlib.sha256(hold_file.read_bytes()).hexdigest()} if hold_file else None,
+    }
+    if minutes_files:
+        record["minutes"] = [{"file": f.name, "sha256": hashlib.sha256(f.read_bytes()).hexdigest()} for f in minutes_files]
+    report.setdefault("renders", []).append(record)
     log(f"[render] {path.name}: {len(items)} items, {len(cards)} cards, {len(holds)} holds; no call to the gateway or any model")
     return write_and_publish(report, cards, args, key)
 
@@ -2966,8 +3016,8 @@ def main() -> int:
         rows, url = fetch_rows(args.date_from, args.date_to, args.timeout)
         source = {"query": url}
     source.update({"dataset": DATASET_URL, "licence": LICENCE_NAME, "licence_url": LICENCE_URL, "attribution": ATTRIBUTION})
-    meetings, readings = load_minutes(args.minutes)
-    ledger = build_ledger(rows, {**load_minutes_map(args.minutes_map), **meetings})
+    addresses, readings = given_minutes(args)
+    ledger = build_ledger(rows, addresses)
     apply_readings(ledger["items"], readings)
     s = ledger["summary"]
     log(
@@ -2977,6 +3027,8 @@ def main() -> int:
     for note in ledger["notes"][:20]:
         warn(f"[ledger] {note}")
     items = ledger["items"]
+    if not minutes_ready(items, args.publish):
+        return 2
     cards = pick_cards(items, args.top)
     langs = [x.strip() for x in args.languages.split(",") if x.strip()]
     problems = hold_problems(holds, items, cards, langs, rendered=False)

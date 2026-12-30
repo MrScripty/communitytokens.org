@@ -24,9 +24,9 @@ import (
 //     confirmation code, both only for the agent; the agent prints the code. State redeemed.
 //  3. status (browser secret): the page shows the machine that redeemed the code.
 //  4. confirm (browser secret and the confirmation code, typed by the producer): the box and its
-//     owner key exist, the owner key is shown once, and the invite is used. State confirmed; the
-//     agent has 10 more minutes to collect its token. The fifth wrong confirmation code expires
-//     the enrollment.
+//     owner key exist, the owner key is shown once, and the invite is used (an owner's invite, by a
+//     new box alone: invites.go). State confirmed; the agent has 10 more minutes to collect its
+//     token. The fifth wrong confirmation code expires the enrollment.
 //  5. token (redeem secret): 202 until confirmed, then the box token, once, and only while the
 //     box still stands on this enrollment's Confirm.
 //
@@ -46,6 +46,9 @@ import (
 
 var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true}
 
+// reservedName reports whether no box can take name: reservedNames and the gateways' own cityNames.
+func reservedName(name string) bool { return reservedNames[name] || cityNames[name] }
+
 // Confirmation codes: six characters of Crockford base32 (30 random bits), shown in the terminal
 // as XXX-XXX and typed on the page.
 const (
@@ -57,10 +60,13 @@ const (
 	enrollUninvitedIPPerMinute = 20 // failed uninvited enrollment starts per client address per minute
 )
 
-// newConfirmCode is confirmLen characters from crypto/rand. 256 is a multiple of 32, so taking
-// five bits of each byte keeps every character equally likely.
-func newConfirmCode() string {
-	b := make([]byte, confirmLen)
+// newConfirmCode is what the ct-agent prints for its owner to type.
+func newConfirmCode() string { return newCode(confirmLen) }
+
+// newCode is n characters from crypto/rand. 256 is a multiple of 32, so taking five bits of each byte
+// keeps every character equally likely.
+func newCode(n int) string {
+	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		panic(err) // crypto/rand does not fail on supported systems
 	}
@@ -95,7 +101,7 @@ func boxNameRule(name string) string {
 		return "box name must be 3 to 32 characters"
 	case !boxNameRE.MatchString(name):
 		return "box name must use only lowercase letters, digits and hyphens, and start and end with a letter or digit"
-	case reservedNames[name]:
+	case reservedName(name):
 		return "box name is reserved"
 	}
 	return ""
@@ -212,6 +218,13 @@ func locationOf(raw json.RawMessage) (*string, bool) {
 	return &l, ok
 }
 
+// unknownInvite answers an invite this gateway does not hold. Each gateway keeps its own invites, so
+// one from another gateway and a mistyped one look the same here and get the same words.
+func unknownInvite(gatewayName string) string {
+	return "invalid invite: " + gatewayName + " does not know this code. An invite works only on the gateway that made it: " +
+		"check the code, and which gateway sent it"
+}
+
 // normInvite forgives an invite typed by hand: spaces around it and capitals.
 func normInvite(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
@@ -226,7 +239,8 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		// the box; absent keeps a re-enrolled box's own, "" clears it. Read raw, so a value that
 		// is not a string gets the location rule rather than the decoder's message.
 		Location json.RawMessage `json:"location"`
-		// ReferredBy is the box whose invite link brought this producer in; optional.
+		// ReferredBy is the box whose link brought this producer in; optional. An owner's invite says
+		// itself who made it, whatever stands here.
 		ReferredBy string `json:"referred_by"`
 	}
 	if !decodeJSON(w, r, maxJSONBody, &req) {
@@ -237,22 +251,29 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 	box := strings.TrimSpace(req.Box)
 	var (
 		inviteCode string
+		inviter    string // the box whose owner made the invite; "" for the steward's
 		b          store.Box
 		taken      bool
 		proof      string
 		location   *string
 	)
 	if invite != "" {
-		in, err := g.st.GetInvite(sctx, hashSecret(invite))
+		var err error
+		inviteCode = hashSecret(invite)
+		inviter, err = g.inviterOf(sctx, inviteCode)
+		msg, refused := refusedInvite(err)
 		switch {
 		case errors.Is(err, store.ErrNoRows):
-			writeError(w, http.StatusForbidden, "invalid invite")
+			writeError(w, http.StatusForbidden, unknownInvite(g.gatewayNameNow(sctx)))
+			return
+		case refused:
+			writeError(w, http.StatusForbidden, msg)
 			return
 		case err != nil:
 			internalError(w, "enroll start", err)
 			return
-		case in.UsedAt != nil:
-			writeError(w, http.StatusForbidden, "invite already used")
+		}
+		if inviter != "" && tooMany(w, g.inviteRate.wait("start "+inviteCode, g.now(), inviteStartsMinute, inviteStartsPerDay), errMsgInviteStarts) {
 			return
 		}
 		if rule := boxNameRule(box); rule != "" {
@@ -271,6 +292,17 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			internalError(w, "enroll start", err)
 			return
 		}
+		if inviter != "" && !taken {
+			err := g.st.OwnerInvitesToday(sctx, g.now())
+			if msg, refused := refusedInvite(err); refused {
+				writeError(w, http.StatusForbidden, msg)
+				return
+			}
+			if err != nil {
+				internalError(w, "enroll start", err)
+				return
+			}
+		}
 		if taken && ownerKey != "" {
 			ok, err := g.ownerKeyProves(sctx, b, ownerKey)
 			if err != nil {
@@ -281,9 +313,17 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusConflict, takenMessage(box))
 				return
 			}
+			if inviter != "" { // an owner's invite counts as none for a taken name
+				if b.Disabled {
+					writeError(w, http.StatusForbidden, "box is disabled")
+					return
+				}
+				if !g.reenrollRoom(w, b) {
+					return
+				}
+			}
 			proof = b.OwnerKeyID
 		}
-		inviteCode = in.Code
 	} else {
 		if ownerKey == "" {
 			writeError(w, http.StatusForbidden, "invalid invite")
@@ -338,15 +378,13 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusForbidden, "box is disabled")
 			return
 		}
-		if !g.ownerReenroll.allow(b.OwnerKeyID, g.now(), ownerReenrollPerMinute, ownerReenrollPerDay) {
-			w.Header().Set("Retry-After", "60")
-			writeError(w, http.StatusTooManyRequests, "too many re-enrollment starts for this owner key: try again later")
+		if !g.reenrollRoom(w, b) {
 			return
 		}
 		proof = b.OwnerKeyID
 	}
-	var referredBy string
-	if ref := strings.ToLower(strings.TrimSpace(req.ReferredBy)); ref != "" && ref != box && validBoxName(ref) {
+	var referredBy string // an owner's invite says itself who made it, and Confirm reads it there
+	if ref := strings.ToLower(strings.TrimSpace(req.ReferredBy)); inviter == "" && ref != "" && ref != box && validBoxName(ref) {
 		rb, rerr := g.st.GetBox(sctx, ref)
 		if rerr == nil && !rb.Disabled {
 			referredBy = rb.Name
@@ -365,8 +403,18 @@ func (g *Gateway) enrollStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": code, "browser_secret": browser, "expires_at": expires,
-		"command": "curl -fsSL " + g.baseURL() + "/install.sh | sh -s -- " + code, "box": box, "taken": taken,
+		"command": installCommand(g.baseURL(), code), "box": box, "taken": taken,
 		"proved": proof != ""})
+}
+
+// reenrollRoom counts a start that b's owner key proved, and answers 429 past the key's limit.
+func (g *Gateway) reenrollRoom(w http.ResponseWriter, b store.Box) bool {
+	if g.ownerReenroll.allow(b.OwnerKeyID, g.now(), ownerReenrollPerMinute, ownerReenrollPerDay) {
+		return true
+	}
+	w.Header().Set("Retry-After", "60")
+	writeError(w, http.StatusTooManyRequests, "too many re-enrollment starts for this owner key: try again later")
+	return false
 }
 
 // enrollment loads code's enrollment and marks it expired once its time has passed. When there is
@@ -571,6 +619,7 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	owner := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, IP: clientIP(r)}
 	ownerID, issued, err := g.st.ConfirmEnrollment(sctx, store.Confirm{Code: e.Code, MachineID: machineID(c), OwnerKey: owner,
 		TokenUntil: now.Add(enrollTTL), Now: now})
+	msg, refused := refusedInvite(err)
 	switch {
 	case errors.Is(err, store.ErrNameTaken): // no proof for the box that holds the name now
 		writeError(w, http.StatusConflict, takenMessage(e.Box))
@@ -581,8 +630,8 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrKeyDisabled):
 		writeError(w, http.StatusForbidden, "owner key is disabled")
 		return
-	case errors.Is(err, store.ErrInviteUsed):
-		writeError(w, http.StatusConflict, "invite already used")
+	case refused:
+		writeError(w, http.StatusConflict, msg)
 		return
 	case errors.Is(err, store.ErrStale): // confirmed or expired since it was read
 		writeError(w, http.StatusConflict, "enrollment code expired or already confirmed")
@@ -593,10 +642,10 @@ func (g *Gateway) enrollConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 	// The box's old token is void: an agent still connected with it, or a released name's previous
 	// agent, goes now.
-	g.hub.drop(e.Box)
+	g.hub.drop(e.Box, "Confirm enrolled the box again, which voids the token it connected with")
 	log.Printf("box %s: enrollment confirmed (owner key %s)", e.Box, ownerID)
-	// Genesis Member, and GPU Contributor from the enrollment's card.
-	g.checkBadges(sctx, e.Box)
+	// The badge for the day it joined, and GPU Contributor from the enrollment's card.
+	g.checkBadges(sctx, e.Box, false)
 
 	if !issued { // a re-enrollment: the box keeps its owner key, which is never shown again
 		writeJSON(w, http.StatusOK, map[string]any{"box": e.Box, "owner_key_kept": true,
@@ -651,8 +700,8 @@ func (g *Gateway) enrollToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"box": box, "token": token})
 }
 
-// drop closes box's agent connection, if one is up: Confirm has voided its token.
-func (h *Hub) drop(box string) {
+// drop closes box's agent connection, if one is up, for the reason why: the box's token is void.
+func (h *Hub) drop(box, why string) {
 	h.mu.Lock()
 	var ac *agentConn
 	if b := h.boxes[box]; b != nil {
@@ -660,6 +709,6 @@ func (h *Hub) drop(box string) {
 	}
 	h.mu.Unlock()
 	if ac != nil {
-		ac.closeWith("Confirm enrolled the box again, which voids the token it connected with")
+		ac.closeWith(why)
 	}
 }

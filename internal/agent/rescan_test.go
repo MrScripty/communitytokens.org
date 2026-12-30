@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,16 +17,21 @@ import (
 )
 
 // listEngine is an OpenAI-compatible engine whose model list a test changes, as a model manager
-// that loads and unloads models does. A chat whose message is "hold" waits for release.
+// that loads and unloads models does. A chat whose message is "hold" waits for release, and one whose
+// message is "head, hold" sends the answer's head first. While gone, the engine closes each new
+// connection unanswered, as a stopped engine's port does.
 type listEngine struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	models  []string
+	lm      string        // the reply to LM Studio's GET /api/v1/models; "": 404
 	held    chan struct{} // a "hold" chat has started
 	release chan struct{}
-	lists   atomic.Int32 // model list reads so far
-	down    atomic.Bool  // the model list answers 503
-	auths   []string     // every request's Authorization header, under mu
+	lists   atomic.Int32     // model list reads so far
+	down    atomic.Bool      // the model list answers 503
+	gone    atomic.Bool      // every request finds the connection closed
+	auths   []string         // every request's Authorization header, under mu
+	render  http.HandlerFunc // answers POST /v1/tokenize, set before the agent runs; nil: 404
 }
 
 func newListEngine(t *testing.T, models ...string) *listEngine {
@@ -34,6 +40,17 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 		e.mu.Lock()
 		e.auths = append(e.auths, r.Method+" "+r.URL.Path+": "+r.Header.Get("Authorization"))
 		e.mu.Unlock()
+		if e.gone.Load() {
+			if r.URL.Path == "/v1/models" {
+				defer e.lists.Add(1)
+			}
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+				}
+			}
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
 			defer e.lists.Add(1)
@@ -49,14 +66,30 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 			e.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/models":
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			if e.lm == "" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = io.WriteString(w, e.lm)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/chat/completions":
 			b, _ := io.ReadAll(r.Body)
-			if strings.Contains(string(b), `"hold"`) {
+			headFirst := strings.Contains(string(b), `"head, hold"`)
+			if headFirst {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_ = http.NewResponseController(w).Flush()
+			}
+			if headFirst || strings.Contains(string(b), `"hold"`) {
 				e.held <- struct{}{}
 				<-e.release
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/tokenize" && e.render != nil:
+			e.render(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -68,6 +101,20 @@ func newListEngine(t *testing.T, models ...string) *listEngine {
 func (e *listEngine) set(models ...string) {
 	e.mu.Lock()
 	e.models = models
+	e.mu.Unlock()
+}
+
+// setLM makes the engine answer as LM Studio does for one model that always reasons, loaded with
+// each of contexts.
+func (e *listEngine) setLM(model string, contexts ...int) {
+	loaded := []map[string]any{}
+	for i, n := range contexts {
+		loaded = append(loaded, map[string]any{"id": fmt.Sprintf("%s:%d", model, i+1), "config": map[string]int{"context_length": n}})
+	}
+	b, _ := json.Marshal(map[string]any{"models": []any{map[string]any{"type": "llm", "key": model, "max_context_length": 262144,
+		"loaded_instances": loaded, "capabilities": map[string]any{"reasoning": map[string]any{"allowed_options": []string{"on"}}}}}})
+	e.mu.Lock()
+	e.lm = string(b)
 	e.mu.Unlock()
 }
 
@@ -123,12 +170,18 @@ func noHello(t *testing.T, c *gwConn) {
 // nextHello waits for a later hello on c and returns its models' names.
 func nextHello(t *testing.T, c *gwConn) []string {
 	t.Helper()
+	return modelNames(nextCard(t, c))
+}
+
+// nextCard waits for a later hello on c and returns its models.
+func nextCard(t *testing.T, c *gwConn) []proto.Model {
+	t.Helper()
 	timeout := time.After(5 * time.Second)
 	for {
 		select {
 		case f := <-c.frames:
 			if f.T == "hello" {
-				return modelNames(f.Card.Models)
+				return f.Card.Models
 			}
 		case <-timeout:
 			t.Fatal("no later hello")
@@ -286,5 +339,352 @@ func TestRescanSendsEngineKey(t *testing.T) {
 		if !strings.HasSuffix(a, ": Bearer "+testEngineKey) {
 			t.Errorf("engine request without the key: %s", a)
 		}
+	}
+}
+
+// TestRescanFollowsLMStudio: LM Studio lists a model whether it is loaded or not, so the names stay
+// while the context changes. A rescan sends the new figure, once, and a model that comes back has
+// its switch and its context.
+func TestRescanFollowsLMStudio(t *testing.T) {
+	eng, gw := newListEngine(t, "muse"), newFakeGateway(t)
+	eng.setLM("muse")
+	env, out, rescan, _ := rescanEnv(t, gw, eng, "muse")
+	startRun(t, env)
+	c := gw.next(t)
+	check := func(when string, ms []proto.Model, length int, label string) {
+		t.Helper()
+		if len(ms) != 1 || ms[0].ContextLength != length || ms[0].ContextLabel != label || ms[0].ThinkSwitch != proto.SwitchAlways {
+			t.Fatalf("%s: card %+v, want context %d %q and switch always", when, ms, length, label)
+		}
+	}
+	check("not loaded", c.hello.Card.Models, 262144, "model maximum")
+	waitOut(t, out, "muse: reasons on every call")
+	if strings.Contains(out.String(), "thinking off unless") {
+		t.Errorf("run says that thinking is off:\n%s", out)
+	}
+
+	eng.setLM("muse", 65536, 8192)
+	rescan <- time.Now()
+	check("loaded twice", nextCard(t, c), 8192, "served")
+	waitOut(t, out, "rescan: muse: context 8192 (served)")
+	ticks(t, eng, rescan, 2)
+	noHello(t, c)
+
+	eng.mu.Lock()
+	eng.lm = ""
+	eng.mu.Unlock()
+	ticks(t, eng, rescan, 2) // no answer: the card keeps what it had
+	noHello(t, c)
+
+	eng.set()
+	rescan <- time.Now()
+	if got := nextCard(t, c); len(got) != 0 {
+		t.Fatalf("card %+v", got)
+	}
+	eng.setLM("muse", 131072)
+	eng.set("muse")
+	rescan <- time.Now()
+	check("back", nextCard(t, c), 131072, "served")
+}
+
+// TestRescanAsksForContextsOnlyWhereListed: a server that has no such list at start is not asked
+// for it on each tick.
+func TestRescanAsksForContextsOnlyWhereListed(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	startRun(t, env)
+	gw.next(t)
+	asked := func() (n int) {
+		eng.mu.Lock()
+		defer eng.mu.Unlock()
+		for _, a := range eng.auths {
+			if strings.HasPrefix(a, "GET /api/v1/models:") {
+				n++
+			}
+		}
+		return n
+	}
+	before := asked()
+	ticks(t, eng, rescan, 3)
+	if after := asked(); after != before {
+		t.Fatalf("%d reads of /api/v1/models on 3 ticks", after-before)
+	}
+}
+
+// TestRescanReportsModelsChanged: with --events json, each rescan that changes the shared models
+// writes models_changed with the models shared now, [] for none, in place of its human lines. A
+// rescan that changes nothing writes none.
+func TestRescanReportsModelsChanged(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha", "beta"), newFakeGateway(t)
+	env, out, rescan, _ := rescanEnv(t, gw, eng, "alpha", "beta")
+	evs := withEvents(&env)
+	startRun(t, env)
+	c := gw.next(t)
+	waitType(t, evs, "connected", 1)
+	ticks(t, eng, rescan, 1)
+
+	for i, want := range [][]string{{"alpha"}, {}, {"alpha", "beta"}} {
+		eng.set(want...)
+		rescan <- time.Now()
+		if got := nextHello(t, c); !slices.Equal(got, want) {
+			t.Fatalf("change %d: card %v, want %v", i+1, got, want)
+		}
+		if mc := waitType(t, evs, "models_changed", i+1); !sameList(mc["models"], want...) {
+			t.Fatalf("change %d: models_changed %v, want models %v", i+1, mc, want)
+		}
+	}
+	ticks(t, eng, rescan, 2)
+	if got := ofType(t, evs, "models_changed"); len(got) != 3 {
+		t.Errorf("%d models_changed lines for 3 changes and 3 quiet ticks: %v", len(got), got)
+	}
+	for _, line := range []string{"is no longer served; withdrawn", "is served again; shared"} {
+		if strings.Contains(out.String(), line) {
+			t.Errorf("Out holds the human line %q as well as the JSON line:\n%s", line, out)
+		}
+	}
+}
+
+// TestRescanReportsEngineLost: a rescan that cannot reach the engine writes engine_lost once, over
+// several ticks and a call that finds it gone too, and the next rescan that reaches it writes
+// engine_detected with the models shared then. A model list the engine answers with an error, as
+// one that is loading does, comes from an engine that is up, so it writes neither.
+func TestRescanReportsEngineLost(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha", "beta")
+	evs := withEvents(&env)
+	stop := startRun(t, env)
+	c := gw.next(t)
+	waitType(t, evs, "connected", 1)
+
+	eng.down.Store(true)
+	ticks(t, eng, rescan, 2)
+	if got := ofType(t, evs, "engine_lost"); len(got) != 0 {
+		t.Errorf("a model list answered 503 wrote engine_lost: %v", got)
+	}
+	eng.down.Store(false)
+	eng.gone.Store(true)
+	ticks(t, eng, rescan, 1)
+	lost := waitType(t, evs, "engine_lost", 1)
+	if lost["engine_url"] != eng.srv.URL || lost["reason"] != "a rescan could not reach the engine" {
+		t.Errorf("engine_lost %v", lost)
+	}
+	ticks(t, eng, rescan, 2)
+	if a := c.do(1, "POST", "/v1/chat/completions", chatJSON("alpha", "hi", false)); a.last.T != "error" {
+		t.Fatalf("chat with the engine gone: %+v", a)
+	}
+
+	eng.gone.Store(false)
+	eng.set("alpha", "beta")
+	rescan <- time.Now()
+	back := waitType(t, evs, "engine_detected", 2)
+	if e, _ := back["engine"].(map[string]any); e["url"] != eng.srv.URL || !sameList(back["models"], "alpha", "beta") {
+		t.Errorf("engine_detected after engine_lost %v", back)
+	}
+	_ = stop() // the call's own reports are written by now
+	lines := len(ofType(t, evs, "engine_lost"))
+	if n := len(ofType(t, evs, "engine_detected")); lines != 1 || n != 2 {
+		t.Errorf("%d engine_lost and %d engine_detected lines for one outage, want 1 and 2:\n%s", lines, n, evs)
+	}
+}
+
+// TestLateAnswerIsNoReturn: a call the engine began to answer before it went away, and that ends
+// during the outage, says nothing of the engine now: it writes no engine_detected, and the next
+// rescan no second engine_lost.
+func TestLateAnswerIsNoReturn(t *testing.T) {
+	eng, gw := newListEngine(t, "alpha"), newFakeGateway(t)
+	release := sync.OnceFunc(func() { close(eng.release) })
+	defer release() // the engine's server closes only once the held chat ends
+	env, _, rescan, _ := rescanEnv(t, gw, eng, "alpha")
+	evs := withEvents(&env)
+	stop := startRun(t, env)
+	c := gw.next(t)
+	waitType(t, evs, "connected", 1)
+	c.send(proto.Frame{T: "req", ID: 7, Method: "POST", Path: "/v1/chat/completions",
+		Body: []byte(chatJSON("alpha", "head, hold", false)), Header: map[string]string{"Content-Type": "application/json"}})
+	<-eng.held
+	for f := range c.frames { // the agent has the answer's head
+		if f.T == "head" {
+			break
+		}
+	}
+	eng.gone.Store(true)
+	rescan <- time.Now()
+	waitType(t, evs, "engine_lost", 1)
+	release()
+	waitType(t, evs, "call", 1)
+	ticks(t, eng, rescan, 2)
+	_ = stop()
+	lost, back := len(ofType(t, evs, "engine_lost")), len(ofType(t, evs, "engine_detected"))
+	if lost != 1 || back != 1 {
+		t.Errorf("%d engine_lost and %d engine_detected lines, want 1 and the 1 from start:\n%s", lost, back, evs)
+	}
+}
+
+// TestEngineReportsFollowTheNewest: calls report when they end, so what they found can come out of
+// order. The newest finding says whether the engine is there, and only a change writes a line.
+func TestEngineReportsFollowTheNewest(t *testing.T) {
+	const gone, back = "engine_lost", "engine_detected"
+	type found struct {
+		typ string
+		at  int // seconds into the test
+	}
+	for _, tc := range []struct {
+		name  string
+		found []found
+		want  []string
+	}{
+		{"one outage", []found{{back, 1}, {gone, 2}, {gone, 3}, {back, 4}, {back, 5}}, []string{gone, back}},
+		{"a refused call ends after the engine is back", []found{{back, 2}, {gone, 1}}, nil},
+		{"an answer from before the outage", []found{{gone, 2}, {back, 1}}, []string{gone}},
+		{"an answer from between two failures", []found{{gone, 1}, {gone, 3}, {back, 2}}, []string{gone}},
+		{"a second outage", []found{{gone, 1}, {back, 2}, {gone, 3}}, []string{gone, back, gone}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &runner{}
+			evs := withEvents(&r.env)
+			start := time.Now()
+			for _, f := range tc.found {
+				at := start.Add(time.Duration(f.at) * time.Second)
+				if f.typ == gone {
+					r.engineGone(at, "test")
+				} else {
+					r.engineBack(at)
+				}
+			}
+			var got []string
+			for _, l := range lines(t, evs) {
+				got = append(got, fmt.Sprint(l["type"]))
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("lines %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRescanSameSetReportsNoChange: a rescan that finds the same models with another context, or in
+// another order, sends the new card and writes no models_changed. The context keeps its log line.
+func TestRescanSameSetReportsNoChange(t *testing.T) {
+	eng, gw := newListEngine(t, "muse", "alpha"), newFakeGateway(t)
+	eng.setLM("muse", 8192)
+	env, out, rescan := shareAllEnv(t, gw, eng)
+	evs := withEvents(&env)
+	startRun(t, env)
+	c := gw.next(t)
+
+	eng.setLM("muse", 65536)
+	rescan <- time.Now()
+	if got := nextCard(t, c); len(got) != 2 || got[0].ContextLength != 65536 {
+		t.Fatalf("card %+v, want muse with context 65536", got)
+	}
+	waitOut(t, out, "rescan: muse: context 65536 (served)")
+	eng.set("alpha", "muse")
+	rescan <- time.Now()
+	if got := nextHello(t, c); !slices.Equal(got, []string{"alpha", "muse"}) {
+		t.Fatalf("card %v, want the engine's new order", got)
+	}
+	if got := ofType(t, evs, "models_changed"); len(got) != 0 {
+		t.Errorf("models_changed for the same models: %v", got)
+	}
+}
+
+// TestRescanReadsThinkOff: on Ollama, a model a rescan shares goes through the details read run
+// makes at start. Qwen4 thinks, so its card entry turns thinking off, and its chats go through the
+// native chat with thinking off and the model's own num_ctx: when it loads after run started, and
+// when it returns after a withdrawal. On an Ollama without the native chat they stay on /v1, and the
+// log says why.
+func TestRescanReadsThinkOff(t *testing.T) {
+	const qwen4, line = "qwen4:35b-a3b", "rescan: qwen4:35b-a3b: thinking off, through Ollama's native chat"
+	for _, tc := range []struct {
+		name         string
+		startWithout bool // Qwen4 is missing when run starts; else it is withdrawn and returns
+		plain        bool // Ollama has no native chat when Qwen4 loads or returns
+		line, path   string
+	}{
+		{"loads after start", true, false, line, "POST /api/chat"},
+		{"returns", false, false, line, "POST /api/chat"},
+		{"no native chat", true, true, "does not serve its native chat, so thinking stays on", "POST /v1/chat/completions"},
+		{"returns without the native chat", false, true, "does not serve its native chat, so thinking stays on", "POST /v1/chat/completions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newStubEngine(t), newFakeGateway(t)
+			eng.noQwen4.Store(tc.startWithout)
+			env, out, tick, _ := rescanEnv(t, gw, &listEngine{srv: eng.srv}, qwen4, "qwen2.5:0.5b")
+			startRun(t, env)
+			c := gw.next(t)
+			if !tc.startWithout {
+				eng.noQwen4.Store(true)
+				tick <- time.Now()
+				if got := nextHello(t, c); !slices.Equal(got, []string{"qwen2.5:0.5b"}) {
+					t.Fatalf("after withdraw: card %v", got)
+				}
+			}
+			eng.plain.Store(tc.plain)
+			eng.numCtx.Store(16384)
+			eng.noQwen4.Store(false)
+			checks := eng.count("POST /api/chat")
+			tick <- time.Now()
+			card := nextCard(t, c)
+			if n := eng.count("POST /api/chat") - checks; n != 1 {
+				t.Errorf("the rescan that shared Qwen4 made %d native chat checks, want 1", n)
+			}
+			if i := slices.IndexFunc(card, func(m proto.Model) bool { return m.Name == qwen4 }); i < 0 || string(card[i].ThinkOff) != `{"think":false}` {
+				t.Fatalf("card models %+v: Qwen4 thinks, so its card turns thinking off", card)
+			}
+			waitOut(t, out, tc.line)
+			before := eng.count(tc.path)
+			if a := c.do(1, "POST", "/v1/chat/completions", chatJSON(qwen4, "hi", false)); a.head.Status != 200 {
+				t.Fatalf("chat: %+v %q", a.head, a.body())
+			}
+			if n := eng.count(tc.path); n != before+1 {
+				t.Fatalf("%d of Qwen4's chats went to %s, want 1", n-before, tc.path)
+			}
+			if tc.plain {
+				return
+			}
+			got := eng.lastBody(t)
+			if o, _ := got["options"].(map[string]any); got["think"] != false || o["num_ctx"] != 16384.0 {
+				t.Fatalf("Ollama got %v, want think false and num_ctx 16384", got)
+			}
+		})
+	}
+}
+
+// TestRescanReadsThinkSwitch: on an engine other than Ollama, a model a rescan shares gets the
+// switch run reads at start, so the gateway can turn its thinking off: when it loads after run
+// started, and when it returns after a withdrawal. A model whose template has no switch says so.
+func TestRescanReadsThinkSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name, variable, want string
+		startWithout         bool // qwen3-8b is missing when run starts; else it is withdrawn and returns
+	}{
+		{"loads after start", proto.SwitchEnableThinking, proto.SwitchEnableThinking, true},
+		{"returns", proto.SwitchEnableThinking, proto.SwitchEnableThinking, false},
+		{"no switch", "", proto.SwitchNone, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eng, gw := newListEngine(t, "other", "qwen3-8b"), newFakeGateway(t)
+			eng.render = renderer(tc.variable, "tokens")
+			if tc.startWithout {
+				eng.set("other")
+			}
+			env, _, tick, _ := rescanEnv(t, gw, eng, "other", "qwen3-8b")
+			startRun(t, env)
+			c := gw.next(t)
+			if !tc.startWithout {
+				eng.set("other")
+				tick <- time.Now()
+				if got := nextHello(t, c); !slices.Equal(got, []string{"other"}) {
+					t.Fatalf("after withdraw: card %v", got)
+				}
+			}
+			eng.set("other", "qwen3-8b")
+			tick <- time.Now()
+			card := nextCard(t, c)
+			i := slices.IndexFunc(card, func(m proto.Model) bool { return m.Name == "qwen3-8b" })
+			if i < 0 || card[i].ThinkSwitch != tc.want || len(card[i].ThinkOff) != 0 {
+				t.Fatalf("card models %+v, want qwen3-8b with switch %q", card, tc.want)
+			}
+		})
 	}
 }

@@ -29,6 +29,14 @@ func DarwinOS(swVers string) string {
 // `sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize` and
 // `system_profiler SPDisplaysDataType -json`. OS and Arch are left for the caller.
 func ParseDarwin(cpu, memBytes string, spDisplaysJSON []byte) proto.Hardware {
+	return ParseDarwinWithWiredLimit(cpu, memBytes, spDisplaysJSON, "")
+}
+
+// ParseDarwinWithWiredLimit extends ParseDarwin with the optional output of
+// `sysctl -n iogpu.wired_limit_mb`. A positive value is a limit the Mac's owner set, and goes into
+// GPUAllocatableGB in whole GiB, rounded down. A stock Mac answers 0: GPUAllocatableGB then stays
+// 0, because nothing was detected, and recommend.Classify estimates Metal's default.
+func ParseDarwinWithWiredLimit(cpu, memBytes string, spDisplaysJSON []byte, wiredLimitMB string) proto.Hardware {
 	h := proto.Hardware{Chip: strings.TrimSpace(cpu)}
 	if n, err := strconv.ParseFloat(strings.TrimSpace(memBytes), 64); err == nil {
 		h.MemoryGB = int(math.Round(n / gib))
@@ -47,6 +55,19 @@ func ParseDarwin(cpu, memBytes string, spDisplaysJSON []byte) proto.Hardware {
 			h.GPU = d.Name
 		}
 		h.GPUCores, _ = strconv.Atoi(strings.TrimSpace(d.Cores))
+		if h.GPU != "" || h.GPUCores > 0 {
+			h.GPUCount = len(sp.Displays)
+		}
+	}
+	if strings.Contains(strings.ToLower(h.Chip), "apple") || strings.Contains(strings.ToLower(h.GPU), "apple") {
+		h.MemoryArchitecture = "unified"
+		h.GPUVendor = "apple"
+		if h.GPUCount == 0 {
+			h.GPUCount = 1
+		}
+		if mb, err := strconv.ParseFloat(strings.TrimSpace(wiredLimitMB), 64); err == nil && mb > 0 {
+			h.GPUAllocatableGB = max(1, int(mb/1024)) // at least 1, since 0 means unset
+		}
 	}
 	return h
 }
@@ -79,7 +100,14 @@ func ParseLinux(cpuinfo, meminfo, nvidiaSMI string) proto.Hardware {
 			break
 		}
 	}
-	h.GPU = parseNvidiaGPUs(nvidiaSMI)
+	h.GPU, h.GPUCount, h.GPUVRAMGB = parseNvidiaGPUStats(nvidiaSMI)
+	if h.GPUCount > 0 {
+		h.GPUVendor = "nvidia"
+	}
+	if h.GPUVRAMGB > 0 {
+		h.MemoryArchitecture = "discrete"
+		h.GPUAllocatableGB = h.GPUVRAMGB
+	}
 	return h
 }
 
@@ -88,11 +116,22 @@ func ParseLinux(cpuinfo, meminfo, nvidiaSMI string) proto.Hardware {
 // `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader` (may be empty). OS and Arch are
 // left for the caller.
 func ParseWindows(cpu string, memBytes uint64, nvidiaSMI string) proto.Hardware {
-	return proto.Hardware{
-		Chip:     strings.TrimSpace(cpu),
-		MemoryGB: int(math.Round(float64(memBytes) / gib)),
-		GPU:      parseNvidiaGPUs(nvidiaSMI),
+	gpu, count, vram := parseNvidiaGPUStats(nvidiaSMI)
+	h := proto.Hardware{
+		Chip:      strings.TrimSpace(cpu),
+		MemoryGB:  int(math.Round(float64(memBytes) / gib)),
+		GPU:       gpu,
+		GPUCount:  count,
+		GPUVRAMGB: vram,
 	}
+	if count > 0 {
+		h.GPUVendor = "nvidia"
+	}
+	if vram > 0 {
+		h.MemoryArchitecture = "discrete"
+		h.GPUAllocatableGB = vram
+	}
+	return h
 }
 
 // WindowsOS names a Windows version from RtlGetVersion's numbers. Windows 11 reports version 10.0
@@ -108,10 +147,20 @@ func WindowsOS(major, minor, build uint32) string {
 	return fmt.Sprintf("%s (build %d)", name, build)
 }
 
-// parseNvidiaGPUs reads every line of `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`,
-// groups identical (name, VRAM) cards with counts, and orders groups by total VRAM descending so
-// compute GPUs appear ahead of display cards.
-func parseNvidiaGPUs(nvidiaSMI string) string {
+// smiOutput is nvidia-smi's output as text, "" when it exited with an error: what it printed then
+// names no GPU.
+func smiOutput(out []byte, err error) string {
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// parseNvidiaGPUStats reads every line of `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader`,
+// groups identical (name, VRAM) cards with counts, orders groups by total VRAM descending so
+// compute GPUs appear ahead of display cards, and returns the formatted string, total GPU count
+// and total discrete VRAM in GB. An error nvidia-smi printed in place of a GPU counts for none.
+func parseNvidiaGPUStats(nvidiaSMI string) (label string, totalCount, totalVRAMGB int) {
 	type gpuKey struct {
 		name   string
 		vramGB int
@@ -125,7 +174,7 @@ func parseNvidiaGPUs(nvidiaSMI string) string {
 	var groups []gpuGroup
 	for idx, line := range strings.Split(nvidiaSMI, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || proto.NVIDIAError(line) {
 			continue
 		}
 		rawName, rawMem, _ := strings.Cut(line, ",")
@@ -142,7 +191,7 @@ func parseNvidiaGPUs(nvidiaSMI string) string {
 		}
 	}
 	if len(groups) == 0 {
-		return ""
+		return "", 0, 0
 	}
 	slices.SortStableFunc(groups, func(a, b gpuGroup) int {
 		if c := cmp.Compare(b.count*b.vramGB, a.count*a.vramGB); c != 0 {
@@ -155,6 +204,8 @@ func parseNvidiaGPUs(nvidiaSMI string) string {
 	})
 	parts := make([]string, 0, len(groups))
 	for _, g := range groups {
+		totalCount += g.count
+		totalVRAMGB += g.count * g.vramGB
 		s := g.name
 		if g.count > 1 {
 			s = fmt.Sprintf("%d× %s", g.count, s)
@@ -164,7 +215,7 @@ func parseNvidiaGPUs(nvidiaSMI string) string {
 		}
 		parts = append(parts, s)
 	}
-	return strings.Join(parts, ", ")
+	return strings.Join(parts, ", "), totalCount, totalVRAMGB
 }
 
 // parseVRAMGB parses an nvidia-smi memory.total field such as "16384 MiB" into whole gigabytes,

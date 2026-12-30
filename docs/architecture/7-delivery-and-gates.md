@@ -110,7 +110,7 @@ They run from `./check.sh`, the pre-push hook, the Stop and SubagentStop hooks, 
 | hygiene | `go mod tidy -diff` and `go mod verify` in the root and `tools` modules; off CI, `core.hooksPath` must be `.githooks`; every `//nolint` names its linter and a reason; every `# shellcheck disable=` gives a reason | `check.sh:267-310` |
 | lint | `golangci-lint config verify`, then golangci-lint with the 17 linters in `.golangci.yml` for darwin/arm64 and linux/amd64 in both modules, and for windows/amd64 on ct-agent and the packages it imports; shellcheck on every shell script and hook; actionlint on every workflow; every `uses:` must be an `actions/` or `github/` action pinned to a 40-character SHA, or a local action; any finding fails | `check.sh:309-445`, `.golangci.yml:20-39` |
 | types | `go build` and `go vet` in both modules for darwin/arm64, darwin/amd64, linux/amd64 and linux/arm64: 8 builds and 8 vets; then `go build` of ct-agent and `go vet` of it and the packages it imports for windows/amd64 and windows/arm64 (ADR 0031): 2 builds and 2 vets | `check.sh:87`, `check.sh:447-463` |
-| test | `go test -race -shuffle=on -count=1` in both modules; root-module coverage at or above `scripts/coverage-floor` (78.8); on macOS inside `sandbox-exec`, which allows loopback only and refuses the Ollama (11434) and LM Studio (1234) ports; where a probe shows the profile closes all of loopback, the engine ports open and the stage warns (ADR 0020) | `check.sh:108-109`, `check.sh:225-243`, `check.sh:506-527`, `scripts/coverage-floor:6` |
+| test | `go test -race -shuffle=on -count=1` in both modules, with 300 s for each package; root-module coverage at or above `scripts/coverage-floor` (78.8); on macOS inside `sandbox-exec`, which allows loopback only and refuses the Ollama (11434) and LM Studio (1234) ports; where a probe shows the profile closes all of loopback, the engine ports open and the stage warns (ADR 0020) | `check.sh:108-109`, `check.sh:225-243`, `check.sh:506-527`, `scripts/coverage-floor:6` |
 | secrets | each fake token in `testdata/secrets/` must fire its gitleaks rule; then gitleaks on commits (since the merge-base with `origin/main` on the laptop, every commit reachable from HEAD in CI), on staged changes and on the visible work tree | `check.sh:529-568`, `check.sh:584-612` |
 | vulns | `govulncheck ./...` in both modules | `check.sh:614-620` |
 
@@ -123,7 +123,7 @@ Tests that need a flag skip without it, and `check.sh` unsets all three flags at
 | precommit | gitleaks on staged changes; each staged Go file, read from the index, through `gofmt -l` | `.githooks/pre-commit` | `check.sh:647-663` |
 | commit-msg | the subject reads `type: text` or `type(scope): text` with a listed type, at most 72 characters (subjects starting `Merge ` or `Revert "` pass); refuses a `Co-Authored-By:` line, a "generated with" line and `claude.ai/code`; gitleaks on the message | `.githooks/commit-msg` | `check.sh:102`, `check.sh:665-696` |
 | changed-gates | prints `gate=true` when the branch changed a gate file since its merge-base with `origin/main`, on `main`, and on any doubt; `gate=false` otherwise; never fails | CI job `changes` | `check.sh:97-101`, `check.sh:915-939` |
-| selftest | the ten `scripts/test/*.sh` scripts that test the gates themselves: `check.sh`, the hooks, `tools.sh`, `repo-settings.sh`, the deploy gate, the release gate, the build, the installer, the host switch and Caddy's log filter | CI when `gate=true`, nightly, `test.sh` | `check.sh:704-717`, `scripts/test/` |
+| selftest | the ten `scripts/test/*.sh` scripts that test the gates themselves: `check.sh`, the hooks, `tools.sh`, `repo-settings.sh`, the deploy gate, the release gate, the build, the installer, the host switch and Caddy's log filter. Its cases for the test stage run that stage on a slim copy with three small packages (`slim_copy` in `scripts/test/test_check.sh`); the test job runs it on the whole tree | CI when `gate=true`, nightly, `test.sh` | `check.sh:704-717`, `scripts/test/` |
 | integration | `go test -race ./test/integration/`, inside the sandbox | `test.sh` | `check.sh:719-726` |
 | browser | headless Chrome tests in `./test/browser/`, inside the sandbox | `test.sh` | `check.sh:728-732` |
 | engine | needs Ollama 0.40.21 or later at `127.0.0.1:11434`; at least one `TestEndToEndOllama` subtest must pass; runs outside the sandbox on purpose | `test.sh` | `check.sh:92-94`, `check.sh:734-764` |
@@ -136,7 +136,7 @@ Tests that need a flag skip without it, and `check.sh` unsets all three flags at
 | budget | runs `./check.sh default` twice; fails when the second run fails or takes over the budget, 60 s by default | by hand at 60 s; nightly at 120 s | `check.sh:39-43`, `check.sh:91`, `check.sh:624-645` |
 | setup | sets `core.hooksPath` to `.githooks` and installs the five pinned tools | once per worktree | `check.sh:86`, `check.sh:698-702` |
 
-The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`, `go.mod`, `internal/agent/agent.go` (its `Version` line is read by `scripts/build.sh` and `deploy/deploy.sh`) and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and `testdata/secrets/`, which are the files a `scripts/test/*.sh` tests or reads (`check.sh:97-101`). A change to one makes CI run `selftest`.
+The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`, `go.mod`, `internal/agent/agent.go` (its `Version` line is read by `scripts/build.sh` and `deploy/deploy.sh`) and everything under `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and `testdata/secrets/`, with `LICENSE`, `web/vendor/`, `web/fonts/` and `web/chat/fonts/`, which are the files a `scripts/test/*.sh` tests or reads (`check.sh:97-101`). A change to one makes CI run `selftest`.
 
 `test.sh` runs `default`, `selftest`, `integration`, `browser`, `engine`, `fuzz` and `soak` in turn, each as a separate `./check.sh <stage>` call, and ends with `test.sh: 7 stages passed in N s` (`test.sh:14-27`).
 
@@ -198,9 +198,9 @@ sequenceDiagram
   dep->>api: GET workflow runs for the commit
   api-->>dep: status of each run
   dep->>dep: refuse while a run is queued or in progress
-  dep->>dist: check fourteen files, SHA256SUMS, install.sh, BUILDINFO, agent version
+  dep->>dist: check sixteen files, SHA256SUMS, install.sh, BUILDINFO, agent version
   dep->>host: SSH with the host key pinned in deploy/aws/known_hosts
-  dep->>host: scp 18 files, then sudo remote.sh start
+  dep->>host: scp 24 files, then sudo remote.sh start
   Note over host: a detached job holds the deploy lock and runs setup, release folder, backup, switch, restart and health checks
   alt health check fails
     host-->>dep: job failed, the host switched back to the previous release if there was one
@@ -216,13 +216,13 @@ sequenceDiagram
 
 | # | Check | Refuses when | Line |
 |---|---|---|---|
-| 1 | Host address | `deploy/aws/infra.env`, read as text and left unexecuted, lacks a valid `ELASTIC_IP` or `SSH_USER` | `deploy/deploy.sh:78-92`, `deploy/deploy.sh:405` |
+| 1 | Host address | the target file (`deploy/targets/` or `deploy/aws/`), read as text and left unexecuted, lacks a DNS `SSH_HOST`, valid `SSH_PORT`, or valid `SSH_USER` | `deploy/target.sh`; `deploy/deploy.sh` |
 | 2 | Demo day | today in America/Vancouver is 2026-12-16 and `--demo-day-override` is absent; guard rule C9 denies the flag to agents | `deploy/deploy.sh:53`, `deploy/deploy.sh:94-101`, `deploy/deploy.sh:431`, `tools/cmd/guard/tables.go:274` |
 | 3 | Clean tree | `git status --porcelain` shows any change | `deploy/deploy.sh:263-264` |
 | 4 | On the gate's branch | after `git fetch --prune`, HEAD is on no branch the gate accepts, or origin cannot be reached. The gate reads the branch heads from `git ls-remote --heads origin`, and a local ref counts for nothing. The `deploy.sh` on `origin/main` holds the exact line `readonly RELEASE_GATE=origin-main` (`deploy/deploy.sh:56`), so only `origin/main` is accepted. The script still carries a fallback to `origin/build/demo` for a `main` whose `deploy.sh` lacks that line; `scripts/test/test_deploy_gate.sh` tests both cases | `deploy/deploy.sh:53-57`, `deploy/deploy.sh:169-203`, `deploy/deploy.sh:259-276` |
 | 5 | ci-status | `gh` is missing; the paginated GET of check runs named `ci-status` with `filter=all` fails or returns none; or any attempt, a re-run included, ends short of `completed` with `success` | `deploy/deploy.sh:213-239` |
 | 6 | Workflow runs | the paginated GET of workflow runs for the commit fails, or any run is still queued or in progress | `deploy/deploy.sh:240-253` |
-| 7 | Files | any of the fourteen files in `dist/` is missing | `deploy/deploy.sh:281-283` |
+| 7 | Files | any of the sixteen files in `dist/` is missing | `deploy/deploy.sh:281-283` |
 | 8 | Checksums | `shasum -a 256 --check SHA256SUMS` fails in `dist/` | `deploy/deploy.sh:284` |
 | 9 | Installer | `dist/install.sh` differs from `deploy/install.sh` | `deploy/deploy.sh:285` |
 | 10 | Revision | `BUILDINFO` names a revision other than HEAD, so a build from a changed tree (stamped `-dirty`) fails here | `deploy/deploy.sh:286-287`, `scripts/build.sh:39-41` |
@@ -230,7 +230,7 @@ sequenceDiagram
 
 A failed or cancelled `ci-status` attempt refuses its commit for good, a re-run's pass included, and the way out is a new commit. When CI cannot run (the organization's Actions minutes used up under a $0 spending limit), no new commit gets a green `ci-status`, every deploy is refused, and no flag gets past that; `docs/operations.md`, "When CI cannot run", gives the way back (`deploy/deploy.sh:21-23`, `docs/adr/0006-gates-and-the-free-plan.md`). A `workflow_dispatch` on a branch's commit cancels the push run still going on it, which counts the same way (`deploy/deploy.sh:24-26`, `.github/workflows/ci.yml:35-40`). Both reads are GETs made with the operator's own `gh` login (`deploy/deploy.sh:219`, `deploy/deploy.sh:240`).
 
-Once the gate passes, `deploy.sh` opens one SSH connection with the host key pinned in `deploy/aws/known_hosts` and agent and port forwarding off (`deploy/deploy.sh:109-120`). When SSH fails, it prints this laptop's public address and stops, leaving the security group as it is (`deploy/deploy.sh:146-154`). It uploads eighteen files, fourteen from `dist/` (the gateway, six agent builds, four `ct-exec` builds, `install.sh`, `SHA256SUMS` and `BUILDINFO`) and four from `deploy/`, and starts a deploy job that runs on the host detached from the SSH session and holds the host's deploy lock (`deploy/deploy.sh:303-323`, `deploy/remote.sh:100-109`, `deploy/remote.sh:122-145`). The job installs the release in a new folder, backs up the SQLite database, switches `/opt/ct` to it, restarts `ct-gateway` and runs six health checks; on a failed check it switches back to the previous release, and puts back the units and Caddyfile it replaced, when there is one (`deploy/remote.sh:423-459`, `deploy/remote.sh:485-542`). Back on the laptop, `deploy.sh` asks `https://communitytokens.org/api/boxes` up to 30 times, 2 s apart, then compares the served `/install.sh` and `/dl/SHA256SUMS` byte for byte with `dist/`; a failure starts a rollback job (`deploy/deploy.sh:347-379`, `deploy/deploy.sh:436-439`). [4-deployment.md](4-deployment.md) walks the host side step by step.
+Once the gate passes, `deploy.sh` opens one SSH connection with the host key pinned in `deploy/aws/known_hosts` and agent and port forwarding off (`deploy/deploy.sh:109-120`). When SSH fails, it prints this laptop's public address, names the runbook (`docs/operations.md`, "When SSH is out of reach") and stops, leaving the security group as it is (`deploy/deploy.sh:174-182`). It uploads sixteen files from `dist/` (the gateway, six agent builds, four `ct-exec` builds, `install.sh`, `LICENSE`, `THIRD_PARTY_NOTICES`, `SHA256SUMS` and `BUILDINFO`) with its files from `deploy/`, and starts a deploy job that runs on the host detached from the SSH session and holds the host's deploy lock (`deploy/deploy.sh:303-323`, `deploy/remote.sh:100-109`, `deploy/remote.sh:122-145`). The job installs the release in a new folder, backs up the SQLite database, switches `/opt/ct` to it, restarts `ct-gateway` and runs six health checks; on a failed check it switches back to the previous release, and puts back the units and Caddyfile it replaced, when there is one (`deploy/remote.sh:423-459`, `deploy/remote.sh:485-542`). Back on the laptop, `deploy.sh` asks `https://communitytokens.org/api/boxes` up to 30 times, 2 s apart, then compares the served `/install.sh` and `/dl/SHA256SUMS` byte for byte with `dist/`; a failure starts a rollback job (`deploy/deploy.sh:347-379`, `deploy/deploy.sh:436-439`). [4-deployment.md](4-deployment.md) walks the host side step by step.
 
 `deploy/deploy.sh --rollback` reads no `ci-status`: it returns `/opt/ct` to the release served before (`deploy/deploy.sh:19-20`, `deploy/deploy.sh:420-429`).
 
@@ -318,7 +318,7 @@ A row in `scripts/tools.lock` is the only way a tool binary reaches a gate (`scr
 | actionlint | 1.7.12 | `scripts/tools.lock` | same | `scripts/tools.lock:16-17` |
 | govulncheck | v1.10.0 | `tools/go.mod`, named by a go-module row in `scripts/tools.lock` | `go.sum`; built with `-mod=readonly` from the tools module | `scripts/tools.lock:18`, `tools/go.mod:17`, `scripts/tools.sh:111-121` |
 | Caddy, for one selftest | 2.11.9 | `scripts/tools.lock` | SHA-256; used only by `scripts/test/test_caddy_logs.sh` | `scripts/tools.lock:6-8`, `scripts/tools.lock:19-20` |
-| Caddy on the host | 2.11.9, linux-arm64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh:41-46`, `deploy/remote.sh:298-304` |
+| Caddy on the host | 2.11.9, linux-arm64 and linux-amd64 | `deploy/remote.sh` | SHA-256 and SHA-512 before install | `deploy/remote.sh` |
 | actions/checkout | v7.0.1 | both workflows, by 40-character SHA | the lint stage refuses an unpinned or third-party action, and the repository setting requires SHA pinning | `.github/workflows/ci.yml:56`, `check.sh:433-469`, `scripts/repo-settings.sh:44` |
 | actions/cache | v6.1.0 | both workflows, by SHA | same | `.github/workflows/ci.yml:82` |
 | actions/upload-artifact | v7.0.2 | `nightly.yml`, by SHA | same | `.github/workflows/nightly.yml:77` |

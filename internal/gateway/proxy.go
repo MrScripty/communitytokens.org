@@ -37,7 +37,7 @@ const (
 	perMinuteCeiling = 10000    // highest per-minute limit admin rate-limit takes
 	perDayCeiling    = 1000000  // highest per-day limit admin rate-limit takes
 
-	capTTL = 2 * time.Second // the answer cap is read from the database at most once in this time
+	capTTL = 2 * time.Second // the token limits are read from the database at most once in this time
 
 	pathModels              = "/v1/models"
 	pathChatCompletions     = "/v1/chat/completions"
@@ -73,9 +73,12 @@ type Proxy struct {
 
 	window *rateWindow // admitted requests per key id within a day
 
-	capMu sync.Mutex // held while the answer cap is read, so one read serves every request in capTTL
-	capAt time.Time  // when capN was read; zero before the first read
-	capN  int        // the answer cap as the settings table gave it at capAt
+	sights sights                          // the models seen reasoning on calls judged not to think
+	speed  func(box, model string) float64 // the answer tokens a second a box writes, 0 while unmeasured; NewGateway sets it
+
+	limMu sync.Mutex // held while the token limits are read, so one read serves every request in capTTL
+	limAt time.Time  // when lim was read; zero before the first read
+	lim   ChatLimits // the token limits as the settings table gave them at limAt
 
 	rateMu  sync.Mutex // held while rate-limit overrides are read, cached for capTTL
 	rateAt  time.Time  // when rateMin/rateDay were read; zero before the first read
@@ -95,21 +98,34 @@ type videoJobRoute struct {
 }
 
 // maxTokens is the answer cap: admin max-tokens' setting, or DefaultMaxTokens while it is unset or
-// holds anything but a whole number from 1 to maxTokensCeiling. It reads the database at most once
-// in capTTL, so a chat completion adds no read of its own, and a change applies within capTTL.
+// holds anything but a whole number from 1 to maxTokensCeiling.
 func (p *Proxy) maxTokens(ctx context.Context) (int, error) {
-	p.capMu.Lock()
-	defer p.capMu.Unlock()
+	lim, err := p.chatLimits(ctx)
+	return lim.Answer, err
+}
+
+// chatLimits is the answer cap and the limit for a call that thinks (admin thinking-tokens). It
+// reads the database at most once in capTTL, so a chat completion adds no read of its own, and a
+// change applies within capTTL.
+func (p *Proxy) chatLimits(ctx context.Context) (ChatLimits, error) {
+	p.limMu.Lock()
+	defer p.limMu.Unlock()
 	now := p.now()
-	if age := now.Sub(p.capAt); !p.capAt.IsZero() && age >= 0 && age < capTTL {
-		return p.capN, nil
+	if age := now.Sub(p.limAt); !p.limAt.IsZero() && age >= 0 && age < capTTL {
+		return p.lim, nil
 	}
-	v, err := p.st.Setting(ctx, settingMaxTokens)
+	answer, err := p.st.Setting(ctx, settingMaxTokens)
 	if err != nil {
-		return 0, err
+		return ChatLimits{}, err
 	}
-	p.capN, p.capAt = maxTokensOf(v), now
-	return p.capN, nil
+	thinking, err := p.st.Setting(ctx, settingThinkingTokens)
+	if err != nil {
+		return ChatLimits{}, err
+	}
+	n := maxTokensOf(answer)
+	limit, set := thinkingTokensOf(thinking, n)
+	p.lim, p.limAt = ChatLimits{Answer: n, Thinking: limit, Worked: !set}, now
+	return p.lim, nil
 }
 
 // maxTokensOf reads a max_tokens setting: a whole number from 1 to maxTokensCeiling, or
@@ -161,7 +177,8 @@ func boundedSetting(v string, lo, hi int) int {
 // NewProxy returns a proxy with the production limits, sharing h's store and clock.
 func NewProxy(h *Hub) *Proxy {
 	return &Proxy{Domain: "communitytokens.org", AllowOrigin: "https://communitytokens.org",
-		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour)}
+		PerMinute: DefaultPerMinute, PerDay: DefaultPerDay, WriteTimeout: 30 * time.Second, hub: h, st: h.st, now: h.now, window: newRateWindow(24 * time.Hour),
+		speed: func(string, string) float64 { return 0 }}
 }
 
 // boxName reads the box from Host (<box>.<Domain> or <box>.gateway.<Domain>). X-CT-Box is
@@ -210,7 +227,7 @@ func statusOf(err error) int {
 	switch {
 	case errors.Is(err, ErrBusy):
 		return http.StatusTooManyRequests
-	case errors.Is(err, ErrOffline), errors.Is(err, ErrWentOffline):
+	case errors.Is(err, ErrOffline), errors.Is(err, ErrPaused), errors.Is(err, ErrWentOffline):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrTimeout):
 		return http.StatusGatewayTimeout
@@ -320,7 +337,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if b.SwitchedOff || !p.hub.Online(box) {
 		writeError(w, http.StatusServiceUnavailable, ErrOffline.Error())
 		if recordLedger {
-			p.ledger(sctx, box, key.ID, "", start, http.StatusServiceUnavailable, nil)
+			p.ledger(sctx, box, key.ID, "", r.URL.Path, start, http.StatusServiceUnavailable, nil, blameNone)
 		}
 		return
 	}
@@ -354,9 +371,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, m, abort := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
+	status, m, abort, why := p.relay(w, r, box, model, key.OwnerBox == box, stream, req, rm, start)
 	if recordLedger {
-		p.ledger(sctx, box, key.ID, model, start, status, m)
+		p.ledger(sctx, box, key.ID, model, r.URL.Path, start, status, m, why)
 	}
 	if abort {
 		panic(http.ErrAbortHandler) // a JSON body cut short must not look complete
@@ -400,20 +417,28 @@ func (p *Proxy) callerVouched(ctx context.Context, box string, key store.Key) (b
 }
 
 func (p *Proxy) prepareRelay(sctx context.Context, r *http.Request, box string, body []byte) (proto.Frame, string, bool, requestMedia, error) {
-	shared := p.hub.models(box)
+	shared, eng := p.hub.modelsAndEngine(box)
 	switch r.URL.Path {
 	case pathChatCompletions:
-		maxTokens, err := p.maxTokens(sctx)
+		lim, err := p.chatLimits(sctx)
 		if err != nil {
-			log.Printf("max_tokens setting: %v", err)
+			log.Printf("token limit settings: %v", err)
 			return proto.Frame{}, "", false, requestMedia{}, errInternal
 		}
-		shaped, model, err := ShapeRequest(body, shared, maxTokens)
+		rm := requestMedia{path: r.URL.Path}
+		lim.facts = func(m proto.Model) modelFacts {
+			rm.stamp = stampOf(m, eng)
+			f := p.sights.look(boxModel{box, m.Name}, rm.stamp)
+			f.speed = p.speed(box, m.Name)
+			return f
+		}
+		shaped, model, how, err := ShapeRequest(body, shared, eng.Name, lim)
 		if err != nil {
 			return proto.Frame{}, "", false, requestMedia{}, err
 		}
+		rm.judged = how
 		return proto.Frame{Method: r.Method, Path: r.URL.Path, Body: shaped,
-			Header: map[string]string{"Content-Type": "application/json"}}, model, streamed(shaped), requestMedia{path: r.URL.Path}, nil
+			Header: map[string]string{"Content-Type": "application/json"}}, model, streamed(shaped), rm, nil
 	case pathImagesGenerations:
 		shaped, model, err := ShapeImageRequest(body, shared)
 		if err != nil {
@@ -472,11 +497,14 @@ func (p *Proxy) writeModels(w http.ResponseWriter, box string) {
 
 // ledger writes one usage row: counts and timings only, never prompt or answer text. Token counts
 // come from the engine's usage report and stay NULL without one. A call that got an answer head
-// also gets its per-hop marks (meter.hops), which only admin timings reads. A served call outside
-// the tests then has the gateway check the box's rule badges.
-func (p *Proxy) ledger(ctx context.Context, box, keyID, model string, start time.Time, status int, m *meter) {
+// also gets its per-hop marks (meter.hops), which admin timings and the box's health record read.
+// path is the call's endpoint, which names the kind of work. why is what the call's end says about the box, for that record alone. A served call outside the
+// tests then has the gateway check the box's rule badges.
+func (p *Proxy) ledger(ctx context.Context, box, keyID, model, path string, start time.Time, status int, m *meter, why blame) {
+	fault := why == blameFault
 	u := store.Usage{ID: newID(), TS: start, Box: box, KeyID: keyID, Model: model,
-		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-")}
+		DurationMS: int(p.now().Sub(start).Milliseconds()), Status: status, Test: strings.HasPrefix(box, "test-"),
+		BoxFault: &fault, Abandoned: why == blameAbandoned, Work: workOfPath(path)}
 	if m != nil {
 		u.PromptTokens, u.CompletionTokens = m.tokens()
 		u.TTFTMS = msSince(start, m.first) // the first delta of any kind, as before the per-hop marks (ADR 0035)
@@ -523,31 +551,38 @@ func streamed(shaped []byte) bool {
 
 // relay sends req through the hub and copies the response to w. stream says the call asked for a
 // streamed answer (Hub.Do). It returns the status for the ledger, the meter that watched the body
-// (nil when no head arrived), and whether the handler must abort the connection.
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool) {
+// (nil when no head arrived, but for a caller who left: leftMeter), whether the handler must abort the connection, and what the call's
+// end says about the box.
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, box, model string, owner, stream bool, req proto.Frame, rm requestMedia, start time.Time) (int, *meter, bool, blame) {
 	ctx := r.Context()
 	s, err := p.hub.Do(ctx, box, owner, stream, req)
 	if err != nil {
 		status := statusOf(err)
 		if ctx.Err() == nil {
+			p.setRetryAfter(w, err)
 			writeError(w, status, err.Error())
 		}
-		return status, nil, false
+		return status, leftMeter(err), false, p.relayBlame(ctx, box, model, req, err)
 	}
 	return p.relayStream(w, r, box, model, s, req, rm, start)
 }
 
-func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool) {
+// retryAfterOf is the Retry-After in a head frame's header when status is 503 or 429 and the
+// value is whole seconds, and "" otherwise (proto.RetryAfter, #298).
+func retryAfterOf(status int, header map[string]string) string {
+	for k, v := range header {
+		if http.CanonicalHeaderKey(k) == "Retry-After" {
+			return proto.RetryAfter(status, v)
+		}
+	}
+	return ""
+}
+
+func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model string, s *Stream, req proto.Frame, rm requestMedia, _ time.Time) (int, *meter, bool, blame) {
 	ctx := r.Context()
 	defer s.Close()
 
-	status := s.Head.Status
-	if status == 0 {
-		status = http.StatusOK
-	}
-	if status < 200 || status > 599 {
-		status = http.StatusBadGateway
-	}
+	status := normalizedStreamStatus(s.Head.Status)
 	// The agent may serve only safe non-executable media types for this endpoint; anything else,
 	// HTML and SVG included, goes out as JSON, so a modified agent cannot serve a page from the
 	// Foundation's domain.
@@ -560,6 +595,9 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		}
 	}
 	w.Header().Set("Content-Type", ct)
+	if ra := retryAfterOf(status, s.Head.Header); ra != "" {
+		w.Header().Set("Retry-After", ra)
+	}
 	w.Header().Set("X-CT-Box", box)
 	if model != "" {
 		w.Header().Set("X-CT-Model", model)
@@ -572,23 +610,72 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 		respType: mt,
 		req:      rm,
 	}
-	defer func() { m.marks = s.marks() }() // runs before the deferred s.Close
+	defer func() { // runs before the deferred s.Close
+		m.marks = s.marks()
+		if req.Path == pathChatCompletions {
+			p.sights.note(boxModel{box, model}, m)
+		}
+	}()
 	if m.sse {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.WriteHeader(status)
+	out := p.consumerWriter(w) // a failed write ends the call, and the deferred Close frees the slot
+	// left is the blame when the caller leaves. An answer in one body has come whole by now, since Do
+	// waits for the first body frame; a stream has begun to answer at its first word or tool call.
+	left := func() blame { return p.leftBlame(box, model, req, s.slotAt, !m.sse || m.answered) }
+	// unwritten is the blame when a write to the caller fails. A caller who stops reading ends the call
+	// themselves, so a failed write says nothing about the box unless the caller had gone before it.
+	// gone is read ahead of the write, since net/http cancels the context after a failed one.
+	unwritten := func(gone bool) blame {
+		if gone {
+			return left()
+		}
+		return blameNone
+	}
+	gone := ctx.Err() != nil
+	if out(nil) != nil {
+		return statusOf(context.Canceled), m, false, unwritten(gone)
+	}
+	for {
+		chunk, err := s.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			return status, m, false, faultBlame(p.answerFault(box, model, req.Path, status, s.Head.Header))
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return statusOf(ctx.Err()), m, false, left()
+			}
+			why := faultBlame(p.relayFault(ctx, box, err))
+			if !m.sse {
+				return statusOf(err), m, true, why
+			}
+			_ = out([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
+			return statusOf(err), m, false, why
+		}
+		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
+		gone := ctx.Err() != nil
+		if out(chunk) != nil {
+			return statusOf(context.Canceled), m, false, unwritten(gone)
+		}
+	}
+}
+
+// consumerWriter returns the write of a relayed answer to its consumer: it writes b and flushes it,
+// the head alone when b is nil, each time within WriteTimeout. A consumer that stops reading fails
+// the write. The deadline is on the consumer's connection, so it is wall-clock time, never p.now.
+func (p *Proxy) consumerWriter(w http.ResponseWriter) func(b []byte) error {
 	rc := http.NewResponseController(w)
-	// out writes b to the consumer and flushes it, the head alone when b is nil, each time within
-	// WriteTimeout. A consumer that stops reading fails the write, and the deferred Close frees the
-	// slot. The deadline is on the consumer's connection, so it is wall-clock time, never p.now.
-	out := func(b []byte) error {
+	return func(b []byte) error {
 		if p.WriteTimeout > 0 {
 			if err := rc.SetWriteDeadline(time.Now().Add(p.WriteTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 				return err
 			}
 		}
 		if len(b) > 0 {
-			if _, err := w.Write(b); err != nil { //nolint:gosec // G705: Content-Type is restricted by allowedResponseType to non-executable types with X-Content-Type-Options: nosniff
+			// gosec follows at most 32 callers, in an order that changes from run to run, so it reports
+			// this write on some runs alone. On the others nolintlint reads the directive as unused.
+			if _, err := w.Write(b); err != nil { //nolint:gosec,nolintlint // G705: Content-Type is restricted by allowedResponseType to non-executable types with X-Content-Type-Options: nosniff
 				return err
 			}
 		}
@@ -596,29 +683,6 @@ func (p *Proxy) relayStream(w http.ResponseWriter, r *http.Request, box, model s
 			return err
 		}
 		return nil
-	}
-	if out(nil) != nil {
-		return statusOf(context.Canceled), m, false
-	}
-	for {
-		chunk, err := s.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			return status, m, false
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return statusOf(ctx.Err()), m, false
-			}
-			if !m.sse {
-				return statusOf(err), m, true
-			}
-			_ = out([]byte("data: " + string(errorJSON(err.Error())) + "\n\n"))
-			return statusOf(err), m, false
-		}
-		m.feed(chunk) // before the consumer can see it, so the first-token time is not late
-		if out(chunk) != nil {
-			return statusOf(context.Canceled), m, false
-		}
 	}
 }
 
@@ -682,6 +746,8 @@ type meter struct {
 	first          time.Time // the first delta with content or reasoning: ttft_ms
 	firstReasoning time.Time // the first reasoning delta
 	firstContent   time.Time // the first content delta: the first answer word
+	answered       bool      // a content or tool-call delta came: the stream began to answer
+	reasoned       bool      // a reasoning delta held more than white space
 	marks          hopMarks  // the hub's marks for the call, taken when the relay ends
 	line           []byte    // a partial SSE line
 	skip           bool      // the current line or JSON body is too long and is being skipped
@@ -690,6 +756,17 @@ type meter struct {
 	images         imageKeys
 	respBytes      int64
 	usage          *usageReport
+	left           bool // the caller left before a head arrived: marks.slot is all the call has
+}
+
+// leftMeter is the meter of a call whose caller left after its slot came and before an answer: it
+// holds the slot's time, from which the box's record counts the wait. It is nil for any other error.
+func leftMeter(err error) *meter {
+	var left *leftError
+	if !errors.As(err, &left) {
+		return nil
+	}
+	return &meter{marks: hopMarks{slot: left.slotAt}, left: true}
 }
 
 type usageReport struct {
@@ -698,14 +775,17 @@ type usageReport struct {
 	InputTokens      *int     `json:"input_tokens"`
 	OutputTokens     *int     `json:"output_tokens"`
 	Seconds          *float64 `json:"seconds"`
+
+	Details json.RawMessage `json:"completion_tokens_details"` // raw, so another shape costs the counts nothing
 }
 
 type sseChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
-			Reasoning        string `json:"reasoning"`
+			Content          string          `json:"content"`
+			ReasoningContent string          `json:"reasoning_content"`
+			Reasoning        string          `json:"reasoning"`
+			ToolCalls        json.RawMessage `json:"tool_calls"` // raw, so another shape costs the chunk nothing
 		} `json:"delta"`
 	} `json:"choices"`
 	Usage *usageReport `json:"usage"`
@@ -773,16 +853,50 @@ func (m *meter) sseLine(line []byte, at time.Time) {
 		if m.first.IsZero() && (d.Content != "" || reasoning) {
 			m.first = at
 		}
+		m.reasoned = m.reasoned || strings.TrimSpace(d.ReasoningContent+d.Reasoning) != ""
 		if m.firstReasoning.IsZero() && reasoning {
 			m.firstReasoning = at
 		}
 		if m.firstContent.IsZero() && d.Content != "" {
 			m.firstContent = at
 		}
+		tools := string(d.ToolCalls)
+		m.answered = m.answered || d.Content != "" || tools != "" && tools != "null" && tools != "[]"
 	}
 	if c.Usage != nil {
 		m.usage = c.Usage
 	}
+}
+
+// sawReasoning reports whether a chat's answer carried reasoning, as text or as a count in the
+// engine's usage report. known is false when too little of the answer came to say.
+func (m *meter) sawReasoning() (reasoned, known bool) {
+	var usage json.RawMessage
+	switch {
+	case m.sse:
+		reasoned, known = m.reasoned, m.answered
+		if m.usage != nil {
+			usage = m.usage.Details
+		}
+	case m.jsonBody && m.body != nil:
+		var v struct {
+			Choices []struct {
+				Message map[string]json.RawMessage `json:"message"`
+			} `json:"choices"`
+			Usage json.RawMessage `json:"usage"`
+		}
+		known = json.Unmarshal(m.body, &v) == nil && len(v.Choices) > 0
+		for _, c := range v.Choices {
+			for _, k := range []string{"reasoning_content", keyReason} {
+				var text string
+				_ = json.Unmarshal(c.Message[k], &text)
+				reasoned = reasoned || strings.TrimSpace(text) != ""
+			}
+		}
+		usage = field(v.Usage, "completion_tokens_details")
+	}
+	reasoned = reasoned || tokenCount(field(usage, "reasoning_tokens")) > 0
+	return reasoned, known || reasoned
 }
 
 // msSince is t's time after start in whole milliseconds, or nil when t is zero.
@@ -800,6 +914,9 @@ func msSince(start, t time.Time) *int {
 // first reasoning and the first content. An agent mark counts from 0 to the call's duration on the
 // gateway's clock; a value outside that is no measure of this call, and the row leaves it empty.
 func (m *meter) hops(start time.Time, status, durationMS int) store.Hops {
+	if m.left {
+		return store.Hops{QueueMS: msSince(start, m.marks.slot)}
+	}
 	h := store.Hops{QueueMS: msSince(start, m.marks.slot), SentMS: msSince(start, m.marks.sent),
 		FirstByteMS: msSince(start, m.marks.firstByte), FirstReasoningMS: msSince(start, m.firstReasoning),
 		FirstContentMS: msSince(start, m.firstContent), LastByteMS: msSince(start, m.marks.lastByte)}
@@ -931,6 +1048,8 @@ func (m *meter) media(status int, engineTokens bool) (kind, unit string, qty *fl
 		if sec > 0 {
 			q := max(store.RoundTenth(sec), 0.1)
 			kind, unit, qty = store.MediaKindTranscription, store.MediaUnitSecond, &q
+		} else {
+			kind = store.MediaKindTranscription // a transcript of unknown length: no unit and no quantity
 		}
 	case pathVideos:
 		if strings.HasPrefix(m.respType, "video/") {
@@ -965,7 +1084,7 @@ func newID() string {
 
 // shapedKeys are the top-level keys ShapeRequest reads or sets, besides "model".
 var shapedKeys = []string{"max_tokens", "max_completion_tokens", "num_predict", "options", "n", "stream",
-	"stream_options", "think", "reasoning_effort"}
+	"stream_options", keyThink, keyEffort, keyReason, keyTemplate}
 
 // blockedIntegrationKeys are vendor-specific top-level request keys that ask a local engine or
 // wrapper to execute MCP servers or server-side tool integrations on the producer's machine.
@@ -974,22 +1093,23 @@ var blockedIntegrationKeys = []string{"integrations", "mcp_servers"}
 
 // ShapeRequest applies the box limits to a chat completion body: it requires a shared model, named
 // once and spelled exactly "model" (the proxy calls it before the queue), refuses any other key it
-// sets spelled otherwise, caps max_tokens (and max_completion_tokens) at maxTokens, the answer cap
-// (a body without max_tokens gets it), removes Ollama's num_predict (top level or in options) unless
-// it is from 1 to maxTokens, forces n to 1, asks a stream for its usage, and merges the model's
-// ThinkOff fields when the caller sets neither think nor reasoning_effort. It returns the new body
-// and the model.
-func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, string, error) {
+// sets spelled otherwise, caps max_tokens (and max_completion_tokens) at the answer cap (a body
+// without max_tokens gets it), removes Ollama's num_predict (top level or in options) unless it is
+// from 1 to the answer cap, forces n to 1, asks a stream for its usage, and puts the caller's choice
+// on thinking in the serving engine's form, off when the caller makes none (shapeThinking). A call
+// that thinks gets the thinking limit in place of the answer cap (giveRoom). It returns the new body,
+// the model and whether the call was judged to think.
+func ShapeRequest(body []byte, shared []proto.Model, engineName string, lim ChatLimits) ([]byte, string, judged, error) {
 	if len(body) > MaxBody {
-		return nil, "", ErrTooLarge
+		return nil, "", judged{}, ErrTooLarge
 	}
 	var req map[string]json.RawMessage
 	if err := json.Unmarshal(body, &req); err != nil || req == nil {
-		return nil, "", errors.New("request body must be a JSON object")
+		return nil, "", judged{}, errors.New("request body must be a JSON object")
 	}
 	// The map keeps one "model" and carries a case variant along, which Ollama would read.
 	if !proto.ModelKeyOnce(body) {
-		return nil, "", errors.New(`request must name the model once, as "model"`)
+		return nil, "", judged{}, errors.New(`request must name the model once, as "model"`)
 	}
 	// Ollama decodes keys as Go does: without regard to case, with Unicode folding (the Kelvin sign
 	// reads as k, the long s as s), the last one winning. The map is encoded with its keys sorted,
@@ -997,18 +1117,18 @@ func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, str
 	for _, k := range slices.Sorted(maps.Keys(req)) {
 		for _, b := range blockedIntegrationKeys {
 			if strings.EqualFold(k, b) {
-				return nil, "", fmt.Errorf("key %q is not permitted: server-side tool integrations are disabled", k)
+				return nil, "", judged{}, fmt.Errorf("key %q is not permitted: server-side tool integrations are disabled", k)
 			}
 		}
 		for _, s := range shapedKeys {
 			if k != s && strings.EqualFold(k, s) {
-				return nil, "", fmt.Errorf("key %q must be spelled %q", k, s)
+				return nil, "", judged{}, fmt.Errorf("key %q must be spelled %q", k, s)
 			}
 		}
 	}
 	var model string
 	if json.Unmarshal(req["model"], &model) != nil || model == "" {
-		return nil, "", errors.New("model is required")
+		return nil, "", judged{}, errors.New("model is required")
 	}
 	var found *proto.Model
 	for i := range shared {
@@ -1018,18 +1138,18 @@ func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, str
 		}
 	}
 	if found == nil {
-		return nil, "", fmt.Errorf("model not shared: %s", model)
+		return nil, "", judged{}, fmt.Errorf("model not shared: %s", model)
 	}
-	req["max_tokens"] = capTokens(req["max_tokens"], maxTokens)
+	req["max_tokens"] = capTokens(req["max_tokens"], lim.Answer)
 	if raw, ok := req["max_completion_tokens"]; ok {
-		req["max_completion_tokens"] = capTokens(raw, maxTokens)
+		req["max_completion_tokens"] = capTokens(raw, lim.Answer)
 	}
-	if raw, ok := req["num_predict"]; ok && !withinCap(raw, maxTokens) {
+	if raw, ok := req["num_predict"]; ok && !withinCap(raw, lim.Answer) {
 		delete(req, "num_predict")
 	}
 	var opts map[string]json.RawMessage
 	if json.Unmarshal(req["options"], &opts) == nil && opts != nil {
-		if raw, ok := opts["num_predict"]; ok && !withinCap(raw, maxTokens) {
+		if raw, ok := opts["num_predict"]; ok && !withinCap(raw, lim.Answer) {
 			delete(opts, "num_predict")
 			b, _ := json.Marshal(opts)
 			req["options"] = b
@@ -1050,20 +1170,17 @@ func ShapeRequest(body []byte, shared []proto.Model, maxTokens int) ([]byte, str
 		b, _ := json.Marshal(opts)
 		req["stream_options"] = b
 	}
-	_, think := req["think"]
-	_, effort := req["reasoning_effort"]
-	if len(found.ThinkOff) > 0 && !think && !effort {
-		var extra map[string]json.RawMessage
-		if json.Unmarshal(found.ThinkOff, &extra) == nil {
-			for k, v := range extra {
-				if _, set := req[k]; !set {
-					req[k] = v
-				}
-			}
-		}
+	var facts modelFacts
+	if lim.facts != nil {
+		facts = lim.facts(*found)
+	}
+	how := shapeThinking(req, *found, engineName)
+	how.thinks = how.thinks || facts.reasons && (how.asked || !facts.quiet)
+	if how.thinks && lim.Thinking > 0 {
+		giveRoom(req, *found, engineName, lim.room(*found, facts.speed), lim.Thinking)
 	}
 	out, err := json.Marshal(req)
-	return out, model, err
+	return out, model, how, err
 }
 
 // withinCap reports whether raw is a whole number from 1 to maxTokens. Ollama reads -1 and -2 as

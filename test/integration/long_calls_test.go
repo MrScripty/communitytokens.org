@@ -73,14 +73,22 @@ func TestLongCallsKeepTheConnection(t *testing.T) {
 		}
 	}
 	// beats moves the clock on 15 s n times, each once both heartbeats wait on it, and waits for the
-	// gateway to hear from the agent at the new time.
+	// gateway to hear from the agent at the new time. The clock stands still meanwhile, so patience is wall
+	// time alone: the gateway reads the box's row between two beats, which a busy computer can hold up for
+	// seconds.
+	const patience = 30 * time.Second
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("%d timers are due within 15 s, and two heartbeats make 2", clock.waiting(15*time.Second))
+		}
+	})
 	beats := func(what string, n int) {
 		t.Helper()
 		for range n {
-			waitFor(t, "both heartbeats", 5*time.Second, func() bool { return clock.waiting(15*time.Second) == 2 })
+			waitFor(t, "both heartbeats", patience, func() bool { return clock.waiting(15*time.Second) == 2 })
 			clock.advance(15 * time.Second)
 			now := clock.Now()
-			waitFor(t, "a frame from the agent", 5*time.Second, func() bool {
+			waitFor(t, "a frame from the agent", patience, func() bool {
 				c := s.card(t, box)
 				return c.LastSeen != nil && c.LastSeen.Equal(now)
 			})

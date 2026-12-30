@@ -32,7 +32,7 @@ The stage enrollment is a re-enrollment: `sevslaptop` is enrolled from this lapt
 14. **Leave the phone's messenger open.** It holds the key until the tab closes or reloads.
 15. **Leave the agent running.** The warm-up's `ct-agent run` serves until the slot: the card stays online, the phone's messenger stays connected, and Ollama holds Qwen4 for the 2 hours the warm-up asked for. Beat 1 stops this run with Ctrl-C before the install command runs, so the command never meets an open run (a second run on the same box token stops at once with "already serving ...: stop it first", and with another model it can take the first run offline).
 16. **The form.** Chrome at https://communitytokens.org/#share-your-computer. Paste the stage invite into "Invite code", type `sevslaptop` in "Box name", `Sev's laptop` in "Display name" and `Vancouver` in "Location (optional)". Scroll until "Get the command" sits at the top of the window, so the four fields are above the view. "Get the command" then scrolls the page down to the command, and the invite stays off the projector.
-17. **Mirror.** Mirror the displays, optimized for the projector at 1920x1080, and check that the fields are still above the view. In the maximized window the dashboard has less than 1040 px of height, so its windows take their content's height and the page scrolls; the beats say where to scroll.
+17. **Mirror.** Mirror the displays, optimized for the projector at 1920x1080, and check that the fields are still above the view. In the maximized window the dashboard has less than 1040 px of height, so its live windows keep their least height and the page scrolls; the beats say where to scroll.
 18. **Window buttons.** On the projector use Maximize to enlarge a dashboard window (for example the network map or the console). Leave Minimize and Close alone on the dashboard during the demo, since they re-lay out its first screen; a reload restores every window.
 
 ## The three minutes
@@ -94,16 +94,16 @@ Each beat lists what Sev does, what the projected screen shows and what he says.
 ### 1:45 to 2:05 · Ledger row
 
 - **Do.** Scroll down past the cards to "Ledger".
-- **Dashboard.** "The ledger counts the calls a box answered. Refreshed every 5 seconds." Under "Last 50 calls", the newest row: the time, sevslaptop, qwen4:35b-a3b, the key's six characters, prompt tokens, completion tokens, first token, duration and 200.
+- **Dashboard.** "The ledger counts the calls a box answered. Refreshed every 5 seconds." Press the tab "Last 50 calls". Its first row is the newest: the time, sevslaptop, qwen4:35b-a3b, the key's six characters, prompt tokens, completion tokens, first token, duration and 200.
 - **Say.** "Each call my laptop answers is a row of counts: tokens in, tokens out, time to first token. The ledger keeps no prompt and no answer. The counts come from the engine's own report."
 - **Measured.** Rehearsal: the row was in the ledger 0.08 s after the answer ended (59 prompt and 17 completion tokens, first token 360 ms, duration 800 ms, status 200). The dashboard's ledger shows it at its next refresh, within 5 s.
 
 ### 2:05 to 2:35 · Invite the room
 
 - **Do.** Press Fn-Left Arrow (Home on the MacBook keyboard) to go to the top of the dashboard.
-- **Dashboard.** Community Stats; the Live Console with "sevslaptop · Vancouver connected (Apple M4 Pro, 48 GB)" and "call finished sevslaptop qwen4:35b-a3b" with the call's tokens and rate; Recent Activity. As the room joins, "Keys issued today" and "Calls today" climb and the console adds a line per answered call.
+- **Dashboard.** Community Stats; the Live Console with "sevslaptop · Vancouver connected (Apple M4 Pro, 48 GB)" and "call finished sevslaptop qwen4:35b-a3b" with the call's tokens and rate; Recent Activity is the tab beside it. As the room joins, "Keys issued" and "Calls" under "Today" climb and the console adds a line per answered call.
 - **Phones.** Answers to factual and list questions often come in Markdown, and the messenger draws it: bold and italic words, bulleted and numbered lists, headings as bold lines, and code in a grey box that scrolls sideways. "\*\*Victoria\*\*" reads **Victoria**. A link shows its text and then its address in brackets, as plain text. Anything else in an answer, HTML included, shows as typed.
-- **Say.** "Open communitytokens.org on your phone. Tap AI user, then in the AI user: get an API key window tick the notice, then Get a key and Open the messenger. My laptop is the box you'll be talking to. It answers two of you at a time, and up to 20 wait in line."
+- **Say.** "Open communitytokens.org on your phone. Tap Get an API key, then in the window For your own code tick the notice, then Get a key and Open the messenger. My laptop is the box you'll be talking to. It answers two of you at a time, and up to 20 wait in line."
 - **Measured.** Rehearsal, one phone: key on screen 1.08 s and the messenger connected 6.1 s after opening the key section, without a person's taps; a factual question answered in 3.27 s and its follow-up in 2.75 s.
 
 ### 2:35 to 2:45 · Close the agent
@@ -144,7 +144,7 @@ Leave out prompts that ask for an exact number of words ("reply with exactly N w
 - **The terminal prints "is already serving sevslaptop from ... so this run ends here" after Enrolled.** Step 15's agent was still running in another tab. Leave it: it takes the new enrollment within about 5 seconds and keeps serving, and its tab prints "has a new box token; connecting with it" and then "connected".
 - **A phone gets "key limit reached: 5 keys an hour from one address".** The morning's key-rate step did not happen, and `admin.sh` cannot reach the gateway from the venue. Ask the room to turn Wi-Fi off and get a key over mobile data, where each phone has its own address.
 - **The card stays "Online" while the laptop sleeps.** It shows online for up to 45 seconds, and calls in that window go unanswered. Wake the laptop: the agent reconnects about 1.4 s after it wakes.
-- **The phone's messenger asks for an API key.** The tab reloaded and the key went with it. On the phone: "AI user", then in the AI user: get an API key window tick the notice, "Get a key", "Open the messenger".
+- **The phone's messenger asks for an API key.** The tab reloaded and the key went with it. On the phone: "Get an API key", then in the window For your own code tick the notice, "Get a key", "Open the messenger".
 - **An answer loses track of the conversation.** Ollama trims a long conversation without an error, so the messenger's "Clear the conversation to start again." line may never appear. Press "Clear conversation". Once a conversation's prompt and answer tokens reach 80% of the model's 32,768-token context, the messenger warns under the answer: "This conversation is near the model's 32,768-token context."
 - **An answer ends with "This answer stopped at the 1,024-token limit."** The answer reached the cap, and the line names the cap in force. Press "Continue" under it: the messenger sends "Continue from where you stopped." as the next message, with the cut answer in the conversation. A higher cap is set from home before the doors (step 7); `admin.sh` cannot reach the gateway from the venue.
 - **The first answer takes about 11 seconds.** Qwen4 was unloaded. Say "the model is loading into my laptop's memory"; the next call answers in under a second.
