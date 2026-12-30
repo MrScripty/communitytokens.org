@@ -1,5 +1,5 @@
 {{define "invite-mail"}}mailto:{{computeInbox}}?subject=Community%20Tokens%20invite%20request&amp;body=Name%3A%0D%0A%0D%0AComputer%20and%20memory%3A%0D%0A%0D%0AModel%20I%20plan%20to%20share%3A%0D%0A%0D%0ABox%20name%20I%20would%20like%3A%0D%0A%0D%0AWhere%20did%20you%20hear%20of%20us%3F%3A%0D%0A{{end -}}
-{{define "founding"}}{{with .Founding}}<p class="founding">Computers that join by {{.}} are founding members.</p>{{end}}{{end -}}
+{{define "joining"}}{{with .Joining}}<p class="joining" data-until="{{.Until}}">Computers that join by {{.Day}} {{.Year}} {{if .Founding}}are founding members{{else}}wear the {{.Label}} badge{{end}}.</p>{{end}}{{end -}}
 <a class="skip" href="#main">Skip to the content</a>
 <p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
 
@@ -189,7 +189,7 @@
     </div>
     <div class="plinth">
       <div class="desk">
-        <p id="founding" class="genesis" hidden><img src="/img/badges/genesis-member@2x.png" width="176" height="62" alt="" loading="lazy"><span>Computers that join by <span class="nowrap">31 December</span> 2026 are founding members, and wear the Genesis Member badge.</span></p>
+        {{with .Joining}}<p id="joining" class="plaque" data-until="{{.Until}}" hidden><img src="{{.Image}}" width="176" height="62" alt="" loading="lazy"><span>Computers that join by <span class="nowrap">{{.Day}}</span> {{.Year}} {{if .Founding}}are founding members, and wear the {{.Label}} badge{{else}}wear the {{.Label}} badge from their first day{{end}}.</span></p>{{end}}
         <p id="room-key" class="room-key" hidden>Look in at the windows: an easel stands for pictures, a television for videos, a record player for sound, and a bookshelf for 1,000 calls.</p>
       </div>
     </div>
@@ -262,7 +262,7 @@
               <li>A model in Ollama, LM Studio, vLLM or llama.cpp</li>
               <li>An invite code, which we send you: write to <span class="mail">{{computeInbox}}</span></li>
             </ul>
-            {{template "founding" .}}
+            {{template "joining" .}}
             <noscript><p class="heeds">The four steps need JavaScript.</p></noscript>
             <p id="share-news" class="heeds" hidden></p>
             <div class="acts"><button type="button" class="btn go needs-js" data-open="share">Begin, 4 steps</button><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></div>
@@ -276,7 +276,7 @@
               <p id="invite-there">Take these steps on the computer you want to share: the last one is a command to paste there.</p>
               <button type="button" class="btn needs-js" id="send-page">Send this page to that computer</button>
             </div>
-            {{template "founding" .}}
+            {{template "joining" .}}
             <form id="enroll-form" novalidate>
 
               <fieldset data-step="1" class="groupbox">

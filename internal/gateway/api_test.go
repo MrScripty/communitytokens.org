@@ -1269,7 +1269,7 @@ func badgesOf(t *testing.T, card map[string]any) []map[string]any {
 // rules award it. A new award shows once the card's cached figures are read again.
 func TestCardBadges(t *testing.T) {
 	t.Parallel()
-	fc := newFakeClock() // 2027: after the Genesis deadline
+	fc := newFakeClock() // after the last day of a badge for joining
 	e := newGatewayEnv(t, fc, quietHub)
 	enrolled := fc.Now()
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "") // GPU Contributor at Confirm
@@ -1349,35 +1349,36 @@ func TestCardBadges(t *testing.T) {
 	}
 }
 
-// TestBadgesLastDay: /api/badges gives the last day on which a computer that joins receives Genesis Member, as
-// its rule has it, and says from the next midnight in Vancouver on that the day is over.
+// TestBadgesLastDay: /api/badges gives the last day of each badge that tells of the day a computer joined, as its
+// rule has it, and says from the next midnight in Vancouver on that the day is over. Such a badge is on the list from
+// its first day on.
 func TestBadgesLastDay(t *testing.T) {
 	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
-	deadline := time.Date(2027, 1, 1, 0, 0, 0, 0, vancouver)
 	for _, c := range []struct {
 		at   time.Time
-		over any
-	}{{deadline.Add(-time.Second), nil}, {deadline, true}} {
+		want string
+	}{
+		{newYear.Add(-time.Second), genesisBadge + " 2026-12-31 <nil>"},
+		{newYear, genesisBadge + " 2026-12-31 true, " + firstLight + " 2027-03-31 <nil>"},
+		{aprilOne.Add(-time.Second), genesisBadge + " 2026-12-31 true, " + firstLight + " 2027-03-31 <nil>"},
+		{aprilOne, genesisBadge + " 2026-12-31 true, " + firstLight + " 2027-03-31 true"},
+	} {
 		fc.Advance(c.at.Sub(fc.Now()))
 		var got []map[string]any
 		e.do("GET", "/api/badges", nil).want(t, 200).decode(t, &got)
-		dated := 0
+		var dated []string
 		for _, b := range got {
-			if b["id"] != genesisBadge {
-				if b["last_day"] != nil || b["over"] != nil {
-					t.Errorf("%v has a last day: %v, %v", b["id"], b["last_day"], b["over"])
-				}
-				continue
-			}
-			dated++
-			if b["last_day"] != "2026-12-31" || b["over"] != c.over {
-				t.Errorf("at %s Genesis Member's last day is %v and over %v, want 2026-12-31 and %v", c.at, b["last_day"], b["over"], c.over)
+			if b["last_day"] != nil || b["over"] != nil {
+				dated = append(dated, fmt.Sprint(b["id"], " ", b["last_day"], " ", b["over"]))
 			}
 		}
-		if dated != 1 {
-			t.Errorf("%d entries for Genesis Member", dated)
+		if s := strings.Join(dated, ", "); s != c.want {
+			t.Errorf("at %s the badges with a last day are %q, want %q", c.at, s, c.want)
+		}
+		if n := len(badges.All()) - len(got); n != 0 && (n != 1 || !c.at.Before(newYear)) {
+			t.Errorf("at %s the library leaves out %d badges", c.at, n)
 		}
 	}
 }
@@ -1408,7 +1409,7 @@ func TestBadgesAPI(t *testing.T) {
 		if b.Picture != nil {
 			wantFields = []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label", "picture"}
 		}
-		if b.ID == genesisBadge { // the one with a last day, which the tests' clock is past: TestBadgesLastDay
+		if tellsOfJoining(b) { // a last day, which the tests' clock is past: TestBadgesLastDay
 			wantFields = []string{"how_earned", "id", "image", "image_2x", "image_4x", "kind", "label", "last_day", "over"}
 		}
 		if f := fieldsOf(g); !slices.Equal(f, wantFields) {
@@ -1557,13 +1558,13 @@ func TestActivityHidesOldAwards(t *testing.T) {
 	e.ledgerRow("old", "sevslaptop", "k-consumer", t0.Add(time.Hour), 500, 200, false)
 	edge := now.Add(-boxEventsServed) // 17:00 on 31 December in Vancouver, in time for Genesis Member
 	e.enrollAt("edge", noGPU("edge-host"), edge)
-	t2 := time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC) // 00:00 on 1 January in Vancouver, too late for it
+	t2 := time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC) // 00:00 on 1 January in Vancouver, in time for the next one
 	e.enrollAt("studio", noGPU("studio-host"), t2)
 	e.ledgerRow("new", "studio", "k-consumer", t2.Add(time.Hour), 500, 200, false)
 
 	e.hub.StartBadgeSweep(t.Context())
 	waitFor(t, "the start sweep", func() bool {
-		return len(e.held("sevslaptop")) == 3 && len(e.held("edge")) == 1 && len(e.held("studio")) == 1
+		return len(e.held("sevslaptop")) == 3 && len(e.held("edge")) == 1 && len(e.held("studio")) == 2
 	})
 	lines := func() ([]string, []string) {
 		a, _ := e.activity("")
@@ -1578,7 +1579,7 @@ func TestActivityHidesOldAwards(t *testing.T) {
 		}
 		return awards, calls
 	}
-	wantAwards := []string{"edge genesis-member 2027-01-01T00:00:00Z", "studio compute-provider 2027-01-01T09:00:00.5Z"}
+	wantAwards := []string{"edge genesis-member 2027-01-01T00:00:00Z", "studio compute-provider 2027-01-01T09:00:00.5Z", "studio " + firstLight + " 2027-01-01T08:00:00Z"}
 	wantCalls := []string{"sevslaptop 2026-12-12T19:00:00.5Z", "studio 2027-01-01T09:00:00.5Z"}
 	awards, calls := lines()
 	if !slices.Equal(awards, wantAwards) || !slices.Equal(calls, wantCalls) {

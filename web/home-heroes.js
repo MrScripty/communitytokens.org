@@ -6,10 +6,9 @@
 "use strict";
 
 (function () {
-  const { $, BOX_RE, num, show, setText, call, poller, svgEl, figure } = window.CT;
+  const { $, BOX_RE, num, show, setText, call, poller, svgEl, figure, joinedOf } = window.CT;
   const { rest } = window.CTFrame;
   const HEROES_EVERY = 60000;
-  const FOUNDING_UNTIL = "2026-12-31"; // the last day of the Genesis Member badge, in Vancouver
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   const part = $("the-heroes");
   const list = $("windows");
@@ -28,7 +27,6 @@
     { did: (u) => u.requests_served >= 1000, rooms: [["/img/figures/room-books-1.webp", "/img/figures/room-books-1-dark.webp"], ["/img/figures/room-books-2.webp", "/img/figures/room-books-2-dark.webp"], ["/img/figures/room-books-3.webp", "/img/figures/room-books-3-dark.webp"]] },
     { did: () => true, rooms: [["/img/figures/room-plain-1.webp", "/img/figures/room-plain-1-dark.webp"], ["/img/figures/room-plain-2.webp", "/img/figures/room-plain-2-dark.webp"], ["/img/figures/room-plain-3.webp", "/img/figures/room-plain-3-dark.webp"], ["/img/figures/room-plain-4.webp", "/img/figures/room-plain-4-dark.webp"]] },
   ];
-  const LAUREL = "/img/figures/laurel.webp"; // on the wall of a founding member
 
   let view = null; // the last good answer of /api/heroes
   let cards = null; // the boxes of the last good /api/boxes, by name
@@ -94,7 +92,7 @@
     const n = turn[what] % ROOMS[what].rooms.length;
     turn[what] += 1;
     draw(w.room, ROOMS[what].rooms[n][on ? 0 : 1]);
-    draw(w.laurel, (Array.isArray(card.badges) ? card.badges : []).some((b) => b && b.id === "genesis-member") ? LAUREL : "");
+    draw(w.laurel, joinedOf(card).sign);
     draw(w.pet, on ? f.awake : f.asleep);
     draw(w.beside, f.character ? f.character.strip : "");
     for (const [cls, is] of [["on", on], ["off", !on], ["to-right", n % 2 === 1], ["two", f.character !== null]]) {
@@ -219,7 +217,9 @@
     drawWindows(view.boxes.filter((e) => isBox(e) && cards.has(e.name) && !seen.has(e.name) && seen.add(e.name)));
     const h = view.hero;
     drawHero(isBox(h) && cards.has(h.name) ? h : null, isBox(h) ? cards.get(h.name) : null);
-    show("founding", DAY_RE.test(view.day) && view.day <= FOUNDING_UNTIL);
+    if (DAY_RE.test(view.day)) { // the gateway wrote the page on an earlier day, perhaps
+      document.querySelectorAll("[data-until]").forEach((line) => show(line, view.day <= line.dataset.until));
+    }
     came();
   }
 

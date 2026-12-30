@@ -40,6 +40,13 @@ window.CT = (function () {
     return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   }
 
+  // dayOf is a moment as the day it was in Vancouver, "" for none. The rules of the badges count those days (ADR
+  // 0098). British Columbia keeps UTC-7 all year since 2026, which an older browser does not know of its zone.
+  function dayOf(ts) {
+    const d = new Date(ts);
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Etc/GMT+7" }) : "";
+  }
+
   function secs(ms) {
     return (ms / 1000).toFixed(2) + " s";
   }
@@ -692,9 +699,18 @@ window.CT = (function () {
     return { kind: kind, ...FIGURES[kind], character: CHARACTERS.get(c.name) || null };
   }
 
+  // A badge for the day a computer joined has a picture on the wall of its room.
+  const WALL = new Map([["genesis-member", "/img/figures/laurel.webp"], ["first-light", "/img/figures/first-light.webp"]]);
+
+  // joinedOf is that badge of a card, null when it holds none, and the address of its picture, "" for none.
+  function joinedOf(card) {
+    const badge = (Array.isArray(card.badges) ? card.badges : []).find((b) => b && WALL.has(b.id)) || null;
+    return { badge: badge, sign: badge ? WALL.get(badge.id) : "" };
+  }
+
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, dayOf, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure, joinedOf,
   };
 })();

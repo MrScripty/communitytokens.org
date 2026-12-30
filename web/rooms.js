@@ -4,7 +4,7 @@
 "use strict";
 
 (function () {
-  const { figure } = window.CT;
+  const { figure, joinedOf } = window.CT;
 
   // As in home-heroes.js, which TestHeroRooms compares: the first of these that is true. Computers that did the
   // same take its rooms in turn, in the order they joined. In the first and third room the thing stands at the right.
@@ -15,7 +15,6 @@
     { did: (u) => u.requests_served >= 1000, rooms: [["/img/figures/room-books-1.webp", "/img/figures/room-books-1-dark.webp"], ["/img/figures/room-books-2.webp", "/img/figures/room-books-2-dark.webp"], ["/img/figures/room-books-3.webp", "/img/figures/room-books-3-dark.webp"]] },
     { did: () => true, rooms: [["/img/figures/room-plain-1.webp", "/img/figures/room-plain-1-dark.webp"], ["/img/figures/room-plain-2.webp", "/img/figures/room-plain-2-dark.webp"], ["/img/figures/room-plain-3.webp", "/img/figures/room-plain-3-dark.webp"], ["/img/figures/room-plain-4.webp", "/img/figures/room-plain-4-dark.webp"]] },
   ];
-  const LAUREL = "/img/figures/laurel.webp"; // on the wall of a founding member
 
   // furnish gives each card its room, by the name of its box: {lit, dark, right}. cards are in the order in which
   // the computers joined.
@@ -67,7 +66,7 @@
       const on = card.status === "online";
       const f = figure({ name: card.name, kind: kind, hardware: card.hardware });
       put(interior, on ? room.lit : room.dark);
-      put(laurel, (Array.isArray(card.badges) ? card.badges : []).some((b) => b && b.id === "genesis-member") ? LAUREL : "");
+      put(laurel, joinedOf(card).sign);
       pet.className = caped ? "caped" : "pet";
       put(pet, caped ? (on ? f.caped : f.capedAsleep) : on ? f.awake : f.asleep);
       put(beside, f.character ? f.character.strip : "");

@@ -81,6 +81,7 @@ type fakeAPI struct {
 	banter      map[string]any            // the /api/banter a test sets; nil gives idle bunny
 	heroesSet   map[string]any            // fields of /api/heroes a test sets over the defaults (heroesOf)
 	cardOf      map[string]map[string]any // by the name of a box, fields of its card a test sets over cardSet
+	joining     *web.Joining              // the badge that the landing page offers; nil offers none
 	tabs        []any                     // the vouched browser tabs /api/browser-nodes lists; nil lists none
 	hits        map[string]int
 	answers     map[string]any // by path, what a test has the API say in place of what follows here
@@ -108,6 +109,11 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/messenger" || strings.HasPrefix(r.URL.Path, "/_/") {
 			chat.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == "/" && f.joining != nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(web.HomePage(web.Shelf{Joining: f.joining}))
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {

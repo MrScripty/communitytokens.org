@@ -11,10 +11,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const SOURCE_IMG = /^\/img\/icons\/[a-z0-9-]+\.png$/;
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-  // What a computer can hold on the day it joins, and what its owner does for each. A badge whose last day is
-  // over leaves this place for its shelf.
+  // What a computer can hold on the day it joins, and what its owner does for each. The gateway lists a
+  // badge for the day of joining from its first day on, and once its last day is over it lies on its shelf.
   const FIRST_DAY = new Map([
     ["genesis-member", "Join in time. A computer that joins later cannot get it."],
+    ["first-light", "Join by the day on its tag, and it is yours from the first minute."],
     ["compute-provider", "Leave your computer on. The first question from somebody else brings it."],
     ["gpu-contributor", "Join with a Mac, or with a computer that has an NVIDIA graphics card."],
   ]);
@@ -22,6 +23,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // The shelves of the other rule badges, by what brings them. A rule badge that is new in the library stands on a last
   // shelf of its own until it has a place here.
   const SHELVES = [
+    { name: "From the first days", line: "For the computers that were here at the start.",
+      badges: ["genesis-member", "first-light"] },
     { name: "Kinds of work", line: "One finished piece of work for somebody else brings each of these.",
       badges: ["image-generator", "video-generator", "voice-generator", "transcribe-bot"] },
     { name: "Steady work", line: "For hours online, calls answered and answers that come fast.",
@@ -30,8 +33,6 @@ document.addEventListener("DOMContentLoaded", () => {
       badges: ["memory-contributor", "cuda-runner", "multi-gpu-operator"] },
     { name: "Good company", line: "For friends who join too. The invite link of a box is on its Hero Profile.",
       badges: ["friend-bringer", "seed-recruiter", "network-weaver", "growth-ambassador"] },
-    { name: "From the first days", line: "For the computers that were here at the start.",
-      badges: ["genesis-member"] },
   ];
 
   // The emblem heads the Foundation's case: its own picture, 120 by 130 pixels, and the words it shows.

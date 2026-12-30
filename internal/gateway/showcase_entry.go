@@ -47,8 +47,8 @@ func (g *Gateway) home(w http.ResponseWriter, r *http.Request) {
 	s := g.shelf(live)
 	s.Uncounted = err != nil
 	s.Requests = g.takesInviteRequests()
-	if last, open := foundingUntil(g.now()); open {
-		s.Founding = last.Format("2 January 2006")
+	if b, last, ok := joinBadge(g.now()); ok {
+		s.Joining = &web.Joining{ID: b.ID, Label: b.Label, LastDay: last, Founding: b.ID == genesisBadge}
 	}
 	serveWritten(w, r, web.HomePage(s))
 }

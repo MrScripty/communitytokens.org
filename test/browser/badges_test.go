@@ -45,12 +45,12 @@ var badgeViewports = []viewport{
 // badgeSite is a gateway over a database with history, as the demo's will hold it: sevslaptop,
 // created on 9 December, has a card that reports a GPU, 25 hours online and 100 consumer calls,
 // and the Foundation granted it two badges, so it holds seven; studio holds Genesis
-// Member and Community Builder; garage, created after the Genesis deadline, holds none. The boxes
+// Member and Community Builder; garage, created when joining brings no badge, holds none. The boxes
 // are written straight into the store with fixed creation times, so the awards are the same on
 // any day the test runs.
 func badgeSite(t *testing.T) *site {
 	t.Helper()
-	s := startSite(t)
+	s := startSiteOn(t, inDecember)
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -72,7 +72,7 @@ func badgeSite(t *testing.T) *site {
 	for _, b := range []store.Box{
 		{Name: box, DisplayName: "Studio laptop", Location: "Vancouver", OwnerKeyID: "owner-" + box, CardJSON: cardJSON(true), CreatedAt: created},
 		{Name: "studio", OwnerKeyID: "owner-studio", CardJSON: cardJSON(false), CreatedAt: created},
-		{Name: "garage", OwnerKeyID: "owner-garage", CardJSON: cardJSON(false), CreatedAt: time.Date(2027, 1, 2, 18, 0, 0, 0, time.UTC)},
+		{Name: "garage", OwnerKeyID: "owner-garage", CardJSON: cardJSON(false), CreatedAt: inApril},
 	} {
 		must(s.st.InsertBox(ctx, b))
 	}
@@ -171,7 +171,7 @@ func TestBadgeRow(t *testing.T) {
 			for i, a := range as {
 				b, _ := badges.Get(a.Badge)
 				g := row[i]
-				name := b.Label + ". " + b.HowEarned + " Awarded " + a.AwardedAt.In(time.Local).Format("2 January 2006") + "."
+				name := b.Label + ". " + b.HowEarned + " Awarded " + a.AwardedAt.In(time.FixedZone("Vancouver", -7*3600)).Format("2 January 2006") + "."
 				if g.Path != "/badges" || g.Hash != "#"+b.ID || g.Box != box {
 					t.Errorf("badge %d (%s) links to %q, want /badges?box=%s#%s", i, b.ID, g.Href, box, b.ID)
 				}
@@ -289,7 +289,7 @@ func TestBadgesPage(t *testing.T) {
 	}
 	err = json.NewDecoder(resp.Body).Decode(&lib)
 	_ = resp.Body.Close()
-	if err != nil || len(lib) != len(badges.All()) {
+	if err != nil || len(lib) != len(badges.All())-1 { // the next badge for joining begins on 1 January
 		t.Fatalf("/api/badges: %d badges, %v", len(lib), err)
 	}
 	var icons []struct{ ID, Group, Alt, Master string }
