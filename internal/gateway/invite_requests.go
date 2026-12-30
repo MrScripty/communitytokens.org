@@ -242,7 +242,7 @@ func (d *desk) invitePage(w http.ResponseWriter, r *http.Request, _ steward) {
 func (d *desk) makeInvite(w http.ResponseWriter, r *http.Request, s steward) {
 	name, err := inviteName(r.PostForm.Get("name"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "The "+err.Error()+", since your answer begins with it. Answer by hand, or let it be.")
 		return
 	}
 	code, err := stewardInvite(r.Context(), d.st, name)

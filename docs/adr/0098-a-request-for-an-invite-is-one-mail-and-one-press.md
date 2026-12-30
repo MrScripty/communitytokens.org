@@ -15,7 +15,9 @@ yes, and: "Don't overengineer the invites."
 ## Decision
 
 - **The form is a window over the landing page,** at `/#request-an-invite`, and fills the screen of a phone. A name or a
-  handle and an email address are enough. Computer, model, box name, where they heard of us and a message are optional.
+  handle and an email address are enough. Computer, model, box name, where they heard of us and a message are optional. Once a
+  request went, the page forgets it when the window closes or the visitor leaves: the next person at a shared computer
+  may press Back.
 - **A request becomes one mail to the steward.** The gateway checks it at `POST /api/invite-requests` and writes the mail into
   the folder of ADR 0090. The database and the log hold none of it, since a night's copy of the database lives for up to 407
   days (ADR 0061). The file goes once the mail is out. A mail that AWS does not take stays for as long as any other there, seven
@@ -47,6 +49,8 @@ yes, and: "Don't overengineer the invites."
 
 - A flood takes twenty mails and then the form for the rest of the day. The email link is there again until then.
 - A restart of the gateway forgets the counts.
+- When the topic is taken away from a gateway that mailed before, the form stays until the first request has waited for 15 minutes.
+  The desk's first page says that a mail waits.
 - A request exists in the mail alone. When the mail is lost at AWS or in a spam folder, nobody knows of it.
 - The note of an invite holds the name that somebody typed, and the nightly copies have it.
 - Whoever holds a session of the desk can make invites. Each lets one computer in, the desk's log has a line for each, and

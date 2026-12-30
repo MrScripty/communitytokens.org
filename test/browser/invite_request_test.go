@@ -112,6 +112,9 @@ func TestInviteRequestForm(t *testing.T) {
 
 			p.click("#ask-send")
 			p.wait("what is missing", `document.activeElement.id === "ask-name" && document.querySelector("#ask-name-message").textContent.startsWith("Tell us a name")`, 5*time.Second)
+			p.fill("#ask-name", "https://evil.example")
+			p.click("#ask-send")
+			p.wait("the name that is a link", `document.activeElement.id === "ask-name" && document.querySelector("#ask-name-message").textContent.startsWith("A web address does not fit here")`, 5*time.Second)
 			p.fill("#ask-name", "Ada")
 			p.fill("#ask-email", "ada at example.org")
 			p.click("#ask-send")
@@ -172,6 +175,45 @@ func TestInviteRequestForm(t *testing.T) {
 			p.finish(s)
 		})
 	}
+}
+
+// TestInviteRequestLeavesPage: a keyboard alone sends a request, once however often Enter is pressed. Whoever comes
+// back to the page afterwards, as the next person at a shared computer may, finds none of what was typed.
+func TestInviteRequestLeavesPage(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startRequests(t)
+	p := newTab(t, viewport{name: "request-left-1440", width: 1440, height: 900, scale: 1})
+	requestDir(p)
+	openSteps(p, s, "/#request-an-invite")
+	p.wait("the form", formOpen, 5*time.Second)
+	for _, stop := range []struct{ id, typed string }{{"ask-name", "Zoë"}, {"ask-email", "zoe+box@example.org"}, {"ask-computer", "A gaming PC"}} {
+		for range 3 { // the button that closes the window comes first
+			if eval[string](p, "the focus", `document.activeElement.id`) == stop.id {
+				break
+			}
+			p.do("Tab", chromedp.KeyEvent(kb.Tab))
+		}
+		if got := eval[string](p, "the focus", `document.activeElement.id`); got != stop.id {
+			t.Fatalf("Tab leads to %q, want %q", got, stop.id)
+		}
+		p.do("type", chromedp.KeyEvent(stop.typed))
+	}
+	p.do("Enter twice", chromedp.KeyEvent(kb.Enter), chromedp.KeyEvent(kb.Enter))
+	p.wait("the word that it went", `document.querySelector("#ask-sent").checkVisibility() && document.activeElement.closest("#ask-sent") !== null`, 15*time.Second)
+	if got := requestMails(t, s); len(got) != 1 || !strings.Contains(got[0], "&name=Zo%C3%AB&email=zoe%2Bbox%40example.org\n") {
+		t.Errorf("the mails: %q", got)
+	}
+	p.click(`#ask-sent a[href="/messenger"]`)
+	p.wait("the chat", `location.pathname === "/messenger" && document.readyState === "complete"`, 15*time.Second)
+	p.do("Back", chromedp.Evaluate[chromedp.Void](`history.back()`)) // the browser may have kept the page as it stood
+	p.wait("the page again", `location.pathname === "/" && document.readyState === "complete" && window.CT !== undefined`, 15*time.Second)
+	for range 5 { // the browser fills fields in once the page has loaded
+		if left := eval[string](p, "what is left", `[...document.querySelectorAll("#ask-form input, #ask-form textarea")].map((f) => f.value).join("") + document.querySelector("#ask-to").textContent`); left != "" {
+			t.Fatalf("after Back the page still holds %q", left)
+		}
+		pause(t.Context(), 200*time.Millisecond)
+	}
+	p.finish(s)
 }
 
 // TestInviteRequestByEmail: when the gateway takes no request, what was typed leaves by email, and the form keeps
@@ -301,6 +343,23 @@ func TestInviteRequestDesk(t *testing.T) {
 				}
 				if eval[bool](p, "markup", `document.querySelector("main bdi *") !== null`) {
 					t.Errorf("%s: the page made markup of it", hash)
+				}
+			}
+			// The longest name and address stay on the page. A name with a link in it, which the form refuses, comes to
+			// the desk in a forged link alone.
+			p.expect("/invite", 400)
+			long := strings.Repeat("w", 60)
+			for _, c := range []struct{ name, end, want string }{
+				{long, "#answer", "Hi " + long + ","},
+				{"Ada, see https%3A%2F%2Fevil.example", "#request-fault", "Answer by hand"},
+			} {
+				openDesk(p, deskAt(s, "/sign-in"))
+				openDesk(p, deskAt(s, "/invite#name="+c.name+"&email="+long+"%40"+long+".example.org"))
+				p.click("#make-invite button")
+				p.wait("what the press gives", `document.querySelector("`+c.end+`").checkVisibility()`, 10*time.Second)
+				deskFaults(t, p, "with the name "+c.name)
+				if got := p.text(c.end); !strings.Contains(got, c.want) {
+					t.Errorf("with the name %s the desk says %q", c.name, got)
 				}
 			}
 			for _, u := range p.urls {

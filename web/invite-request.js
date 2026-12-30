@@ -33,6 +33,17 @@
     (to === form ? $("ask-title") : to.querySelector("h3")).focus();
   }
 
+  // forget empties the form once its request went, and says whether one did.
+  function forget() {
+    const sent = !$("ask-sent").hidden;
+    if (sent) {
+      form.reset();
+      setText($("ask-to"), "");
+      turn(form);
+    }
+    return sent;
+  }
+
   // The window follows the address, so a link leads to it and the browser's Back closes it.
   function follow() {
     if (window.location.hash !== HERE) {
@@ -50,9 +61,12 @@
     if (window.location.hash === HERE) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
     }
-    if (!$("ask-sent").hidden) { // the next request begins empty
-      form.reset();
-      turn(form);
+    forget();
+  });
+  // Back brings the page as somebody left it, and the next person at a shared computer may be the one who presses it.
+  window.addEventListener("pagehide", () => {
+    if (forget()) {
+      win.close();
     }
   });
   win.addEventListener("click", (ev) => {
@@ -98,7 +112,7 @@
     const named = check("name", !text("name") ? "Tell us a name or a handle, so that we can greet you."
       : LINK.test(text("name")) ? "A web address does not fit here. Tell us a name or a handle, and put the address under Message." : "");
     const reached = check("email", !text("email") ? "Tell us your email address, so that the code can reach you."
-      : EMAIL.test(text("email")) ? "" : "This does not look like one email address. Check it, or write to us from it.");
+      : EMAIL.test(text("email")) ? "" : "This does not look like one email address. Check it, or send us an email from it.");
     if (!named || !reached) {
       fields[named ? "email" : "name"].focus();
       return;
