@@ -368,7 +368,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("hero-meta").replaceChildren(...facts.flatMap((x, i) => (i === 0 ? [x] : [" · ", x])));
     $("hero-shields").replaceChildren(...list(f && f.badges).filter((b) => b && b.shield && CT.validPicture(b.shield)).map((b) => CT.picture(b.shield, "lb-shield")));
     setText($("hero-desc"), words(card.description));
-    $("hero-desc").hidden = !words(card.description);
+    $("hero-why").hidden = !words(card.description);
 
     if (vouchers.length > 0) {
       setText($("hero-vouch-line"), "Peer vouched by: " + vouchers.join(", "));
@@ -780,6 +780,13 @@ document.addEventListener("DOMContentLoaded", () => {
   // arrive goes to the part that the address names, which was hidden until now. The box's card in the dashboard
   // leads to the invite.
   function arrive() {
+    if (location.hash === "#edit-profile") { // the letters to owners lead here, and so does the last step of joining
+      edit(true);
+      const question = $("edit-description");
+      question.closest(".field").scrollIntoView({ block: "center", behavior: "instant" });
+      question.focus({ preventScroll: true });
+      return;
+    }
     let to = null;
     try {
       to = document.getElementById(decodeURIComponent(location.hash.slice(1)));

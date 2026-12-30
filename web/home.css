@@ -1902,6 +1902,15 @@ a.gateway-option .gateway-name {
   text-transform: uppercase;
 }
 
+.steps #why {
+  padding: 0.4rem 0.7rem;
+  font-size: 1.0625rem;
+}
+
+#why-form .acts {
+  margin-top: 0;
+}
+
 .secret-field,
 .confirm-row,
 .inline-form,

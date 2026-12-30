@@ -90,7 +90,7 @@ shows the one that the address asks for and hangs the sign there. */}}
               </div>
               <p id="hero-line" class="deed" hidden></p>
               <p id="hero-meta" class="hero-meta"></p>
-              <p id="hero-desc" class="hero-desc" dir="auto" hidden></p>
+              <figure id="hero-why" class="hero-why" hidden><figcaption>In its owner's words</figcaption><blockquote id="hero-desc" dir="auto"></blockquote></figure>
               <p id="hero-vouch-line" class="hero-vouch-line"></p>
               <ul id="hero-stickers" class="sticker-row hero-stickers" role="list" aria-label="Live capability stickers" hidden></ul>
             </div>
@@ -107,12 +107,12 @@ shows the one that the address asks for and hangs the sign there. */}}
               <button type="button" id="hero-copy-link" class="btn sm copy" data-copy="hero-address" data-idle="Copy hero link">Copy hero link</button>
             </div>
             <form id="hero-edit-panel" class="hero-edit-panel well" novalidate hidden>
-              <p class="hero-edit-intro">Is this box yours? Change its display name, city and description here. Paste its owner key below: it stays on this page, for this request only.</p>
+              <p class="hero-edit-intro">Is this box yours? Say why you share it, and change its display name and city here. Paste its owner key below: it stays on this page, for this request only.</p>
               <div class="hero-edit-grid">
                 <div class="field"><label for="edit-owner-key">Box owner key</label><input id="edit-owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..."></div>
                 <div class="field"><label for="edit-display-name">Display name</label><input id="edit-display-name" type="text" maxlength="64" placeholder="For example M4 Max MacBook Pro"></div>
                 <div class="field"><label for="edit-location">City / location</label><input id="edit-location" type="text" maxlength="64" placeholder="Your city or region"></div>
-                <div class="field"><label for="edit-description">Description</label><input id="edit-description" type="text" maxlength="160" placeholder="Optional short note about this box"></div>
+                <div class="field wide"><label for="edit-description">Why do you share it?</label><p class="hint" id="edit-description-hint">One sentence, for everyone to read on this page and your card. Up to 160 characters.</p><textarea id="edit-description" rows="3" dir="auto" maxlength="160" aria-describedby="edit-description-hint"></textarea></div>
               </div>
               <div class="acts hero-edit-actions">
                 <button type="submit" id="edit-save" class="btn go">Save profile</button>

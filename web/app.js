@@ -683,7 +683,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
   enrollsOn("");
   gatewayPoller.start();
 
-  const en = { code: "", secret: "", state: "", invite: "", box: "", display: "", lastMessage: "" };
+  const en = { code: "", secret: "", state: "", invite: "", box: "", display: "", lastMessage: "", ownerKey: "" };
   const statusPoller = poller(pollStatus, STATUS_EVERY);
 
   const boxInput = $("box");
@@ -799,6 +799,8 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     en.secret = "";
     en.state = "";
     en.lastMessage = "";
+    en.ownerKey = "";
+    askWhy("", "");
     for (const id of ["enroll-command", "enroll-machine", "enroll-expired", "enroll-live", "taken", "owner-place", "proved", "owner-key-once", "owner-key-kept"]) {
       show(id, false);
     }
@@ -894,6 +896,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     en.code = r.data.code;
     en.secret = r.data.browser_secret;
     en.state = "waiting";
+    en.ownerKey = r.data.proved ? ownerKey : "";
     showCommand(r.data.command);
     const taken = r.data.taken && !r.data.proved;
     show("taken", taken);
@@ -1107,7 +1110,9 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       $("live-hero-link").setAttribute("href", "/hero/" + d.box);
       $("live-friend-link").setAttribute("href", "/hero/" + d.box + "#invite-a-friend");
       $("live-name").textContent = d.box;
+      offerWhy(d.box, d.owner_key || "", en.ownerKey);
     }
+    en.ownerKey = "";
     show("enroll-live", true);
     CT.visit("share_computer_confirmed");
     show("start-again", false);
@@ -1115,12 +1120,84 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     news("Your computer has joined." + (d.owner_key ? " Continue here to save its owner key: the page shows it once." : ""));
   }
 
+  // ---- Why do you share it? (ADR 0100) ----
+
+  let why = null; // {box, key} while the last step asks
+
+  function askWhy(box, key) {
+    why = box && key ? { box: box, key: key } : null;
+    $("why").value = "";
+    $("why-save").disabled = $("why-leave").disabled = false;
+    say($("why-message"), "");
+    show("why-form", !!why);
+  }
+
+  // offerWhy asks the owner of a new computer. One that came back is asked with the key that its owner typed, once its
+  // public card says that it has no sentence.
+  async function offerWhy(box, newKey, typedKey) {
+    askWhy(box, newKey);
+    if (newKey || !typedKey) {
+      return;
+    }
+    const r = await call("GET", "/api/boxes/" + encodeURIComponent(box));
+    if (r.ok && r.data && r.data.description === "" && en.state === "confirmed" && $("live-name").textContent === box) {
+      askWhy(box, typedKey);
+    }
+  }
+
+  // whySays ends each answer with the way to "Edit profile", in a tab of its own: this one shows the owner key.
+  function whySays(box, isError, ...text) {
+    const a = document.createElement("a");
+    a.href = "/hero/" + box + "#edit-profile";
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = "Edit profile";
+    say($("why-message"), "", isError);
+    $("why-message").append(...text, " ", a, ".");
+  }
+
+  function whyAnswered(...text) {
+    whySays(why.box, false, ...text);
+    why = null;
+    show("why-form", false);
+    $("live-hero-link").focus({ preventScroll: true });
+  }
+
+  $("why-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const asked = why;
+    const words = $("why").value.trim();
+    if (!asked || $("why-save").disabled) {
+      return;
+    }
+    if (!words) {
+      say($("why-message"), "Write your sentence first, or press Leave it out.", true);
+      $("why").focus();
+      return;
+    }
+    const done = busy($("why-save"), $("why-leave"));
+    say($("why-message"), "Saving.");
+    const r = await call("PATCH", "/api/boxes/" + encodeURIComponent(asked.box), { headers: { Authorization: "Bearer " + asked.key }, body: { description: words } });
+    if (why !== asked) {
+      return; // its owner has gone on to the next computer
+    }
+    done();
+    if (!r.ok || !r.data) {
+      whySays(asked.box, true, "Your sentence is not saved yet. " + (r.words || "Try again in a minute.") + " You can also add it later:");
+      return;
+    }
+    whyAnswered("Saved. Everyone can read it now: “", CT.place(r.data.description || words), "” To change it, press");
+  });
+
+  $("why-leave").addEventListener("click", () => whyAnswered("Left out. If a sentence comes to you later, press"));
+
   const EXPIRED = "This code has expired. Press Start again for a new one.";
   function expire(message) {
     statusPoller.stop();
     en.code = "";
     en.secret = "";
     en.state = "expired";
+    en.ownerKey = "";
     show("enroll-command", false);
     show("enroll-machine", false);
     say($("expired-message"), message || EXPIRED, true);
