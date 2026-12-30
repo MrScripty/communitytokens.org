@@ -62,7 +62,7 @@ The source was read at release 0.40.26 and on the main branch of that day.
 - `run` reads Ollama's version once, at its start. When Ollama moves from a release before 0.18.0 to a later one while
   `run` goes on, a tag alone counts from the next start of `run`. The mark counts at every rescan.
 - A proxy in front of Ollama that drops the two fields hides the mark; the tag still counts when it passes the version
-  on. A proxy that answers neither `/api/version` nor `/api/tags` is another engine to the agent.
+  on. A proxy with no `/api/version`, or with no `/api/tags`, is another engine to the agent, and its models have no mark.
 - Other engines may pass calls on with no mark. The page on security and privacy says so.
 - A box that serves a hosted model on purpose, with a label that callers can see, is the subject of
   [#218](https://github.com/economyofwisdom/communitytokens.org/issues/218) and stays open.
