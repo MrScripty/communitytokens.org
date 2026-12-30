@@ -214,8 +214,8 @@ func TestChatKeepsToCSP(t *testing.T) {
 		}
 	}
 	scripts := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(html, -1)
-	if want := []string{`<script src="/_/messenger.js">`, `<script src="/common.js" defer>`, `<script src="/presence.js" defer>`,
-		`<script src="/frame.js" defer>`, `<script src="/window-buttons.js" defer>`}; !slices.Equal(scripts, want) {
+	if want := []string{`<script src="/_/messenger.js">`, `<script src="/common.js" defer fetchpriority="high">`, `<script src="/presence.js" defer fetchpriority="high">`,
+		`<script src="/frame.js" defer fetchpriority="high">`, `<script src="/window-buttons.js" defer fetchpriority="high">`}; !slices.Equal(scripts, want) {
 		t.Errorf("scripts %q, want %q: messenger.js first, neither deferred nor async, since it takes the key out of the address", scripts, want)
 	}
 	js += read(t, "window-buttons.js") // it runs on the box host too

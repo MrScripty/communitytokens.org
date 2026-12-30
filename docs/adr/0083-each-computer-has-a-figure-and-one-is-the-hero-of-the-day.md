@@ -67,7 +67,8 @@ knight.
   pictures, a record player for sound, a bookshelf from 1,000 calls on. A founding member has a laurel on
   the wall. The last window is free and leads to the form.
 - Until the end of 31 December 2026, by the gateway's day in Vancouver, one line says that computers that
-  join by then are founding members.
+  join by then are founding members. From 1 January 2027 it offers the badge of ADR 0098, whose computers have a
+  window with the morning in it on the wall.
 
 On a phone the hero's window is one column and the windows slide in two rows. The taskbar names the part on
 every wider screen, where "Games and apps" became "Games" for it, and "Showcase" since ADR 0088. On a phone it stays out: the taskbar there

@@ -264,7 +264,7 @@ func TestPublicAISupporterTime(t *testing.T) {
 }
 
 // TestGenesisDeadline: a box enrolled at 23:59:59 on 31 December 2026, Vancouver time, is a
-// Genesis Member from its enrollment; one enrolled a second later is not. The instant comes from
+// Genesis Member from its enrollment; one enrolled a second later has the next badge alone. The instant comes from
 // the gateway's embedded zone (tzdata 2026f, UTC-7 all year).
 func TestGenesisDeadline(t *testing.T) {
 	t.Parallel()
@@ -279,10 +279,10 @@ func TestGenesisDeadline(t *testing.T) {
 	e.enroll("late", noGPU("late-host"), "")
 	wantHeld(t, e, "early", "genesis-member") // at Confirm, before any sweep
 	wantAt(t, e, "early", "genesis-member", last)
-	wantHeld(t, e, "late")
+	wantHeld(t, e, "late", firstLight)
 	e.hub.sweepBadges(t.Context())
 	wantHeld(t, e, "early", "genesis-member")
-	wantHeld(t, e, "late")
+	wantHeld(t, e, "late", firstLight)
 }
 
 // TestGPUContributor: a card that names a GPU, or counts GPU cores, earns GPU Contributor. When the
@@ -365,7 +365,7 @@ func TestNetworkNode(t *testing.T) {
 
 // TestBackfillTimes: on its first start over a database with history, the gateway's sweep awards
 // every badge the records show was earned, each at the time its rule was first met: the
-// enrollment for Genesis Member, the Confirm of the card that reported the GPU, the moment the
+// enrollment for Genesis Member and the badge after it, the Confirm of the card that reported the GPU, the moment the
 // online total passed 24 hours, the first and the 100th counted calls. Each award's event in the
 // journal carries the same time.
 func TestBackfillTimes(t *testing.T) {
@@ -404,7 +404,7 @@ func TestBackfillTimes(t *testing.T) {
 	}
 
 	e.hub.StartBadgeSweep(ctx)
-	waitFor(t, "the start sweep", func() bool { return len(e.held("sevslaptop")) == 5 && len(e.held("studio")) == 1 })
+	waitFor(t, "the start sweep", func() bool { return len(e.held("sevslaptop")) == 5 && len(e.held("studio")) == 2 })
 	want := map[string][]struct {
 		badge string
 		at    time.Time
@@ -416,7 +416,7 @@ func TestBackfillTimes(t *testing.T) {
 			{"compute-provider", t1.Add(2 * time.Second)},
 			{"public-ai-supporter", t1.Add(990*time.Second + 2*time.Second)},
 		},
-		"studio": {{"compute-provider", t2.Add(time.Hour + 500*time.Millisecond)}},
+		"studio": {{firstLight, t2}, {"compute-provider", t2.Add(time.Hour + 500*time.Millisecond)}},
 	}
 	var events []string
 	for _, box := range []string{"sevslaptop", "studio"} {
@@ -586,7 +586,7 @@ func TestAdminAwardRules(t *testing.T) {
 			t.Errorf("admin %q: %q %v, want an error naming %q", tc.args, out, err, tc.msg)
 		}
 	}
-	if out := e.mustAdmin("badges", "sevslaptop"); out != "gpu-contributor (rule) awarded 2027-01-15T08:00:00Z\n" {
+	if out := e.mustAdmin("badges", "sevslaptop"); out != "gpu-contributor (rule) awarded 2027-04-15T08:00:00Z\n" {
 		t.Fatalf("badges %q", out)
 	}
 	fc.Advance(time.Minute)
@@ -610,9 +610,9 @@ func TestAdminAwardRules(t *testing.T) {
 	if err != nil || len(as) != 1 || as[0].Badge != "eow-founder" || as[0].Note != "first producer" || as[0].Source != store.SourceAdmin {
 		t.Fatalf("awards %+v %v", as, err)
 	}
-	want := "gpu-contributor (rule) awarded 2027-01-15T08:00:00Z, revoked 2027-01-15T08:04:00Z\n" +
-		"eow-founder (admin) awarded 2027-01-15T08:01:00Z: first producer\n" +
-		"community-builder (admin) awarded 2027-01-15T08:02:00Z, revoked 2027-01-15T08:03:00Z\n"
+	want := "gpu-contributor (rule) awarded 2027-04-15T08:00:00Z, revoked 2027-04-15T08:04:00Z\n" +
+		"eow-founder (admin) awarded 2027-04-15T08:01:00Z: first producer\n" +
+		"community-builder (admin) awarded 2027-04-15T08:02:00Z, revoked 2027-04-15T08:03:00Z\n"
 	if out := e.mustAdmin("badges", "sevslaptop"); out != want {
 		t.Fatalf("badges listing %q, want %q", out, want)
 	}

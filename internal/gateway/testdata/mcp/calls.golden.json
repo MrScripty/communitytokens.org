@@ -22,12 +22,21 @@
       "badges": [
         {
           "awarded_at": "2027-01-15T08:00:00Z",
+          "how_earned": "The box joined between 1 January and 31 March 2027, Vancouver time.",
+          "id": "first-light",
+          "image": "/img/badges/first-light.png",
+          "image_2x": "/img/badges/first-light@2x.png",
+          "label": "First Light",
+          "show_order": 5
+        },
+        {
+          "awarded_at": "2027-01-15T08:00:00Z",
           "how_earned": "The box's card reports a GPU.",
           "id": "gpu-contributor",
           "image": "/img/badges/gpu-contributor.png",
           "image_2x": "/img/badges/gpu-contributor@2x.png",
           "label": "GPU Contributor",
-          "show_order": 22
+          "show_order": 23
         }
       ],
       "capabilities": [
@@ -116,6 +125,11 @@
       "founding": [],
       "founding_count": 0,
       "founding_until": "2026-12-31",
+      "joining": {
+        "id": "first-light",
+        "label": "First Light",
+        "last_day": "2027-03-31"
+      },
       "recruitment_open": false,
       "slots": 0
     },
@@ -131,12 +145,21 @@
           "badges": [
             {
               "awarded_at": "2027-01-15T08:00:00Z",
+              "how_earned": "The box joined between 1 January and 31 March 2027, Vancouver time.",
+              "id": "first-light",
+              "image": "/img/badges/first-light.png",
+              "image_2x": "/img/badges/first-light@2x.png",
+              "label": "First Light",
+              "show_order": 5
+            },
+            {
+              "awarded_at": "2027-01-15T08:00:00Z",
               "how_earned": "The box's card reports a GPU.",
               "id": "gpu-contributor",
               "image": "/img/badges/gpu-contributor.png",
               "image_2x": "/img/badges/gpu-contributor@2x.png",
               "label": "GPU Contributor",
-              "show_order": 22
+              "show_order": 23
             }
           ],
           "capabilities": [
@@ -214,12 +237,21 @@
           "badges": [
             {
               "awarded_at": "2027-01-15T08:00:00Z",
+              "how_earned": "The box joined between 1 January and 31 March 2027, Vancouver time.",
+              "id": "first-light",
+              "image": "/img/badges/first-light.png",
+              "image_2x": "/img/badges/first-light@2x.png",
+              "label": "First Light",
+              "show_order": 5
+            },
+            {
+              "awarded_at": "2027-01-15T08:00:00Z",
               "how_earned": "The box's card reports a GPU.",
               "id": "gpu-contributor",
               "image": "/img/badges/gpu-contributor.png",
               "image_2x": "/img/badges/gpu-contributor@2x.png",
               "label": "GPU Contributor",
-              "show_order": 22
+              "show_order": 23
             }
           ],
           "capabilities": [

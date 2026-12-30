@@ -276,3 +276,46 @@ func TestPixelFont(t *testing.T) {
 		}
 	}
 }
+
+// TestEarly: a page that shows figures on its first screen asks for them ahead of its sheets and scripts, each by
+// an address that a script of its own calls. A preload that no call takes up would ask the gateway twice. Safari's
+// engine hands one over only when neither side names CORS and the call names no cache mode, so the link has no
+// crossorigin, and both scripts that call the API make the first call that way (call in common.js, getJSON in messenger.js).
+func TestEarly(t *testing.T) {
+	early := regexp.MustCompile(`<link rel="preload" href="([^"]*)" as="fetch">`)
+	check := func(name, html, scripts string, want []string) {
+		t.Helper()
+		var got []string
+		for _, m := range early.FindAllStringSubmatch(html, -1) {
+			got = append(got, m[1])
+			if !strings.Contains(scripts, `"`+m[1]+`"`) {
+				t.Errorf("%s asks early for %s, which none of its scripts calls", name, m[1])
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s asks early for %q, want %q", name, got, want)
+		}
+		if n := strings.Count(html, `rel="preload"`); n != len(want) {
+			t.Errorf("%s has %d preloads, want %d", name, n, len(want))
+		}
+		if len(want) > 0 && strings.Index(html, `rel="preload"`) > min(strings.Index(html, "<script"), strings.Index(html, `rel="stylesheet"`)) {
+			t.Errorf("%s asks for a script or a sheet before its figures", name)
+		}
+	}
+	for _, p := range sitePages {
+		scripts := ""
+		for name := range strings.FieldsSeq(p.scripts) {
+			scripts += read(t, strings.TrimRight(name, "!*"))
+		}
+		check(p.file, read(t, p.file), scripts, strings.Fields(p.early))
+	}
+	check("the messenger", chatAnswer(t, "/messenger"), chatAnswer(t, "/_/messenger.js"), []string{"/api/boxes", "/api/browser-nodes"})
+	const takes = `mode: "no-cors", credentials: "include", cache: "default"`
+	for name, js := range map[string]string{"common.js": read(t, "common.js"), "messenger.js": chatAnswer(t, "/_/messenger.js")} {
+		if strings.Count(js, takes) != 1 || !strings.Contains(js, "early.delete(") || !strings.Contains(js, "early.clear()") {
+			t.Errorf("%s does not take up the early answers once, with %s", name, takes)
+		}
+	}
+	// A box's own address has none of the site's API.
+	check("the messenger of a box", chatAnswer(t, "/"), "", nil)
+}

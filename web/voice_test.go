@@ -66,6 +66,7 @@ func everythingShown(t *testing.T) map[string]string {
 	pages := allPages(t)
 	pages["chat/messenger.html"] = readChat(t, "messenger.html")
 	pages["the form"] = addPage(Add{Takes: true})
+	pages["the request for an invite"] = string(HomePage(Shelf{Requests: true}))
 	out := map[string]string{}
 	for name, page := range pages {
 		page = regexp.MustCompile(`(?is)<script\b.*?</script>|<!--.*?-->`).ReplaceAllString(page, " ")

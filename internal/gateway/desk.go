@@ -46,13 +46,14 @@ const (
 	rulesPath = "/security#community-rules"
 )
 
-// deskStore is all that the desk reaches of the database.
+// deskStore is all that the desk reaches of the database: the showcase, its own tables, and a new invite.
 type deskStore interface {
 	stewardStore
 	DeskCode(ctx context.Context, hash string, now time.Time) (string, error)
 	AddDeskPasskey(ctx context.Context, code string, k store.DeskPasskey, now time.Time) (int64, error)
 	DeskPasskeys(ctx context.Context) ([]store.DeskPasskey, error)
 	OpenDesk(ctx context.Context, k store.DeskPasskey, session string, now, until time.Time) error
+	InsertInvite(ctx context.Context, code, note string) error
 	DeskSession(ctx context.Context, hash string, now time.Time) (passkey int64, until time.Time, err error)
 	KeepDeskSession(ctx context.Context, hash string, now, until time.Time) error
 	CloseDesk(ctx context.Context, hash string) error
@@ -149,6 +150,8 @@ func (d *desk) routes() {
 		"POST /n/{name}/remove":         d.remove,
 		"POST /n/{name}/undo":           d.undo,
 		"POST /n/{name}/forget":         d.forget,
+		"GET /invite":                   d.invitePage,
+		"POST /invite":                  d.makeInvite,
 		"POST /test-mail":               d.testMail,
 		"POST /sign-out":                d.signOut,
 		"GET /":                         d.nowhere,

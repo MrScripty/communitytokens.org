@@ -1210,6 +1210,10 @@
       }
     }
 
+    // What the page asked for ahead of its scripts, each for the first call to that address, as in common.js.
+    const early = new Set(Array.from(document.querySelectorAll('link[rel="preload"][as="fetch"]'), (l) => l.getAttribute("href")));
+    document.addEventListener("visibilitychange", () => early.clear());
+
     // getJSON reads one of the site's answers. It throws when the server cannot be reached or has
     // not answered, body included, within READ_TIMEOUT; each caller shows that as a failed check.
     // A body makes it a POST, and a bearer key given after the body goes in Authorization.
@@ -1226,6 +1230,8 @@
         init.method = "POST";
         init.headers["Content-Type"] = "application/json";
         init.body = JSON.stringify(body);
+      } else if (!bearer && early.delete(url)) {
+        Object.assign(init, { mode: "no-cors", credentials: "include", cache: "default" });
       }
       try {
         const res = await fetch(url, init);

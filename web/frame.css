@@ -21,6 +21,41 @@
   font-display: swap;
 }
 
+/* Until those two arrive, a font of the visitor's own stands in for each, drawn as wide and as high as the one that
+   it stands in for: so no line breaks anew when the fonts come. */
+@font-face {
+  font-family: "Pixelify in Verdana";
+  src: local("Verdana"), local("DejaVu Sans");
+  font-weight: 400 700;
+  size-adjust: 95%;
+  ascent-override: 96.8%;
+  descent-override: 29.5%;
+  line-gap-override: 0%;
+  unicode-range: U+20-7E;
+}
+
+@font-face {
+  font-family: "Pixelify in Arial";
+  src: local("Arial"), local("Roboto"), local("Liberation Sans");
+  font-weight: 400 700;
+  size-adjust: 107%;
+  ascent-override: 86%;
+  descent-override: 26.2%;
+  line-gap-override: 0%;
+  unicode-range: U+20-7E;
+}
+
+@font-face {
+  font-family: "VT323 in Menlo";
+  src: local("Menlo Regular"), local("Menlo-Regular"), local("Courier New"), local("DejaVu Sans Mono"), local("Liberation Mono"), local("Roboto Mono"), local("Droid Sans Mono");
+  font-weight: 400 700;
+  size-adjust: 66.6%;
+  ascent-override: 120%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  unicode-range: U+20-7E;
+}
+
 :root {
   --navy: #000080;
   --grey: #c0c0c0;
@@ -29,10 +64,10 @@
   --lime-dark: #178a00;
   --night: #05062a;
   --paper: #fffbea;
-  --pixel: "Pixelify CT", Verdana, Tahoma, sans-serif;
+  --pixel: "Pixelify CT", "Pixelify in Verdana", "Pixelify in Arial", Verdana, Tahoma, sans-serif;
   --body: Verdana, Tahoma, "Segoe UI", Arial, sans-serif;
   --title: Tahoma, Verdana, "Segoe UI", Arial, sans-serif;
-  --term: "VT323", ui-monospace, Menlo, monospace;
+  --term: "VT323", "VT323 in Menlo", ui-monospace, Menlo, monospace;
   --edge: clamp(1rem, 5vw, 4.5rem);
   --page: 1500px;
   --side: max(var(--edge), calc(50vw - var(--page) / 2 + var(--edge)));

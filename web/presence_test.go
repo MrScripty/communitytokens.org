@@ -21,12 +21,12 @@ func ourStorage(js string) []string {
 // site is open, so each one loads presence.js, the messenger of a box from its own folder.
 func TestPresenceOnEveryPage(t *testing.T) {
 	for _, page := range pages {
-		if !strings.Contains(read(t, page), `<script src="/presence.js" defer></script>`) {
+		if !strings.Contains(read(t, page), `<script src="/presence.js" defer`) {
 			t.Errorf("%s does not load presence.js", page)
 		}
 	}
 	for path, want := range map[string]string{"/messenger": "/presence.js", "/": "/_/presence.js"} {
-		if !strings.Contains(chatAnswer(t, path), `<script src="`+want+`" defer></script>`) {
+		if !strings.Contains(chatAnswer(t, path), `<script src="`+want+`" defer`) {
 			t.Errorf("the messenger at %s does not load %s", path, want)
 		}
 	}

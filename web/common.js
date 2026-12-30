@@ -40,6 +40,13 @@ window.CT = (function () {
     return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   }
 
+  // dayOf is a moment as the day it was in Vancouver, "" for none. The rules of the badges count those days (ADR
+  // 0098). British Columbia keeps UTC-7 all year since 2026, which an older browser does not know of its zone.
+  function dayOf(ts) {
+    const d = new Date(ts);
+    return typeof ts === "string" && !isNaN(d) ? d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Etc/GMT+7" }) : "";
+  }
+
   function secs(ms) {
     return (ms / 1000).toFixed(2) + " s";
   }
@@ -146,6 +153,12 @@ window.CT = (function () {
   const LATE = "The server did not answer in time. Check the connection and try again.";
   const AWAY = "Cannot reach the server. Check the connection and try again.";
 
+  // What the page asked for ahead of its scripts (Early in frame.go), each for the first call to that address. Safari's
+  // engine hands such an answer only to a call without CORS and without a cache mode; the gateway forbids keeping any
+  // answer, so none is an old one. When a tab that waited in the background shows, what is left is out of date.
+  const early = new Set(Array.from(document.querySelectorAll('link[rel="preload"][as="fetch"]'), (l) => l.getAttribute("href")));
+  document.addEventListener("visibilitychange", () => early.clear());
+
   // call sends one request to the site's own API and returns {ok, status, data, message, words}: words is the message for
   // whoever reads the page. A status
   // of 0 means the server could not be reached or did not answer in time. date is the server's clock
@@ -156,6 +169,9 @@ window.CT = (function () {
     if (o.body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(o.body);
+    }
+    if (method === "GET" && !o.headers && early.delete(path)) {
+      Object.assign(init, { mode: "no-cors", credentials: "include", cache: "default" });
     }
     if (method === "GET" && typeof AbortSignal.timeout === "function") {
       init.signal = AbortSignal.timeout(GET_TIMEOUT);
@@ -692,9 +708,18 @@ window.CT = (function () {
     return { kind: kind, ...FIGURES[kind], character: CHARACTERS.get(c.name) || null };
   }
 
+  // A badge for the day a computer joined has a picture on the wall of its room.
+  const WALL = new Map([["genesis-member", "/img/figures/laurel.webp"], ["first-light", "/img/figures/first-light.webp"]]);
+
+  // joinedOf is that badge of a card, null when it holds none, and the address of its picture, "" for none.
+  function joinedOf(card) {
+    const badge = (Array.isArray(card.badges) ? card.badges : []).find((b) => b && WALL.has(b.id)) || null;
+    return { badge: badge, sign: badge ? WALL.get(badge.id) : "" };
+  }
+
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, dayOf, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
-    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure,
+    setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure, joinedOf,
   };
 })();

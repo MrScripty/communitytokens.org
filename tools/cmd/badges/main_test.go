@@ -38,7 +38,7 @@ func TestComposeDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(in.badges) != 23 || len(in.stickers) != 4 || len(first) != 3*(len(in.badges)+len(in.stickers)) {
+	if len(in.badges) != 24 || len(in.stickers) != 4 || len(first) != 3*(len(in.badges)+len(in.stickers)) {
 		t.Fatalf("composed %d files for %d badges and %d stickers", len(first), len(in.badges), len(in.stickers))
 	}
 	committed := map[string]bool{}
@@ -389,6 +389,13 @@ func TestThemes(t *testing.T) {
 		}
 	}
 	text := in.palette[textColour]
+	for _, name := range []string{"cobalt", "purple", "teal", "black", "gold", "midnight"} {
+		if th, ok := themes[name]; !ok {
+			t.Errorf("the composer has no theme %s", name)
+		} else if r := contrast(text, in.palette[th.face]); r < 4.5 {
+			t.Errorf("the label on theme %s is %.2f:1", name, r)
+		}
+	}
 	for _, b := range in.badges {
 		th, ok := themes[b.Theme]
 		if !ok {
@@ -449,6 +456,8 @@ var sheet = map[string]struct{ face, ring string }{
 	"speed-tuner":  {face: "teal"},
 	"clean-streak": {face: "cobalt"},
 	"uptime-hero":  {face: "purple"},
+	// The window on the first light, on the last of the night.
+	"first-light": {face: "midnight"},
 }
 
 // The sheet's gold: the gold pixels of EoW Founder's frame average (217,172,36), hue 45 degrees
@@ -553,7 +562,7 @@ func hueLight(c color.NRGBA) (hue, light float64) {
 	return math.Mod(60*hue+360, 360), light
 }
 
-// TestRun: the command writes the 81 files (23 badges and 4 modality stickers) under the root it is
+// TestRun: the command writes the 84 files (24 badges and 4 modality stickers) under the root it is
 // given, and fails with a message when the root lacks the manifest.
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
@@ -585,7 +594,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("%s: written %d bytes (%v), want the %d composed", name, len(got), err, len(body))
 		}
 	}
-	if !strings.Contains(out.String(), "81 files") {
+	if !strings.Contains(out.String(), "84 files") {
 		t.Errorf("run said %q", out.String())
 	}
 	errs.Reset()

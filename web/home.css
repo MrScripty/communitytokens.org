@@ -167,9 +167,17 @@ html {
   white-space: nowrap;
 }
 
+/* the promise, on a lit display like those of the counters */
 .tagline b {
-  color: var(--navy);
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0.1rem 0.6rem 0.2rem;
+  border: 2px solid;
+  border-color: var(--sunk);
+  background: #000018;
+  color: var(--lime);
   font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .headbar .donate-head {
@@ -480,6 +488,16 @@ html {
 #home-events-status:empty,
 #gateway-status:empty {
   position: absolute;
+}
+
+/* While the first figures are on their way, their word takes what room there is, so the bar keeps to one row, the map
+   to its height and what stands below to its place. */
+#net-status:not(.error, :empty) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .net-list summary {
@@ -1584,7 +1602,7 @@ html {
 }
 
 .walk:not(:has(> :not([hidden]))),
-.door:not([data-now="1"]) .steps > :is(#referral-note, .founding),
+.door:not([data-now="1"]) .steps > :is(#referral-note, .joining),
 .door:is([data-now="3"], [data-now="4"]) #invite-lost {
   display: none;
 }
@@ -1697,11 +1715,11 @@ html {
   font-weight: 700;
 }
 
-.founding {
+.joining {
   font-weight: 700;
 }
 
-.invite > .founding {
+.invite > .joining {
   margin: 0 0 0.9rem;
 }
 
@@ -1711,6 +1729,94 @@ html {
   overflow-wrap: anywhere;
   -webkit-user-select: all;
   user-select: all;
+}
+
+/* ---- The request for an invite code: a window over the page, and the whole screen on a phone ---- */
+
+.ask-in {
+  min-height: 0;
+  padding: 1rem 1.2rem 1.2rem;
+  overflow: auto;
+}
+
+.ask-in :is(form, #ask-sent, #ask-letter) {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.ask-in .groupbox {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem 1.2rem;
+}
+
+.ask-in :is(label, legend) {
+  font-weight: 700;
+}
+
+.ask-in .acts {
+  margin: 0;
+}
+
+.ask-in .wide {
+  grid-column: 1 / -1;
+}
+
+.ask-in textarea {
+  display: block;
+  padding: 0.5rem 0.75rem;
+  resize: vertical;
+}
+
+.ask-in ::placeholder {
+  color: #5a5a5a;
+}
+
+.ask-in input[aria-invalid="true"] {
+  border-color: #8b0000;
+  box-shadow: none;
+}
+
+.ask-in h3 {
+  font-size: 1.5rem;
+}
+
+.ask-in ul {
+  display: grid;
+  gap: 0.4rem;
+  padding-left: 1.2rem;
+  list-style: square;
+}
+
+#ask-to {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .ask-invite {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+  }
+
+  .ask-invite .title-buttons {
+    display: flex;
+  }
+
+  .ask-in {
+    padding: 0.9rem 0.9rem calc(1.2rem + env(safe-area-inset-bottom));
+  }
+
+  .ask-in .groupbox {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 0.6rem;
+    border-top: 2px solid #808080;
+  }
+
+  .ask-in legend {
+    padding: 0 0.5rem 0.2rem 0;
+  }
 }
 
 /* Once a computer ran the command, only the word on the wait stays of it, under the facts of that computer. */
@@ -2426,7 +2532,8 @@ a.gateway-option .gateway-name {
 }
 
 @media (max-width: 1439px) {
-  .menubar a {
+  .menubar a,
+  .tagline {
     font-size: 1rem;
   }
 }
@@ -2439,10 +2546,6 @@ a.gateway-option .gateway-name {
 
   .wordmark {
     font-size: 2.25rem;
-  }
-
-  .tagline {
-    font-size: 1rem;
   }
 
   .say {
@@ -2599,6 +2702,17 @@ a.gateway-option .gateway-name {
     right: -12px;
     bottom: -5px;
     height: 16px;
+  }
+}
+
+/* The three aims stand on one line beside the site's name. */
+@media (min-width: 1250px) and (max-width: 1299px) {
+  .wordmark {
+    font-size: 2rem;
+  }
+
+  .tagline {
+    padding-left: 0.8rem;
   }
 }
 
@@ -3840,16 +3954,9 @@ a.gateway-option .gateway-name {
     display: block;
   }
 
-  /* While the first figures are on their way, their word takes what room there is, so the bar keeps to one row
-     and the map to its height. */
   #net-status:not(.error, :empty) {
     display: block;
-    flex: 1 1 0;
-    min-width: 0;
-    overflow: hidden;
     line-height: 1.75rem;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   .last-line:not(:has(> p:not(:empty, [hidden])))::before {

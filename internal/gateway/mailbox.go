@@ -75,6 +75,27 @@ const (
 	mailRefused = 7 * 24 * time.Hour
 )
 
+// mailLate is how long a mail waits before the unit counts as stuck. It looks each minute, and a mail that waits
+// longer says that the topic is missing or that AWS refuses this server.
+const mailLate = 15 * time.Minute
+
+// sends reports whether a mail written now goes out, as far as the folder tells: one went before, and none is
+// stuck. The times of files are the wall clock's.
+func (m mailbox) sends() bool {
+	if !m.on() {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(m.dir, lastMail)); err != nil {
+		return false
+	}
+	for _, f := range m.files("out") {
+		if info, err := f.Info(); err == nil && time.Since(info.ModTime()) >= mailLate {
+			return false
+		}
+	}
+	return true
+}
+
 // prune deletes the mails that are too old. An error leaves one for the next time.
 func (m mailbox) prune(now time.Time) {
 	if !m.on() {

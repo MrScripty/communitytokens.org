@@ -38,7 +38,7 @@ var classOrder = []string{"public-ai-supporter", "network-node", "compute-provid
 // Genesis deadline, the end of FoundingUntil, Vancouver time, which is the date Genesis Member's rule
 // names. Boxes join all the same after it. Slots is how many rows the Hall of Fame shows: at least
 // seven until the deadline, and one for each founding box after it, when a free place can no longer
-// be won.
+// be won. Joining is the badge for the day a box joins, for one that joins now, null when there is none.
 type leaderboardView struct {
 	Founding        []foundingRow    `json:"founding"`
 	Contributors    []contributorRow `json:"contributors"`
@@ -46,6 +46,7 @@ type leaderboardView struct {
 	Slots           int              `json:"slots"`
 	RecruitmentOpen bool             `json:"recruitment_open"`
 	FoundingUntil   string           `json:"founding_until"` // as 2026-12-31
+	Joining         *joiningView     `json:"joining"`
 }
 
 // foundingRow is one founding player. DisplayName is what the producer entered at enrollment, ""
@@ -138,8 +139,8 @@ func (g *Gateway) leaderboardBody(ctx context.Context) ([]byte, error) {
 // still becomes a founding player.
 func foundingUntil(now time.Time) (last time.Time, open bool) {
 	gb, _ := badges.Get(genesisBadge) // the manifest is compiled in, and TestManifest holds it to have the badge
-	deadline := dayAfter(gb.Params)
-	return deadline.AddDate(0, 0, -1), now.Before(deadline)
+	_, deadline := joinDays(gb.Params)
+	return lastDay(deadline), now.Before(deadline)
 }
 
 func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leaderboardView, error) {
@@ -161,7 +162,7 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 		return v, err
 	}
 	last, open := foundingUntil(now)
-	v.RecruitmentOpen, v.FoundingUntil = open, last.Format(time.DateOnly)
+	v.RecruitmentOpen, v.FoundingUntil, v.Joining = open, last.Format(time.DateOnly), joiningNow(now)
 	var shown []store.Box
 	byName := map[string]store.Box{}
 	for _, b := range boxes {

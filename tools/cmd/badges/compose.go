@@ -51,7 +51,7 @@ var (
 
 // A theme is how a badge draws the theme its manifest entry names, in style.css colours: the face,
 // and the frame's inner ring along the top and left, then along the bottom and right. Cobalt,
-// purple, teal and black fill the face inside the grey bevel. Gold follows EoW Founder on Ryan's
+// purple, teal, black and midnight fill the face inside the grey bevel. Gold follows EoW Founder on Ryan's
 // sheet, a black face inside a gold frame, so the gold stays bright and the label stays white.
 type theme struct {
 	face  string
@@ -61,11 +61,12 @@ type theme struct {
 var (
 	bevel  = [2]string{"light", "shade"}
 	themes = map[string]theme{
-		"cobalt": {"cobalt", bevel},
-		"purple": {"purple", bevel},
-		"teal":   {"teal", bevel},
-		"black":  {"black", bevel},
-		"gold":   {"black", [2]string{"gold", "gold"}},
+		"cobalt":   {"cobalt", bevel},
+		"purple":   {"purple", bevel},
+		"teal":     {"teal", bevel},
+		"black":    {"black", bevel},
+		"midnight": {"midnight", bevel},
+		"gold":     {"black", [2]string{"gold", "gold"}},
 	}
 )
 

@@ -261,11 +261,19 @@ document.addEventListener("DOMContentLoaded", () => {
     return isNaN(day) ? "" : day.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   }
 
-  // joinLine is what the status line says to a newcomer: until the deadline, the last day to join as a
-  // founding player; after it, and when the answer names no day, that new computers are welcome.
-  function joinLine(v) {
-    const day = v.recruitment_open === true ? dayOf(v.founding_until) : "";
-    return day ? "Join by " + day + " to be one of them" : "New computers welcome";
+  // offerOf is what a newcomer reads, in the status line and beside the button. Until the deadline that is the last
+  // day to join as a founding player, and the next place. After it, it is the badge that a computer receives which
+  // joins now, with its last day. Without one, and when the answer names no day, new computers are welcome.
+  function offerOf(v, players) {
+    if (v.recruitment_open === true) {
+      const day = dayOf(v.founding_until);
+      return { status: day ? "Join by " + day + " to be one of them" : "New computers welcome",
+        line: "Place " + (players + 1) + " is free. Is it yours?", button: "Take place " + (players + 1) };
+    }
+    const j = v.joining;
+    const day = j && text(j.label) && j.label ? dayOf(j.last_day) : "";
+    return { status: day ? "Join by " + day + " for the " + j.label + " badge" : "New computers welcome",
+      line: day ? "Join by " + day + ", and your computer wears the " + j.label + " badge." : "There is room for your computer.", button: "Share yours" };
   }
 
   const onBoards = new Map(); // the status of each box on the boards, which is newer than that of its card
@@ -280,17 +288,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     fill("hall-rows", "hall-title", rows);
     podium(founding);
+    const offer = offerOf(v, founding.length);
     setText($("lb-status"), "Founding players: " + (count(v.founding_count) ? v.founding_count : founding.length) +
-      " | " + joinLine(v));
+      " | " + offer.status);
     document.querySelector("#hall-window thead").hidden = slots === 0;
     const until = dayOf(v.founding_until);
     setText($("hall-empty"), until ? "Founding players joined by " + until + "." : "");
     $("hall-empty").hidden = slots > 0 || !until;
-    // The offer stands on the first screen of the page: the next founding place, and after the deadline what the
-    // page is written with.
-    const place = v.recruitment_open === true ? founding.length + 1 : 0;
-    setText(document.querySelector("#next-player p"), place ? "Place " + place + " is free. Is it yours?" : "There is room for your computer.");
-    setText(document.querySelector("#next-player a"), place ? "Take place " + place : "Share yours");
+    setText(document.querySelector("#next-player p"), offer.line); // on the first screen of the page
+    setText(document.querySelector("#next-player a"), offer.button);
 
     const top = v.contributors.filter(validContributor);
     fill("contrib-rows", "contrib-title", top.map((r) => [r.box, contributorRow(r)]));
