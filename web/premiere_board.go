@@ -62,7 +62,11 @@ func (p premierePage) Board() premiereBoard {
 		if b.By == 2 {
 			maker = max(l.small, least)
 		}
-		lit := float64(rowsOf(p.Title, title, l.room))*title*titleRow + float64(rowsOf(by, under, l.room))*under*byRow
+		rows := rowsOf(p.Title, title, l.room)
+		lit := float64(rows)*title*titleRow + float64(rowsOf(by, under, l.room))*under*byRow
+		if rows > 2 || strings.ContainsFunc(p.Title, dotted) {
+			lit += 7 // three lines need air, and the dots of a capital stand above its line
+		}
 		dark := float64(rowsOf(p.Kind.Billed(), called, l.room))*called*byRow + float64(rowsOf(p.MadeBy, maker, l.room))*maker*nameRow
 		return l.edges + boardGap + max(lit, dark)
 	}
@@ -159,6 +163,11 @@ func rowsOf(s string, size, room float64) int {
 		}
 	}
 	return rows
+}
+
+// dotted says that r is a capital with a mark above it, such as Ё or É.
+func dotted(r rune) bool {
+	return strings.ContainsRune("ЁЙЇЎ", r) || unicode.IsUpper(r) && (r >= 0xc0 && r < 0x370 || r > 0x37f && r < 0x391)
 }
 
 // advance is how wide a letter is in the pixel font, for each pixel of its size. A script that the font lacks stands

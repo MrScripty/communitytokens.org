@@ -78,8 +78,9 @@ func TestPremiereBoard(t *testing.T) {
 			let far = 0;
 			for (const el of els) {
 				const empty = parseFloat(getComputedStyle(el).fontSize) / 10, range = document.createRange(); // over the letters of a line, and below them
+				const over = /[ЁЙ]|(?![A-ZА-ЯΑ-Ω])\p{Lu}/u.test(el.textContent) ? 0 : empty; // the dots of a capital stand there
 				range.selectNodeContents(el);
-				for (const r of range.getClientRects()) if (r.width > 1) far = Math.max(far, f.top - r.top - empty, r.bottom - empty - f.bottom, f.left - r.left, r.right - f.right);
+				for (const r of range.getClientRects()) if (r.width > 1) far = Math.max(far, f.top - r.top - over, r.bottom - empty - f.bottom, f.left - r.left, r.right - f.right);
 			}
 			return far;
 		};

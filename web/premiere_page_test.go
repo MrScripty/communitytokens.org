@@ -215,8 +215,8 @@ func TestPremiereBoardGrows(t *testing.T) {
 	}{
 		{"Moon Garden", "Ada and the Tide Pool Club", premiereBoard{Title: 1, By: 1, Phone: 1, Small: 1, Wide: 1, Low: 1}},
 		{"The Lighthouse That Hummed", "Wren Halloway", premiereBoard{Title: 3, By: 1, Phone: 1, Small: 1, Wide: 1, Low: 1}},
-		{"Little Misunderstandings Abroad", "Wren Halloway", premiereBoard{Title: 3, By: 1, Phone: 2, Small: 2, Wide: 1, Low: 1}},
-		{"Ёлка на Солнечногорской улице", "Мария Соколова", premiereBoard{Title: 3, By: 1, Phone: 2, Small: 2, Wide: 1, Low: 1}},
+		{"Little Misunderstandings Abroad", "Wren Halloway", premiereBoard{Title: 3, By: 1, Phone: 3, Small: 3, Wide: 1, Low: 1}},
+		{"Ёлка на Солнечногорской улице", "Мария Соколова", premiereBoard{Title: 3, By: 1, Phone: 3, Small: 3, Wide: 1, Low: 1}},
 		{"Moon Garden", long, premiereBoard{Title: 1, By: 2, Phone: 3, Small: 3, Wide: 2, Low: 2}},
 	} {
 		p := madeUpPremiere()
