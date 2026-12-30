@@ -95,7 +95,7 @@ a test uses it.
 | 1. Do you have a model running? | the four engines; Request an invite code |
 | 2. Where will it join? | the gateways; the invite code; "I had this box before" with the owner key |
 | 3. What is it called? | box name, display name, location; Get the command |
-| 4. Run one command on it | the command, the wait, the taken name with its owner-key form, the facts of the computer, the confirmation code; then expired, or live with the address and the owner key |
+| 4. Run one command on it | the command, the wait, the taken name with its owner-key form, the facts of the computer, the confirmation code; then expired, or live with the owner key, the question "Why do you share it?" (ADR 0100) and the address |
 
 - Under the steps: update a running box, the Security & Privacy FAQ, BrowserNode.exe,
   how to stop.

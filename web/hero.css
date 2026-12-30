@@ -756,6 +756,21 @@
   font-size: 1.625rem;
 }
 
+.hero-why {
+  margin: 0.3rem 0;
+  padding: 0.1rem 0 0.2rem 0.9rem;
+  border-left: 5px solid var(--navy);
+}
+
+.hero-why figcaption {
+  font: 700 1rem/1.5 var(--title);
+}
+
+.hero-why blockquote {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
 .hero-stickers {
   margin-top: 0.2rem;
 }
@@ -871,6 +886,16 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.9rem 1rem;
+}
+
+.hero-edit-grid .wide {
+  grid-column: 1 / -1;
+}
+
+.hero-edit-grid textarea {
+  field-sizing: content; /* a phone shows the whole sentence */
+  min-height: 5.75rem;
+  padding-block: 0.5rem;
 }
 
 .message {

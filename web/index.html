@@ -435,6 +435,15 @@
                   <p class="warn">Save it now: it lets your own calls go first and proves you own this box. The page shows it once.</p>
                 </div>
                 <p id="owner-key-kept" class="note" hidden></p>
+                <form id="why-form" novalidate hidden>
+                  <div class="field">
+                    <label for="why">Why do you share it?</label>
+                    <p class="hint" id="why-hint">One sentence, for everyone to read on your Hero Profile and your card. Up to 160 characters.</p>
+                    <textarea id="why" rows="3" dir="auto" maxlength="160" aria-describedby="why-hint"></textarea>
+                  </div>
+                  <div class="acts"><button type="submit" class="btn" id="why-save">Save my sentence</button><button type="button" class="btn" id="why-leave">Leave it out</button></div>
+                </form>
+                <p id="why-message" class="message" role="status"></p>
                 <div class="acts"><a class="btn default" id="live-hero-link" href="/hero" target="_blank" rel="noopener">See your window</a><a class="btn" id="live-friend-link" href="/hero" target="_blank" rel="noopener">Invite a friend</a></div>
                 <p>To invite a friend you need the owner key. The window lights up, and your card on <a id="live-card-link" href="/dashboard" target="_blank" rel="noopener">the dashboard</a> says online, once <code>ct-agent</code> has connected.</p>
                 <dl class="facts">

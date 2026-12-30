@@ -46,7 +46,7 @@ func TestHeroFloors(t *testing.T) {
 		`<p id="own-share-result" class="message" role="status"></p>`,
 		`<p id="own-share-until" class="hint"></p>`,
 		"Wrap the badge strip in one link",
-		"Change its display name, city and description here.", "it stays on this page, for this request only",
+		"Say why you share it, and change its display name and city here.", "it stays on this page, for this request only",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("hero.html lacks %q", want)
@@ -56,6 +56,42 @@ func TestHeroFloors(t *testing.T) {
 	for _, id := range []string{"hero-window", "hero-badges-window", "hero-embed-window", "own-window", "own-perf-window", "own-hw-window", "invite-a-friend"} {
 		if len(page.find(byID(id))) != 1 {
 			t.Errorf("hero.html lacks #%s", id)
+		}
+	}
+}
+
+// TestOneQuestionForOwners (ADR 0100): the last step of joining and "Edit profile" ask an owner the same question, of
+// the same length, and say who reads the answer ahead of the button that saves it. The gateway keeps 160 characters.
+func TestOneQuestionForOwners(t *testing.T) {
+	for file, f := range map[string]struct{ field, save string }{"index.html": {"why", "why-save"}, "hero.html": {"edit-description", "edit-save"}} {
+		html := squash(read(t, file))
+		page := parsePage(t, file, read(t, file))
+		ask := strings.Index(html, `<label for="`+f.field+`">Why do you share it?</label>`)
+		who := strings.Index(html, "One sentence, for everyone to read on ")
+		if save := strings.Index(html, `id="`+f.save+`"`); ask < 0 || who < ask || save < who {
+			t.Errorf("%s: the question stands at %d, who reads the answer at %d and Save at %d", file, ask, who, save)
+		}
+		if at := page.find(byID(f.field)); len(at) != 1 || at[0].tag != "textarea" || at[0].attr["maxlength"] != "160" {
+			t.Errorf("%s lacks a field #%s of 160 characters", file, f.field)
+		}
+	}
+}
+
+// TestOwnerKeyLetGo (ADR 0100): the page holds the key of a computer that comes back up to the last step. An
+// enrollment that ends another way takes the key along, and the question with it. The page shows none of this, so the test reads the code.
+func TestOwnerKeyLetGo(t *testing.T) {
+	js := read(t, "app.js")
+	for name, wants := range map[string][]string{
+		"clearEnrollment": {`en.ownerKey = "";`, `askWhy("", "");`},
+		"expire":          {`en.ownerKey = "";`},
+		"live":            {`en.ownerKey = "";`},
+	} {
+		_, body, _ := strings.Cut(js, "\n  function "+name+"(")
+		body, _, found := strings.Cut(body, "\n  }\n")
+		for _, want := range wants {
+			if !found || !strings.Contains(body, want) {
+				t.Errorf("%s in app.js lacks %s", name, want)
+			}
 		}
 	}
 }
