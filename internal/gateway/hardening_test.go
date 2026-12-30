@@ -635,6 +635,13 @@ func TestRefusalIsQuick(t *testing.T) {
 	}
 }
 
+// TestSSHNameIsReserved: ssh.DOMAIN leads to the server itself when a load balancer stands in front, so no box has it.
+func TestSSHNameIsReserved(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, nil)
+	e.do("POST", "/api/enroll/start", map[string]any{"invite": e.invite(), "box": "ssh"}).wantError(t, http.StatusBadRequest, "reserved")
+}
+
 // visitOf is what a browser asks for when it opens the landing page for the first time: the page, every file that
 // the page and its style sheets name, the 40 covers of a full showcase, and the reads of its scripts. The files come
 // from the page itself, so a page that grows makes this test stricter.

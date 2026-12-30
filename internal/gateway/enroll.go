@@ -44,7 +44,7 @@ import (
 // Confirm accepts it only for that same box. The card proves nothing: every value in it is
 // reported by the agent and most are public.
 
-var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true}
+var reservedNames = map[string]bool{"www": true, "api": true, "admin": true, "mail": true, "dl": true, "agent": true, "status": true, "steward": true, "gateway": true, "ssh": true}
 
 // reservedName reports whether no box can take name: reservedNames and the gateways' own cityNames.
 func reservedName(name string) bool { return reservedNames[name] || cityNames[name] }

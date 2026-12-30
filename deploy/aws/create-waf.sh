@@ -12,17 +12,24 @@
 #
 #   --target NAME    the gateway in deploy/aws/NAME.env (ADR 0062). Without it, the hub
 #   --dry-run        print each AWS change and make none; still reads AWS
-#   --rate-limit N   WAF requests per IP in 5 minutes before blocking, >= 100 (default 2000)
-#   --cutover        point Route 53 DOMAIN and *.DOMAIN ALIAS records at the ALB (requires ISSUED cert)
+#   --rate-limit N   WAF requests per IP in 5 minutes before blocking, >= 100 (default 60000: page
+#                    files count here too, and the gateway's own limit is to answer first). It
+#                    applies when the WebACL is made
+#   --cutover        point Route 53 DOMAIN and *.DOMAIN ALIAS records at the ALB. It needs an ISSUED
+#                    cert, and a target file whose SSH_HOST leads past the ALB, which takes no SSH
 #   --lock-origin    remove 0.0.0.0/0 and ::/0 on ports 80 and 443 from the EC2 security group so
 #                    callers cannot bypass AWS WAF (never touches SSH port 22)
-#   --direct         rollback: restore Route 53 A records to the Elastic IP and public 80/443 on EC2 SG
+#   --direct         the way back, at any moment: public 80 and 443 on the EC2 security group, and
+#                    Route 53 A records to the Elastic IP
 #   --status         print ACM cert, WAF WebACL, ALB, target health and origin lock state
 #
+# The first run makes the certificate and ends while Amazon checks its DNS records. Run the same
+# command again some minutes later, and it adds the HTTPS listener.
+#
 # Privacy: every WAF rule and the WebACL itself set SampledRequestsEnabled=false so AWS WAF never
-# stores sampled Authorization headers, cookies or request bodies. SizeRestrictions_BODY in
-# AWSManagedRulesCommonRuleSet is overridden to Count so 10 MiB audio transcription and showcase
-# uploads pass through.
+# stores sampled Authorization headers, cookies or request bodies. The rules that read a body, and
+# the one that wants a User-Agent, count and block nothing: a prompt may hold HTML, a path or an
+# address, and an upload may be 10 MiB.
 #
 # Safe to run again: each step looks up its resource before creating it. The hub's DNS is protected
 # by change_dns, which refuses any record outside this gateway's own domain.
@@ -32,7 +39,7 @@ export AWS_PAGER='' LC_ALL=C
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 dry_run=0
-rate_limit=2000
+rate_limit=60000
 mode=provision
 
 die() {
@@ -63,9 +70,48 @@ change() { # change WHAT PLACEHOLDER COMMAND...: run aws or print it in a dry ru
 	made=${placeholder}
 }
 
+settle() { # settle WHAT CODE COMMAND...: change, where Amazon's refusal CODE means that it is so already
+	local what=$1 code=$2 out
+	shift 2
+	if [[ "${dry_run}" = 1 ]]; then
+		change "${what}" "" "$@"
+	elif out=$(aws "$@" 2>&1); then
+		say "done: ${what}"
+	elif grep -Fq "(${code})" <<<"${out}"; then
+		say "so already: ${what}"
+	else
+		printf '%s\n' "${out}" >&2
+		die "could not ${what}"
+	fi
+}
+
+# public_web GROUP open|close: let everybody reach GROUP on TCP 80 and 443, or nobody but whom its
+# other rules name. One rule to a call: Amazon refuses a whole call for one rule that is there (or
+# gone) already.
+public_web() {
+	local group=$1 port range verb=authorize code=InvalidPermission.Duplicate
+	if [[ "$2" = close ]]; then
+		verb=revoke
+		code=InvalidPermission.NotFound
+	fi
+	for port in 80 443; do
+		for range in 'IpRanges=[{CidrIp=0.0.0.0/0}]' 'Ipv6Ranges=[{CidrIpv6=::/0}]'; do
+			settle "$2 TCP ${port} on ${group} for everybody (${range%%=*})" "${code}" \
+				ec2 "${verb}-security-group-ingress" --group-id "${group}" \
+				--ip-permissions "IpProtocol=tcp,FromPort=${port},ToPort=${port},${range}"
+		done
+	done
+}
+
+eip=
+read_eip() { # read_eip: the address that ALLOCATION_ID holds, into eip
+	eip=$(aws ec2 describe-addresses --allocation-ids "${ALLOCATION_ID}" --query 'Addresses[0].PublicIp' --output text)
+	[[ "${eip}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read Elastic IP of ${ALLOCATION_ID}"
+}
+
 # change_dns BATCH WHAT: the single path this script uses to modify Route 53. It inspects every
-# record name in BATCH and refuses anything outside DOMAIN, *.DOMAIN or an ACM validation CNAME
-# strictly under DOMAIN. For a regional target, the hub's records are always refused.
+# record name in BATCH and refuses anything outside DOMAIN, *.DOMAIN, ssh.DOMAIN or an ACM
+# validation CNAME strictly under DOMAIN. For a regional target, the hub's records are always refused.
 change_dns() {
 	local batch=$1 what=$2 names n count keys bare
 	names=$(grep -o '"Name":"[^"]*"' <<<"${batch}" | sed 's/^"Name":"//; s/"$//') || die "the DNS change names nothing"
@@ -78,13 +124,13 @@ change_dns() {
 			die "refusing to change the DNS of ${n}: it is the hub's"
 		fi
 		case ${bare} in
-		"${DOMAIN}" | "*.${DOMAIN}") ;;
+		"${DOMAIN}" | "*.${DOMAIN}" | "ssh.${DOMAIN}") ;;
 		_*."${DOMAIN}")
 			# ACM validation CNAMEs start with an underscore label directly under DOMAIN.
 			grep -q '"Type":"CNAME"' <<<"${batch}" || die "refusing non-CNAME record for ${n}"
 			;;
 		*)
-			die "refusing to change the DNS of ${n}: this gateway's names are ${DOMAIN} and *.${DOMAIN}"
+			die "refusing to change the DNS of ${n}: this gateway's names are ${DOMAIN}, *.${DOMAIN} and ssh.${DOMAIN}"
 			;;
 		esac
 	done <<<"${names}"
@@ -101,17 +147,33 @@ alias_batch() { # alias_batch DNS_NAME ALB_ZONE NAME...: UPSERT ALIAS A records 
 	printf '{"Comment":"Community Tokens AWS WAF ALB cutover","Changes":[%s]}\n' "${list}"
 }
 
-direct_batch() { # direct_batch EIP NAME...: UPSERT direct A records pointing back at ELASTIC_IP
+direct_batch() { # direct_batch EIP NAME...: UPSERT direct A records pointing at ELASTIC_IP
 	local eip=$1 n list=''
 	shift
 	for n in "$@"; do
 		list="${list:+${list},}{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"${n}\",\"Type\":\"A\",\"TTL\":300,\"ResourceRecords\":[{\"Value\":\"${eip}\"}]}}"
 	done
-	printf '{"Comment":"Community Tokens direct gateway rollback","Changes":[%s]}\n' "${list}"
+	printf '{"Comment":"Community Tokens direct gateway address","Changes":[%s]}\n' "${list}"
+}
+
+counted() { # counted GROUP: overrides that set GROUP's rules on bodies, and on a missing User-Agent, to Count
+	local names n list=''
+	names=$(aws wafv2 describe-managed-rule-group --vendor-name AWS --name "$1" --scope REGIONAL \
+		--query 'Rules[].Name' --output text) || die "could not read the rules of $1"
+	for n in ${names}; do
+		case ${n} in
+		*_BODY | NoUserAgent_HEADER) list="${list:+${list}, }{\"Name\": \"${n}\", \"ActionToUse\": {\"Count\": {}}}" ;;
+		*) ;;
+		esac
+	done
+	[[ -n "${list}" ]] || die "$1 names no rule on bodies: look at what it blocks before you use it"
+	printf '%s' "${list}"
 }
 
 waf_rules_json() { # waf_rules_json RATE_LIMIT: Regional WebACL rules with zero sampled request capture
-	local limit=$1
+	local limit=$1 bad_inputs common
+	bad_inputs=$(counted AWSManagedRulesKnownBadInputsRuleSet) || exit 1
+	common=$(counted AWSManagedRulesCommonRuleSet) || exit 1
 	cat <<JSON
 [
   {
@@ -152,7 +214,8 @@ waf_rules_json() { # waf_rules_json RATE_LIMIT: Regional WebACL rules with zero 
     "Statement": {
       "ManagedRuleGroupStatement": {
         "VendorName": "AWS",
-        "Name": "AWSManagedRulesKnownBadInputsRuleSet"
+        "Name": "AWSManagedRulesKnownBadInputsRuleSet",
+        "RuleActionOverrides": [${bad_inputs}]
       }
     },
     "OverrideAction": {"None": {}},
@@ -169,12 +232,7 @@ waf_rules_json() { # waf_rules_json RATE_LIMIT: Regional WebACL rules with zero 
       "ManagedRuleGroupStatement": {
         "VendorName": "AWS",
         "Name": "AWSManagedRulesCommonRuleSet",
-        "RuleActionOverrides": [
-          {
-            "Name": "SizeRestrictions_BODY",
-            "ActionToUse": {"Count": {}}
-          }
-        ]
+        "RuleActionOverrides": [${common}]
       }
     },
     "OverrideAction": {"None": {}},
@@ -205,26 +263,30 @@ set_mode() {
 	mode=$1
 }
 
-ensure_alb_ingress_on_ec2() { # allow ALB SG to reach Caddy on TCP 8088 and ACME port 80
-	local ec2_rules port
-	ec2_rules=$(aws ec2 describe-security-groups --group-ids "${SECURITY_GROUP_ID}" --query 'SecurityGroups[0].IpPermissions' --output json)
-	for port in 8088 80; do
-		if grep -Fq "port=${port},src=${ALB_SG}" <<<"${ec2_rules}" ||
-			(grep -Fq "\"FromPort\": ${port}" <<<"${ec2_rules}" && grep -Fq "\"GroupId\": \"${ALB_SG}\"" <<<"${ec2_rules}"); then
-			continue
-		fi
-		change "allow ALB ${ALB_SG} to reach EC2 ${SECURITY_GROUP_ID} on TCP ${port}" "" \
-			ec2 authorize-security-group-ingress --group-id "${SECURITY_GROUP_ID}" --protocol tcp --port "${port}" --source-group "${ALB_SG}"
+cert_status=
+validate_cert() { # validate_cert ARN: write the DNS records by which Amazon sees that DOMAIN is ours
+	local arn=$1 records='' list='' try name value
+	for ((try = 1; try <= 20; try++)); do # it takes Amazon some seconds to name them
+		records=$(aws acm describe-certificate --certificate-arn "${arn}" \
+			--query 'Certificate.DomainValidationOptions[].ResourceRecord.[Name,Value]' --output text | sort -u)
+		if [[ "${records}" = _* && "${records}" != *None* ]]; then break; fi
+		records=
+		sleep 3
 	done
+	[[ -n "${records}" ]] || die "Amazon named no DNS record for the certificate within a minute: run the same command again"
+	while read -r name value; do
+		list="${list:+${list},}{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"${name}\",\"Type\":\"CNAME\",\"TTL\":300,\"ResourceRecords\":[{\"Value\":\"${value}\"}]}}"
+	done <<<"${records}"
+	change_dns "{\"Comment\":\"ACM validation for ${DOMAIN}\",\"Changes\":[${list}]}" "write the DNS records that validate the certificate"
 }
 
 main() {
 	local name='' zone zone_name vpc_info vpc_id vpc_cidr subnets_raw
 	local waf_name alb_sg_name tg_name tg_acme_name
-	local cert_arn cert_status val_json cnames val_name val_value
+	local cert_arn ssh_now
 	local waf_info waf_arn rules_json alb_info alb_arn alb_dns alb_zone assoc_arn
 	local tg_arn tg_acme_arn targets https_arn http_arn rules_count
-	local alb_sg_rules ec2_rules health_state locked batch eip
+	local health_state locked open_ports batch port
 	local -a subnets=()
 
 	while [[ $# -gt 0 ]]; do
@@ -298,11 +360,10 @@ main() {
 		if [[ "${tg_arn}" != None && -n "${tg_arn}" ]]; then
 			health_state=$(aws elbv2 describe-target-health --target-group-arn "${tg_arn}" --query 'TargetHealthDescriptions[0].TargetHealth.State' --output text 2>/dev/null || echo unknown)
 		fi
-		ec2_rules=$(aws ec2 describe-security-groups --group-ids "${SECURITY_GROUP_ID}" --query 'SecurityGroups[0].IpPermissions' --output json)
+		open_ports=$(aws ec2 describe-security-groups --group-ids "${SECURITY_GROUP_ID}" --output text \
+			--query "SecurityGroups[0].IpPermissions[?(FromPort==\`80\` || FromPort==\`443\`) && (IpRanges[?CidrIp=='0.0.0.0/0'] || Ipv6Ranges[?CidrIpv6=='::/0'])].FromPort")
 		locked=yes
-		if grep -Fq '0.0.0.0/0' <<<"${ec2_rules}" && (grep -Fq 'FromPort=80' <<<"${ec2_rules}" || grep -Fq '"FromPort": 80' <<<"${ec2_rules}" || grep -Fq 'FromPort=443' <<<"${ec2_rules}" || grep -Fq '"FromPort": 443' <<<"${ec2_rules}"); then
-			locked=no
-		fi
+		if [[ -n "${open_ports}" && "${open_ports}" != None ]]; then locked=no; fi
 		say "ACM certificate: ${cert_status} (${cert_arn:-none})"
 		say "WAF WebACL:      ${waf_name} (${waf_arn:-none})"
 		say "ALB:             ${alb_dns:-none} (${alb_arn:-none})"
@@ -313,6 +374,9 @@ main() {
 		;;
 
 	cutover)
+		if [[ "${SSH_HOST}" = "${DOMAIN}" || ("${SSH_HOST}" = *."${DOMAIN}" && "${SSH_HOST}" != "ssh.${DOMAIN}") ]]; then
+			die "deploys reach the server as ${SSH_HOST}, which would lead to the ALB, and that takes no SSH. Write SSH_HOST=ssh.${DOMAIN} into ${target_file}, and the server's keys under that name into known_hosts"
+		fi
 		cert_arn=$(aws acm list-certificates --query "CertificateSummaryList[?DomainName==\`${DOMAIN}\`].CertificateArn | [0]" --output text)
 		[[ "${cert_arn}" != None && -n "${cert_arn}" ]] || die "no ACM certificate found for ${DOMAIN}: run create-waf.sh first"
 		cert_status=$(aws acm describe-certificate --certificate-arn "${cert_arn}" --query 'Certificate.Status' --output text)
@@ -327,21 +391,14 @@ main() {
 
 	lock-origin)
 		# Only removes public 80 and 443 ingress on EC2 SG; SSH port 22 is never modified (ADR 0073).
-		change "revoke public HTTP (80) and HTTPS (443) ingress on EC2 security group ${SECURITY_GROUP_ID}" "" \
-			ec2 revoke-security-group-ingress --group-id "${SECURITY_GROUP_ID}" --ip-permissions \
-			"IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0}],Ipv6Ranges=[{CidrIpv6=::/0}]" \
-			"IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}],Ipv6Ranges=[{CidrIpv6=::/0}]"
+		public_web "${SECURITY_GROUP_ID}" close
 		say "SSH port 22 was left untouched"
 		return 0
 		;;
 
 	direct)
-		eip=$(aws ec2 describe-addresses --allocation-ids "${ALLOCATION_ID}" --query 'Addresses[0].PublicIp' --output text)
-		[[ "${eip}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "could not read Elastic IP of ${ALLOCATION_ID}"
-		change "restore public HTTP (80) and HTTPS (443) ingress on EC2 security group ${SECURITY_GROUP_ID}" "" \
-			ec2 authorize-security-group-ingress --group-id "${SECURITY_GROUP_ID}" --ip-permissions \
-			"IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0}],Ipv6Ranges=[{CidrIpv6=::/0}]" \
-			"IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}],Ipv6Ranges=[{CidrIpv6=::/0}]"
+		read_eip
+		public_web "${SECURITY_GROUP_ID}" open
 		batch=$(direct_batch "${eip}" "${DOMAIN}" "*.${DOMAIN}")
 		change_dns "${batch}" "restore ${DOMAIN} and *.${DOMAIN} A records to ${eip}"
 		return 0
@@ -349,39 +406,40 @@ main() {
 	*) ;;
 	esac
 
-	# 1. ACM certificate covering apex and wildcard box domains.
+	# A name for SSH, which stays with the server when DOMAIN and *.DOMAIN lead to the ALB.
+	read_eip
+	ssh_now=$(aws route53 list-resource-record-sets --hosted-zone-id "${ZONE}" \
+		--query "ResourceRecordSets[?Name=='ssh.${DOMAIN}.' && Type=='A'].ResourceRecords[0].Value | [0]" --output text)
+	if [[ "${ssh_now}" != "${eip}" ]]; then
+		batch=$(direct_batch "${eip}" "ssh.${DOMAIN}")
+		change_dns "${batch}" "point ssh.${DOMAIN} at ${eip}"
+	fi
+
+	# 1. ACM certificate covering the site, its boxes, and the boxes under gateway.DOMAIN.
 	cert_arn=$(aws acm list-certificates --query "CertificateSummaryList[?DomainName==\`${DOMAIN}\`].CertificateArn | [0]" --output text)
 	if [[ "${cert_arn}" = None || -z "${cert_arn}" ]]; then
-		change "request ACM certificate for ${DOMAIN} and *.${DOMAIN}" "CERT_ARN" \
-			acm request-certificate --domain-name "${DOMAIN}" --subject-alternative-names "*.${DOMAIN}" \
+		change "request ACM certificate for ${DOMAIN}, *.${DOMAIN} and *.gateway.${DOMAIN}" "CERT_ARN" \
+			acm request-certificate --domain-name "${DOMAIN}" --subject-alternative-names "*.${DOMAIN}" "*.gateway.${DOMAIN}" \
 			--validation-method DNS --tags "Key=Project,Value=communitytokens" "Key=Name,Value=${waf_name}" \
 			--query CertificateArn --output text
 		cert_arn=${made}
 	fi
 	say "ACM certificate: ${cert_arn}"
 
-	if [[ "${dry_run}" = 0 && "${cert_arn}" != CERT_ARN ]]; then
+	cert_status=ISSUED # for a dry run without a certificate, which goes on to show the rest
+	if [[ "${cert_arn}" != CERT_ARN ]]; then
 		cert_status=$(aws acm describe-certificate --certificate-arn "${cert_arn}" --query 'Certificate.Status' --output text)
-		if [[ "${cert_status}" != ISSUED ]]; then
-			val_json=$(aws acm describe-certificate --certificate-arn "${cert_arn}" \
-				--query 'Certificate.DomainValidationOptions[0].ResourceRecord' --output json)
-			val_name=$(grep -o '"Name"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"${val_json}" | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
-			val_value=$(grep -o '"Value"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"${val_json}" | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
-			if [[ -n "${val_name}" && -n "${val_value}" ]]; then
-				cnames="{\"Comment\":\"ACM validation for ${DOMAIN}\",\"Changes\":[{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"${val_name}\",\"Type\":\"CNAME\",\"TTL\":300,\"ResourceRecords\":[{\"Value\":\"${val_value}\"}]}}]}"
-				change_dns "${cnames}" "upsert ACM DNS validation CNAME ${val_name}"
-			fi
-		fi
+		if [[ "${cert_status}" = PENDING_VALIDATION && "${dry_run}" = 0 ]]; then validate_cert "${cert_arn}"; fi
 	fi
 
 	# 2. AWS WAFv2 Regional WebACL with zero sampled request capture.
 	waf_info=$(aws wafv2 list-web-acls --scope REGIONAL --query "WebACLs[?Name==\`${waf_name}\`].[Id,ARN] | [0]" --output text)
 	read -r _ waf_arn <<<"${waf_info}"
 	if [[ "${waf_arn}" = None || -z "${waf_arn}" ]]; then
-		rules_json=$(waf_rules_json "${rate_limit}")
+		rules_json=$(waf_rules_json "${rate_limit}") || die "could not write the rules of the WebACL"
 		change "create AWS WAFv2 Regional WebACL ${waf_name} (rate limit ${rate_limit}/5m, SampledRequestsEnabled=false)" "WAF_ID WAF_ARN" \
 			wafv2 create-web-acl --scope REGIONAL --name "${waf_name}" \
-			--description "Community Tokens gateway WAF (ADR 0102)" \
+			--description "Community Tokens gateway WAF, ADR 0102" \
 			--default-action '{"Allow":{}}' \
 			--visibility-config "{\"SampledRequestsEnabled\":false,\"CloudWatchMetricsEnabled\":true,\"MetricName\":\"${waf_name}\"}" \
 			--rules "${rules_json}" \
@@ -401,16 +459,8 @@ main() {
 			--tag-specifications "ResourceType=security-group,Tags=[{Key=Project,Value=communitytokens},{Key=Name,Value=${alb_sg_name}}]" \
 			--query GroupId --output text
 		ALB_SG=${made}
-		alb_sg_rules="[]"
-	else
-		alb_sg_rules=$(aws ec2 describe-security-groups --group-ids "${ALB_SG}" --query 'SecurityGroups[0].IpPermissions' --output json)
 	fi
-	if [[ "${alb_sg_rules}" = "[]" || "${alb_sg_rules}" = "null" ]]; then
-		change "open ports 80 and 443 on ALB security group ${ALB_SG}" "" \
-			ec2 authorize-security-group-ingress --group-id "${ALB_SG}" --ip-permissions \
-			"IpProtocol=tcp,FromPort=80,ToPort=80,IpRanges=[{CidrIp=0.0.0.0/0}],Ipv6Ranges=[{CidrIpv6=::/0}]" \
-			"IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=0.0.0.0/0}],Ipv6Ranges=[{CidrIpv6=::/0}]"
-	fi
+	public_web "${ALB_SG}" open
 	say "ALB security group: ${ALB_SG}"
 
 	# 4. Internet-facing Application Load Balancer across default VPC subnets.
@@ -474,7 +524,8 @@ main() {
 		fi
 	done
 
-	# 7. Listeners: HTTPS:443 -> port 8088 target group; HTTP:80 -> ACME rule + 301 to HTTPS.
+	# 7. Listeners: HTTPS:443 -> port 8088 target group, once the certificate is issued, since Amazon
+	# refuses a pending one; HTTP:80 -> ACME rule + 301 to HTTPS.
 	https_arn=None
 	http_arn=None
 	if [[ "${alb_arn}" != ALB_ARN ]]; then
@@ -483,14 +534,13 @@ main() {
 		# shellcheck disable=SC2016 # JMESPath backticks in AWS CLI --query, not shell expansion
 		http_arn=$(aws elbv2 describe-listeners --load-balancer-arn "${alb_arn}" --query 'Listeners[?Port==`80`].ListenerArn | [0]' --output text)
 	fi
-	if [[ "${https_arn}" = None || -z "${https_arn}" ]]; then
+	if [[ "${cert_status}" = ISSUED && ("${https_arn}" = None || -z "${https_arn}") ]]; then
 		change "create HTTPS:443 listener on ALB" "HTTPS_ARN" \
 			elbv2 create-listener --load-balancer-arn "${alb_arn}" --protocol HTTPS --port 443 \
 			--ssl-policy ELBSecurityPolicy-TLS13-1-2-Res-2021-06 \
 			--certificates "CertificateArn=${cert_arn}" \
 			--default-actions "Type=forward,TargetGroupArn=${tg_arn}" \
 			--query 'Listeners[0].ListenerArn' --output text
-		https_arn=${made}
 	fi
 	if [[ "${http_arn}" = None || -z "${http_arn}" ]]; then
 		change "create HTTP:80 redirect listener on ALB" "HTTP_ARN" \
@@ -512,20 +562,28 @@ main() {
 	fi
 
 	# 8. Allow ALB SG to reach EC2 SG on 8088 and 80 (leaves public 80/443 and SSH 22 intact).
-	ensure_alb_ingress_on_ec2
+	for port in 8088 80; do
+		settle "let ALB ${ALB_SG} reach EC2 ${SECURITY_GROUP_ID} on TCP ${port}" InvalidPermission.Duplicate \
+			ec2 authorize-security-group-ingress --group-id "${SECURITY_GROUP_ID}" --protocol tcp --port "${port}" --source-group "${ALB_SG}"
+	done
 
 	if [[ "${dry_run}" = 1 ]]; then
 		printf '== Dry run: no AWS resource was changed. VPC CIDR for trusted proxies: %s\n' "${vpc_cidr}"
+		return 0
+	fi
+	if [[ "${cert_status}" != ISSUED ]]; then
+		printf '== The certificate is %s: Amazon is checking its DNS records, which takes some minutes\n' "${cert_status}"
+		say "Run the same command again once --status says ISSUED: it adds the HTTPS listener"
 		return 0
 	fi
 	printf '== Next (docs/operations.md, "DDoS protection and AWS WAF")\n'
 	say "1. On the host, install /etc/caddy/trusted-proxies.conf with: trusted_proxies static ${vpc_cidr}"
 	say "2. On the host, install /etc/caddy/edge-proxy.conf (http://:8088 -> 127.0.0.1:8080) and reload Caddy"
 	say "3. On the host, set CT_TRUSTED_PROXIES=${vpc_cidr} in /etc/ct/gateway.env and restart ct-gateway"
-	say "4. Verify target health and ISSUED cert: deploy/aws/create-waf.sh${target_name:+ --target ${target_name}} --status"
-	say "5. Switch DNS to the ALB: deploy/aws/create-waf.sh${target_name:+ --target ${target_name}} --cutover"
-	say "6. Lock origin 80/443 to ALB: deploy/aws/create-waf.sh${target_name:+ --target ${target_name}} --lock-origin"
+	say "4. Write SSH_HOST=ssh.${DOMAIN} into ${target_file}, and the server's keys under that name into known_hosts"
+	say "5. Verify target health and ISSUED cert: deploy/aws/create-waf.sh${target_name:+ --target ${target_name}} --status"
+	say "6. Switch DNS to the ALB: deploy/aws/create-waf.sh${target_name:+ --target ${target_name}} --cutover"
+	say "7. Lock origin 80/443 to ALB: deploy/aws/create-waf.sh${target_name:+ --target ${target_name}} --lock-origin"
 }
 
 if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then main "$@"; fi
-
