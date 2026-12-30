@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/past5/communitytokens.org/internal/badges"
+	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
 )
 
@@ -342,7 +343,7 @@ func (e *gwEnv) boardComputers() map[string]string {
 	return out
 }
 
-// TestLeaderboardComputer: a row on either board says whether its box is online and which system and
+// TestLeaderboardComputer: a row on either board says whether its box is online or paused and which system and
 // GPU its card shows, in the card's words and under its names, and no other figure of the hardware.
 // A box the hub has no word of is offline, with the hardware of its last card; one that has sent no
 // card, or a card that does not read, has both texts empty. A box that goes offline is so on the
@@ -389,6 +390,11 @@ func TestLeaderboardComputer(t *testing.T) {
 		}
 	}
 	check("with mac connected", "online")
+
+	a.avail(proto.StatePaused, "", time.Time{})
+	e.waitState("mac", statusPaused)
+	fc.Advance(statsTTL + time.Millisecond)
+	check("with mac paused", "paused")
 
 	_ = a.ws.CloseNow()
 	waitFor(t, "mac to go offline", func() bool { return !e.hub.Online("mac") })

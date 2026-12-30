@@ -1169,6 +1169,7 @@ main {
   box-shadow: inset 2px 2px 0 #d9ffd0;
 }
 
+.card[data-status="paused"] .status:not(.owner) .dot,
 .status.owner[data-owner="away"] .dot {
   background: linear-gradient(90deg, #ffb84a 50%, #fff 50%);
 }

@@ -199,6 +199,10 @@ body {
   background: rgb(57 255 20);
 }
 
+#contacts[data-status="paused"] .contact-name::before {
+  background: linear-gradient(90deg, #ffb84a 50%, #fff 50%);
+}
+
 #contacts:not([data-status="online"]) .pane {
   filter: brightness(0.5) saturate(0.7);
 }
@@ -1352,6 +1356,10 @@ body {
 
 #status[data-state="online"]::before {
   background: var(--lime);
+}
+
+#status[data-state="paused"]::before {
+  background: linear-gradient(90deg, #ffb84a 50%, #fff 50%);
 }
 
 #load:empty {

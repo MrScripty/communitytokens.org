@@ -1066,6 +1066,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     }
     if (alone) {
       show("net-key", shown.some((c) => c.status !== "online"));
+      setText($("net-key-off"), shown.some((c) => c.status === "paused") ? "Paused or offline" : "Offline"); // both are dark
     }
     for (const c of shown) {
       const node = cl.nodes.get(c.name);
@@ -1093,7 +1094,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
   const rows = new Map(); // box name -> { li, status }
   function listBoxes() {
     const list = $("net-boxes");
-    const all = cards.map((c) => ({ name: c.name, online: c.status === "online" }))
+    const all = cards.map((c) => ({ name: c.name, state: CT.stateOf(c.status), online: c.status === "online" }))
       .sort((a, b) => Number(b.online) - Number(a.online) || byName(a, b));
     show("net-list", all.length > 0);
     setText($("net-list-title"), all.length === 1 ? "List the box" : "List all " + num(all.length) + " boxes");
@@ -1118,7 +1119,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         rows.set(b.name, row);
         list.append(row.li);
       }
-      setText(row.status, b.online ? "online" : "offline");
+      setText(row.status, b.state);
     }
     if (!$("net-list").open && all.some((b, i) => list.children[i] !== rows.get(b.name).li)) {
       list.append(...all.map((b) => rows.get(b.name).li));
@@ -1130,7 +1131,8 @@ function createNetworkMap({ safeGatewayURL, alone }) {
     const online = cards.filter((c) => c.status === "online");
     show("net-empty", online.length === 0 && browserNodes.length === 0 && (given || !alone));
     const sentence = (list) => list.map((c) => c.name + (c.location ? " (" + isolated(c.location) + ")" : "")).join(", ");
-    const offline = cards.filter((c) => c.status !== "online");
+    const paused = cards.filter((c) => c.status === "paused");
+    const offline = cards.filter((c) => CT.stateOf(c.status) === "offline");
     const peers = gateways.filter((gw) => !gw.self);
     const gw = aimed();
     const there = !gw.self && inView(gw) ? boxesOf(gw) : [];
@@ -1145,6 +1147,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
       plural(online.length, "box", "boxes") + " online" +
       (browserNodes.length ? " and " + plural(browserNodes.length, "vouched browser tab", "vouched browser tabs") + " online." : ".") +
       (online.length ? " Online: " + sentence(online) + "." : "") +
+      (paused.length ? " Paused: " + sentence(paused) + "." : "") +
       (offline.length ? " Offline: " + sentence(offline) + "." : "") +
       (peers.length ? " Other gateways: " + peers.map((p) => isolated(p.name) + (p.place ? " (" + isolated(p.place) + ")" : "") + ", " +
         (p.online ? countText(p) : "offline")).join("; ") + "." : "") +
@@ -1809,7 +1812,7 @@ function createNetworkMap({ safeGatewayURL, alone }) {
         continue;
       }
       seen.add(c.name);
-      boxes.push({ name: c.name, location: clean(c.location, TEXT_MAX), status: c.status === "online" ? "online" : "offline", in_flight: c.in_flight }); // bidi: shown through isolated() and place()
+      boxes.push({ name: c.name, location: clean(c.location, TEXT_MAX), status: CT.stateOf(c.status), in_flight: c.in_flight }); // bidi: shown through isolated() and place()
     }
     return boxes;
   }
