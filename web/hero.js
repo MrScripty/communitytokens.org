@@ -127,6 +127,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const today = view.today === card.name;
     const li = el("li", "hero-dir-item " + (card.status === "online" ? "on" : "off"));
     li.dataset.side = side(card.name);
+    li.dataset.status = CT.stateOf(card.status);
     const a = el("a", "hero-dir-card");
     a.href = heroPath(card.name);
 
@@ -143,7 +144,7 @@ document.addEventListener("DOMContentLoaded", () => {
     toyBox.append(el("i", "spot"), carton);
 
     const state = el("span", "state");
-    state.append(el("span", card.status === "online" ? "mark on" : "mark off", card.status === "online" ? "Online" : "Offline"));
+    state.append(el("span", "mark " + CT.MARKS[li.dataset.status], CT.STATES[li.dataset.status]));
     const deed = el("span", "deed", entry ? words(entry.line) : "");
     deed.hidden = deed.textContent === "";
     const sub = el("span", "hero-dir-sub", "@" + card.name);
@@ -184,11 +185,12 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const seen = stand.filter((li) => {
-      li.hidden = which !== "all" && !li.classList.contains(which);
+      li.hidden = which !== "all" && CT.MARKS[li.dataset.status] !== which; // a paused computer is under All alone
       return !li.hidden;
     });
+    const paused = stand.some((li) => li.dataset.status === "paused") ? " or paused" : "";
     setText($("shelf-note"), stand.length === 0 ? "The first computer that joins gets its place here." :
-      seen.length > 0 ? "" : which === "on" ? "Every computer is offline now." : "Every computer is online now.");
+      seen.length > 0 ? "" : which === "on" ? "Every computer is offline" + paused + " now." : "Every computer is online" + paused + " now.");
     settle();
   }
 
@@ -229,8 +231,8 @@ document.addEventListener("DOMContentLoaded", () => {
     stand = cards.map((c) => toy(c, rooms.get(c.name), view));
     shelfList.replaceChildren(...stand, free);
     rest([...stand, free]);
-    const on = cards.filter((c) => c.status === "online").length;
-    for (const [tab, n] of [["all", cards.length], ["on", on], ["off", cards.length - on]]) {
+    const counted = (state) => cards.filter((c) => CT.stateOf(c.status) === state).length;
+    for (const [tab, n] of [["all", cards.length], ["on", counted("online")], ["off", counted("offline")]]) {
       setText(document.querySelector('[data-which="' + tab + '"] span'), num(n));
     }
     show();
@@ -276,8 +278,10 @@ document.addEventListener("DOMContentLoaded", () => {
   // with this box is there while the box is online.
   function drawStatuses(card) {
     const online = card.status === "online";
-    setText($("hero-status"), online ? "Box: online" : "Box: offline");
-    $("hero-status").className = "hero-status mark " + (online ? "on" : "off");
+    const state = CT.stateOf(card.status);
+    const back = state === "paused" ? CT.backText(card.next_change) : "";
+    setText($("hero-status"), "Box: " + state + (back ? ". " + back + "." : ""));
+    $("hero-status").className = "hero-status mark " + CT.MARKS[state];
     const owner = CTPresence.statusOf(card.owner_status);
     setText($("hero-owner"), owner ? "Owner: " + owner : "");
     $("hero-owner").className = "hero-status mark " + (owner === "online" ? "on" : "away");

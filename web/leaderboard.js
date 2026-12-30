@@ -67,7 +67,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // ---- The computers ----
 
   // The word for a box's status, "" for one that an older gateway leaves out.
-  const wordOf = (status) => ({ online: "Online", offline: "Offline" })[status] || "";
+  const wordOf = (status) => CT.STATES[status] || "";
 
   // pets are the figure of a box's computer (ADR 0083), lit while it is online, and whoever stands beside it.
   function pets(box, status, more) {
@@ -88,7 +88,7 @@ document.addEventListener("DOMContentLoaded", () => {
     link.dir = "auto";
     const id = el("span", "lb-id", link);
     if (wordOf(r.status)) {
-      id.append(el("span", "mark " + (r.status === "online" ? "on" : "off"), wordOf(r.status)));
+      id.append(el("span", "mark " + CT.MARKS[CT.stateOf(r.status)], wordOf(r.status)));
     }
     return holder(seat, id, ...shields);
   }

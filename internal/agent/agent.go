@@ -2280,9 +2280,10 @@ func (r *runner) handleNotice(sent *proto.Notice) error {
 // reports the loaded models and keeps the preloaded one loaded while idle (warm.go). When it returns, every engine call it started has
 // ended or been aborted, and has returned, so nothing keeps generating on this computer.
 //
-// A drain (ctx ends while r.aborted stays open) answers each new req with 503 and closes the connection
-// once the calls in flight end. The gateway's own limits end a call that runs long, with a cancel
-// frame, so a drain waits no longer than the gateway would; r.aborted stops it at once.
+// A drain (ctx ends while r.aborted stays open) tells the gateway that the box is paused (avail.go),
+// answers each req that still comes with 503 and Retry-After, and closes the connection once the calls
+// in flight end. The gateway's own limits end a call that runs long, with a cancel frame, so a drain
+// waits no longer than the gateway would; r.aborted stops it at once.
 func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Codec) error {
 	// Frames and reads take ctx's values without its cancellation: a stop closes the websocket
 	// cleanly (below), which ends the read, and an interrupted write would close it at once.
@@ -2382,9 +2383,13 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 		case <-stop:
 			return
 		}
+		drain := !r.stoppedAtOnce()
+		if drain {
+			r.sayDraining(reqCtx, codec) // before the first refusal; a stop at once ends reqCtx
+		}
 		mu.Lock()
 		n := len(inflight)
-		if !r.stoppedAtOnce() { // a drain: the calls in flight finish first
+		if drain { // the calls in flight finish first
 			draining, idle = true, make(chan struct{})
 			if n == 0 {
 				close(idle)
@@ -2434,7 +2439,7 @@ func (r *runner) serve(ctx context.Context, ws *websocket.Conn, codec *proto.Cod
 				reqs.Add(1)
 				go func() {
 					defer reqs.Done()
-					reply(sendTimed, f.ID, http.StatusServiceUnavailable, "box is shutting down")
+					refuseDraining(sendTimed, f.ID)
 					r.callEnded(rec, f.Path)
 				}()
 				continue
@@ -2666,9 +2671,16 @@ func (rl *relay) serve(ctx context.Context, send func(proto.Frame) error, req pr
 
 // reply answers a request with a JSON error in the gateway's own shape.
 func reply(send func(proto.Frame) error, id uint64, status int, msg string) {
+	replyWith(send, id, status, msg, nil)
+}
+
+// replyWith is reply with more headers.
+func replyWith(send func(proto.Frame) error, id uint64, status int, msg string, more map[string]string) {
 	b, _ := json.Marshal(map[string]map[string]string{"error": {"message": msg}})
+	header := map[string]string{"Content-Type": "application/json"}
+	maps.Copy(header, more)
 	for _, f := range []proto.Frame{
-		{T: "head", ID: id, Status: status, Header: map[string]string{"Content-Type": "application/json"}},
+		{T: "head", ID: id, Status: status, Header: header},
 		{T: "body", ID: id, Body: b},
 		{T: "end", ID: id},
 	} {

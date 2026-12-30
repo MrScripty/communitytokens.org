@@ -40,6 +40,24 @@ window.CT = (function () {
     return d.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   }
 
+  // stateOf is a box's status as the pages show it: online, paused (connected, and it takes no new work), or
+  // offline for anything else. STATES has the word for each, and MARKS the look of its mark.
+  const STATES = { online: "Online", paused: "Paused", offline: "Offline" };
+  const MARKS = { online: "on", paused: "away", offline: "off" };
+  const stateOf = (status) => (Object.hasOwn(STATES, String(status)) ? status : "offline");
+
+  // backText is when a paused box is back, from its next_change: "Back at 18:00" in the reader's own
+  // time, "Back on 2026-12-28 at 08:00" when that is another day, "" when the box gave no time.
+  // messenger.js, which loads without this file, words it the same way.
+  function backText(next) {
+    const at = new Date(next || "");
+    if (Number.isNaN(at.getTime())) {
+      return "";
+    }
+    const day = at.toDateString() === new Date().toDateString() ? "" : "on " + at.toLocaleDateString("en-CA") + " ";
+    return "Back " + day + "at " + at.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+
   // dayOf is a moment as the day it was in Vancouver, "" for none. The rules of the badges count those days (ADR
   // 0098). British Columbia keeps UTC-7 all year since 2026, which an older browser does not know of its zone.
   function dayOf(ts) {
@@ -108,6 +126,7 @@ window.CT = (function () {
     ["enrollment code expired or already confirmed", "This code has expired or was used. Press Start again for a new one."],
     ["this owner key can only edit ", "This owner key belongs to another box. Paste the owner key of this one."],
     ["box offline", "This computer is offline now. Try again later, or pick another one."],
+    ["box paused", "This computer is paused and takes no new questions now. Try again later, or pick another one."],
     ["box busy", "This computer is busy with other questions. Try again in a minute, or pick another one."],
     ["box went offline", "This computer went offline before the answer was done. Try again, or pick another one."],
     ["box timed out", "This computer took too long to answer. Try again, or pick another one."],
@@ -718,7 +737,7 @@ window.CT = (function () {
   }
 
   return {
-    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, dayOf, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
+    $, num, BOX_RE, validPicture, picture, validSticker, stickersOf, CARD_BADGES, ROW_BADGES, fewBadges, moreBadges, show, setText, say, announce, clock, STATES, MARKS, stateOf, backText, dayOf, secs, plural, place, isolated, svgEl, errorOf, said, inWords, call, poller,
     who, served, tokensOf, LEFT, eventText, callsText,
     setSecret, setSecretText, forgetSecret, revealSecret, keyOnClick, siteInfo, visit, liveFrame, noGPU, figure, joinedOf,
   };
