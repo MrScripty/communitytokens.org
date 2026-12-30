@@ -156,6 +156,7 @@ func TestFAQFind(t *testing.T) {
 	for text, want := range map[string]string{
 		"bitcoin": "#coin", "is this a scam": "#coin", "my kids": "#children", "grandchildren": "#children", "bill": "#power", "Is it free?": "#free", "price": "#free",
 		"hacker": "#safe", "google": "#kept", "old laptop": "#can-mine", "uninstall": "#stop", "Pâssword": "#lost-key", "homework": "#trust", "curl": "#api", "no answer": "#slow", "embedding": "#model",
+		"harassment": "#rules", "bullying": "#rules", "paused": "#slow", "genesis badge": "#get", "first light": "#get",
 		// whole sentences: the word that few questions share counts most
 		"Is it safe for my kids to use?": "#children", "who are you": "#who", "what is the cost of electricity": "#power", "is this app a virus": "#safe",
 		"is this legit": "#coin", "where are the servers": "#who", "is my chat private": "#private", "how do i turn it off": "#stop", "how much money can i make": "#get",
