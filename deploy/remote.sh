@@ -238,7 +238,7 @@ job() { # job ID KIND [REV]: the body of the unit ct-deploy-ID
 		(install_beacon "${job_dir}") ||
 			say "WARNING: the heartbeat to the hub was not updated (the reason is above); the release is live without the change"
 		(install_sysctl "${job_dir}") ||
-			say "WARNING: kernel sysctl hardening was not updated (the reason is above); the release is live without the change"
+			say "WARNING: the kernel settings were not updated (the reason is above); the release is live without the change"
 		;;
 	rollback)
 		[[ $# -eq 3 ]] || die "usage: remote.sh job ID rollback EXPECTED"
@@ -425,23 +425,30 @@ install_beacon() { # install_beacon DIR: the unit DIR holds, or else the install
 	return 1
 }
 
-# Kernel TCP and network hardening (ADR 0102), applied on both AWS and non-AWS hosts.
-install_sysctl() { # install_sysctl DIR: install ct-hardening.sysctl and apply it, keeping the earlier copy on error
+# Kernel settings against floods (ADR 0102). sysctl -e passes over a key that this kernel lacks, such as IPv6's.
+install_sysctl() { # install_sysctl DIR: apply DIR's ct-hardening.sysctl, keeping the earlier copy on error; take the file away when DIR has none
 	local file=$1/ct-hardening.sysctl dest=${SYSCTL_D}/99-ct-hardening.conf before=${job_dir}/before-sysctl
-	if [[ ! -f "${file}" ]]; then return 0; fi
+	if [[ ! -f "${file}" ]]; then
+		if [[ -f "${dest}" ]]; then
+			rm -f "${dest}" || return 1
+			say "took away ${dest}, which this release has none of: what it set stays until the computer restarts"
+		fi
+		return 0
+	fi
 	install -d -m 0755 -o root -g root "${SYSCTL_D}" || return 1
 	if [[ -f "${dest}" ]]; then install -m 0644 -o root -g root "${dest}" "${before}" || return 1; fi
 	put "${file}" "${dest}" 0644 || return 1
-	if sysctl -p "${dest}" >/dev/null; then
-		say "applied kernel sysctl hardening (${dest})"
+	if sysctl -e -p "${dest}" >/dev/null; then
+		say "applied the kernel settings (${dest})"
 		return 0
 	fi
 	if [[ -f "${before}" ]]; then
 		say "putting back the earlier ${dest}"
 		put "${before}" "${dest}" 0644 || true
-		sysctl -p "${dest}" >/dev/null || true
+		sysctl -e -p "${dest}" >/dev/null || true
 	else
 		rm -f "${dest}"
+		say "took away ${dest}: a setting that did apply stays until the computer restarts"
 	fi
 	return 1
 }
@@ -758,6 +765,9 @@ rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to
 	previous=$(cat "${PREVIOUS}" 2>/dev/null || true)
 	[[ -n "${previous}" && -x "${previous}/ct-gateway" ]] || die "there is no previous release to roll back to"
 	[[ "${previous}" != "${current}" ]] || die "the previous release is the current one, ${current}; nothing to roll back to"
+	if compgen -G "${CADDY_ETC}/edge-proxy*.conf" >/dev/null && ! grep -Fq edge-proxy "${previous}/config/Caddyfile" 2>/dev/null; then
+		die "${previous} knows no proxy in front of Caddy, and ${CADDY_ETC} has one: point DNS straight at this host first (docs/operations.md, \"Going back to the direct address\")"
+	fi
 	backup rollback
 	rollback_switch "${previous}" "${current}"
 	restore_config "${previous}/config"
@@ -770,7 +780,7 @@ rollback() { # rollback EXPECTED: from EXPECTED, which /opt/ct must still be, to
 	(install_beacon "${previous}/config") ||
 		say "WARNING: the heartbeat to the hub was not put back (the reason is above); see remote.sh status"
 	(install_sysctl "${previous}/config") ||
-		say "WARNING: kernel sysctl hardening was not put back (the reason is above); see remote.sh status"
+		say "WARNING: the kernel settings were not put back (the reason is above); see remote.sh status"
 	if has_mails "${current}/config" && ! has_mails "${previous}/config"; then
 		(forget_desk) || say "WARNING: what the desk kept for Undo could not be deleted: it goes with the next deploy"
 		say "this release is older than the desk, so the steward gets no mails and has no desk until the next deploy: look at the queue with deploy/admin.sh showcase-queue"

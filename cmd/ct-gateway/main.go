@@ -27,7 +27,7 @@ import (
 const (
 	defaultDB       = "/var/lib/ct/ct.db"
 	shutdownTimeout = 15 * time.Second
-	defaultMaxConns = 8192 // at about 115 KB for each in Caddy and here, half of a 2 GB computer's memory
+	defaultMaxConns = 8192 // a request held open took up to 160 KB in Caddy and here together, so this fits into 2 GB
 	maxHeaderBytes  = 64 << 10
 )
 

@@ -104,13 +104,13 @@ server_limits() {
 servers = list(json.load(sys.stdin)["apps"]["http"]["servers"].values())
 assert servers, "no http servers"
 for s in servers:
-    assert s.get("read_header_timeout") == 10_000_000_000, s
+    assert s.get("read_header_timeout") == 30_000_000_000, s
     assert s.get("idle_timeout") == 120_000_000_000, s
     assert s.get("max_header_bytes") == 65536, s
     assert s.get("protocols") == ["h1", "h2"], s
 ' <<<"${adapted}"
 }
-expect "deploy/Caddyfile sets read_header 10s, idle 120s and max_header_size 64KiB" server_limits
+expect "deploy/Caddyfile sets read_header 30s, idle 120s and max_header_size 64KiB" server_limits
 
 # Optional trusted-proxies and edge-proxy drop-ins adapt cleanly with the hardened servers block.
 edge_dropin() {
@@ -126,9 +126,10 @@ http://:8088 {
 	}
 }
 EOF
-	sed -e "s|/etc/caddy/trusted-proxies.conf\*|${dir}/trusted-proxies.conf*|" \
-		-e "s|/etc/caddy/edge-proxy.conf\*|${dir}/edge-proxy.conf*|" \
-		"${root}/deploy/Caddyfile" >"${dir}/Caddyfile"
+	# Copies that an editor or a careful person leaves beside a file are not read.
+	printf 'trusted_proxies static 10.0.0.0/8\n' >"${dir}/trusted-proxies.conf.old"
+	cp "${dir}/edge-proxy.conf" "${dir}/edge-proxy.conf.bak"
+	sed -e "s|/etc/caddy/|${dir}/|" "${root}/deploy/Caddyfile" >"${dir}/Caddyfile"
 	out=$("${caddy}" adapt --config "${dir}/Caddyfile" --adapter caddyfile 2>/dev/null) || return 1
 	python3 -I -c 'import json, sys
 servers = json.load(sys.stdin)["apps"]["http"]["servers"].values()
@@ -138,7 +139,7 @@ assert edge[0].get("trusted_proxies", {}).get("ranges") == ["172.31.0.0/16"], ed
 assert edge[0].get("max_header_bytes") == 65536, edge[0]
 ' <<<"${out}"
 }
-expect "optional trusted-proxies and edge-proxy drop-ins validate and inherit server limits" edge_dropin
+expect "optional trusted-proxies and edge-proxy drop-ins inherit the server's limits, and leftover copies beside them are not read" edge_dropin
 
 # The global log block, as deploy/Caddyfile writes it: from "\tlog {" to the next "\t}".
 block=$(awk '/^\tlog \{$/ { on = 1 } on { print } on && /^\t\}$/ { exit }' "${root}/deploy/Caddyfile")

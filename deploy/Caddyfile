@@ -14,16 +14,17 @@
 	}
 
 	# UDP 443 is closed at the firewall, so HTTP/3 is not offered.
-	# Timeouts and a 64 KiB header cap stop slowloris and oversized headers at the TLS edge.
-	# Optional edge proxy CIDRs (such as AWS ALB/WAF or another reverse proxy) live in the drop-in.
+	# A connection has 30 s for a request's headers and 64 KiB to hold them, and 120 s without a request.
+	# The 30 s are also the time of a TLS handshake, in which a new box's first visitor waits for its
+	# certificate. A proxy in front of Caddy is named in trusted-proxies.conf (docs/operations.md).
 	servers {
 		protocols h1 h2
 		timeouts {
-			read_header 10s
+			read_header 30s
 			idle 120s
 		}
 		max_header_size 64KiB
-		import /etc/caddy/trusted-proxies.conf*
+		import /etc/caddy/trusted-proxies*.conf
 	}
 
 	# Every logger writes through this filter, which deletes the secrets a logged request carries:
@@ -66,5 +67,5 @@ https:// {
 	}
 }
 
-# Optional internal listener for an external TLS-terminating proxy or AWS ALB/WAF.
-import /etc/caddy/edge-proxy.conf*
+# Optional: a plain HTTP listener for a proxy in front that ends TLS itself.
+import /etc/caddy/edge-proxy*.conf
