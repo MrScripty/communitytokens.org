@@ -941,9 +941,17 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	// is blamed.
 	var refused *failedUnifiedAttempt
 	var refusals []boxModel
+	// queueAfterRefusal allows queuing on busy boxes after a 400 when every refusal came from a
+	// non-matching model on a media endpoint (e.g. a chat LLM rejecting /v1/audio/speech while the
+	// real TTS boxes are busy).
+	queueAfterRefusal := false
+	capRE := capModelRE[reqCap]
 	settle := func(answered bool) {
 		for _, b := range refusals {
 			p.ledger(sctx, b.box, key.ID, b.model, r.URL.Path, start, http.StatusBadRequest, nil, faultBlame(answered))
+			if answered {
+				g.replicaHealth.recordFailure(b.box, b.model, reqCap, false, reqCap != proto.CapChat, p.now())
+			}
 		}
 		refusals = nil
 	}
@@ -955,10 +963,14 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 	handleStream := func(prep prepared, s *Stream, hasMore, tryNow bool) bool {
 		record()
 		status := normalizedStreamStatus(s.Head.Status)
-		if status == http.StatusBadRequest && !hasImages && tryNow && !g.performance.book.Load().of(prep.cand.box, prep.model, reqCap).served {
+		unmatchedMedia := reqCap != proto.CapChat && capRE != nil && !capRE.MatchString(prep.model)
+		if status == http.StatusBadRequest && !hasImages && (tryNow || (unmatchedMedia && hasMore)) && !g.performance.book.Load().of(prep.cand.box, prep.model, reqCap).served {
 			f := captureFailedStream(ctx, r.URL.Path, prep.cand.box, prep.model, s, refusedBodyLimit)
 			if refused == nil {
 				refused = f
+				queueAfterRefusal = unmatchedMedia
+			} else if !unmatchedMedia {
+				queueAfterRefusal = false
 			}
 			refusals = append(refusals, boxModel{prep.cand.box, prep.model})
 			return false
@@ -1025,7 +1037,7 @@ func (g *Gateway) dispatchUnified(w http.ResponseWriter, r *http.Request, key st
 			g.replicaHealth.recordFailure(cand.box, prep.model, reqCap, false, false, p.now())
 		}
 
-		if refused != nil { // the caller has their own 400 coming, and waits in no queue for it
+		if refused != nil && !queueAfterRefusal { // the caller has their own 400 coming, and waits in no queue for it
 			return false, false
 		}
 

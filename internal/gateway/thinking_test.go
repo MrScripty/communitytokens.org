@@ -30,6 +30,8 @@ var thinkShared = []proto.Model{
 	{Name: "moonshotai/Kimi-K2-Thinking", ThinkSwitch: proto.SwitchNone},
 	{Name: "gpt-oss:20b", ThinkOff: json.RawMessage(`{"think":false}`)},
 	{Name: "openai/gpt-oss-20b", ThinkSwitch: proto.SwitchEnableThinking},
+	{Name: "meta/muse-glimmer-1.5"},
+	{Name: "Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit"},
 	{Name: "small", ThinkSwitch: proto.SwitchEnableThinking, ContextLength: 8192},
 }
 
@@ -181,6 +183,9 @@ func TestThinkingOffByName(t *testing.T) {
 		{proto.EngineVLLM, "Qwen3-Next-80B-A3B-Instruct", none},
 		{proto.EngineVLLM, "newer", none}, // an unlisted switch counts as unknown, and the name says nothing
 		{proto.EngineVLLM, "unknown", none},
+		{proto.EngineLMStudio, "meta/muse-glimmer-1.5", map[string]any{"reasoning_effort": "low"}},
+		{proto.EngineGeneric, "Muse-Glimmer-1.5-30B-QAD-INT4-MLX-4bit", map[string]any{"reasoning_effort": "low"}},
+		{proto.EngineOllama, "meta/muse-glimmer-1.5", map[string]any{"reasoning_effort": "low"}},
 	} {
 		m := shapeOn(t, `{"model":"`+tc.model+`"}`, tc.engine, ChatLimits{Answer: DefaultMaxTokens})
 		if got := thinkingFields(m); !reflect.DeepEqual(got, tc.want) {
