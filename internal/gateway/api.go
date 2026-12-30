@@ -143,6 +143,7 @@ type Gateway struct {
 	entrySends        openSends          // the entries being sent now
 	steward           deskHolder         // the steward's desk on a host of its own (desk.go)
 	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
+	inviteRequests    *inviteRequests    // what the limits on requests for an invite know, in memory only (invite_requests.go)
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
 }
 
@@ -163,6 +164,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		ownerReenroll:     newRateWindow(24 * time.Hour),
 		inviteRate:        newRateWindow(24 * time.Hour),
 		inviteReads:       newRateWindow(time.Minute),
+		inviteRequests:    newInviteRequests(),
 		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
 		roomReadIP:        newRateWindow(time.Minute),
@@ -180,6 +182,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/enroll/status", g.enrollStatus)
 	m.HandleFunc("POST /api/enroll/confirm", g.enrollConfirm)
 	m.HandleFunc("GET /api/enroll/token", g.enrollToken)
+	m.HandleFunc("POST "+inviteRequestsPath, g.requestInvite)
 	m.HandleFunc("POST /api/keys", g.issueKey)
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)

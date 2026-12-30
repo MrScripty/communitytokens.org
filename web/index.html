@@ -287,7 +287,7 @@
                   <div class="note"><b>Yes, it is running</b><p>Then you need <span class="for-code">an invite code and </span>a few minutes in Terminal, or in PowerShell on Windows. Press Next.</p></div>
                   <div class="note"><b>Not yet</b><p>Install one of the four and start a model in it. Come back to this page when it answers you.</p></div>
                 </div>
-                <p class="ask-code"><span><b>No invite code yet?</b> Write to <span class="mail">{{computeInbox}}</span>, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
+                <p class="ask-code"><span{{if not .Requests}} id="request-an-invite"{{end}}><b>No invite code yet?</b> Write to <span class="mail">{{computeInbox}}</span>, and we send you one.</span><a class="btn" href="{{template "invite-mail"}}">Request an invite code</a></p>
               </fieldset>
 
               <fieldset data-step="2" class="groupbox gateway-choice">
@@ -599,3 +599,71 @@
   </div></section>
 </div>
 </main>
+{{if .Requests}}
+{{/* The request for an invite code (ADR 0099). invite-request.js leads the three ways to ask in the share door here and
+     sends the request. Where that does not go through, the same words leave by email, which letter.js writes. */}}
+<dialog class="win on-top ask-invite" id="request-an-invite" data-to="{{computeInbox}}" aria-labelledby="ask-title">
+  <div class="bar"><img src="/img/showcase/icon-letter.svg" width="20" height="20" alt=""><h2 id="ask-title" tabindex="-1" autofocus>Request an invite code</h2><span class="title-buttons"><button type="button" class="tb-close" data-ask-close aria-label="Close Request an invite code"><span></span></button></span></div>
+  <div class="ask-in">
+    <form id="ask-form" novalidate>
+      <p>Your name and your email address are enough: we send the code there. It lets one computer join, and it is free.</p>
+      <div class="field">
+        <label for="ask-name">Name or handle</label>
+        <input id="ask-name" name="name" type="text" autocomplete="name" maxlength="60" dir="auto" required aria-describedby="ask-name-message">
+        <p id="ask-name-message" class="message" role="status"></p>
+      </div>
+      <div class="field">
+        <label for="ask-email">Email address</label>
+        <input id="ask-email" name="email" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required aria-describedby="ask-email-message">
+        <p id="ask-email-message" class="message" role="status"></p>
+      </div>
+      <fieldset class="groupbox">
+        <legend>If you like, tell us more</legend>
+        <div class="field">
+          <label for="ask-computer">Computer and memory</label>
+          <input id="ask-computer" name="computer" type="text" autocomplete="off" maxlength="120" dir="auto" placeholder="A Mac mini with 16 GB">
+        </div>
+        <div class="field">
+          <label for="ask-model">Model and program</label>
+          <input id="ask-model" name="model" type="text" autocomplete="off" maxlength="120" dir="auto" placeholder="Gemma in Ollama, or not yet">
+        </div>
+        <div class="field">
+          <label for="ask-box">Box name you would like</label>
+          <input id="ask-box" name="box" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32" dir="auto">
+        </div>
+        <div class="field">
+          <label for="ask-heard">Where did you hear of us?</label>
+          <input id="ask-heard" name="heard" type="text" autocomplete="off" maxlength="200" dir="auto">
+        </div>
+        <div class="field wide">
+          <label for="ask-message">Message</label>
+          <textarea id="ask-message" name="message" rows="2" maxlength="1000" dir="auto"></textarea>
+        </div>
+      </fieldset>
+      <div class="visually-hidden" aria-hidden="true"><label for="ask-website">Leave this empty</label><input id="ask-website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+      <p class="hint">This goes by email to our sysop team, who use it to answer you. The site keeps no copy. <a href="/security#invite-requests">What happens with it</a></p>
+      <div class="acts"><button type="submit" class="btn go" id="ask-send">Send the request</button><span>or write to <span class="mail">{{computeInbox}}</span></span></div>
+    </form>
+    <div id="ask-sent" hidden>
+      <h3 tabindex="-1">Your request is on its way to our sysop team</h3>
+      <p>A person reads it. The code comes by email to <b id="ask-to"></b>. If that address has a mistake, correct it and send the request again.</p>
+      <p>What you can do meanwhile:</p>
+      <ul role="list">
+        <li>Get a model running on your computer, in Ollama, LM Studio, vLLM or llama.cpp.</li>
+        <li>Try Public AI. You need no code for it.</li>
+      </ul>
+      <div class="acts"><a class="btn go" href="/messenger">Try Public AI</a><button type="button" class="btn" data-ask-again>Correct the address</button><button type="button" class="btn" data-ask-close>Close</button></div>
+    </div>
+    <div id="ask-letter" data-to="{{computeInbox}}" hidden>
+      <h3 tabindex="-1">Please send it by email</h3>
+      <p id="ask-why"></p>
+      <p>What you typed is in the email already.</p>
+      <p class="hint" role="status" data-guard hidden>There is a key in your message. We leave it out of what you send.</p>
+      <div class="acts"><a class="btn go" data-mail href="mailto:{{computeInbox}}?subject=Community%20Tokens%20invite%20request">Open in email app</a><button type="button" class="btn" data-take="letter">Copy the message</button><button type="button" class="btn" data-ask-again>Back to the form</button></div>
+      <p role="status" data-told></p>
+      <p>If your email app does not open, copy the message and send it from wherever you read your email, to this address:</p>
+      <p class="acts"><b class="mail" data-address>{{computeInbox}}</b><button type="button" class="btn" data-take="address">Copy the address</button></p>
+    </div>
+  </div>
+</dialog>
+{{end}}

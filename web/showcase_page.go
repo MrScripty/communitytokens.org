@@ -121,6 +121,10 @@ type Shelf struct {
 	// Joining is the badge that a computer receives which joins now. The landing page offers it, and has no such
 	// line when this is nil.
 	Joining *Joining
+
+	// Requests says that the landing page has the form with which somebody asks for an invite code. Without it
+	// the three ways to ask open an email.
+	Requests bool
 }
 
 // shelfPage is how many boxes of other makers one page holds. Plain links lead to the rest.

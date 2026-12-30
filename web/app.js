@@ -15,7 +15,7 @@
   // be a box's name goes there, but for the parts of this page that links lead to. Any other id on the page
   // is one that a box may have for a name.
   const PARTS = ["main", "network-window", "games-title", "community-showcase", "the-heroes", "how-it-works", "share-your-computer", "get-an-api-key",
-    "update-agent", "join-the-community", "compute-community-centre"];
+    "update-agent", "request-an-invite", "join-the-community", "compute-community-centre"];
   function followBox() {
     let name = "";
     try {
