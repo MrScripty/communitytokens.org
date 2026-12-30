@@ -2,6 +2,7 @@ package browser
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -252,7 +253,7 @@ func TestFAQLimitsHere(t *testing.T) {
 	p := newTab(t, viewport{name: "faq-limits", width: 1440, height: 900, scale: 1})
 	openShowcase(p, s.origin+"/faq#limits")
 	p.wait("the line with the limits", `!document.querySelector("#limits [data-rate-line]").hidden`, 5*time.Second)
-	want := run(p, "the limits of this gateway", chromedp.Evaluate[string](`fetch("/api/site").then((r) => r.json()).then((d) => "On this gateway each key allows " +
+	want := run(p, "the limits of this gateway", chromedp.Evaluate[string](`fetch("/api/site").then((r) => r.json()).then((d) => "On this gateway that is " +
 		d.rate_per_minute.toLocaleString("en-CA") + " calls a minute and " + d.rate_per_day.toLocaleString("en-CA") + " a day.")`, chromedp.EvalAwaitPromise))
 	if got := p.text("#limits [data-rate-line]"); got != want {
 		t.Errorf("the page says %q, want %q", got, want)
@@ -286,6 +287,9 @@ func TestFAQWithoutScripts(t *testing.T) {
 			}
 			if got := eval[[]string](p, "buttons that need a script", `[...document.querySelectorAll("button, input, .hash")].filter((b) => b.checkVisibility() && !b.hasAttribute("popovertarget")).map((b) => b.getAttribute("aria-label") || b.textContent.trim())`); len(got) > 0 {
 				t.Errorf("without scripts the page shows %q, which do nothing", got)
+			}
+			if got := p.text("#limits .short"); !regexp.MustCompile(`On this gateway that is [\d,]+ calls a minute and [\d,]+ a day\.`).MatchString(got) {
+				t.Errorf("without scripts the answer on limits reads %q", got)
 			}
 			p.do("tell me more", chromedp.Click(chromedp.CSS("#power summary")))
 			settles(p, "the longer answer", `document.querySelector("#power .more").checkVisibility()`)
