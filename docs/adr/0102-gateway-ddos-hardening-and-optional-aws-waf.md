@@ -7,85 +7,76 @@ Proposed.
 ## Context
 
 Each Community Tokens gateway runs Caddy in front of `ct-gateway` on one Linux host (an EC2 `t4g.small` on AWS, or any
-Linux host under #493). Per-endpoint limits already guard `/v1`, `/mcp`, `/api/keys`, `/api/enroll`, `/api/invites`,
-`/api/presence`, `/api/showcase/entries`, `/api/desk` and room writes. Four gaps remained at the edge, web server and
-kernel layers:
+Linux host under #493). Limits of their own guard `/v1`, `/mcp`, `/api/keys`, enrollment, invites, presence, showcase
+entries, the desk and the rooms. Four gaps remained (#512):
 
-1. `deploy/Caddyfile` set neither `servers` timeouts (`read_header`, `idle`) nor `max_header_size`, leaving the TLS
-   front open to slow-header connections and oversized request headers.
-2. `ct-gateway` left `MaxHeaderBytes` at Go's 1 MiB default, capped zero concurrent public TCP connections, and placed
-   zero per-address flood ceiling on unauthenticated reads, binary downloads (`/dl/*`, `/install.sh`) or WebSocket
-   handshakes (`/agent/connect`, `/agent/browser`, `/exec/connect`).
-3. `clientIP` trusted loopback alone and took the final `X-Forwarded-For` entry. Placing an Application Load Balancer
-   (ALB), AWS WAF or external reverse proxy in front of Caddy made every caller appear under the proxy's address.
-4. `deploy/remote.sh` installed zero kernel `sysctl` tuning for SYN cookies, listen backlogs, socket orphans or ICMP
-   redirect rejection.
+1. Caddy had no header limit of its own, and an idle or a slow connection had Caddy's default times.
+2. `ct-gateway` took headers of 1 MiB, had no ceiling on open connections or on the time a body takes, and none on the
+   requests of one address for public reads, downloads and WebSocket handshakes.
+3. `clientIP` took the last `X-Forwarded-For` entry alone. With a load balancer or another proxy in front of Caddy,
+   every caller would have the proxy's address.
+4. The deploy set no kernel settings for a flood of connections.
 
-On AWS, Shield Standard is already active at \$0 on Elastic IPs and Route 53. AWS WAF cannot attach directly to an EC2
-instance: it requires an ALB or CloudFront in front of the host, adding monthly AWS cost and AWS-specific resources.
-Per #493, a gateway must remain portable to non-AWS hosts, so AWS WAF stays strictly optional beside portable host and
-gateway hardening.
+People share addresses. A café, a school or a meetup is one address, and so is a server that hosts apps. A first visit to
+the landing page takes about 90 requests, 83 of them for files, and an open dashboard asks 180 times a minute. So a
+limit that counts every request alike either stops a room full of guests or stops nobody.
+
+AWS WAF cannot attach to an EC2 instance: it takes a load balancer or CloudFront in front. Per #493 a gateway stays
+portable, so AWS WAF is an option beside what every host gets.
 
 ## Decision
 
-- **Caddy edge hardening (`deploy/Caddyfile`).** The global `servers` block sets `read_header 10s`, `idle 120s` and
-  `max_header_size 64KiB`. `read_body` stays unset so 10 MiB uploads and long-lived WebSocket upgrades are untouched.
-  Two optional glob imports (`/etc/caddy/trusted-proxies.conf*` inside `servers`, `/etc/caddy/edge-proxy.conf*` at the
-  bottom) allow an operator to attach an external reverse proxy or AWS ALB without modifying `/etc/caddy/Caddyfile`,
-  which deploys replace.
-- **Gateway server limits and trusted proxies (`cmd/ct-gateway/main.go`, `internal/gateway/hardening.go`).** Both HTTP
-  listeners tighten `MaxHeaderBytes` to 64 KiB while leaving `WriteTimeout` at zero for streamed answers. The public
-  listener caps concurrent TCP connections through `--max-conns` (default 4096; `0` disables the cap). `--trusted-proxies`
-  (and `CT_TRUSTED_PROXIES`, loaded optionally via `EnvironmentFile=-/etc/ct/gateway.env` in `deploy/ct-gateway.service`)
-  names CIDR blocks or IP addresses that `clientIP` peels off `X-Forwarded-For` from right to left behind Caddy, while
-  ignoring spoofed leftmost entries and untrusted peers.
-- **Bounded-memory per-IP flood limits (`internal/gateway/hardening.go`).** `Gateway.ServeHTTP` enforces an O(1) LRU
-  token-bucket limiter capped at 16,384 tracked addresses so a high-cardinality flood cannot exhaust memory on a 2 GiB
-  host:
-  - General public requests: 600/minute per address by default, adjusted live with `ct-gateway admin ip-rate`
-    (10 to 60,000/minute, or `--clear`).
-  - Binary downloads (`/dl/*`): 60/minute per address (allowing a shared workshop network to install `ct-agent`
-    simultaneously while capping single-address bandwidth abuse).
-  - WebSocket handshakes (`/agent/connect`, `/agent/browser`, `/exec/connect`): 60/minute per address (burst 20).
-  The internal TLS-ask listener (`127.0.0.1:8081`) sits outside this limiter.
-- **Portable kernel `sysctl` hardening (`deploy/ct-hardening.sysctl`).** Uploaded by `deploy/deploy.sh` and installed to
-  `/etc/sysctl.d/99-ct-hardening.conf` by `deploy/remote.sh` (with rollback support). Enables SYN cookies, enlarges SYN
-  and listen backlogs to 4096, trims `tcp_synack_retries` to 2 and `tcp_fin_timeout` to 15, enables RFC 1337 TIME_WAIT
-  assassination protection, caps socket orphans at 8192, uses loose reverse-path filtering (`rp_filter = 2`) for
-  multi-homed bare-metal safety, and drops ICMP redirects and source routes.
-- **Opt-in AWS WAF and regional ALB (`deploy/aws/create-waf.sh`).** Provisions an idempotent regional AWS WAFv2 WebACL
-  and internet-facing ALB in the gateway's own AWS region (preserving ADR 0062 regional isolation) with an ACM wildcard
-  certificate (`<domain>` and `*.<domain>`):
-  - WAF rules: per-IP rate-based rule (default 2,000 requests per 5 minutes), `AWSManagedRulesAmazonIpReputationList`,
-    `AWSManagedRulesKnownBadInputsRuleSet`, and `AWSManagedRulesCommonRuleSet` with `SizeRestrictions_BODY` overridden to
-    `Count` so 10 MiB transcription and showcase uploads pass through.
-  - Zero-PII logging: every rule and the WebACL itself set `SampledRequestsEnabled=false` so AWS WAF never retains
-    sampled `Authorization` headers, cookies or request bodies.
-  - ALB sets `idle_timeout.timeout_seconds=600`, `routing.http.drop_invalid_header_fields.enabled=true` and
-    `routing.http.xff_header_processing.mode=append`, forwards HTTPS:443 to Caddy's VPC-only `:8088` listener, and
-    forwards `/.well-known/acme-challenge/*` on HTTP:80 to Caddy so local certificate renewal continues.
-  - Explicit lifecycle flags: `--dry-run`, `--cutover` (refused until ACM cert is `ISSUED`), `--lock-origin` (revokes
-    public 80/443 on the EC2 security group while leaving SSH port 22 untouched per ADR 0073), `--direct` (rollback to
-    Elastic IP and direct Caddy) and `--status`. Route 53 writes pass through `change_dns`, guarding the hub's records
-    against regional target runs.
+- **Each network address has 6,000 calls a minute, and a minute's worth when it comes back.** A request to the API, to a
+  box or to a page that is written for the visitor is one call. A file of the site's pages is a tenth of one, since it
+  comes out of memory, and a program to download is 20. A flood of files alone ends at 60,000 a minute. A program is
+  whatever lies under `/dl/`, and the 7 MB model runner of a shared browser tab. `ct-gateway admin ip-rate` sets the 6,000
+  live, from 10 to 60,000. There is one bucket for each address, in a table of 16,384.
+- **What another site's page sees.** The question that a browser asks before a call from another site (`OPTIONS`) is free,
+  since its answer is as cheap as a refusal and a refusal would end the call. A 429 carries the CORS headers of the answer
+  (ADR 0065, ADR 0060), so a web app can read `Retry-After`.
+- **An address is an IPv4 address or an IPv6 network of 64 bits**, for this limit and for every other limit per address: a
+  provider hands a customer all of one. The keys and the showcase entries keep it in this form too.
+- **An address has at most 1,024 requests open**: agents, shared tabs, room streams and answers, each while it lasts. The
+  public listener takes 8,192 connections (`--max-conns`) and closes the next one at once, so Caddy answers 502 and nobody
+  waits. One address cannot fill them.
+- **A body has a minute to arrive, and a second more for each 8 KiB that came.** The largest upload, 10 MiB, may take 21
+  minutes. The rest of a body that nobody wants has 2 seconds.
+- **Trusted proxies.** `--trusted-proxies`, or `CT_TRUSTED_PROXIES` in the optional `/etc/ct/gateway.env`, names the
+  proxies in front of Caddy. Read from the right, the first entry of `X-Forwarded-For` that is no trusted proxy is the
+  caller. A network of everybody (`/0`) is refused, since a caller could then name any address. The journal says once when
+  callers arrive under a proxy's or a private address.
+- **Caddy** gives a request's headers 30 s and 64 KiB, and an idle connection 120 s. The 30 s are also the TLS
+  handshake's, in which the first visitor to a new box waits for its certificate. Two drop-ins, `trusted-proxies*.conf`
+  and `edge-proxy*.conf` in `/etc/caddy`, name a proxy in front and open a listener for it. Deploys leave them alone.
+- **Kernel settings** (`deploy/ct-hardening.sysctl`): SYN cookies, longer queues, fewer SYN-ACK retries, a shorter FIN
+  timeout, and no source routes or ICMP redirects. A deploy applies them and a rollback puts the earlier ones back.
+- **AWS WAF by choice** (`deploy/aws/create-waf.sh`): a regional load balancer with a WebACL in front of Caddy. Its rules
+  on bodies and on a missing User-Agent count and block nothing, since a prompt may hold HTML, a path or an address and a
+  small program names no agent. Its limit for each address is 60,000 requests in 5 minutes, above the gateway's own. Every
+  rule leaves sampling off. `--direct` leads DNS back to the server at any moment. Deploys then go to `ssh.DOMAIN`, a name that
+  stays with the server.
 
 ## Consequences
 
-- Every gateway (AWS or bare metal) gains edge timeouts, 64 KiB header caps, a 4,096-connection cap, bounded-memory
-  per-IP flood limits and kernel SYN-flood hardening on the next deploy at \$0 extra cost.
-- An operator who wants edge volumetric and managed-rule filtering on AWS can enable it per gateway with
-  `deploy/aws/create-waf.sh` and roll back to direct Elastic IP routing with `--direct`.
-- Enabling AWS WAF adds ongoing AWS charges (regional ALB, WAFv2 WebACL, rule groups and data processing) and places
-  TLS termination for public visitors at ACM instead of Caddy's on-demand Let's Encrypt store.
-- Operators behind a shared venue network can raise `admin ip-rate` live alongside `admin key-rate` before a meetup.
+- 100 people who open the landing page within two minutes behind one address, and stay, are all served
+  (`TestVenueArrives`). So are 30 open dashboards, 200 computers that come back at once after a deploy, and 100 installs.
+- A call with a key counts against its address too. The key's own limit, 120 a minute by default, is met first by up to 50
+  keys at full use behind one address. A key whose limit the operator raises above 6,000 needs a higher `ip-rate`.
+- More than about 30 dashboards that stay open behind one address need a higher `ip-rate`:
+  [operations.md](../operations.md), "Before a meetup".
+- A flood from many addresses still reaches the host. The limits keep each address small, and the cap keeps the gateway
+  within its memory.
+- A box cannot be called `ssh`.
+- AWS WAF adds monthly AWS charges, and TLS for visitors then ends at Amazon.
 
 ## Options turned down
 
-- **CloudFront in front of EC2.** CloudFront's default origin response timeout (30 s, capped at 60 s without a quota
-  increase) conflicts with 10-minute streamed chat answers and long-lived SSE connections, and routes regional gateways
-  through global edge configuration instead of keeping each region self-contained (ADR 0062).
-- **Mandatory AWS WAF for every gateway.** Violates #493's portability rule and imposes recurring AWS costs on
-  volunteer-run community gateways.
-- **Unbounded in-memory per-IP maps.** A distributed flood across hundreds of thousands of source addresses would
-  exhaust the 2 GiB memory of a `t4g.small` instance before the limiter helped.
-
+- **Every request counts one, 600 a minute.** Of 30 people who opened the landing page within a minute, 10 got a whole
+  page.
+- **A limit of its own for WebSocket handshakes.** With a burst of 20, the last of 200 computers behind one address came
+  back four and a half minutes after a deploy. A handshake costs the gateway what any call does.
+- **A listener that waits at its cap.** The kernel has accepted the connection by then, so a visitor hangs without an
+  answer.
+- **CloudFront in front of EC2.** Its origin response timeout, 60 s at most without a quota increase, ends streamed answers
+  of ten minutes, and it leads the regions through a global configuration (ADR 0062).
+- **AWS WAF for every gateway.** It breaks the portability of #493 and costs a volunteer's gateway money every month.

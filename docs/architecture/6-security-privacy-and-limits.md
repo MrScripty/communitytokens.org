@@ -378,24 +378,26 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Ledger and totals | rows and totals of a disabled box are left out | `internal/store/store.go:1199-1201`, `:1237-1241` |
 | `/api/stats` | computed at most once every 2 s | `internal/gateway/api.go:45` |
 | Card totals | read at most once every 2 s | `internal/gateway/api.go:46` |
-| General public request flood limit | 600 requests a minute per client address, adjustable live via `admin ip-rate` (10 to 60,000, or `--clear`); bounded-memory LRU table of at most 16,384 tracked addresses (ADR 0102) | `internal/gateway/hardening.go`, `internal/gateway/admin.go` |
-| Binary downloads (`/dl/*`) | 60 requests a minute per client address | `internal/gateway/hardening.go` |
-| WebSocket handshakes (`/agent/connect`, `/agent/browser`, `/exec/connect`) | 60 handshakes a minute per client address (burst 20) | `internal/gateway/hardening.go` |
+| Calls of a network address, all hosts together | 6,000 a minute, and a minute's worth when it comes back; the next gets 429 `rate limit exceeded` with `Retry-After`. A file of the site's pages costs a tenth of a call, a program (`/dl/*` and the model runner of a shared tab) 20, and the question a browser asks before another site's call nothing. `admin ip-rate` sets it live, 10 to 60,000 (ADR 0102) | `internal/gateway/hardening.go`, `internal/gateway/admin.go` |
+| Requests that a network address has open | 1,024, agents, shared tabs, room streams and answers included; the next gets 429 with `Retry-After: 10` | `internal/gateway/hardening.go` |
+| What counts as one address | an IPv4 address, or an IPv6 network of 64 bits, for every limit per client address | `clientNetwork`, `internal/gateway/hardening.go` |
+| Addresses remembered | 16,384; the one that has been away longest makes room | `internal/gateway/hardening.go` |
 
 ### The gateway's web server and host
 
 | Limit | Value | Where in the code |
 |---|---|---|
-| Request header read | 10 s at both Caddy and `ct-gateway` | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
+| Request header read | 30 s at Caddy, the TLS handshake and a new box's certificate included; 10 s at `ct-gateway` | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
+| Request body | a minute to arrive, and a second more for each 8 KiB that came; then 408, or 400 on a call to a box. A showcase entry has a minute | `pacedBody`, `internal/gateway/hardening.go` |
 | Request header size | 64 KiB (`max_header_size 64KiB` at Caddy, `MaxHeaderBytes` 64 KiB at `ct-gateway`) | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
-| Idle connection | 120 s at both Caddy and `ct-gateway` | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
-| Concurrent public TCP connections | 4,096 by default (`--max-conns`, `0` disables the cap) | `cmd/ct-gateway/main.go` |
-| Trusted proxy CIDRs | none by default; `--trusted-proxies` or `CT_TRUSTED_PROXIES` (from optional `/etc/ct/gateway.env`) peels trusted edge hops right to left off `X-Forwarded-For` behind Caddy | `cmd/ct-gateway/main.go`; `internal/gateway/hardening.go`; `deploy/ct-gateway.service` |
+| Idle connection | 120 s at both Caddy and `ct-gateway`; 11 minutes on the listener for a proxy in front | `deploy/Caddyfile`; `cmd/ct-gateway/main.go` |
+| Connections from Caddy to `ct-gateway` | 8,192 (`--max-conns`, `0` for as many as come); the next is closed at once, and Caddy answers 502 | `cmd/ct-gateway/main.go` |
+| Trusted proxies in front of Caddy | none by default; `--trusted-proxies`, or `CT_TRUSTED_PROXIES` from the optional `/etc/ct/gateway.env`. The first `X-Forwarded-For` entry from the right that is no trusted proxy is the caller | `cmd/ct-gateway/main.go`; `clientIP`, `internal/gateway/hardening.go` |
 | Write timeout | unset on the server, so a relayed answer can stream for the full 10-minute call limit; the relay sets a 30 s deadline for each write itself | `cmd/ct-gateway/main.go`; `internal/gateway/proxy.go:563-585` |
 | Shutdown | agent connections close first, so calls still relaying end with "box went offline" and the ledger records 503; the listeners then wait up to 15 s for handlers to return and write their ledger rows; systemd stops the unit after 20 s | `cmd/ct-gateway/main.go`; `internal/gateway/hub.go:121-129`, `internal/gateway/wsconn.go:92-108`; `internal/gateway/proxy.go:213-214`; `deploy/ct-gateway.service` |
-| Kernel TCP hardening | SYN cookies enabled, SYN and listen backlogs 4096, `tcp_synack_retries=2`, `tcp_fin_timeout=15`, `tcp_max_orphans=8192`, `tcp_rfc1337=1`, loose `rp_filter=2`, redirects and source routes off | `deploy/ct-hardening.sysctl`; `deploy/remote.sh` |
+| Kernel settings | SYN cookies, SYN and listen queues of 4096, `tcp_synack_retries=2`, `tcp_fin_timeout=15`, `tcp_rfc1337=1`, redirects and source routes off | `deploy/ct-hardening.sysctl`; `deploy/remote.sh` |
 | Open ports | TCP 80 and 443 to every address (or restricted to the ALB security group when optional AWS WAF origin lockdown is active); TCP 22 to the operator's address | `deploy/aws/create-infra.sh:218-220`; `deploy/aws/create-waf.sh` |
-| Optional AWS WAF | Regional ALB + AWS WAFv2 WebACL with rate-based rule (default 2,000/5 min), IP reputation, bad inputs and common rule set (`SizeRestrictions_BODY` set to `Count`), with `SampledRequestsEnabled=false` so keys and headers stay out of AWS logs (ADR 0102) | `deploy/aws/create-waf.sh` |
+| Optional AWS WAF | a regional load balancer with a WebACL: 60,000 requests in 5 minutes for each IP address, IP reputation, bad inputs and the common rule set. The rules on bodies and on a missing User-Agent count and block nothing, and `SampledRequestsEnabled=false` keeps keys and headers out of AWS logs (ADR 0102) | `deploy/aws/create-waf.sh` |
 | HTTP versions at Caddy | HTTP/1.1 and HTTP/2 | `deploy/Caddyfile` |
 | Box certificates | issued for names the internal listener approves; Let's Encrypt's limits count per registered domain, which every city's gateway shares | `deploy/Caddyfile`; `internal/gateway/api.go` |
 | Gateway network | loopback alone; binds TCP 8080 and 8081 | `deploy/ct-gateway.service` |

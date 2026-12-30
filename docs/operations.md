@@ -1658,82 +1658,88 @@ lines too.
 
 ## DDoS protection and AWS WAF
 
-Every gateway carries portable host and server hardening on both AWS and
-non-AWS servers at \$0 extra cost, plus an opt-in AWS WAF layer in front of an
-AWS gateway (ADR 0102).
+Every gateway, on AWS or elsewhere, has the limits below from its next deploy on. An AWS gateway can have AWS WAF in
+front as well (ADR 0102).
 
-### Built-in host and gateway hardening
+### What every gateway has
 
-These guards apply automatically on every deploy:
+- **`ct-gateway`**: each network address has 6,000 calls a minute. A page's file costs a tenth of a call and a download
+  20. An address has at most 1,024 requests open, a body has a minute to arrive and more when it is long, and the gateway
+  takes 8,192 connections (`--max-conns`).
+- **Caddy (`deploy/Caddyfile`)**: 30 s and 64 KiB for a request's headers, 120 s for an idle connection.
+- **Linux (`deploy/ct-hardening.sysctl`)**: `deploy/remote.sh` installs it as `/etc/sysctl.d/99-ct-hardening.conf`: SYN
+  cookies, longer queues, shorter waits for connections that go nowhere. A rollback puts the earlier file back, or takes
+  the file away when the earlier release has none. What it had set then stays until the computer restarts.
+- **AWS Shield Standard**: at no cost on Elastic IPs and Route 53.
 
-- **Caddy (`deploy/Caddyfile`)**: `read_header 10s`, `idle 120s` and
-  `max_header_size 64KiB`.
-- **`ct-gateway`**: `MaxHeaderBytes` 64 KiB, a 4,096 concurrent public TCP
-  connection cap (`--max-conns`), and bounded-memory (16,384-entry LRU) per-IP
-  flood limits: 600 public requests a minute, 60 downloads a minute
-  on `/dl/*`, and 60 WebSocket handshakes a minute
-  on `/agent/connect`, `/agent/browser` and `/exec/connect` (burst 20).
-- **Linux kernel (`deploy/ct-hardening.sysctl`)**: installed as
-  `/etc/sysctl.d/99-ct-hardening.conf` by `deploy/remote.sh` (SYN cookies,
-  4096 listen and SYN backlogs, shorter SYN-ACK retries and FIN timeout, orphan
-  cap, RFC 1337 TIME_WAIT guard, loose reverse-path filtering, redirects off).
-- **AWS Shield Standard**: active automatically at \$0 on EC2 Elastic IPs and
-  Route 53.
+An IPv6 network of 64 bits counts as one address, here and in every other limit per address.
 
-### Adjusting per-address flood limits live
+### During a flood
 
-During a volumetric flood from a few addresses, tighten the per-address request
-ceiling live without restarting `ct-gateway`:
+When it comes from a few addresses, lower the limit. It applies within two seconds:
 
 ```
-deploy/admin.sh ip-rate 120
+deploy/admin.sh ip-rate 600
 ```
 
-Before a large meetup behind shared venue Wi-Fi, raise it alongside `key-rate`,
-then clear it back to the 600/minute default afterward:
+A visitor still gets the whole site under 600. An open dashboard asks 180 times a minute, so four of them behind one
+address meet 429. Go back afterwards:
 
 ```
-deploy/admin.sh ip-rate 2400
 deploy/admin.sh ip-rate --clear
 ```
 
-Pass `--target frankfurt` or `--target singapore` before `ip-rate` for a
-regional gateway.
+Put `--target frankfurt` or `--target singapore` before `ip-rate` for a regional gateway. A flood that carries keys has its
+own section: "A key that floods the boxes".
 
-### Enabling opt-in AWS WAF (regional ALB + AWS WAFv2)
+### Before a meetup
 
-AWS WAF cannot attach directly to an EC2 instance. `deploy/aws/create-waf.sh`
-puts a regional Application Load Balancer and AWS WAFv2 WebACL in front of
-Caddy in the gateway's own region. Every WAF rule sets
-`SampledRequestsEnabled=false` so AWS never records sampled `Authorization`
-headers or cookies, and `SizeRestrictions_BODY` is set to `Count` so 10 MiB
-audio transcription and showcase uploads pass through.
+The default holds 100 people who arrive within two minutes behind one Wi-Fi, 100 installs of `ct-agent`, or 30 open
+dashboards. Raise the limit when you expect more: 200 for each dashboard that stays open, 75 for each other visitor.
+For 60 dashboards:
 
-1. Preview every AWS change first (add `--target NAME` for Frankfurt or
-   Singapore, and `--rate-limit N` to adjust the 5-minute per-IP threshold from
-   its 2,000 default):
+```
+deploy/admin.sh ip-rate 12000
+```
+
+`key-rate` is a limit of its own: 5 keys an hour from one address unless it is raised. Raise it when guests make their own
+keys. Afterwards set both back:
+
+```
+deploy/admin.sh ip-rate --clear
+deploy/admin.sh key-rate 5
+```
+
+### Putting AWS WAF in front (a regional load balancer)
+
+`deploy/aws/create-waf.sh` puts an Application Load Balancer with an AWS WAFv2 WebACL in front of Caddy, in the gateway's
+own region. Nobody has run it against AWS yet: its test runs against a stub. Try it on a regional gateway first.
+
+The rules that read a body, and the one that wants a User-Agent, count and block nothing, since a prompt may hold HTML, a
+path or an address. Every rule leaves sampling off, so AWS keeps no `Authorization` header and no cookie.
+
+1. See what it would change (`--target NAME` for a regional gateway):
 
    ```
    AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --dry-run
    ```
 
-2. Create the ACM wildcard certificate, WAFv2 WebACL, ALB, target groups,
-   listeners and ALB-to-EC2 security group rules:
+2. Make the certificate, the WebACL, the load balancer and their rules. Visitors still go to the server itself:
 
    ```
    AWS_PROFILE=communitytokens deploy/aws/create-waf.sh
    ```
 
-   Note the `VPC CIDR` printed at the end (for example `172.31.0.0/16`). Traffic
-   still goes directly to the Elastic IP until step 5.
-3. On the gateway host over SSH, configure Caddy and `ct-gateway` to trust the
-   ALB's VPC CIDR and accept ALB traffic on TCP 8088 (these drop-ins survive
-   deploys):
+   The first run ends while Amazon checks the certificate's DNS records. Run it again once `--status` says `ISSUED`: it
+   adds the HTTPS listener and prints the `VPC CIDR`, for example `172.31.0.0/16`.
+3. Move SSH to the name `ssh.DOMAIN`, which the script pointed at the server. After step 6 the other names lead to the load
+   balancer, and that takes no SSH. In the target file (`deploy/aws/infra.env` for the hub) write
+   `SSH_HOST=ssh.DOMAIN`. In `deploy/aws/known_hosts` write the server's three lines once more under that name. Merge both,
+   and check that `deploy/deploy.sh --status` answers.
+4. On the host, name the load balancer to Caddy and to the gateway. Deploys leave these files alone:
 
-   - Write `trusted_proxies static <VPC_CIDR>` to
-     `/etc/caddy/trusted-proxies.conf`.
-   - Write the internal edge listener to `/etc/caddy/edge-proxy.conf` (using
-     the gateway's own domain for regional targets):
+   - `/etc/caddy/trusted-proxies.conf`: `trusted_proxies static <VPC_CIDR>`
+   - `/etc/caddy/edge-proxy.conf`, with the gateway's own domain:
 
      ```
      http://:8088 {
@@ -1745,46 +1751,48 @@ audio transcription and showcase uploads pass through.
      }
      ```
 
-   - Reload Caddy: `sudo systemctl reload caddy.service`.
-   - Write `CT_TRUSTED_PROXIES=<VPC_CIDR>` to `/etc/ct/gateway.env` (mode 0644)
-     and restart `ct-gateway`: `sudo systemctl restart ct-gateway.service`.
-4. Confirm the ACM certificate is `ISSUED` and target health is `healthy`:
+   - `/etc/ct/gateway.env` (mode 0644): `CT_TRUSTED_PROXIES=<VPC_CIDR>`
+
+   Then `sudo systemctl reload caddy.service` and `sudo systemctl restart ct-gateway.service`. A network that the gateway
+   cannot read stops it at its start, so look at once: `systemctl is-active ct-gateway.service` says `active`, or
+   `journalctl -u ct-gateway.service -n 5` names the mistake.
+5. Check that the certificate is `ISSUED` and the target is `healthy`:
 
    ```
    AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --status
    ```
 
-5. Switch Route 53 `<domain>` and `*.<domain>` ALIAS records to the ALB:
+6. Point DNS at the load balancer. The script refuses while `SSH_HOST` leads there too:
 
    ```
    AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --cutover
    ```
 
-6. Verify the site, dashboard, messenger and agent WebSocket reconnects over
-   HTTPS, then lock the EC2 security group so callers cannot bypass AWS WAF by
-   connecting directly to the Elastic IP (SSH port 22 is left untouched):
+7. Close ports 80 and 443 of the server to everybody else, once visits and agents are well. Port 22 stays as it is:
 
    ```
    AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --lock-origin
    ```
 
-### Rolling back to the direct Elastic IP
-
-To bypass the ALB and AWS WAF immediately and serve directly from Caddy again:
+### Going back to the direct address
 
 ```
 AWS_PROFILE=communitytokens deploy/aws/create-waf.sh --direct
 ```
 
-This restores public TCP 80 and 443 on the EC2 security group and switches
-Route 53 A records back to the gateway's Elastic IP (read from
-`ALLOCATION_ID`). Afterward, remove
-`/etc/caddy/trusted-proxies.conf`, `/etc/caddy/edge-proxy.conf` and
-`/etc/ct/gateway.env` on the host and reload Caddy and `ct-gateway`.
+It works at every step above. It opens ports 80 and 443 again and points DNS at the Elastic IP (`ALLOCATION_ID` in the
+target file). Afterwards remove `/etc/caddy/trusted-proxies.conf`, `/etc/caddy/edge-proxy.conf` and `/etc/ct/gateway.env`,
+reload Caddy and restart `ct-gateway`. Caddy renews a box's certificate when somebody visits, so after months behind the
+load balancer the first visit to each box waits some seconds for a new one.
 
-### Non-AWS reverse proxies
+Run `--direct` before a rollback to a release from before ADR 0102. Such a release knows no proxy in front, and
+`deploy.sh --rollback` stops while `/etc/caddy/edge-proxy.conf` is there.
 
-An operator running a gateway behind a non-AWS reverse proxy (such as HAProxy,
-nginx or Cloudflare Tunnel) uses the same host drop-ins from step 3 with that
-proxy's CIDR block in `/etc/caddy/trusted-proxies.conf` and
-`CT_TRUSTED_PROXIES` in `/etc/ct/gateway.env`.
+### Another proxy in front
+
+HAProxy, nginx, Cloudflare Tunnel or any other proxy takes the same files from step 4, with the proxy's network in
+`trusted-proxies.conf` and in `CT_TRUSTED_PROXIES`. Both have to name it. With one of them missing, every visitor has the
+proxy's address, and all share one limit. The gateway's journal says so once: "a caller has the address". A tunnel that
+runs on the gateway's own computer arrives from `127.0.0.1`, so name `127.0.0.1` in both.
+
+Name the proxy's own network and no more: whoever is inside it can give any address as a visitor's.

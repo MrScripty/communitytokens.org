@@ -353,8 +353,8 @@ func (o *openRequests) begin(network string) (done func()) {
 	}
 }
 
-// pacedBody moves the connection's read deadline on as bytes come, and takes it off with the last one: the server reads
-// on after the body to see whether the caller is still there, and a long answer must not end there.
+// pacedBody moves the connection's read deadline on as bytes come. With the last one the server takes it off, so a long
+// answer does not end there (TestBodyMustArrive).
 type pacedBody struct {
 	io.ReadCloser
 	conn    *http.ResponseController
@@ -371,7 +371,6 @@ func (b *pacedBody) Read(p []byte) (int, error) {
 		_ = b.conn.SetReadDeadline(b.due.Add(b.n * time.Second / bodyPace))
 	case errors.Is(err, io.EOF):
 		b.arrived = true
-		_ = b.conn.SetReadDeadline(time.Time{})
 	}
 	return n, err
 }
