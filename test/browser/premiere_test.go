@@ -239,12 +239,13 @@ func TestPremiereOpening(t *testing.T) {
 				if (wing && document.styleSheets.length && window.__seen.length < 20) window.__seen.push(getComputedStyle(wing).visibility + " " + getComputedStyle(words).opacity);
 				requestAnimationFrame(look);
 			})(); document.addEventListener("animationend", (e) => { if (e.animationName === "tube") window.__ended = performance.now() - window.__began; }, true);
-			document.addEventListener("animationstart", (e) => { if (e.animationName === "tube") window.__began = performance.now(); }, true);`)
+			(function begins() { const a = document.querySelector(".tubes") && document.querySelector(".tubes").getAnimations()[0]; if (a && a.currentTime > 0) window.__began = performance.now() - a.currentTime; else requestAnimationFrame(begins); })();`)
 			p.do("open", chromedp.Navigate(url))
 			p.wait("the first pictures", `window.__seen.length >= 5`, 10*time.Second)
 			if seen := eval[[]string](p, "the first pictures", `window.__seen`); slices.ContainsFunc(seen, func(v string) bool { return v != "visible 1" }) {
 				t.Errorf("the page begins with %q, want the closed doors in each picture", seen)
 			}
+			p.wait("the opening on its way", `window.__began > 0`, 5*time.Second)
 			if got := eval[premiereState](p, "the opening", premiereNow); !got.Play || got.Skip != "Skip" || got.Running < 20 {
 				t.Errorf("the opening is %+v", got)
 			}

@@ -22,7 +22,7 @@
         <div class="panel before" aria-hidden="true"><span>{{.Kind.Billed}}</span><b><bdi>{{.MadeBy}}</bdi></b></div>
       </div>
       <div class="door">
-        <div class="podium"><i class="beam"></i><i class="planks"></i><i class="drape"></i><i class="drape r"></i><img class="cover" src="{{.Cover}}" width="{{.CoverW}}" height="{{.CoverH}}" alt="The {{.Kind.Front}} of {{.Title}}"><i class="frill"></i></div>
+        <div class="podium"><i class="beam"></i><i class="planks"></i><i class="drape"></i><i class="drape r"></i><img class="cover" fetchpriority="high" src="{{.Cover}}" width="{{.CoverW}}" height="{{.CoverH}}" alt="The {{.Kind.Front}} of {{.Title}}"><i class="frill"></i></div>
         <div class="shine"></div><i class="wing"></i><i class="wing"></i><i class="wing"></i><i class="wing"></i>
       </div>
       <div class="booth" aria-hidden="true"><span class="office">Box office</span><div class="pane"><img class="machine" src="/img/figures/computer-mac.webp" alt=""><img class="off" src="/img/figures/room-plain-2-dark.webp" alt=""><img class="machine asleep" src="/img/figures/computer-mac-asleep.webp" alt=""></div><i class="sill"></i></div>
@@ -49,7 +49,7 @@
     <p class="ways">
       <a class="btn go" href="{{.Address}}" target="_blank" rel="noopener noreferrer nofollow"><span class="verb"><img src="/img/showcase/icon-{{.Kind.Sign}}.svg" width="26" height="26" alt=""><span>{{.Kind.Verb}}</span><span class="visually-hidden"> <bdi>{{.Title}}</bdi>, in a new tab</span><img class="out" src="/img/showcase/icon-out.svg" width="17" height="17" alt=""></span> <span class="sites">{{with .Host}}<span class="site">Opens {{template "host" .}}</span>{{end}}{{if .Paid}} <span class="site">Costs money</span>{{end}}</span></a>
       <button type="button" class="btn share needs-js" data-link="{{.Self}}">Copy the link</button>
-      <a class="btn share" href="{{.Page}}">More about it</a>
+      <a class="btn share" href="{{.Page}}">More about it<span class="visually-hidden">: <bdi>{{.Title}}</bdi></span></a>
     </p>
   </div>
 </main>

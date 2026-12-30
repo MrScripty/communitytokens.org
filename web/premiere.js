@@ -38,9 +38,43 @@
     name();
   }
 
+  // ---- The wait before the opening ----
+  // Its first picture stands still, by the class held, until the doors, the parade and the cover are there. On a slow
+  // line it goes on without them after WAIT, counted from the first picture that the visitor sees. So a tab that
+  // opens behind another one waits for the first look at it. Skip ends the wait too.
+  const WAIT = 3000; // milliseconds
+
+  function hold() {
+    const go = () => root.classList.remove("held");
+    const there = (img) => new Promise((done) => {
+      if (img.complete) {
+        done();
+      } else {
+        img.addEventListener("load", done);
+        img.addEventListener("error", done);
+      }
+    });
+    const seen = new Promise((done) => {
+      const look = () => document.visibilityState === "visible" && done();
+      document.addEventListener("visibilitychange", look);
+      look();
+    });
+    const doors = new Image(); // the sheet would ask for them last
+    doors.src = "/img/showcase/premiere-doors.webp";
+
+    root.classList.add("held");
+    seen.then(() => window.requestAnimationFrame(() => window.setTimeout(go, WAIT)));
+    document.addEventListener("DOMContentLoaded", () => {
+      Promise.all([seen, ...[doors, ...document.querySelectorAll(".cover, .over img")].map(there)]).then(go);
+    });
+  }
+
   root.classList.add("js");
   root.classList.toggle("still", paused());
-  root.classList.toggle("play", !calm.matches && !paused());
+  if (!calm.matches && !paused()) {
+    root.classList.add("play");
+    hold();
+  }
 
   // These listen from the first moment, also for a button that is still on its way.
   document.addEventListener("click", (e) => {
@@ -66,8 +100,7 @@
   });
   calm.addEventListener("change", end);
 
-  // The neon sign flickers once in the time of the whole opening, so its end is the end. A tab that opens in the
-  // background plays when somebody first looks at it, as its clock starts then.
+  // The neon sign flickers once in the time of the whole opening, so its end is the end.
   document.addEventListener("animationend", (e) => {
     if (e.animationName === "tube" && playing()) {
       end();

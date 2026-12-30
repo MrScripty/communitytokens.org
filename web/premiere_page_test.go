@@ -62,7 +62,7 @@ func TestPremierePage(t *testing.T) {
 	page := parsePage(t, "premiere.html", string(PremierePage(p)))
 	main := page.find(byTag("main"))[0]
 	want := "Premiere Moon Garden A game by Ada [The picture of Moon Garden] Plant by moonlight. Created with squared paper " +
-		"Play Moon Garden, in a new tab Opens tide.pool.example.org Copy the link More about it"
+		"Play Moon Garden, in a new tab Opens tide.pool.example.org Copy the link More about it: Moon Garden"
 	if got := heardIn(main); got != want {
 		t.Errorf("a screen reader hears\n%q\nwant\n%q", got, want)
 	}
@@ -160,8 +160,8 @@ func TestPremiereShowsTextAsTyped(t *testing.T) {
 	for _, n := range root.find(func(n *node) bool { return n.attr["onload"] != "" }) {
 		t.Errorf("<%s> took an onload from the text", n.tag)
 	}
-	if n := strings.Count(page, "<bdi>"+html.EscapeString(odd)+"</bdi>"); n != 6 { // the title and the maker twice, the line and the tools once
-		t.Errorf("the words of the maker stand apart from ours %d times, want 6", n)
+	if n := strings.Count(page, "<bdi>"+html.EscapeString(odd)+"</bdi>"); n != 7 { // the title three times and the maker twice, the line and the tools once
+		t.Errorf("the words of the maker stand apart from ours %d times, want 7", n)
 	}
 	if got := root.find(byTag("h1"))[0].textContent(); got != odd {
 		t.Errorf("the heading reads %q", got)
@@ -265,7 +265,7 @@ func TestPremiereStartsBeforeThePaint(t *testing.T) {
 	moves, _, _ = strings.Cut(moves, "@keyframes")
 	for _, m := range cssRule.FindAllStringSubmatch(moves, -1) {
 		sel := strings.TrimSpace(m[1])
-		if strings.Contains(m[2], "animation") && !strings.HasPrefix(sel, ".play ") && sel != ":root:not(.still) .lamps::after" {
+		if strings.Contains(m[2], "animation") && !strings.HasPrefix(sel, ".play ") && !strings.HasPrefix(sel, ".play.held ") && sel != ":root:not(.still) .lamps::after" {
 			t.Errorf("%s moves without the opening", sel)
 		}
 	}

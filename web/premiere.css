@@ -432,7 +432,7 @@
   top: 0;
   width: 25.2%;
   height: 100%;
-  background: url("/img/showcase/premiere-doors.webp") 0 0 / 100% 100%;
+  background: #7a2030 url("/img/showcase/premiere-doors.webp") 0 0 / 100% 100%; /* red while the picture is on its way */
   transform-origin: 0 50%;
   visibility: hidden;
 }
@@ -1399,6 +1399,10 @@
     animation: turns 1.4s steps(1) infinite;
   }
 
+  .play.held * {
+    animation-play-state: paused !important; /* the first picture waits for its files (premiere.js), and the lamps go on */
+  }
+
   .play .lamps::after {
     animation-duration: 0.5s !important;
   }
@@ -1655,7 +1659,7 @@
   }
 
   @keyframes pop {
-    0%, 76% { opacity: 0; transform: translateY(30%) scale(0.8); }
+    0%, 76% { opacity: 0; pointer-events: none; transform: translateY(30%) scale(0.8); } /* no press on what nobody sees */
     81% { opacity: 1; transform: scale(1.07); }
     85%, 100% { opacity: 1; transform: none; }
   }
