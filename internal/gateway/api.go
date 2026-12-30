@@ -276,11 +276,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(g.baseURL(), "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=300")
 	}
-	r, done := g.admit(w, r)
-	if r == nil {
-		return
+	if admitted, done := g.admit(w, r); admitted != nil {
+		defer done()
+		g.route(w, admitted)
 	}
-	defer done()
+}
+
+// route hands r to the host and the path it asks for.
+func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
 	if g.isDesk(r) {
 		g.theDesk().ServeHTTP(w, r)
 		return

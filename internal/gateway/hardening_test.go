@@ -591,7 +591,7 @@ func TestBodyMustArrive(t *testing.T) {
 	body := `{"accept":true` + strings.Repeat(" ", size-len(`{"accept":true}`)) + "}"
 	conn := startPost(t, e, size, body[:size/2])
 	for part := body[size/2:]; part != ""; part = part[size/8:] { // for twice the grace
-		time.Sleep(grace / 2)
+		pause(t.Context(), grace/2)
 		if _, err := conn.Write([]byte(part[:size/8])); err != nil {
 			t.Fatal(err)
 		}
@@ -607,9 +607,10 @@ func TestBodyMustArrive(t *testing.T) {
 		if _, err := io.ReadAll(r.Body); err != nil {
 			t.Error(err)
 		}
-		time.Sleep(2 * grace)
-		if err := r.Context().Err(); err != nil {
-			t.Errorf("an answer that takes longer than the body may: %v", err)
+		select {
+		case <-r.Context().Done():
+			t.Error("an answer that takes longer than the body may was called off")
+		case <-time.After(2 * grace):
 		}
 	}))
 	t.Cleanup(srv.Close)

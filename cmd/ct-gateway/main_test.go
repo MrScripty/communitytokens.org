@@ -599,14 +599,19 @@ func TestMaxConns(t *testing.T) {
 	go func() {
 		done <- serve(ctx, []string{"--db", filepath.Join(t.TempDir(), "ct.db"), "--listen", addr, "--internal-listen", "127.0.0.1:0", "--max-conns", "2"})
 	}()
-	t.Cleanup(func() { stop(); <-done })
+	t.Cleanup(func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("serve: %v", err)
+		}
+	})
 
 	// ask sends a request on a connection of its own and returns the answer's first line, "" for a closed connection.
 	ask := func() (net.Conn, string) {
 		t.Helper()
 		var d net.Dialer
 		var c net.Conn
-		for late := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		for late := time.Now().Add(10 * time.Second); ; <-time.After(20 * time.Millisecond) {
 			if c, err = d.DialContext(t.Context(), "tcp", addr); err == nil {
 				break
 			}
@@ -638,7 +643,7 @@ func TestMaxConns(t *testing.T) {
 		}
 	}
 	_ = first.Close()
-	for late := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for late := time.Now().Add(10 * time.Second); ; <-time.After(20 * time.Millisecond) {
 		if _, line = ask(); line == ok {
 			break
 		}

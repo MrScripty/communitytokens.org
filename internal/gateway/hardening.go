@@ -121,6 +121,9 @@ func (g *Gateway) clientNetwork(r *http.Request) string {
 	return ip
 }
 
+const sharedAddress = "a caller has the address %s, which is a proxy's or a private one: whoever arrives under it shares one limit. " +
+	"Name the proxy in front in CT_TRUSTED_PROXIES and in Caddy's trusted_proxies (docs/operations.md)"
+
 // clientIP is the address r came from. X-Forwarded-For counts when the connection comes from Caddy, which is on
 // loopback, or from a trusted proxy: read from the right, the first address that is no trusted proxy is the caller.
 // Whatever stands to the left of it the caller may have made up. Without such an address it is the last proxy.
@@ -150,8 +153,7 @@ func (g *Gateway) clientIP(r *http.Request) string {
 	}
 	if last.IsLoopback() || last.IsPrivate() || isTrustedProxy(last, g.trustedProxies) {
 		g.proxyNoticed.Do(func() {
-			log.Printf("a caller has the address %s, which is a proxy's or a private one: whoever arrives under it shares one limit. "+
-				"Name the proxy in front in CT_TRUSTED_PROXIES and in Caddy's trusted_proxies (docs/operations.md)", last)
+			log.Printf(sharedAddress, last) //nolint:gosec // G706: netip wrote the address, without a zone, so it holds digits, letters, dots and colons
 		})
 	}
 	return last.String()

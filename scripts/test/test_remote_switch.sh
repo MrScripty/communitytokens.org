@@ -768,7 +768,8 @@ live=$(readlink "${h}/opt/ct")
 printf 'http://:8088 {\n}\n' >"${h}/etc/caddy/edge-proxy.conf"
 mkdir -p "${h}/jobs/20261229T000007Z-rollback"
 on_host "${h}" "" job 20261229T000007Z-rollback rollback "${live}" || true
-if [[ "$(readlink "${h}/opt/ct")" = "${live}" ]] && grep -Fq "knows no proxy in front of Caddy" "${h}/out"; then
+after=$(readlink "${h}/opt/ct")
+if [[ "${after}" = "${live}" ]] && grep -Fq "knows no proxy in front of Caddy" "${h}/out"; then
 	pass "a rollback to a release that knows no proxy in front stops while there is one"
 else
 	fail "a rollback to a release that knows no proxy in front stops while there is one"
