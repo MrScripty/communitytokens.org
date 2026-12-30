@@ -490,6 +490,16 @@ html {
   position: absolute;
 }
 
+/* While the first figures are on their way, their word takes what room there is, so the bar keeps to one row, the map
+   to its height and what stands below to its place. */
+#net-status:not(.error, :empty) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .net-list summary {
   min-height: 24px;
   cursor: pointer;
@@ -3856,16 +3866,9 @@ a.gateway-option .gateway-name {
     display: block;
   }
 
-  /* While the first figures are on their way, their word takes what room there is, so the bar keeps to one row
-     and the map to its height. */
   #net-status:not(.error, :empty) {
     display: block;
-    flex: 1 1 0;
-    min-width: 0;
-    overflow: hidden;
     line-height: 1.75rem;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 
   .last-line:not(:has(> p:not(:empty, [hidden])))::before {

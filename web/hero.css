@@ -2,6 +2,14 @@
    computer, which begins in front of its window. cases.css draws the badges and stands before this sheet.
    --p is how large one pixel of a figure and its room is on the screen. */
 
+/* The shelf and the page of a hero come with the script. Until then the street waits below the first screen. Where
+   scripts are off it stands below the note that says so. */
+@media (scripting: enabled) {
+  #main {
+    min-height: 100svh;
+  }
+}
+
 /* ---- A room and who is in it, as rooms.js fills it ---- */
 
 .room {

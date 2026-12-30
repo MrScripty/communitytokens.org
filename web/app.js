@@ -135,11 +135,11 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
 
   const old = (what, at) => what + " did not load." + (at ? " What you see is from " + clock(at) + "." : " Trying again.");
 
-  // One poll reads the boxes, the figures and the activity. The activity has a line of its own for a
-  // read that failed, so the map's line waits for the first two alone.
+  // One poll reads the boxes, the figures, the activity and the gateway's name. The activity has a line of its own
+  // for a read that failed, and the name shows on the map as it comes, so the map's line waits for the first two alone.
   async function pollNetwork() {
-    const activity = pollActivity();
-    const [boxes, figures] = await Promise.all([pollBoxes(), pollFigures(), named ? null : readName()]);
+    const others = [pollActivity(), named ? null : readName()];
+    const [boxes, figures] = await Promise.all([pollBoxes(), pollFigures()]);
     let line = "";
     if (!boxes && !figures) {
       const at = readAt.boxes && readAt.figures ? new Date(Math.min(readAt.boxes, readAt.figures)) : null;
@@ -150,7 +150,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       line = old("The figures", readAt.figures);
     }
     say($("net-status"), line, line !== "");
-    await activity;
+    await Promise.all(others);
   }
 
   // ---- Recent activity ----

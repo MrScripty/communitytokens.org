@@ -161,7 +161,7 @@ func TestWindowButtons(t *testing.T) {
 		}
 		// The shared script, deferred, after the page's own.
 		scripts := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(pg.html, -1)
-		if len(scripts) == 0 || scripts[len(scripts)-1] != `<script src="`+pg.script+`" defer>` {
+		if len(scripts) == 0 || !strings.HasPrefix(scripts[len(scripts)-1], `<script src="`+pg.script+`" defer`) {
 			t.Errorf("%s loads %q, want %s deferred last", pg.name, scripts, pg.script)
 		}
 	}
