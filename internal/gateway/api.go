@@ -148,6 +148,8 @@ type Gateway struct {
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
 	trustedProxies    []netip.Prefix     // proxies in front of Caddy, whose word on who sent a request counts
 	flood             *floodTable        // the calls each network address has left (hardening.go)
+	open              openRequests       // the requests each network address has open (hardening.go)
+	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
 	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
 	ipRateAt          time.Time          // when it was last read
 	ipRateSet         atomic.Int64       // the calls a minute that an address has
@@ -179,6 +181,8 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		cover:             normalCover,
 		presenceRate:      newRateWindow(time.Minute),
 		flood:             newFloodTable(floodAddresses),
+		open:              openRequests{most: openPerNetwork},
+		bodyGrace:         bodyGrace,
 	}
 	g.ipRateSet.Store(DefaultIPRatePerMinute)
 	h.checkBadges = g.checkBadges
@@ -270,9 +274,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(g.baseURL(), "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=300")
 	}
-	if !g.admit(w, r) {
+	r, done := g.admit(w, r)
+	if r == nil {
 		return
 	}
+	defer done()
 	if g.isDesk(r) {
 		g.theDesk().ServeHTTP(w, r)
 		return

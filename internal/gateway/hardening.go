@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -31,6 +33,18 @@ const (
 	modelRunner = "/vendor/web-llm.js" // 7 MB, the one file of the site that is a program's size
 
 	floodAddresses = 16384 // addresses the table holds, about 2.5 MB
+
+	// openPerNetwork is how many requests a network may have open at once: its agents, shared tabs, room streams and
+	// answers, each for as long as it lasts. It is an eighth of serve's --max-conns.
+	openPerNetwork = 1024
+
+	// A body has bodyGrace to arrive, and a second more for each bodyPace bytes that came. At that pace the largest
+	// upload, 10 MiB, takes 21 minutes.
+	bodyGrace = time.Minute
+	bodyPace  = 8 << 10
+	bodyRest  = 2 * time.Second // for what is left of the body of a request that is answered already
+
+	openWait = 10 * time.Second // what Retry-After says to a network with too many requests open
 
 	settingIPRate = "ip_rate_per_minute"
 )
@@ -276,18 +290,30 @@ func (g *Gateway) costOf(r *http.Request) float64 {
 	return costCall
 }
 
-// admit answers 429 when r's address has spent its calls, and reports whether r may go on.
-func (g *Gateway) admit(w http.ResponseWriter, r *http.Request) bool {
-	wait := g.flood.spend(g.clientNetwork(r), g.now(), g.ipRateNow(context.WithoutCancel(r.Context())), g.costOf(r))
-	if wait == 0 {
-		return true
+// admit counts r. It answers 429 when r's network has spent its calls or has too many requests open, and returns nil;
+// otherwise it returns the request to go on with, and what to call when it is answered.
+func (g *Gateway) admit(w http.ResponseWriter, r *http.Request) (*http.Request, func()) {
+	cost := g.costOf(r)
+	if cost == 0 {
+		hurryBody(w, r)
+		return r, func() {}
 	}
+	network := g.clientNetwork(r)
+	wait := g.flood.spend(network, g.now(), g.ipRateNow(context.WithoutCancel(r.Context())), cost)
+	if wait == 0 {
+		if done := g.open.begin(network); done != nil {
+			r, end := g.paced(w, r)
+			return r, func() { end(); done() }
+		}
+		wait = openWait
+	}
+	hurryBody(w, r)
 	hd := w.Header()
 	hd.Set("Cache-Control", "no-store")
 	hd.Set("X-Content-Type-Options", "nosniff")
 	g.openToOtherSites(hd, r)
 	tooMany(w, wait, "rate limit exceeded: try again shortly")
-	return false
+	return nil, nil
 }
 
 // openToOtherSites lets a page of another site read a refusal where it may read the answer.
@@ -302,5 +328,81 @@ func (g *Gateway) openToOtherSites(hd http.Header, r *http.Request) {
 	case p == "/api/boxes":
 		hd.Set("Access-Control-Allow-Origin", "*")
 		hd.Set("Access-Control-Expose-Headers", "Retry-After")
+	}
+}
+
+// openRequests counts the requests that each network has open.
+type openRequests struct {
+	mu   sync.Mutex
+	most int
+	by   map[string]int
+}
+
+// begin counts a request until done is called. done is nil when the network has the most already.
+func (o *openRequests) begin(network string) (done func()) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.by[network] >= o.most {
+		return nil
+	}
+	if o.by == nil {
+		o.by = map[string]int{}
+	}
+	o.by[network]++
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if o.by[network]--; o.by[network] == 0 {
+			delete(o.by, network)
+		}
+	}
+}
+
+// pacedBody moves the connection's read deadline on as bytes come, and takes it off with the last one: the server reads
+// on after the body to see whether the caller is still there, and a long answer must not end there.
+type pacedBody struct {
+	io.ReadCloser
+	conn    *http.ResponseController
+	due     time.Time
+	n       time.Duration // bytes that came
+	arrived bool
+}
+
+func (b *pacedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n += time.Duration(n)
+	switch {
+	case err == nil:
+		_ = b.conn.SetReadDeadline(b.due.Add(b.n * time.Second / bodyPace))
+	case errors.Is(err, io.EOF):
+		b.arrived = true
+		_ = b.conn.SetReadDeadline(time.Time{})
+	}
+	return n, err
+}
+
+// paced gives the body of r its time to arrive, on the wall clock since the deadline is the connection's. The caller
+// calls end once r is answered. An error of SetReadDeadline means a connection that is gone, which the read reports, or a
+// test's recorder.
+func (g *Gateway) paced(w http.ResponseWriter, r *http.Request) (paced *http.Request, end func()) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return r, func() {}
+	}
+	b := &pacedBody{ReadCloser: r.Body, conn: http.NewResponseController(w), due: time.Now().Add(g.bodyGrace)}
+	_ = b.conn.SetReadDeadline(b.due)
+	r = r.WithContext(r.Context()) // the server looks at the body of its own request to end it
+	r.Body = b
+	return r, func() {
+		if !b.arrived {
+			hurryBody(w, r)
+		}
+	}
+}
+
+// hurryBody leaves the rest of a body that nobody wants a moment to arrive. The server reads it before it sends the
+// answer, so that the caller, who may be sending still, gets to read one.
+func hurryBody(w http.ResponseWriter, r *http.Request) {
+	if r.Body != nil && r.Body != http.NoBody {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyRest))
 	}
 }

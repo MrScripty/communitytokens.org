@@ -3,6 +3,8 @@ package gateway
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -434,6 +436,147 @@ func TestLimitsUseTheNetwork(t *testing.T) {
 	}
 }
 
+// TestOpenRequestsPerNetwork (ADR 0102): a network may have so many requests open, so one that holds its requests
+// open leaves the gateway to everybody else. The next one is refused before its body is read.
+func TestOpenRequestsPerNetwork(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, newFakeClock(), func(g *Gateway) { g.open.most = 3 })
+	post := func(addr string, body io.Reader) *http.Request {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "http://communitytokens.org/api/keys", body)
+		r.RemoteAddr = "127.0.0.1:1024"
+		r.Header.Set("X-Forwarded-For", addr)
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	hold := func(addr string) (end func()) {
+		body, sender := io.Pipe()
+		done := make(chan apiResp, 1)
+		go func() {
+			got := e.serve(post(addr, body))
+			_ = body.Close() // so that the write below fails when nobody reads it
+			done <- got
+		}()
+		if _, err := sender.Write([]byte("{")); err != nil { // returns once it is read
+			t.Fatalf("a request from %s: %v, %s", addr, err, (<-done).body)
+		}
+		return func() {
+			_ = sender.Close()
+			(<-done).want(t, http.StatusBadRequest)
+		}
+	}
+	ends := []func(){hold("2001:db8::1"), hold("2001:db8::2"), hold("2001:db8::3")}
+	unread := &bodyAfter{Reader: bytes.NewReader([]byte("{}")), first: func() { t.Error("a refused request's body was read") }}
+	got := e.serve(post("2001:db8::4", unread))
+	got.wantError(t, http.StatusTooManyRequests, "rate limit exceeded")
+	if got.hdr.Get("Retry-After") == "" {
+		t.Error("a refusal has no Retry-After")
+	}
+	e.serve(atHost(t, "GET", "communitytokens.org", "/api/site", "2001:db8:0:1::1")).want(t, http.StatusOK)
+	ends[0]()
+	ends[0] = hold("2001:db8::5")
+	for _, end := range ends {
+		end()
+	}
+	if n := len(e.gw.open.by); n != 0 {
+		t.Errorf("with every request answered the count holds %d networks", n)
+	}
+}
+
+// startPost opens a connection to the gateway and sends head, a request of POST /api/keys whose body is size bytes.
+func startPost(t *testing.T, e *gwEnv, size int, start string) net.Conn {
+	t.Helper()
+	var d net.Dialer
+	conn, err := d.DialContext(t.Context(), "tcp", e.srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(conn, "POST /api/keys HTTP/1.1\r\nHost: communitytokens.org\r\nContent-Type: application/json\r\n"+
+		"Content-Length: %d\r\n\r\n%s", size, start); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+// TestBodyMustArrive (ADR 0102): a body that comes a byte at a time ends after a while, one that comes at the pace of
+// a slow line arrives, and once it has arrived the answer may take as long as it likes.
+func TestBodyMustArrive(t *testing.T) {
+	t.Parallel()
+	const grace = 200 * time.Millisecond
+	e := newGatewayEnv(t, newFakeClock(), func(g *Gateway) { g.bodyGrace = grace })
+
+	trickle := startPost(t, e, 60000, "{")
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(grace / 10):
+				if _, err := trickle.Write([]byte(" ")); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	answer, _ := io.ReadAll(trickle) // to the end, so the gateway closed the connection
+	if !bytes.HasPrefix(answer, []byte("HTTP/1.1 408 ")) {
+		t.Errorf("a body that trickles: %q, want 408 and the end of the connection", answer)
+	}
+
+	const size = 48 << 10
+	body := `{"accept":true` + strings.Repeat(" ", size-len(`{"accept":true}`)) + "}"
+	conn := startPost(t, e, size, body[:size/2])
+	for part := body[size/2:]; part != ""; part = part[size/8:] { // for twice the grace
+		time.Sleep(grace / 2)
+		if _, err := conn.Write([]byte(part[:size/8])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := make([]byte, 2000)
+	if n, err := conn.Read(got); err != nil || !bytes.HasPrefix(got, []byte("HTTP/1.1 200 OK")) {
+		t.Errorf("a body that comes slowly: %q, %v; want 200", got[:n], err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r, end := e.gw.paced(w, r)
+		defer end()
+		if _, err := io.ReadAll(r.Body); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(2 * grace)
+		if err := r.Context().Err(); err != nil {
+			t.Errorf("an answer that takes longer than the body may: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	req, err := http.NewRequestWithContext(t.Context(), "POST", srv.URL, strings.NewReader("a question"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doReq(t, req).want(t, http.StatusOK)
+}
+
+// TestRefusalIsQuick: a request over the limit is answered at once, whatever is left of its body.
+func TestRefusalIsQuick(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, newFakeClock())
+	e.mustAdmin("ip-rate", "10")
+	for range 10 {
+		e.do("GET", "/api/badges", nil).want(t, http.StatusOK)
+	}
+	conn := startPost(t, e, 60000, "{")
+	begin := time.Now()
+	answer, _ := io.ReadAll(conn)
+	if !bytes.HasPrefix(answer, []byte("HTTP/1.1 429 ")) || time.Since(begin) > 5*time.Second {
+		t.Errorf("after %v: %q; want 429 and the end of the connection at once", time.Since(begin), answer)
+	}
+}
+
 // visitOf is what a browser asks for when it opens the landing page for the first time: the page, every file that
 // the page and its style sheets name, the 40 covers of a full showcase, and the reads of its scripts. The files come
 // from the page itself, so a page that grows makes this test stricter.
@@ -480,11 +623,14 @@ func TestVenueArrives(t *testing.T) {
 		fc := newFakeClock()
 		return newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.Site, g.Chat = web.Handler(), web.Chat() }), fc
 	}
-	// ask sends the requests of one second and counts the refusals.
-	ask := func(t *testing.T, e *gwEnv, method string, paths ...string) (refused int) {
+	// ask is the gate alone for the requests of one second, and counts the refusals. There are tens of thousands, and
+	// what the handlers behind it answer is for other tests.
+	ask := func(t *testing.T, e *gwEnv, paths ...string) (refused int) {
 		for _, p := range paths {
-			if e.serve(atHost(t, method, "communitytokens.org", p, venue)).status == http.StatusTooManyRequests {
+			if r, done := e.gw.admit(httptest.NewRecorder(), atHost(t, "GET", "communitytokens.org", p, venue)); r == nil {
 				refused++
+			} else {
+				done()
 			}
 		}
 		return refused
@@ -508,10 +654,10 @@ func TestVenueArrives(t *testing.T) {
 				for i := range tc.people {
 					switch stay := s - i*tc.over/tc.people; {
 					case stay == 0:
-						refused += ask(t, e, "GET", files...) + ask(t, e, "GET", reads...)
+						refused += ask(t, e, files...) + ask(t, e, reads...)
 						sent += len(files) + len(reads)
 					case stay > 0 && stay%10 == 0:
-						refused += ask(t, e, "GET", polls...)
+						refused += ask(t, e, polls...)
 						sent += len(polls)
 					}
 				}
@@ -529,7 +675,7 @@ func TestVenueArrives(t *testing.T) {
 		for s := range 300 { // one asked 179 times a minute when the reader counted: 3 a second
 			fc.set(begin.Add(time.Duration(s) * time.Second))
 			for range 30 {
-				if ask(t, e, "GET", "/api/stats", "/api/boxes", "/api/activity") != 0 {
+				if ask(t, e, "/api/stats", "/api/boxes", "/api/activity") != 0 {
 					t.Fatalf("a dashboard met 429 after %d s", s)
 				}
 			}
@@ -539,7 +685,7 @@ func TestVenueArrives(t *testing.T) {
 		t.Parallel()
 		e, _ := setUp(t)
 		for range 200 {
-			if ask(t, e, "GET", "/agent/connect", "/exec/connect") != 0 {
+			if ask(t, e, "/agent/connect", "/exec/connect") != 0 {
 				t.Fatal("a computer met 429")
 			}
 		}
@@ -548,7 +694,7 @@ func TestVenueArrives(t *testing.T) {
 		t.Parallel()
 		e, _ := setUp(t)
 		for i := range 100 {
-			if ask(t, e, "GET", "/install.sh", "/dl/SHA256SUMS", "/dl/ct-agent-darwin-arm64") != 0 {
+			if ask(t, e, "/install.sh", "/dl/SHA256SUMS", "/dl/ct-agent-darwin-arm64") != 0 {
 				t.Fatalf("install %d met 429", i+1)
 			}
 		}
