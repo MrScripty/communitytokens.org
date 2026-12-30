@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/past5/communitytokens.org/internal/proto"
@@ -97,6 +99,67 @@ func TestOllamaModelRemote(t *testing.T) {
 	} {
 		if got := c.m.Remote(c.version); got != c.want {
 			t.Errorf("%+v on %s: %v, want %v", c.m, c.version, got, c.want)
+		}
+	}
+}
+
+// flakyTags is an Ollama whose GET /api/tags runs tags, with the number of the read from 1 on. Its
+// /v1/models names a local and a cloud model with no mark.
+func flakyTags(t *testing.T, tags func(w http.ResponseWriter, read int32)) *httptest.Server {
+	t.Helper()
+	var reads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/version":
+			_, _ = io.WriteString(w, `{"version":"0.40.26"}`)
+		case "/api/tags":
+			tags(w, reads.Add(1))
+		case "/v1/models":
+			_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"alpha"},{"id":"helper:latest"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestLookAsksOllamaAgainForItsList (#526): an Ollama that is still waking may fail its first
+// /api/tags. Look asks once more, since /v1/models, where it would look next, has no mark for a
+// cloud model.
+func TestLookAsksOllamaAgainForItsList(t *testing.T) {
+	srv := flakyTags(t, func(w http.ResponseWriter, read int32) {
+		if read == 1 {
+			http.Error(w, "waking", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, `{"models":[{"name":"alpha"},{"name":"helper:latest","remote_host":"https://ollama.com:443"}]}`)
+	})
+	d, err := Look(t.Context(), srv.URL)
+	if err != nil || d.Info.Name != proto.EngineOllama || len(d.Models) != 1 || !slices.Equal(d.Remote, []string{"helper:latest"}) {
+		t.Fatalf("%+v %v, want Ollama with alpha, and helper:latest left out", d, err)
+	}
+}
+
+// TestLookWithoutOllamasList (#526): when the list keeps failing, Look gives the reason and takes
+// no list without marks. A server that answers /api/version and has no /api/tags is another
+// engine, and its models are shared as before.
+func TestLookWithoutOllamasList(t *testing.T) {
+	for want, tags := range map[string]func(http.ResponseWriter, int32){
+		"/api/tags: status 500": func(w http.ResponseWriter, _ int32) { w.WriteHeader(http.StatusInternalServerError) },
+		"unexpected EOF":        func(w http.ResponseWriter, _ int32) { _, _ = io.WriteString(w, `{"models":[{"name":"al`) },
+		"list: Get":             func(http.ResponseWriter, int32) { panic(http.ErrAbortHandler) }, // the connection closes
+	} {
+		if d, err := Look(t.Context(), flakyTags(t, tags).URL); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v %v, want an error with %q", d, err, want)
+		}
+	}
+	for name, tags := range map[string]func(http.ResponseWriter, int32){
+		"404":  func(w http.ResponseWriter, _ int32) { w.WriteHeader(http.StatusNotFound) },
+		"page": func(w http.ResponseWriter, _ int32) { _, _ = io.WriteString(w, "<!doctype html>") },
+	} {
+		if d, err := Look(t.Context(), flakyTags(t, tags).URL); err != nil || d.Info.Name != NameGeneric || len(d.Models) != 2 {
+			t.Errorf("%s: %+v %v, want another engine with both models", name, d, err)
 		}
 	}
 }

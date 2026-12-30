@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,11 +87,12 @@ func DetectAt(ctx context.Context, base string) (proto.EngineInfo, []proto.Model
 
 // Look probes base, the engine address a producer's agent was enrolled with, as Ollama and
 // then as an OpenAI-shaped server. A server that none of the replies names is LM Studio on its
-// own port (1234) and an OpenAI-compatible server anywhere else.
+// own port (1234) and an OpenAI-compatible server anywhere else. An Ollama that fails to give its
+// own list is an error: its OpenAI-shaped list has no mark for a cloud model (ADR 0103).
 func Look(ctx context.Context, base string) (Detected, error) {
 	d, oerr := detectOllama(ctx, base)
-	if oerr == nil {
-		return d, nil
+	if oerr == nil || errors.Is(oerr, errOllamaList) {
+		return d, oerr
 	}
 	fallback := NameGeneric
 	if strings.HasSuffix(strings.TrimSuffix(base, "/"), ":1234") {
@@ -189,6 +191,28 @@ func do(ctx context.Context, method, url string, body io.Reader, out any) error 
 	return err
 }
 
+// statusError is an engine's answer other than 200.
+type statusError struct {
+	url  string
+	code int
+}
+
+func (e *statusError) Error() string { return fmt.Sprintf("%s: status %d", e.url, e.code) }
+
+// errOllamaList is what detectOllama says of a server that gave a version and then no list.
+var errOllamaList = errors.New("it answers as Ollama and did not give its model list")
+
+// listFailed reports whether err says that the server has a list and could not give it: no answer,
+// half of one, none in time, or a status of 500 or more. Any other answer is another engine's.
+func listFailed(err error) bool {
+	var status *statusError
+	if errors.As(err, &status) {
+		return status.code >= http.StatusInternalServerError
+	}
+	var unanswered *url.Error
+	return errors.As(err, &unanswered) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
 func doWithHeader(ctx context.Context, method, url string, body io.Reader, out any) (http.Header, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -206,7 +230,7 @@ func doWithHeader(ctx context.Context, method, url string, body io.Reader, out a
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return resp.Header, fmt.Errorf("%s: status %d", url, resp.StatusCode)
+		return resp.Header, &statusError{url, resp.StatusCode}
 	}
 	return resp.Header, json.NewDecoder(resp.Body).Decode(out)
 }
@@ -269,7 +293,14 @@ func detectOllama(ctx context.Context, base string) (Detected, error) {
 	var tags struct {
 		Models []OllamaModel `json:"models"`
 	}
-	if err := get(ctx, base, "/api/tags", &tags); err != nil {
+	err := get(ctx, base, "/api/tags", &tags)
+	if listFailed(err) { // once more: an Ollama that is waking may be slow the first time
+		err = get(ctx, base, "/api/tags", &tags)
+	}
+	if listFailed(err) {
+		return Detected{}, fmt.Errorf("%s: %w: %w", base, errOllamaList, err)
+	}
+	if err != nil {
 		return Detected{}, err
 	}
 	loadedCtx, loadedNames := loadedModels(ctx, base)
