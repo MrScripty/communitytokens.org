@@ -241,7 +241,7 @@ func TestFAQQuotes(t *testing.T) {
 	}{
 		{"web/chat/messenger.html", []string{"Accept & Start Chatting", "Remember this 24-hour session on this device", "Box"}},
 		{"web/chat/messenger.js", []string{"Served by", "Waiting for a box to come online"}},
-		{"web/index.html", []string{"Community Tokens served", "Share your computer", "This name is taken", "Windows"}},
+		{"web/index.html", []string{"Community Tokens served", "Share your computer", "Begin, 4 steps", "This name is taken", "Windows"}},
 		{"web/showcase-parts.html", []string{"Costs money"}},
 		{"web/showcase-add.html", []string{"Sent one already?"}},
 		{"web/entry.html", []string{"Report it by email"}},
@@ -331,6 +331,20 @@ func TestFAQMemory(t *testing.T) {
 	}
 }
 
+// TestFAQBrowserModel: the model of BrowserNode that the answer speaks of is the first on its list, chosen there
+// when the page opens, and the answer has its download. The list has a smaller one further down.
+func TestFAQBrowserModel(t *testing.T) {
+	first := parsePage(t, "browser-node.html", read(t, "browser-node.html")).find(byClass("models"))[0].find(byTag("label"))[0]
+	if _, ok := first.find(attrIs("name", "bn-model"))[0].attr["checked"]; !ok {
+		t.Errorf("BrowserNode opens with another model than the first, %q", asRead(first))
+	}
+	load := strings.TrimPrefix(asRead(first.find(byClass("first"))[0]), "~")
+	want := "The first model on the list runs on a phone too, and downloads about " + load + " the first time."
+	if got := asRead(question(t, "no-install")); !strings.Contains(got, want) {
+		t.Errorf("#no-install lacks %q", want)
+	}
+}
+
 // TestFAQLimits: the page gives no limit of its own, since each gateway sets its own. The gateway writes its two
 // figures into the answer as it sends the page, so they reach whoever has no script, and a search engine. Without
 // them the sentence stays hidden, and common.js fills it with what /api/site says.
@@ -351,7 +365,7 @@ func TestFAQLimits(t *testing.T) {
 	if m := regexp.MustCompile(`\d[\d,]* (calls|a (minute|day))`).FindString(asRead(q)); m != "" {
 		t.Errorf("the page states a limit of its own: %q", m)
 	}
-	if got := asRead(q.find(attrIs("itemprop", "text"))[0]); !strings.HasPrefix(got, "Each key has a limit for a minute and for a day.") {
+	if got := asRead(q.find(attrIs("itemprop", "text"))[0]); !strings.HasPrefix(got, "Each key has a limit per minute and per day.") {
 		t.Errorf("without the gateway's figures the answer is %q", got)
 	}
 
