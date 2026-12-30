@@ -366,12 +366,20 @@ func TestCloudModelWithdrawnAtOnce(t *testing.T) {
 	eng.mu.Lock()
 	eng.local, eng.remote = []string{"beta"}, []string{"alpha"}
 	eng.show = func() {
-		reading <- struct{}{}
+		select {
+		case reading <- struct{}{}:
+		case <-release:
+		}
 		<-release
 	}
 	eng.mu.Unlock()
 	rescan <- time.Now()
-	<-reading
+	select {
+	case <-reading:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the rescan read no details of beta")
+	}
 	s, b := chatStatus(t, c, 1, "alpha")
 	eng.mu.Lock()
 	eng.show = nil
