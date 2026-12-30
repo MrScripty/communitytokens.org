@@ -137,6 +137,11 @@ edge = [s for s in servers if ":8088" in s.get("listen", [])]
 assert len(edge) == 1, edge
 assert edge[0].get("trusted_proxies", {}).get("ranges") == ["172.31.0.0/16"], edge[0]
 assert edge[0].get("max_header_bytes") == 65536, edge[0]
+assert edge[0].get("read_header_timeout") == 30_000_000_000, edge[0]
+# Longer than the 600 s for which the load balancer keeps a connection that waits.
+assert edge[0].get("idle_timeout") == 660_000_000_000, edge[0]
+public = [s for s in servers if ":443" in s.get("listen", [])]
+assert public and all(s.get("trusted_proxies", {}).get("ranges") == ["172.31.0.0/16"] for s in public), public
 ' <<<"${out}"
 }
 expect "optional trusted-proxies and edge-proxy drop-ins inherit the server's limits, and leftover copies beside them are not read" edge_dropin
