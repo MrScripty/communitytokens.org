@@ -38,6 +38,7 @@ writes to the owners of today. The field, the route and the limit stay as they a
 - An older release runs on the same database, and shows the sentence as the note it was.
 - The words "In its owner's words" stand over every description, also one that the steward writes with
   `ct-gateway admin profile`. With `--description ""` that command clears a sentence that breaks the Community Rules.
+- The gateway's route still takes a text with a key in it from a program, since the route stays as it is.
 - The sentence goes to the gateway alone. Addresses, the browser's storage and the count of visits hold none of it.
 
 ## Options turned down
