@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -110,7 +111,8 @@ func TestTrustedProxiesClientIP(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []string{"not-a-cidr", "172.31.0.0/33", "203.0.113.1/abc"} {
+	// A range of everybody would let anybody name any address.
+	for _, bad := range []string{"not-a-cidr", "172.31.0.0/33", "203.0.113.1/abc", "0.0.0.0/0", "::/0", "::ffff:0.0.0.0/90", "::ffff:0.0.0.0/96"} {
 		if err := e.gw.SetTrustedProxies([]string{bad}); err == nil {
 			t.Errorf("SetTrustedProxies(%q) succeeded, want error", bad)
 		}
@@ -127,6 +129,62 @@ func TestTrustedProxiesClientIP(t *testing.T) {
 		"X-Forwarded-For", "203.0.113.50, 172.31.9.9").want(t, http.StatusTooManyRequests)
 	e.do("POST", "/api/keys", map[string]any{"accept": true},
 		"X-Forwarded-For", "203.0.113.51, 172.31.0.10").want(t, http.StatusOK)
+}
+
+// TestTrustedProxySpellings: the ways in which proxies and people write an address all name the same one, and a
+// zone, which a caller could make as long as they like, is no part of it.
+func TestTrustedProxySpellings(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ trusted, xff, want string }{
+		{"172.31.0.0/16", "203.0.113.5:61000, 172.31.0.9:443", "203.0.113.5"},
+		{"172.31.0.0/16", "[2001:db8::7]:61000, 172.31.0.9", "2001:db8::7"},
+		{"::ffff:172.31.0.0/112", "203.0.113.5, 172.31.0.9", "203.0.113.5"},
+		{"::ffff:172.31.0.9", "203.0.113.5, 172.31.0.9", "203.0.113.5"},
+		{"127.0.0.1", "203.0.113.5, 127.0.0.1", "203.0.113.5"}, // a tunnel on the gateway's own computer
+		{"", "fe80::1%" + strings.Repeat("x", 60000), "fe80::1"},
+	} {
+		g := new(Gateway)
+		if err := g.SetTrustedProxies([]string{tc.trusted}); err != nil {
+			t.Fatalf("trusted %q: %v", tc.trusted, err)
+		}
+		r := atHost(t, "GET", "communitytokens.org", "/", tc.xff)
+		if got := g.clientIP(r); got != tc.want {
+			t.Errorf("trusted %q, %.60s: %.60s, want %s", tc.trusted, tc.xff, got, tc.want)
+		}
+	}
+}
+
+// TestProxyNoticed: callers who all arrive under a proxy's address share one limit, so the journal says it, once.
+func TestProxyNoticed(t *testing.T) {
+	for _, tc := range []struct {
+		name, trusted, xff string
+		lines              int
+	}{
+		{"a proxy in front that nobody named", "", "172.31.0.9", 1},
+		{"named here and unknown to Caddy", "198.51.100.0/24", "198.51.100.20", 1},
+		{"a tunnel on the same computer", "", "127.0.0.1", 1},
+		{"a visitor", "", "203.0.113.5", 0},
+		{"a visitor through a proxy that both know", "172.31.0.0/16", "203.0.113.5, 172.31.0.9", 0},
+		{"no Caddy in front", "", "", 0},
+	} {
+		var out bytes.Buffer
+		log.SetOutput(&out)
+		g := new(Gateway)
+		if err := g.SetTrustedProxies([]string{tc.trusted}); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			r := atHost(t, "GET", "communitytokens.org", "/", tc.xff)
+			if tc.xff == "" {
+				r.Header.Del("X-Forwarded-For")
+			}
+			g.clientNetwork(r)
+		}
+		log.SetOutput(os.Stderr)
+		if n := strings.Count(out.String(), "CT_TRUSTED_PROXIES"); n != tc.lines {
+			t.Errorf("%s: %d lines in the journal, want %d: %s", tc.name, n, tc.lines, out.String())
+		}
+	}
 }
 
 // TestDeskBehindProxy: the desk counts the tries of whoever stands behind the proxy in front, each on their own.

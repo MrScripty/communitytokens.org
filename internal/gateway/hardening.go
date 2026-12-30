@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,93 +50,56 @@ const (
 	settingIPRate = "ip_rate_per_minute"
 )
 
-// parseTrustedProxies parses CIDR blocks or bare IP addresses (normalized to /32 or /128).
+// parseAddr reads an address as proxies write it: with a port or without, IPv4 also inside IPv6. A zone is no part of an
+// address that came over the internet.
+func parseAddr(s string) (netip.Addr, error) {
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		ap, perr := netip.ParseAddrPort(s)
+		if perr != nil {
+			return a, err
+		}
+		a = ap.Addr()
+	}
+	return a.Unmap().WithZone(""), nil
+}
+
+// parseTrustedProxies reads networks and single addresses, separated by commas.
 func parseTrustedProxies(raw []string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
-	for _, item := range raw {
-		for _, part := range strings.Split(item, ",") {
-			s := strings.TrimSpace(part)
-			if s == "" {
-				continue
-			}
-			if strings.Contains(s, "/") {
-				p, err := netip.ParsePrefix(s)
-				if err != nil {
-					return nil, fmt.Errorf("trusted proxy %q: %w", s, err)
-				}
-				out = append(out, p.Masked())
-				continue
-			}
+	for _, s := range strings.Split(strings.Join(raw, ","), ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		if !strings.Contains(s, "/") {
 			a, err := netip.ParseAddr(s)
 			if err != nil {
 				return nil, fmt.Errorf("trusted proxy %q: %w", s, err)
 			}
 			a = a.Unmap()
 			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+			continue
 		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return nil, fmt.Errorf("trusted proxy %q: %w", s, err)
+		}
+		if a := p.Addr(); a.Is4In6() { // isTrustedProxy compares IPv4 as IPv4
+			p = netip.PrefixFrom(a.Unmap(), p.Bits()-96)
+		}
+		if p.Bits() <= 0 {
+			return nil, fmt.Errorf("trusted proxy %q: this is every address, and then a caller could name any as their own", s)
+		}
+		out = append(out, p.Masked())
 	}
 	return out, nil
 }
 
 func isTrustedProxy(addr netip.Addr, trusted []netip.Prefix) bool {
-	addr = addr.Unmap()
-	for _, p := range trusted {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
-// clientIPWithTrusted returns the client address for r. When the direct peer is loopback (Caddy) or
-// inside trusted, it walks X-Forwarded-For from right to left, peeling off configured trusted proxy
-// hops and returning the first untrusted address. Any forged entry to the left of the real client
-// is ignored; from an untrusted peer X-Forwarded-For is ignored altogether.
-func clientIPWithTrusted(r *http.Request, trusted []netip.Prefix) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	peer, err := netip.ParseAddr(host)
-	if err != nil {
-		return host
-	}
-	peer = peer.Unmap()
-	if !peer.IsLoopback() && !isTrustedProxy(peer, trusted) {
-		return peer.String()
-	}
-	headers := r.Header.Values("X-Forwarded-For")
-	if len(headers) == 0 {
-		return peer.String()
-	}
-	entries := strings.Split(strings.Join(headers, ","), ",")
-	var lastTrusted string
-	var hasTrusted bool
-	for i := len(entries) - 1; i >= 0; i-- {
-		s := strings.TrimSpace(entries[i])
-		addr, err := netip.ParseAddr(s)
-		if err != nil {
-			if hasTrusted {
-				return lastTrusted
-			}
-			return peer.String()
-		}
-		addr = addr.Unmap()
-		if isTrustedProxy(addr, trusted) {
-			lastTrusted = addr.String()
-			hasTrusted = true
-			continue
-		}
-		return addr.String()
-	}
-	if hasTrusted {
-		return lastTrusted
-	}
-	return peer.String()
-}
-
-// SetTrustedProxies configures the CIDR blocks or IP addresses whose hops clientIP peels off
-// X-Forwarded-For behind Caddy (such as an AWS ALB VPC CIDR or an external reverse proxy).
+// SetTrustedProxies names the proxies in front of Caddy, whose word in X-Forwarded-For clientIP takes.
 func (g *Gateway) SetTrustedProxies(raw []string) error {
 	prefixes, err := parseTrustedProxies(raw)
 	if err != nil {
@@ -150,16 +114,47 @@ func (g *Gateway) SetTrustedProxies(raw []string) error {
 func (g *Gateway) clientNetwork(r *http.Request) string {
 	ip := g.clientIP(r)
 	if a, err := netip.ParseAddr(ip); err == nil && a.Is6() {
-		if p, err := a.WithZone("").Prefix(64); err == nil {
+		if p, err := a.Prefix(64); err == nil {
 			return p.String()
 		}
 	}
 	return ip
 }
 
-// clientIP resolves the caller address for r using the gateway's configured trusted proxies.
+// clientIP is the address r came from. X-Forwarded-For counts when the connection comes from Caddy, which is on
+// loopback, or from a trusted proxy: read from the right, the first address that is no trusted proxy is the caller.
+// Whatever stands to the left of it the caller may have made up. Without such an address it is the last proxy.
 func (g *Gateway) clientIP(r *http.Request) string {
-	return clientIPWithTrusted(r, g.trustedProxies)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	last, err := parseAddr(host)
+	if err != nil {
+		return host
+	}
+	said := r.Header.Values("X-Forwarded-For")
+	if len(said) == 0 || !last.IsLoopback() && !isTrustedProxy(last, g.trustedProxies) {
+		return last.String()
+	}
+	hops := strings.Split(strings.Join(said, ","), ",")
+	for _, hop := range slices.Backward(hops) {
+		a, err := parseAddr(strings.TrimSpace(hop))
+		if err != nil {
+			break
+		}
+		last = a
+		if !isTrustedProxy(a, g.trustedProxies) {
+			break
+		}
+	}
+	if last.IsLoopback() || last.IsPrivate() || isTrustedProxy(last, g.trustedProxies) {
+		g.proxyNoticed.Do(func() {
+			log.Printf("a caller has the address %s, which is a proxy's or a private one: whoever arrives under it shares one limit. "+
+				"Name the proxy in front in CT_TRUSTED_PROXIES and in Caddy's trusted_proxies (docs/operations.md)", last)
+		})
+	}
+	return last.String()
 }
 
 // floodTable holds a token bucket for each address. It keeps to its size: the address that has been away longest

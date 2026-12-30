@@ -147,6 +147,7 @@ type Gateway struct {
 	inviteRequests    *inviteRequests    // what the limits on requests for an invite know, in memory only (invite_requests.go)
 	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
 	trustedProxies    []netip.Prefix     // proxies in front of Caddy, whose word on who sent a request counts
+	proxyNoticed      sync.Once          // says once that callers arrive under a proxy's address
 	flood             *floodTable        // the calls each network address has left (hardening.go)
 	open              openRequests       // the requests each network address has open (hardening.go)
 	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
