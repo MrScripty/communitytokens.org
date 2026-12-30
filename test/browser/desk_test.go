@@ -300,7 +300,7 @@ func TestDeskWalk(t *testing.T) {
 			p.snap("home", "")
 			p.snap("home-whole", "main")
 
-			// One entry, seen in each of its three ways.
+			// One entry, seen in each of its four ways.
 			path := "/e/" + revisions[1]
 			openDesk(p, deskAt(s, path))
 			frameReady(p)
@@ -310,13 +310,21 @@ func TestDeskWalk(t *testing.T) {
 			for _, off := range eval[[]string](p, "the answers", `[...document.querySelectorAll(innerWidth < 800 ? ".yes .btn" : ".decide .btn")].filter((e) => { const r = e.getBoundingClientRect(); return r.bottom > innerHeight || r.top < 0 || r.left < 0 || r.right > innerWidth; }).map((e) => e.textContent.trim())`) {
 				t.Errorf("%s runs off the screen", off)
 			}
-			for _, view := range []string{"laptop", "page"} {
+			for _, view := range []string{"laptop", "page", "premiere"} {
 				p.click(`.views [value="` + view + `"]`)
-				frameReady(p)
+				if view == "premiere" {
+					deskFrameShows(p, ".marquee h1")
+				} else {
+					frameReady(p)
+				}
 				p.snap("view-"+view, ".stage-win")
 				if over := eval[string](p, "the laptop's page in its window", `(() => { const v = document.querySelector("#view").getBoundingClientRect(), f = document.querySelector("#stage").getBoundingClientRect(); return f.right > v.right + 1 || f.left < v.left - 1 || f.bottom < v.bottom - 2 ? f.left + " to " + f.right + " in " + v.left + " to " + v.right : ""; })()`); over != "" {
 					t.Errorf("the frame is wider than its window: %s", over)
 				}
+			}
+			if eval[bool](p, "the title under the views", `(() => { const range = document.createRange(), v = document.querySelector(".views").getBoundingClientRect(); range.selectNodeContents(document.querySelector("#stage-title"));
+				return [...range.getClientRects()].some((r) => r.right > v.left && r.left < v.right && r.bottom > v.top + 1 && r.top < v.bottom - 1); })()`) {
+				t.Error("the views lie on the title of their window")
 			}
 			p.click(`.views [value="phone"]`)
 			frameReady(p)
@@ -498,7 +506,7 @@ func TestDeskFirstScreen(t *testing.T) {
 				}
 				got := eval[[]string](p, "the words on the first screen", deskWords)
 				got = slices.DeleteFunc(got, func(w string) bool { // a taller phone has room for a row more
-					return size[1] == 844 && slices.Contains([]string{"Phone", "Laptop", "Its page"}, w)
+					return size[1] == 844 && slices.Contains([]string{"Phone", "Laptop", "Its page", "Premiere"}, w)
 				})
 				if size[0] == 320 && c.name == "change" {
 					continue // the warnings fill it
