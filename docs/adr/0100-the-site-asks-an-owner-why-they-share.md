@@ -16,9 +16,13 @@ writes to the owners of today. The field, the route and the limit stay as they a
 
 ## Decision
 
-- **The last step of joining asks, under the owner key.** The key stays first. Save and "Leave it out" are two equal
-  buttons. The line under the question says who reads the answer ahead of both.
-- **Save sends the sentence alone,** with `PATCH /api/boxes/{name}` and the owner key that the page holds. The name and
+- **The last step of joining asks, under the owner key.** The key stays first. "Save my sentence" and "Leave it out" are
+  two equal buttons. The line under the question says who reads the answer ahead of both. "Save it now" over the
+  question speaks of the key, so the button and its answer name the sentence, and both answers remind of the key.
+- **The page keeps a text with an owner key in it unsent.** The key was copied a moment ago and the field is right under
+  it. Whoever pastes the key there would publish it, so the page stops at `ctk_` and says what it saw. "Edit profile"
+  does the same for its three public fields.
+- **Saving sends the sentence alone,** with `PATCH /api/boxes/{name}` and the owner key that the page holds. The name and
   the place stay as they were.
 - **A computer that came back is asked when three things hold:** its owner typed the owner key in this visit, its public
   card loads, and the card has no sentence. When the card does not load the page asks nothing, since a sentence may be

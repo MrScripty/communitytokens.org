@@ -1903,6 +1903,8 @@ a.gateway-option .gateway-name {
 }
 
 .steps #why {
+  field-sizing: content; /* a phone shows the whole sentence */
+  min-height: 5.75rem;
   padding: 0.4rem 0.7rem;
   font-size: 1.0625rem;
 }

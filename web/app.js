@@ -1127,7 +1127,7 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
   function askWhy(box, key) {
     why = box && key ? { box: box, key: key } : null;
     $("why").value = "";
-    $("why-save").disabled = $("why-leave").disabled = false;
+    $("why").disabled = $("why-save").disabled = $("why-leave").disabled = false;
     say($("why-message"), "");
     show("why-form", !!why);
   }
@@ -1156,11 +1156,15 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     $("why-message").append(...text, " ", a, ".");
   }
 
+  // whyAnswered moves the focus on, unless the owner has turned to something else, such as the owner key.
   function whyAnswered(...text) {
-    whySays(why.box, false, ...text);
+    const at = document.activeElement;
+    whySays(why.box, false, ...text, "have your owner key ready and press");
     why = null;
+    if (at === document.body || $("why-form").contains(at)) {
+      $("live-hero-link").focus({ preventScroll: true });
+    }
     show("why-form", false);
-    $("live-hero-link").focus({ preventScroll: true });
   }
 
   $("why-form").addEventListener("submit", async (ev) => {
@@ -1170,13 +1174,13 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
     if (!asked || $("why-save").disabled) {
       return;
     }
-    if (!words) {
-      say($("why-message"), "Write your sentence first, or press Leave it out.", true);
+    if (!words || /ctk_/i.test(words)) { // "Save it now" above speaks of the owner key, so it may land here
+      say($("why-message"), words ? "This looks like your owner key. Keep it to yourself, and write your sentence here." : "Write your sentence first, or press Leave it out.", true);
       $("why").focus();
       return;
     }
-    const done = busy($("why-save"), $("why-leave"));
-    say($("why-message"), "Saving.");
+    const done = busy($("why-save"), $("why-leave"), $("why"));
+    say($("why-message"), "Saving your sentence.");
     const r = await call("PATCH", "/api/boxes/" + encodeURIComponent(asked.box), { headers: { Authorization: "Bearer " + asked.key }, body: { description: words } });
     if (why !== asked) {
       return; // its owner has gone on to the next computer
@@ -1186,10 +1190,10 @@ Move-Item -Force "$dir\$file.download" "$dir\ct-agent.exe"
       whySays(asked.box, true, "Your sentence is not saved yet. " + (r.words || "Try again in a minute.") + " You can also add it later:");
       return;
     }
-    whyAnswered("Saved. Everyone can read it now: “", CT.place(r.data.description || words), "” To change it, press");
+    whyAnswered("Your sentence is saved. Everyone can read it now: “", CT.place(r.data.description || words), "” To change it later, ");
   });
 
-  $("why-leave").addEventListener("click", () => whyAnswered("Left out. If a sentence comes to you later, press"));
+  $("why-leave").addEventListener("click", () => whyAnswered("Left out. If a sentence comes to you later, "));
 
   const EXPIRED = "This code has expired. Press Start again for a new one.";
   function expire(message) {

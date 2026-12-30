@@ -24,7 +24,12 @@ const (
 	hears = `(() => { window.__sent = []; const f = window.fetch;
 		window.fetch = (u, o) => { window.__sent.push(((o && o.method) || "GET") + " " + u + " " + ((o && o.body) || "")); return f(u, o); }; })()`
 	saves = `window.__sent.filter((s) => s.startsWith("PATCH ")).join("|")`
+
+	hiddenPart = `((sel) => { const f = document.querySelector(sel); return f.scrollHeight - f.clientHeight; })`
 )
+
+// longSentence is a sentence of 160 wide letters, as many as the gateway keeps.
+var longSentence = strings.Repeat("Мой компьютер помогает соседям. ", 5)
 
 // joins confirms the computer that the command waits for, and waits for the last step.
 func (p *tab) joins(s *site) {
@@ -95,6 +100,10 @@ func TestWhyAtTheEnd(t *testing.T) {
 				"Why do you share it?|One sentence, for everyone to read on your Hero Profile and your card. Up to 160 characters.|160" {
 				t.Errorf("the question reads %q", got)
 			}
+			// "Save it now" above speaks of the owner key, so the button says what it saves.
+			if got := p.text("#why-save"); got != "Save my sentence" {
+				t.Errorf("the button says %q", got)
+			}
 			p.noFaults("as it opens")
 			p.snap("opens", "")
 			p.snap("step-opens", "#enroll-live")
@@ -113,6 +122,11 @@ func TestWhyAtTheEnd(t *testing.T) {
 			p.do("listen", chromedp.Evaluate[chromedp.Void](hears))
 			p.click("#why-save")
 			settles(p, "an empty sentence", whySays+` === "Write your sentence first, or press Leave it out." && document.activeElement.id === "why"`)
+			p.fill("#why", longSentence)
+			if got := eval[int](p, "the longest sentence", hiddenPart+`("#why")`); got > 0 {
+				t.Errorf("the field hides %d px of a sentence of 160 letters", got)
+			}
+			p.fill("#why", "")
 			p.typeInto("#why", sentence)
 			p.snap("typed", "")
 			p.snap("step-typed", "#enroll-live")
@@ -134,7 +148,7 @@ func TestWhyAtTheEnd(t *testing.T) {
 			p.centres("#why-form")
 			p.do("to Save", chromedp.Evaluate[chromedp.Void](`document.querySelector("#why-save").focus()`))
 			p.press("Save", kb.Enter)
-			settles(p, "saved", whySays+` === "Saved. Everyone can read it now: “`+sentence+`” To change it, press Edit profile."`)
+			settles(p, "saved", whySays+` === "Your sentence is saved. Everyone can read it now: “`+sentence+`” To change it later, have your owner key ready and press Edit profile."`)
 			if got, want := eval[string](p, "what was sent", saves), `PATCH /api/boxes/studio {"description":"`+sentence+`"}`; got != want {
 				t.Errorf("Save sent %q, want %q", got, want)
 			}
@@ -175,7 +189,7 @@ func TestWhyAtTheEnd(t *testing.T) {
 			settles(p, "the question for the next one", whyAsked+` && document.querySelector("#why").value === "" && `+whySays+` === ""`)
 			p.do("listen from here", chromedp.Evaluate[chromedp.Void](`void (window.__sent = [])`))
 			p.click("#why-leave")
-			settles(p, "left out", `!`+whyAsked+` && `+whySays+` === "Left out. If a sentence comes to you later, press Edit profile."`)
+			settles(p, "left out", `!`+whyAsked+` && `+whySays+` === "Left out. If a sentence comes to you later, have your owner key ready and press Edit profile."`)
 			p.stands("share 4; Step 4 of 4; #live-hero-link")
 			if got := eval[string](p, "the way to Edit profile", whyLater) + eval[string](p, "what was sent", saves); got != "Edit profile /hero/porch#edit-profile _blank" {
 				t.Errorf("leaving it out leads to and sends %q", got)
@@ -226,7 +240,7 @@ func TestWhyForOneThatComesBack(t *testing.T) {
 	settles(p, "the question", whyAsked)
 	p.typeInto("#why", "My flat is warm enough without it.")
 	p.click("#why-save")
-	settles(p, "saved", whySays+`.startsWith("Saved. ")`)
+	settles(p, "saved", whySays+`.startsWith("Your sentence is saved. ")`)
 	if got := profileOf(t, s, "cedar"); got != "Cedar tower|Burnaby|My flat is warm enough without it." {
 		t.Errorf("the box holds %q", got)
 	}
@@ -244,6 +258,7 @@ func TestWhyForOneThatComesBack(t *testing.T) {
 }
 
 // TestWhyAnswerComesLate: an answer that comes after its owner has gone on to the next computer changes nothing there.
+// Meanwhile the field waits, and an owner who has turned to the owner key keeps their place there.
 func TestWhyAnswerComesLate(t *testing.T) {
 	skipWithoutBrowser(t)
 	s := startSite(t)
@@ -263,7 +278,115 @@ func TestWhyAnswerComesLate(t *testing.T) {
 	p.do("the answer arrives", chromedp.Evaluate[chromedp.Void](`window.__answer()`))
 	p.toCommand(invited(t, s), "porch")
 	p.joins(s)
-	settles(p, "the question for the next one", whyAsked+` && `+whySays+` === "" && !document.querySelector("#why-save").disabled`)
+	settles(p, "the question for the next one", whyAsked+` && `+whySays+` === "" && !document.querySelector("#why-save").disabled && !document.querySelector("#why").disabled`)
+
+	p.do("the next answer", chromedp.Evaluate[chromedp.Void](`void (window.__answer = null)`))
+	p.typeInto("#why", "Second.")
+	p.click("#why-save")
+	settles(p, "the answer on its way", `typeof window.__answer === "function" && document.querySelector("#why").disabled`)
+	p.do("to the owner key", chromedp.Evaluate[chromedp.Void](`document.querySelector("#owner-key-show").focus()`))
+	p.do("the answer arrives", chromedp.Evaluate[chromedp.Void](`window.__answer()`))
+	settles(p, "saved", whySays+`.startsWith("Your sentence is saved. ")`)
+	if got := eval[string](p, "the focus", `document.activeElement.id`); got != "owner-key-show" {
+		t.Errorf("the answer took the focus from the owner key to %q", got)
+	}
+	p.finish(s)
+}
+
+// TestWhyForTheRightComputer: a card that arrives after its owner has gone on to the next computer asks nothing, so
+// the sentence goes to the computer in sight. A computer whose owner key came with "This name is taken" is asked too.
+func TestWhyForTheRightComputer(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	owner := enrollOverHTTPAt(t, s, "cedar", "Burnaby")
+	p := newTab(t, viewport{name: "why-right", width: 1440, height: 900, scale: 1})
+	openSteps(p, s, "/#share-your-computer")
+	cedarByItsName := func() {
+		t.Helper()
+		p.toCommand(invited(t, s), "cedar")
+		p.fill("#owner-key", owner)
+		p.click("#owner-button")
+		settles(p, "the owner key accepted", `document.querySelector("#proved").checkVisibility()`)
+	}
+	cedarByItsName()
+	p.do("a slow card", chromedp.Evaluate[chromedp.Void](`(() => { const f = window.fetch; window.__fetch = f;
+		window.fetch = async (u, o) => { const r = await f(u, o); if (String(u) === "/api/boxes/cedar" && !(o && o.method === "PATCH")) await new Promise((go) => { window.__card = go; }); return r; }; })()`))
+	p.joins(s)
+	settles(p, "the card on its way", `typeof window.__card === "function"`)
+	p.click("#share-another")
+	p.toCommand(invited(t, s), "porch")
+	p.joins(s)
+	settles(p, "the question", whyAsked)
+	p.do("the card arrives", chromedp.Evaluate[chromedp.Void](`window.__card()`))
+	pause(t.Context(), 500*time.Millisecond)
+	p.typeInto("#why", "For the porch.")
+	p.click("#why-save")
+	settles(p, "saved", whySays+`.startsWith("Your sentence is saved. ")`)
+	if got := profileOf(t, s, "cedar") + "; " + profileOf(t, s, "porch"); got != "cedar|Burnaby|; porch|Burnaby|For the porch." { // the place stays in its field
+		t.Errorf("the boxes hold %q", got)
+	}
+
+	p.do("a quick card", chromedp.Evaluate[chromedp.Void](`void (window.fetch = window.__fetch)`))
+	p.click("#share-another")
+	cedarByItsName()
+	p.joins(s)
+	settles(p, "the question for one whose name was taken", whyAsked)
+	p.typeInto("#why", "Half a sen")
+	p.click("#share-another")
+	settles(p, "the question gone with its words", `document.querySelector("#why-form").hidden && document.querySelector("#why").value === ""`)
+	p.finish(s)
+}
+
+// TestWhyKeepsTheKey: "Save it now" stands over the owner key and the question's field right under it, so somebody may
+// paste the key there. The page keeps it unsent and says so, as does "Edit profile" for its three public fields.
+func TestWhyKeepsTheKey(t *testing.T) {
+	skipWithoutBrowser(t)
+	s := startSite(t)
+	p := newTab(t, viewport{name: "why-key", width: 390, height: 664, scale: 1, mobile: true})
+	openSteps(p, s, "/#share-your-computer")
+	p.toCommand(invited(t, s), "studio")
+	p.joins(s)
+	settles(p, "the question", whyAsked)
+	p.click("#owner-key-show")
+	key := p.text("#owner-key-value")
+	if !strings.HasPrefix(key, "ctk_") {
+		t.Fatalf("Show shows %.4s", key)
+	}
+	p.do("listen", chromedp.Evaluate[chromedp.Void](hears))
+	p.fill("#why", "My key: "+key)
+	p.click("#why-save")
+	pause(t.Context(), 500*time.Millisecond)
+	if got := profileOf(t, s, "studio"); strings.Contains(got, "ctk_") {
+		t.Error("the page published the owner key as the sentence")
+	}
+	if got := eval[string](p, "what the page says", whySays+` + "|" + document.activeElement.id + "|" + `+saves); got !=
+		"This looks like your owner key. Keep it to yourself, and write your sentence here.|why|" {
+		t.Errorf("with the key in the field: %q", strings.ReplaceAll(got, key, "<owner key>"))
+	}
+	p.noFaults("with the key in the field")
+	p.fill("#why", "")
+
+	p.do("open Edit profile", chromedp.Navigate(s.origin+"/hero/studio#edit-profile"))
+	p.wait("the page", heroReady, 10*time.Second)
+	settles(p, "Edit profile open at the question", `document.activeElement.id === "edit-description"`)
+	p.do("listen", chromedp.Evaluate[chromedp.Void](hears))
+	p.typeInto("#edit-owner-key", key)
+	for _, id := range []string{"edit-display-name", "edit-location", "edit-description"} {
+		p.fill("#"+id, key)
+		p.click("#edit-save")
+		pause(t.Context(), 300*time.Millisecond)
+		if got := eval[string](p, "what the page says", `document.querySelector("#edit-status").textContent + "|" + document.activeElement.id + "|" + `+saves); got !=
+			"This looks like your owner key. Its place is the first field: everyone can read this one.|"+id+"|" {
+			t.Fatalf("with the key in #%s: %q", id, strings.ReplaceAll(got, key, "<owner key>"))
+		}
+		if got := eval[string](p, "the field and the words in sight", overTask+`(document.activeElement) + `+overTask+`(document.querySelector("#edit-status"))`); got != "" {
+			t.Errorf("with the key in #%s: %s", id, got)
+		}
+		p.fill("#"+id, "")
+	}
+	if got := profileOf(t, s, "studio"); strings.Contains(got, "ctk_") {
+		t.Error("Edit profile published the owner key")
+	}
 	p.finish(s)
 }
 
@@ -322,6 +445,11 @@ func TestWhyInEditProfile(t *testing.T) {
 				t.Errorf("Edit profile asks %q", got)
 			}
 
+			// Somebody has the page open already and pastes the address from the letter.
+			p.click("#edit-cancel")
+			p.do("the address in the open page", chromedp.Evaluate[chromedp.Void](`void (location.hash = "#edit-profile")`))
+			settles(p, "Edit profile open in the open page", `!document.querySelector("#hero-edit-panel").hidden && document.activeElement.id === "edit-description"`)
+
 			p.do("elsewhere", chromedp.Navigate("about:blank"))
 			p.do("open the way there", chromedp.Navigate(s.origin+"/hero/alice#edit-profile"))
 			p.wait("the page", heroReady, 10*time.Second)
@@ -338,9 +466,17 @@ func TestWhyInEditProfile(t *testing.T) {
 			p.noFaults("Edit profile")
 			p.snap("edit", "")
 			p.snap("edit-form", "#hero-edit-panel")
+			p.fill("#edit-description", longSentence)
+			if got := eval[int](p, "the longest sentence", hiddenPart+`("#edit-description")`); got > 0 {
+				t.Errorf("the field hides %d px of a sentence of 160 letters", got)
+			}
 			p.fill("#edit-description", "For everyone on my street.")
 			p.click("#edit-save")
-			p.wait("the key is missing", `document.querySelector("#edit-status").textContent === "Paste this box's owner key first." && document.activeElement.id === "edit-owner-key"`, 5*time.Second)
+			settles(p, "the key is missing", `document.activeElement.id === "edit-owner-key" && [...document.querySelectorAll("#hero-edit-panel .message.error")].map((m) => m.textContent).join() === "Paste this box's owner key first."`)
+			if got := eval[string](p, "the words beside the field in sight", overTask+`(document.activeElement) + `+overTask+`(document.querySelector("#hero-edit-panel .message.error"))`); got != "" {
+				t.Errorf("without a key, the field or what is wrong stands from %s", got)
+			}
+			p.snap("no-key", "")
 			p.typeInto("#edit-owner-key", key)
 			p.click("#edit-save")
 			p.wait("the new sentence", `document.querySelector("#hero-desc").textContent === "For everyone on my street." && document.querySelector("#hero-why").checkVisibility()`, 10*time.Second)

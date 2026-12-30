@@ -357,7 +357,7 @@ func TestHeroEdit(t *testing.T) {
 		t.Errorf("the form opens with %q", got)
 	}
 	p.click("#edit-save")
-	p.wait("the words without a key", `document.querySelector("#edit-status").textContent === "Paste this box's owner key first."`, 5*time.Second)
+	p.wait("the words without a key", `document.querySelector("#edit-owner-key-message").textContent === "Paste this box's owner key first."`, 5*time.Second)
 	p.typeInto("#edit-owner-key", "ctk_wrong")
 	p.typeInto("#edit-display-name", "x")
 	p.click("#edit-save")

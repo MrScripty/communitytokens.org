@@ -659,6 +659,7 @@ document.addEventListener("DOMContentLoaded", () => {
     panel.hidden = !on;
     $("hero-edit-toggle").setAttribute("aria-expanded", String(on));
     $("edit-owner-key").value = "";
+    say($("edit-owner-key-message"), "", false);
     say($("edit-status"), "", false);
     if (on) {
       for (const [id, field] of fields) {
@@ -680,10 +681,19 @@ document.addEventListener("DOMContentLoaded", () => {
     e.preventDefault();
     const status = $("edit-status");
     const key = $("edit-owner-key").value.trim();
+    say($("edit-owner-key-message"), key ? "" : "Paste this box's owner key first.", !key);
     if (!key) {
-      say(status, "Paste this box's owner key first.", true);
+      say(status, "", false);
       $("edit-owner-key").focus();
       return;
+    }
+    for (const [id] of fields) {
+      if (/ctk_/i.test($(id).value)) {
+        say(status, "This looks like your owner key. Its place is the first field: everyone can read this one.", true);
+        $(id).focus();
+        status.scrollIntoView({ block: "nearest", behavior: "instant" });
+        return;
+      }
     }
     $("edit-save").disabled = true;
     say(status, "Saving...", false);
@@ -799,6 +809,12 @@ document.addEventListener("DOMContentLoaded", () => {
       to.scrollIntoView({ block: "start", behavior: "instant" });
     }
   }
+
+  window.addEventListener("hashchange", () => { // the address from a letter, put into a tab that shows the page
+    if (shown && location.hash === "#edit-profile") {
+      arrive();
+    }
+  });
 
   $("hero-again").addEventListener("click", async () => {
     const b = $("hero-again");

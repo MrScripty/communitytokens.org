@@ -77,6 +77,25 @@ func TestOneQuestionForOwners(t *testing.T) {
 	}
 }
 
+// TestOwnerKeyLetGo (ADR 0100): the page holds the key of a computer that comes back up to the last step. An
+// enrollment that ends another way takes the key along, and the question with it. The page shows none of this, so the test reads the code.
+func TestOwnerKeyLetGo(t *testing.T) {
+	js := read(t, "app.js")
+	for name, wants := range map[string][]string{
+		"clearEnrollment": {`en.ownerKey = "";`, `askWhy("", "");`},
+		"expire":          {`en.ownerKey = "";`},
+		"live":            {`en.ownerKey = "";`},
+	} {
+		_, body, _ := strings.Cut(js, "\n  function "+name+"(")
+		body, _, found := strings.Cut(body, "\n  }\n")
+		for _, want := range wants {
+			if !found || !strings.Contains(body, want) {
+				t.Errorf("%s in app.js lacks %s", name, want)
+			}
+		}
+	}
+}
+
 // TestHeroPlaceApartFromChip (ADR 0083): the window with a hero's name and place says nothing of its chip.
 // What the computer is made of stands in a window of its own.
 func TestHeroPlaceApartFromChip(t *testing.T) {

@@ -885,6 +885,8 @@
 }
 
 .hero-edit-grid textarea {
+  field-sizing: content; /* a phone shows the whole sentence */
+  min-height: 5.75rem;
   padding-block: 0.5rem;
 }
 

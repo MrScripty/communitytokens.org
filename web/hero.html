@@ -109,7 +109,7 @@ shows the one that the address asks for and hangs the sign there. */}}
             <form id="hero-edit-panel" class="hero-edit-panel well" novalidate hidden>
               <p class="hero-edit-intro">Is this box yours? Say why you share it, and change its display name and city here. Paste its owner key below: it stays on this page, for this request only.</p>
               <div class="hero-edit-grid">
-                <div class="field"><label for="edit-owner-key">Box owner key</label><input id="edit-owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..."></div>
+                <div class="field"><label for="edit-owner-key">Box owner key</label><input id="edit-owner-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..." aria-describedby="edit-owner-key-message"><p id="edit-owner-key-message" class="message" role="status"></p></div>
                 <div class="field"><label for="edit-display-name">Display name</label><input id="edit-display-name" type="text" maxlength="64" placeholder="For example M4 Max MacBook Pro"></div>
                 <div class="field"><label for="edit-location">City / location</label><input id="edit-location" type="text" maxlength="64" placeholder="Your city or region"></div>
                 <div class="field wide"><label for="edit-description">Why do you share it?</label><p class="hint" id="edit-description-hint">One sentence, for everyone to read on this page and your card. Up to 160 characters.</p><textarea id="edit-description" rows="3" dir="auto" maxlength="160" aria-describedby="edit-description-hint"></textarea></div>
