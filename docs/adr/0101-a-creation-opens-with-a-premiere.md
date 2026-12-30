@@ -56,7 +56,7 @@ as it is.
   entry that it takes down for good. When its maker sends the entry again and the older release approves it, the next
   deploy shows the old premiere, until the steward ends it.
 - A visitor on a very slow line sees the opening begin without the cover, which then arrives while it plays or after it.
-- The page, its style and its script weigh 13 KB packed, and its own art 7 KB. The rest is on the site already, and
+- The page, its style and its script weigh 14 KB packed, and its own art 7 KB. The rest is on the site already, and
   the city picture is the largest part of it.
 - The footer is a template of its own in `frame.html`, since this page has a street of its own and still owes the
   licences and the credits of the map.
