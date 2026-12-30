@@ -15,8 +15,8 @@ import (
 
 // TestMobileTwoTapOnboarding verifies Issue #247, Issue #255, and Issue #324 on a 375x812 mobile
 // viewport:
-//  1. A first-time visitor lands on / and sees the three clear paths (Try Public AI, Join the
-//     Community, Share Compute) with zero sideways scroll, and Developer API reachable in one tap.
+//  1. A first-time visitor lands on / and sees the clear paths (Try Public AI, Join the Community, Share
+//     your computer) with zero sideways scroll, and Developer API reachable in one tap, which opens its form.
 //  2. Tap 1 ("Try Public AI") opens /messenger without any key in the URL or history, hiding the
 //     raw key paste bar on mobile and showing the Start Public AI Chat card with the privacy notice,
 //     default-checked remember checkbox, and shared-device warning.
@@ -59,23 +59,23 @@ func TestMobileTwoTapOnboarding(t *testing.T) {
 
 	// Verify the three unmistakable paths and one-tap Developer API link.
 	paths := p.eval("three paths", `["#try-public-ai", "#join-community", "#share-compute"]
-		.map(s => { const el = document.querySelector(s); return el ? el.textContent.trim() + "@" + el.getAttribute("href") : "missing"; })
+		.map(s => { const el = document.querySelector(s); return el ? (el.querySelector("b") || el).textContent.trim() + "@" + el.getAttribute("href") : "missing"; })
 		.join("|")`)
-	if want := "Try Public AI@/messenger|Join the Community@#compute-community-centre|Share Compute@#share-your-computer"; paths != want {
+	if want := "Try Public AI@/messenger|Join the Community@#join-the-community|Share your computer@#share-your-computer"; paths != want {
 		t.Errorf("landing paths = %q, want %q", paths, want)
 	}
 
 	// Developer API section is reachable in one tap from the landing page.
 	if got := p.eval("developer api link", `(() => {
-		const a = document.querySelector('.hero-secondary a[href="#get-an-api-key"]');
+		const a = document.querySelector('.begin a[href="#get-an-api-key"]');
 		if (!a) return "missing";
 		const r = a.getBoundingClientRect();
 		return r.width > 0 && r.height > 0 ? a.textContent.trim() : "hidden";
 	})()`); got != "Get an API key" {
 		t.Errorf("developer api link = %q, want Get an API key", got)
 	}
-	p.click(`.hero-secondary a[href="#get-an-api-key"]`)
-	p.wait("developer key section visible", `!!document.querySelector("#key-button") && location.hash === "#get-an-api-key"`, 5*time.Second)
+	p.click(`.begin a[href="#get-an-api-key"]`)
+	p.wait("developer key section visible", `document.querySelector("#key-button").checkVisibility() && location.hash === "#get-an-api-key"`, 5*time.Second)
 
 	// Scroll back up and execute Tap 1: Try Public AI -> /messenger.
 	p.do("scroll top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
@@ -251,6 +251,7 @@ func TestRememberedSessionKey(t *testing.T) {
 	}
 
 	// 2. Clicking "Forget session" clears localStorage and returns to #quick-start.
+	p.click(`.task a[href="#toolbar"]`) // on a phone the key lies on the sheet above the taskbar
 	p.click("#key-forget")
 	p.wait("session forgotten", `!document.querySelector("#quick-start").hidden && document.querySelector("#key-held").hidden`, 5*time.Second)
 	if !p.check("storage cleared on forget", `localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === ""`) {
@@ -319,6 +320,7 @@ func TestRememberedSessionKey(t *testing.T) {
 	}
 
 	// 6. A 401 refusal clears any stored session key from localStorage.
+	p.click(`.task a[href="#toolbar"]`) // on a phone the key lies on the sheet above the taskbar
 	p.click("#key-forget")
 	p.open(s.origin + "/messenger")
 	waitConnected("messenger ready before 401 test")

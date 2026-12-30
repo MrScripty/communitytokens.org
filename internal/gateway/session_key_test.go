@@ -17,6 +17,7 @@ import (
 // 23h59m and 401 ("session ended") at 24h on both a box host and the unified pool address
 // (gateway.<domain>), while a permanent key still answers 200.
 func TestSessionKeyEnds(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
 	// Disable hub heartbeat so jumping the fake clock forward by 23h59m does not trip OfflineAfter.
@@ -81,6 +82,7 @@ func TestSessionKeyEnds(t *testing.T) {
 // (browser_node x2, enroll ownerKeyProves, showcase, vouch/rooms, and mcp_guard) refuse an
 // expired session key.
 func TestExpiredSessionKeyRefusedEverywhere(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
 	// Disable hub heartbeat so jumping the fake clock forward by 23h59m does not trip OfflineAfter.

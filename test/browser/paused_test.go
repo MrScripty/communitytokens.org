@@ -10,7 +10,6 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -31,23 +30,25 @@ func backAt(at time.Time) string {
 	return "back on " + at.Format(time.DateOnly) + " at " + at.Format("15:04")
 }
 
-// TestPausedOnPages: the dashboard's card and the hero pages say Paused and when the box is back, and
-// the hero page offers no chat with it.
+// TestPausedOnPages: a paused box says Paused, and when it is back, on its card, its row, the shelf of heroes,
+// its own page, the map's list and the leaderboard. It stands under All alone, since it is neither online nor
+// offline, and its page offers no chat with it.
 func TestPausedOnPages(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
-	}
+	skipWithoutBrowser(t)
 	soon, later := time.Now().Add(time.Hour), time.Now().Add(50*time.Hour)
-	f := startFakeAPI(t)
-	f.set([]standIn{{"box-serving", "Vancouver"}, {"box-soon", "Burnaby"}, {"box-later", "Surrey"}, {"box-unsaid", "Richmond"}}, nil)
+	f := startMapAPI(t)
+	f.set([]standIn{{"box-serving", "Vancouver"}, {"box-soon", "Burnaby"}, {"box-later", "Surrey"}, {"box-unsaid", "Richmond"}, {"box-gone", "Langley"}}, nil)
 	f.mu.Lock()
-	f.cardSet = map[string]map[string]any{
+	f.offline = 1
+	f.cardOf = map[string]map[string]any{
 		"box-soon":   {"status": "paused", "next_change": soon.UTC().Format(time.RFC3339)},
 		"box-later":  {"status": "paused", "next_change": later.UTC().Format(time.RFC3339)},
 		"box-unsaid": {"status": "paused", "next_change": nil},
 	}
+	f.leaderboard = founders(computer(founderRow(1, "box-serving", "box-serving"), "online", "Linux", ""),
+		computer(founderRow(2, "box-soon", "box-soon"), "paused", "Linux", ""), computer(founderRow(3, "box-gone", "box-gone"), "offline", "Linux", ""))
 	f.mu.Unlock()
-	back := map[string]string{"box-soon": "B" + backAt(soon)[1:], "box-later": "B" + backAt(later)[1:], "box-unsaid": ""}
+	back := map[string]string{"box-soon": "B" + backAt(soon)[1:] + ".", "box-later": "B" + backAt(later)[1:] + ".", "box-unsaid": ""}
 	for _, vp := range []viewport{
 		{name: "paused-1512x860", width: 1512, height: 860, scale: 1},
 		{name: "paused-390x844", width: 390, height: 844, scale: 2, mobile: true},
@@ -55,55 +56,101 @@ func TestPausedOnPages(t *testing.T) {
 		t.Run(vp.name, func(t *testing.T) {
 			p := newTab(t, vp)
 			p.name = "pages"
-			p.do("open the dashboard", chromedp.Navigate(f.origin()+"/dashboard"))
-			p.wait("the cards", `document.fonts.status === "loaded" && document.querySelectorAll("#cards .card").length === 4`, 10*time.Second)
+			p.openList(f, "", 5)
 			field := func(box, name string) string {
 				return eval[string](p, box+"'s "+name, `document.querySelector('#box-`+box+` [data-f="`+name+`"]').textContent`)
 			}
-			if got := field("box-serving", "status"); got != "Online" {
-				t.Errorf("the serving card says %q, want Online", got)
+			if got := field("box-serving", "status"); got != "Box: online" {
+				t.Errorf("the serving card says %q, want Box: online", got)
 			}
 			for box, b := range back {
-				if b != "" {
-					b += "."
-				}
-				if s, seen := field(box, "status"), field(box, "seen"); s != "Paused" || seen != b {
-					t.Errorf("%s: the card says %q and %q, want Paused and %q", box, s, seen, b)
-				}
-				if got := eval[string](p, box+"'s state", `document.querySelector("#box-`+box+`").dataset.status`); got != "paused" {
-					t.Errorf("%s: data-status %q, want paused", box, got)
+				if s, seen := field(box, "status"), field(box, "seen"); s != "Box: paused" || seen != b {
+					t.Errorf("%s: the card says %q and %q, want Box: paused and %q", box, s, seen, b)
 				}
 			}
+			const rows = `[...document.querySelectorAll("#cards-rows > li")].filter((li) => li.checkVisibility())`
+			const busy = `.map((li) => li.dataset.box + li.querySelector(".row-busy").textContent.replace(/^, online.*/, ", Online"))`
+			p.same("the rows", rows+busy, "box-serving, Online", "box-soon, Paused", "box-later, Paused", "box-unsaid, Paused", "box-gone, Offline")
+			const counts = ` button")].map((b) => b.textContent.replace(/\s+/g, " ").trim())`
+			p.same("the counts on the tabs", `[...document.querySelectorAll("#cards-tabs`+counts, "All 5", "Online 1", "Offline 1")
+			for tab, box := range map[string]string{"online": "box-serving", "offline": "box-gone"} {
+				p.click(`#cards-tabs [data-show="` + tab + `"]`)
+				p.same("the rows under "+tab, rows+`.map((li) => li.dataset.box)`, box)
+			}
+			p.click(`#cards-tabs [data-show="all"]`)
+			light := func(box string) string {
+				return eval[string](p, "the light of "+box, `((s) => s.backgroundImage + s.backgroundColor)(getComputedStyle(document.querySelector("#box-`+box+` .status:not(.owner) .dot")))`)
+			}
+			if on, paused, off := light("box-serving"), light("box-later"), light("box-gone"); paused == on || paused == off {
+				t.Errorf("the light of a paused box is %q, as of one online (%q) or offline (%q)", paused, on, off)
+			}
+			p.click(rowOf("box-later"))
 			checkPage(t, p)
-			checkFits(t, p)
-			checkTextSizes(t, p)
 			p.snap("card", "#box-box-later")
 
-			p.do("open the hero directory", chromedp.Navigate(f.origin()+"/hero"))
-			p.wait("the directory", `document.querySelectorAll(".hero-dir-item").length === 4`, 10*time.Second)
-			if got := eval[string](p, "the pills", `[...document.querySelectorAll(".hero-dir-item .hero-pill")].map((e) => e.textContent).join(" ")`); got != "ONLINE PAUSED PAUSED PAUSED" {
-				t.Errorf("the directory's pills say %q", got)
+			p.do("open the shelf", chromedp.Navigate(f.origin()+"/hero"))
+			p.wait("the shelf", `document.querySelectorAll("#hero-dir-list > li[data-side]").length === 5`, 10*time.Second)
+			const shelf = `[...document.querySelectorAll("#hero-dir-list > li[data-side]")].filter((li) => li.checkVisibility()).map((li) => li.querySelector(".mark").textContent)`
+			p.same("the marks on the shelf", shelf, "Online", "Paused", "Paused", "Paused", "Offline")
+			p.same("the counts over the shelf", `[...document.querySelectorAll("#directory-window .tabs`+counts, "All 5", "Online 1", "Offline 1")
+			for tab, mark := range map[string]string{"on": "Online", "off": "Offline"} {
+				p.click(`#directory-window [data-which="` + tab + `"]`)
+				p.same("the shelf under "+mark, shelf, mark)
 			}
+			checkPage(t, p)
+
 			for box, b := range back {
-				p.do("open "+box+"'s hero page", chromedp.Navigate(f.origin()+"/hero/"+box))
-				p.wait(box+"'s hero page", `!document.querySelector("#hero-profile").hidden && document.querySelector("#hero-name").textContent === "`+box+`"`, 10*time.Second)
-				if got := p.text("#hero-status"); got != "PAUSED" {
-					t.Errorf("%s: the hero page says %q, want PAUSED", box, got)
+				p.do("open "+box+"'s page", chromedp.Navigate(f.origin()+"/hero/"+box))
+				p.wait(box+"'s page", `document.querySelector("#hero-profile").checkVisibility() && document.querySelector("#hero-status").textContent !== ""`, 10*time.Second)
+				want := "Box: paused"
+				if b != "" {
+					want += ". " + b
 				}
-				if meta := p.text("#hero-meta"); b != "" && !strings.Contains(meta, b) || b == "" && strings.Contains(meta, "Back") {
-					t.Errorf("%s: the hero page's line is %q, want %q in it", box, meta, b)
+				if got := p.text("#hero-status"); got != want {
+					t.Errorf("%s: its page says %q, want %q", box, got, want)
 				}
-				if !eval[bool](p, "the chat link hidden", `document.querySelector("#hero-chat-link").hidden`) {
-					t.Errorf("%s: the hero page offers a chat with a paused box", box)
+				if eval[bool](p, "the chat link", `document.querySelector("#hero-chat-link").checkVisibility()`) {
+					t.Errorf("%s: its page offers a chat with a paused box", box)
 				}
 			}
-			if !eval[bool](p, "the hero page fits", `document.documentElement.scrollWidth <= innerWidth`) {
+			if !eval[bool](p, "the page fits", `document.documentElement.scrollWidth <= innerWidth`) {
 				t.Error("the hero page scrolls sideways")
 			}
-			p.snap("hero", "#hero-profile")
+			checkTextSizes(t, p)
+			p.snap("hero", "#hero-window")
+
+			p.do("open the home page", chromedp.Navigate(f.origin()+"/"))
+			p.wait("the map's list", `document.querySelectorAll("#net-boxes li").length === 5`, 15*time.Second)
+			p.same("the map's list", `[...document.querySelectorAll("#net-boxes li")].map((li) => li.textContent).sort()`,
+				"box-gone offline", "box-later paused", "box-serving online", "box-soon paused", "box-unsaid paused")
+			if got := p.text("#net-summary"); !strings.Contains(got, "1 box online.") || !strings.Contains(got, "Paused: box-soon") || !strings.Contains(got, "Offline: box-gone") {
+				t.Errorf("the map's summary is %q", got)
+			}
+			// A phone's map draws the boxes online alone, so it has no key.
+			if got := eval[string](p, "the map's key", `document.querySelector("#net-key-off").textContent`); !vp.mobile && got != "Paused or offline" {
+				t.Errorf("the map's key says %q for the dark boxes", got)
+			}
+
+			p.do("open the leaderboard", chromedp.Navigate(f.origin()+"/leaderboard"))
+			p.wait("the players", `document.querySelectorAll("#hall-rows .mark").length === 3`, 10*time.Second)
+			p.same("the marks on the leaderboard", `[...document.querySelectorAll("#hall-rows .mark")].map((m) => m.textContent + " " + m.className)`,
+				"Online mark on", "Paused mark away", "Offline mark off")
+			checkPage(t, p)
 			p.finish(&site{port: f.port})
 		})
 	}
+}
+
+// TestPausedShelfWithoutOnline: with no computer online the Online tab says so in words that hold for the
+// paused ones too.
+func TestPausedShelfWithoutOnline(t *testing.T) {
+	p, f := openHero(t, "paused-shelf", "/hero", func(f *fakeAPI) { f.cardSet = map[string]any{"status": "paused"} })
+	p.wait("the shelf", `document.querySelectorAll("#hero-dir-list > li[data-side]").length === 1`, 10*time.Second)
+	p.click(`#directory-window [data-which="on"]`)
+	if got := p.text("#shelf-note"); got != "Every computer is offline or paused now." {
+		t.Errorf("the empty shelf says %q", got)
+	}
+	p.finish(&site{port: f.port})
 }
 
 // statusSet answers a box host's status with fields of its own over the gateway's.
@@ -143,9 +190,7 @@ func (s *statusSet) wrap(next http.Handler) http.Handler {
 // TestPausedChat: the messenger on a paused box says so and when it is back, and sends nothing; what
 // was typed stays in the message box. It sends once the box serves again.
 func TestPausedChat(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
-	}
+	skipWithoutBrowser(t)
 	h := &statusSet{}
 	s := startChatSiteWith(t, h.wrap)
 	eng, p := chatBoxHost(t, chatViewport{name: "paused-390x844", width: 390, height: 844, scale: 2, mobile: true}, s)
@@ -195,9 +240,7 @@ func enterKey() chromedp.Action[chromedp.Void] {
 // TestPausedChosenBox: on the site's messenger a chosen box that pauses says so and takes no
 // message, and choosing the pool offers Send again.
 func TestPausedChosenBox(t *testing.T) {
-	if os.Getenv("CT_BROWSER") != "1" {
-		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
-	}
+	skipWithoutBrowser(t)
 	f := startFakeAPI(t)
 	f.set([]standIn{{"box-serving", "Vancouver"}, {"box-soon", "Burnaby"}}, nil)
 	p := newTab(t, viewport{name: "paused-chosen", width: 1280, height: 900, scale: 1})
@@ -211,7 +254,7 @@ func TestPausedChosenBox(t *testing.T) {
 	choose("box-soon")
 	p.wait("the chosen box", `document.querySelector("#contacts").dataset.status === "online" && document.querySelector("#box-pick").value === "box-soon" && !`+send, 5*time.Second)
 	f.mu.Lock()
-	f.cardSet = map[string]map[string]any{"box-soon": {"status": "paused", "next_change": nil}}
+	f.cardOf = map[string]map[string]any{"box-soon": {"status": "paused", "next_change": nil}}
 	f.mu.Unlock()
 	p.wait("the chosen box paused", `document.querySelector("#status").textContent.includes("is paused") && `+send, 15*time.Second)
 	choose("__pool__")

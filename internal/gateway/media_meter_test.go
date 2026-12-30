@@ -36,6 +36,7 @@ func makeTestWAV(sampleRate uint32, channels, bitsPerSample uint16, durationMS u
 }
 
 func TestWAVDurationSeconds(t *testing.T) {
+	t.Parallel()
 	wav := makeTestWAV(24000, 1, 16, 2500) // 2.5 seconds
 	sec, ok := wavDurationSeconds(wav[:min(len(wav), wavHeaderLimit)], int64(len(wav)))
 	if !ok || store.RoundTenth(sec) != 2.5 {
@@ -137,6 +138,7 @@ func feedIn(m *meter, body []byte, size int) {
 // delivers no image the meter can count records no image units, and the n the consumer asked for is
 // never the count.
 func TestMeterImageCount(t *testing.T) {
+	t.Parallel()
 	huge := strings.Repeat("QUFB", MaxBody/4+64)
 	for _, tc := range []struct {
 		name, mt string
@@ -201,6 +203,7 @@ func TestMeterImageCount(t *testing.T) {
 // gateway parsed, or the request's characters on another audio/* answer. A JSON or text answer
 // with status 200, such as a chat-only box's error, records no speech.
 func TestMeterSpeechUnits(t *testing.T) {
+	t.Parallel()
 	wav := makeTestWAV(24000, 1, 16, 2000)
 	mp3 := []byte("ID3\x04\x00fake-mp3-audio")
 	for _, tc := range []struct {
@@ -235,6 +238,7 @@ func TestMeterSpeechUnits(t *testing.T) {
 // an upload the gateway cannot measure. A transcript whose length neither gives records its kind
 // with no unit, no quantity and no equivalent.
 func TestMeterTranscriptionSeconds(t *testing.T) {
+	t.Parallel()
 	wavCT, wavForm := makeTranscriptionForm(t, "whisper-large-v3", makeTestWAV(16000, 1, 16, 3000))
 	mp3CT, mp3Form := makeTranscriptionForm(t, "whisper-large-v3", []byte("ID3\x04\x00fake-mp3-audio"))
 	for _, tc := range []struct {
@@ -289,6 +293,7 @@ func TestMeterTranscriptionSeconds(t *testing.T) {
 // Whisper transcription (SRT + verbose_json) calls through the Proxy and verifies SQLite rows,
 // /api/ledger rows + totals + disclosed equivalent_formula, edge cases, and raw token separation.
 func TestMediaAccountingEndToEnd(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	card := testCard("media-host")
 	card.Models = []proto.Model{

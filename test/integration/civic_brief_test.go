@@ -715,6 +715,94 @@ func TestCivicBriefMinutes(t *testing.T) {
 	}
 }
 
+// writeCivicMinutesMap writes a --minutes-map file that gives each meeting of items a stand-in
+// address, except the meetings listed in without, and returns its path.
+func writeCivicMinutesMap(t *testing.T, items map[string]*civicItem, without ...int) string {
+	t.Helper()
+	addresses := map[string]string{}
+	for _, it := range items {
+		if !slices.Contains(without, it.MeetingID) {
+			addresses[strconv.Itoa(it.MeetingID)] = fmt.Sprintf("https://minutes.example/%d.pdf", it.MeetingID)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "minutes-map.json")
+	if err := os.WriteFile(path, mustJSON(t, addresses), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestCivicBriefMinutesAddress holds acceptance check 3 of issue #235: an item that reads "check
+// the minutes" links them. A run or a rebuild with --publish stops before any call and before it
+// writes anything when the meeting of such an item has no minutes address, and names each item. A
+// build that stays on this computer goes on and prints the same list. A meeting of one-vote items
+// alone needs no address, and a motion filed under two headings needs one for both.
+func TestCivicBriefMinutesAddress(t *testing.T) {
+	key := "ctk_" + strings.Repeat("civicaddress", 3)
+	items := civicFixture(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"civic-brief","preview_url":"/api/showcase/civic-brief/preview"}`)
+	}))
+	defer srv.Close()
+	run := func(ai bool, args ...string) (string, string, int) {
+		t.Helper()
+		dir := t.TempDir()
+		all := append([]string{"--out", dir, "--base-url", srv.URL + "/v1", "--showcase-url", srv.URL + "/api/showcase"}, args...)
+		if !ai {
+			all = append(all, "--no-ai")
+		}
+		printed, code := runCivicBriefCode(t, civicEnv(key), all...)
+		return dir, printed, code
+	}
+	refused := func(name, dir, printed string, code int, want, wantNot []string) {
+		t.Helper()
+		if entries, _ := os.ReadDir(dir); code != 2 || len(entries) != 0 || calls.Load() != 0 {
+			t.Errorf("%s: exit %d, %d files written, %d calls; want exit 2, and nothing written or sent\n%s", name, code, len(entries), calls.Load(), printed)
+		}
+		calls.Store(0)
+		for _, id := range want {
+			if !strings.Contains(printed, id) {
+				t.Errorf("%s: the output does not name %s\n%s", name, id, printed)
+			}
+		}
+		for _, id := range wantNot {
+			if strings.Contains(printed, id) {
+				t.Errorf("%s: the output names %s, which needs no address or has one\n%s", name, id, printed)
+			}
+		}
+	}
+
+	// 18824 holds two items with several votes and one with a single vote (12057).
+	lacking := writeCivicMinutesMap(t, items, 18824)
+	for _, ai := range []bool{false, true} {
+		dir, printed, code := run(ai, "--city-json", civicRowsFile, "--minutes-map", lacking, "--publish")
+		refused(fmt.Sprintf("publish with no address for 18824 (AI %v)", ai), dir, printed, code,
+			[]string{"18824-12041", "18824-12049"}, []string{"18824-12057", "18821-11600"})
+	}
+
+	// 11607 has one vote and reads "Several votes" since the City files its motion twice.
+	dir, printed, code := run(false, "--city-json", civicRowsFile, "--minutes-map", writeCivicMinutesMap(t, items, 18821), "--publish")
+	refused("publish with no address for 18821", dir, printed, code, []string{"18821-11607", "18821-11611"}, []string{"18821-11599"})
+
+	// The build that stays here is written, says what is missing, and cannot be published later.
+	dir, printed, code = run(false, "--city-json", civicRowsFile, "--minutes-map", lacking)
+	if code != 0 || !strings.Contains(printed, "18824-12041") {
+		t.Fatalf("a local build with no address for 18824: exit %d, want 0 and the item named\n%s", code, printed)
+	}
+	saved := filepath.Join(dir, "civic-brief.json")
+	dir, printed, code = run(true, "--render-json", saved, "--publish")
+	refused("publish a rebuild with no address for 18824", dir, printed, code, []string{"18824-12041", "18824-12049"}, []string{"18824-12057"})
+
+	// 18793 holds a one-vote item alone, so the page goes out without its address.
+	_, printed, code = run(false, "--city-json", civicRowsFile, "--minutes-map", writeCivicMinutesMap(t, items, 18793), "--publish")
+	if code != 0 || calls.Load() != 1 || strings.Contains(printed, "18793-11892") {
+		t.Errorf("publish with an address for every item with several votes: exit %d, %d calls, want 0 and the one upload\n%s", code, calls.Load(), printed)
+	}
+}
+
 // civicMessages is the system prompt and the user message of a chat request body.
 func civicMessages(body []byte) (system, user string) {
 	var req struct {
@@ -860,7 +948,7 @@ func TestCivicBriefPool(t *testing.T) {
 	}
 
 	outDir := t.TempDir()
-	printed := runCivicBrief(t, civicEnv(ownerKey), "--city-json", civicRowsFile, "--minutes-map", civicMinutesFile,
+	printed := runCivicBrief(t, civicEnv(ownerKey), "--city-json", civicRowsFile, "--minutes-map", writeCivicMinutesMap(t, items),
 		"--out", outDir, "--base-url", s.url+"/v1", "--model", model, "--workers", "4", "--top", "15", "--backoff", "0.05",
 		"--languages", "es", "--exclude-box", "warden", "--publish", "--showcase-url", s.url+"/api/showcase")
 	out, raw, page := readCivic(t, outDir)
@@ -1770,7 +1858,7 @@ func TestCivicBriefFaults(t *testing.T) {
 	key := "ctk_" + strings.Repeat("civicfaults", 3)
 	st := newCivicStandIn(t, model)
 	outDir := t.TempDir()
-	printed, code := runCivicBriefCode(t, civicEnv(key), "--city-json", civicRowsFile, "--minutes-map", civicMinutesFile,
+	printed, code := runCivicBriefCode(t, civicEnv(key), "--city-json", civicRowsFile, "--minutes-map", writeCivicMinutesMap(t, items),
 		"--out", outDir, "--base-url", st.url+"/v1", "--model", model, "--workers", "4", "--retries", "1",
 		"--backoff", "0.05", "--retry-wait", "0.2", "--script", "--speech", "--publish", "--showcase-url", st.url+"/api/showcase")
 	if code != 1 || !strings.Contains(printed, "not published") || st.published.Load() != 0 {
@@ -2631,6 +2719,78 @@ func TestCivicBriefRender(t *testing.T) {
 		sha256.Sum256(readFile(runDir, "civic-brief.json")), sha256.Sum256(script))
 	if got := string(mustJSON(t, renders)); got != want {
 		t.Errorf("the record of the rebuild is %s, want %s", got, want)
+	}
+
+	// A rebuild with new minutes addresses (issue #235, check 3) changes the minutes links and
+	// nothing else: every summary, translation, outcome and roll call stays the saved one. The JSON
+	// names the file the addresses came from.
+	mapPath := writeCivicMinutesMap(t, items)
+	addrDir, printed, code := render("--render-json", saved, "--minutes-map", mapPath)
+	if code != 0 {
+		t.Fatalf("--render-json with new minutes addresses: exit %d\n%s", code, printed)
+	}
+	addrOut, addrRaw, addrPage := readCivic(t, addrDir)
+	linkRE := regexp.MustCompile(`<a class="minutes" href="[^"]*">[^<]*</a>`)
+	if a, b := linkRE.ReplaceAllString(runPage, "LINK"), linkRE.ReplaceAllString(addrPage, "LINK"); a != b {
+		t.Error("the page rebuilt with new addresses differs from the run's outside its minutes links")
+	}
+	if links := linkRE.FindAllString(addrPage, -1); len(links) < len(items) {
+		t.Errorf("the rebuilt page has %d minutes links, want one or more for each of %d items", len(links), len(items))
+	} else {
+		for _, l := range links {
+			if !strings.Contains(l, `href="https://minutes.example/`) {
+				t.Errorf("the rebuilt page keeps the link %s", l)
+			}
+		}
+	}
+	for i, it := range addrOut.Items {
+		if want := fmt.Sprintf("https://minutes.example/%d.pdf", items[it.ID].MeetingID); it.MinutesURL != want {
+			t.Errorf("item %s: minutes %q, want %q", it.ID, it.MinutesURL, want)
+		}
+		it.MinutesURL = runOut.Items[i].MinutesURL
+		if a, b := mustJSON(t, runOut.Items[i]), mustJSON(t, it); !bytes.Equal(a, b) {
+			t.Errorf("item %s changed beyond its minutes address", it.ID)
+		}
+	}
+	mapBytes, err := os.ReadFile(mapPath) //nolint:gosec // G304: path inside t.TempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(addrRaw, fmt.Sprintf("%x", sha256.Sum256(mapBytes))) {
+		t.Error("the JSON does not name the file the new addresses came from")
+	}
+	// A rebuild whose file names one meeting adds that address and keeps the saved ones, those of
+	// one-vote items included.
+	onePath := filepath.Join(t.TempDir(), "one.json")
+	if err := os.WriteFile(onePath, []byte(`{"18821": "https://minutes.example/18821.pdf"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oneDir, printed, code := render("--render-json", saved, "--minutes-map", onePath)
+	if code != 0 {
+		t.Fatalf("--render-json with one new minutes address: exit %d\n%s", code, printed)
+	}
+	oneOut, _, _ := readCivic(t, oneDir)
+	kept, added := 0, 0
+	for i, it := range oneOut.Items {
+		want := runOut.Items[i].MinutesURL
+		if items[it.ID].MeetingID == 18821 {
+			want = "https://minutes.example/18821.pdf"
+			added++
+		} else if want != "" {
+			kept++
+		}
+		if it.MinutesURL != want {
+			t.Errorf("item %s rebuilt with one new address: minutes %q, want %q", it.ID, it.MinutesURL, want)
+		}
+	}
+	if kept == 0 || added == 0 {
+		t.Fatalf("the fixture gave %d saved addresses and %d new ones, want some of each", kept, added)
+	}
+	// A reading the saved run lacks changes an outcome, and the summaries were written and checked
+	// without it, so a rebuild refuses it.
+	readDir, printed, code := render("--render-json", saved, "--minutes", "testdata/civic-brief/minutes.json")
+	if entries, _ := os.ReadDir(readDir); code != 2 || !strings.Contains(printed, "18874-11381: outcome, minutes_reading, votes differ") || len(entries) != 0 {
+		t.Errorf("a rebuild with a new reading: exit %d, %d files written, output %q; want exit 2 naming the item, and nothing written", code, len(entries), printed)
 	}
 
 	// A saved tally the saved votes do not give: refused, and nothing written.

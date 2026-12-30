@@ -17,12 +17,14 @@ const (
 	maxAudioSeconds = 7200 // 2-hour plausibility ceiling for audio duration
 )
 
-// requestMedia holds factual, non-content metadata extracted from an incoming media request
+// requestMedia holds factual, non-content metadata extracted from an incoming request
 // before relaying. It never stores prompts, speech text, or audio bytes.
 type requestMedia struct {
 	path     string
-	runes    int     // UTF-8 rune count of "input" on /v1/audio/speech
-	audioSec float64 // WAV duration parsed from uploaded "file" on /v1/audio/transcriptions
+	runes    int       // UTF-8 rune count of "input" on /v1/audio/speech
+	audioSec float64   // WAV duration parsed from uploaded "file" on /v1/audio/transcriptions
+	judged   judged    // whether a chat was judged to think
+	stamp    cardStamp // and what the card then said of its model
 }
 
 func extractRequestMedia(path, contentType string, body []byte) requestMedia {

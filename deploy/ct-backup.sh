@@ -1,19 +1,20 @@
 #!/bin/bash
 # shellcheck disable=SC2310 # functions used in conditions return their status explicitly
-# Copies the gateway's SQLite database to S3 (ADR 0061). ct-backup.timer starts it each night through
-# ct-backup.service, as the user ct; by hand, `sudo systemctl start ct-backup.service`. A deploy
-# installs it as /usr/local/lib/ct/ct-backup.sh, with its settings in /etc/ct/backup.env
-# (deploy/aws/backup.env in the repository).
+# Copies the gateway's SQLite database to S3 or any S3-compatible store (ADR 0061, ADR 0097).
+# ct-backup.timer starts it each night through ct-backup.service, as the user ct; by hand,
+# `sudo systemctl start ct-backup.service`. A deploy installs it as /usr/local/lib/ct/ct-backup.sh,
+# with its settings in /etc/ct/backup.env (deploy/aws/backup.env or deploy/targets/*.backup.env).
 #
 # One run: SQLite's online backup into a private folder, an integrity check, gzip, then one PUT to
-# db/YYYY/MM/ct-UTC.db.gz, signed with the server's instance role. The first copy of each month goes
-# to db/monthly/YYYY/MM/ct-UTC.db.gz, which the bucket keeps for longer. Two SHA-256 headers make S3
+# db/YYYY/MM/ct-UTC.db.gz, signed with the server's instance role or with a key pair from a
+# mode-0600/0400 BACKUP_CREDENTIALS_FILE. The first copy of each month goes to
+# db/monthly/YYYY/MM/ct-UTC.db.gz, which the bucket keeps for longer. Two SHA-256 headers make S3
 # refuse a damaged upload, and if-none-match makes it refuse to replace a copy.
 # The run deletes its working copy when it ends, on failure too, and a later run deletes what a
 # power cut left. Success is recorded in last-success, which `remote.sh status` reads.
 #
-# The role's credentials are read for each run and reach curl on standard input alone. S3's error
-# answers can repeat the session token, so the log gets the HTTP status and the error code alone.
+# Credentials are read for each run and reach curl on standard input alone. S3's error answers can
+# repeat the session token, so the log gets the HTTP status and the error code alone.
 set -euo pipefail
 export LC_ALL=C
 umask 077
@@ -25,34 +26,73 @@ S3_PROTO='=https'
 RETRY_WAIT=30
 readonly TRIES=3
 
+readonly DNS_HOST_RE='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?'
+
 say() { printf '%s\n' "$*"; }
 die() {
 	printf 'ct-backup: %s\n' "$*" >&2
 	exit 1
 }
 s3_endpoint() { printf 'https://%s.s3.%s.amazonaws.com\n' "${BACKUP_BUCKET}" "${BACKUP_REGION}"; }
+s3_object_url() { # s3_object_url KEY: path-style for BACKUP_ENDPOINT, virtual-hosted for AWS S3
+	local endpoint
+	if [[ -n "${BACKUP_ENDPOINT}" ]]; then
+		printf '%s/%s/%s\n' "${BACKUP_ENDPOINT}" "${BACKUP_BUCKET}" "$1"
+		return 0
+	fi
+	endpoint=$(s3_endpoint)
+	printf '%s/%s\n' "${endpoint}" "$1"
+}
 now() { date -u +'%s %Y %m %Y%m%dT%H%M%SZ %Y-%m-%dT%H:%M:%SZ'; }
+
+file_mode() { # octal permissions of FILE, portable across Linux and macOS
+	if stat -c '%a' "$1" 2>/dev/null; then return 0; fi
+	stat -f '%Lp' "$1"
+}
 
 BACKUP_BUCKET=
 BACKUP_REGION=
 BACKUP_PREFIX=
 BACKUP_DB=
 BACKUP_STATE=
+BACKUP_ENDPOINT=
+BACKUP_CREDENTIALS_FILE=
 load_config() { # KEY=VALUE lines, read without running them
 	local key value
+	BACKUP_BUCKET=
+	BACKUP_REGION=
+	BACKUP_PREFIX=
+	BACKUP_DB=
+	BACKUP_STATE=
+	BACKUP_ENDPOINT=
+	BACKUP_CREDENTIALS_FILE=
 	[[ -f "${CONFIG}" ]] || die "there is no ${CONFIG}"
 	while IFS='=' read -r key value || [[ -n "${key}" ]]; do
 		case ${key} in
-		BACKUP_BUCKET | BACKUP_REGION | BACKUP_PREFIX | BACKUP_DB | BACKUP_STATE) printf -v "${key}" '%s' "${value}" ;;
+		BACKUP_BUCKET | BACKUP_REGION | BACKUP_PREFIX | BACKUP_DB | BACKUP_STATE | BACKUP_ENDPOINT | BACKUP_CREDENTIALS_FILE)
+			printf -v "${key}" '%s' "${value}"
+			;;
 		*) ;;
 		esac
 	done <"${CONFIG}"
 	if [[ -z "${BACKUP_BUCKET}" ]]; then return 0; fi
 	[[ "${BACKUP_BUCKET}" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]] || die "${CONFIG} has no usable BACKUP_BUCKET"
-	[[ "${BACKUP_REGION}" =~ ^[a-z]+(-[a-z]+)+-[0-9]+$ ]] || die "${CONFIG} has no usable BACKUP_REGION"
+	[[ "${BACKUP_REGION}" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "${CONFIG} has no usable BACKUP_REGION"
 	[[ "${BACKUP_PREFIX}" =~ ^[a-z0-9-]+$ ]] || die "${CONFIG} has no usable BACKUP_PREFIX"
 	[[ "${BACKUP_DB}" =~ ^/[A-Za-z0-9._/+-]+$ ]] || die "${CONFIG} has no usable BACKUP_DB"
 	[[ "${BACKUP_STATE}" =~ ^/[A-Za-z0-9._/+-]+$ ]] || die "${CONFIG} has no usable BACKUP_STATE"
+	if [[ -n "${BACKUP_ENDPOINT}" ]]; then
+		local ep_re="^https://${DNS_HOST_RE}(:[1-9][0-9]{0,4})?$"
+		if [[ "${S3_PROTO}" = '=http' && "${BACKUP_ENDPOINT}" =~ ^http://127\.0\.0\.1:[1-9][0-9]{0,4}$ ]]; then
+			: # loopback test stand-in
+		elif [[ ! "${BACKUP_ENDPOINT}" =~ ${ep_re} ]]; then
+			die "${CONFIG} has no usable BACKUP_ENDPOINT: use https://HOST[:PORT] with a DNS name"
+		fi
+	fi
+	if [[ -n "${BACKUP_CREDENTIALS_FILE}" ]]; then
+		[[ "${BACKUP_CREDENTIALS_FILE}" =~ ^/[A-Za-z0-9._/+-]+$ && "${BACKUP_CREDENTIALS_FILE}" != *..* ]] ||
+			die "${CONFIG} has no usable BACKUP_CREDENTIALS_FILE"
+	fi
 }
 
 folder= # this run's working copy
@@ -109,14 +149,52 @@ read_role() { # the instance role's credentials, into shell variables that are n
 	[[ -n "${role_key}" && -n "${role_secret}" && -n "${role_token}" ]] || die "the role's credentials are not in the form expected"
 }
 
+read_credentials_file() { # read static S3 keys from a mode-0600/0400 file, never exported
+	local file=${BACKUP_CREDENTIALS_FILE} mode key value
+	role_key=
+	role_secret=
+	role_token=
+	[[ -f "${file}" && ! -L "${file}" && -r "${file}" ]] || die "cannot read credentials file ${file}"
+	mode=$(file_mode "${file}") || die "could not read permissions of ${file}"
+	[[ "${mode}" =~ ^[0-7]{3,4}$ ]] || die "could not parse mode ${mode} of ${file}"
+	if [[ "$((8#${mode} & 8#077))" -ne 0 ]]; then
+		die "credentials file ${file} has mode ${mode}: tighten it to 0600 or 0400 (chmod 600 ${file})"
+	fi
+	while IFS='=' read -r key value || [[ -n "${key}" ]]; do
+		value=${value%$'\r'}
+		case ${key} in
+		AWS_ACCESS_KEY_ID) role_key=${value} ;;
+		AWS_SECRET_ACCESS_KEY) role_secret=${value} ;;
+		AWS_SESSION_TOKEN) role_token=${value} ;;
+		*) ;;
+		esac
+	done <"${file}"
+	[[ -n "${role_key}" && -n "${role_secret}" ]] || die "${file} must set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+	[[ "${role_key}" != *\"* && "${role_secret}" != *\"* && "${role_token}" != *\"* ]] ||
+		die "${file} holds a quote character in a credential"
+}
+
+read_credentials() {
+	if [[ -n "${BACKUP_CREDENTIALS_FILE}" ]]; then
+		read_credentials_file
+	else
+		read_role
+	fi
+}
+
 put_once() { # put_once FILE KEY HEX BASE64: one signed PUT; prints S3's answer, then its HTTP status
-	local endpoint
-	endpoint=$(s3_endpoint)
-	printf 'user = "%s:%s"\nheader = "x-amz-security-token: %s"\n' "${role_key}" "${role_secret}" "${role_token}" |
+	local url
+	url=$(s3_object_url "$2")
+	{
+		printf 'user = "%s:%s"\n' "${role_key}" "${role_secret}"
+		if [[ -n "${role_token}" ]]; then
+			printf 'header = "x-amz-security-token: %s"\n' "${role_token}"
+		fi
+	} |
 		curl -q -sS -K - --proto "${S3_PROTO}" --noproxy '*' --connect-timeout 15 --max-time 1200 \
 			--aws-sigv4 "aws:amz:${BACKUP_REGION}:s3" --header "x-amz-content-sha256: $3" \
 			--header "x-amz-checksum-sha256: $4" --header 'if-none-match: *' \
-			--upload-file "$1" --write-out '\n%{http_code}' "${endpoint}/$2"
+			--upload-file "$1" --write-out '\n%{http_code}' "${url}"
 }
 
 upload() { # upload FILE KEY: up to TRIES tries; a lost connection or a busy S3 gets another
@@ -186,7 +264,7 @@ main() {
 		monthly=yes
 		key=${BACKUP_PREFIX}/monthly/${year}/${month}/ct-${stamp}.db.gz
 	fi
-	read_role
+	read_credentials
 	upload "${folder}/ct.db.gz" "${key}"
 	if [[ "${monthly}" = yes ]]; then record "${BACKUP_STATE}/monthly" "${year}-${month}"; fi
 	record "${BACKUP_STATE}/last-success" "${epoch} ${at} ${key} ${bytes}"

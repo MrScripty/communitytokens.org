@@ -4,6 +4,7 @@ An Execution Node is a computer that runs community tool plugins for communityto
 
 ## What a node operator takes on
 
+- The [Community Rules](https://communitytokens.org/security#community-rules) cover people who run a node and people who call its tools. [ADR 0074](adr/0074-threat-model-for-community-tools-and-execution-nodes.md) lists the threats to an operator, the control for each and the risk that remains.
 - The steward vouches for a node before it gets any call. Run a node when the steward knows who runs it.
 - The node runs plugin code that a reviewed pull request added. Each plugin runs in a fresh sandbox with a memory limit, a deadline and no files, no environment and no sockets. Its one way out is a fetch to the hosts in its manifest.
 - A plugin with outbound hosts makes those requests from this computer's network address. The steward binds each such plugin to the nodes that may run it.
@@ -138,7 +139,7 @@ Each command except `version` takes `--dir PATH`. The node rereads its configura
 
 ## Receipts
 
-The gateway signs a receipt for every call it sends. The node checks the signature against the gateway's key, which it pinned at its first connection, and appends the receipt and its signature as one line to `receipts.jsonl` in the node directory. A receipt holds the gateway's domain, the key id, the call id, the node, the tool, the plugin's approved module SHA-256, the approved manifest's SHA-256, the time and the SHA-256 of the arguments. It holds no argument text.
+The gateway signs a receipt for every call it sends. The node checks the signature against the gateway's key, which it pinned at its first connection, and appends the receipt and its signature as one line to `receipts.jsonl` in the node directory. A receipt holds the gateway's domain, the id of the gateway's key (`kid`), the call id, the node, the tool, the plugin's approved module SHA-256, the approved manifest's SHA-256, the time and the SHA-256 of the arguments. It holds no argument text.
 
 Check a line against the gateway's published key:
 
@@ -154,7 +155,7 @@ Check a line against the gateway's published key:
 
 3. To tie a receipt to its arguments, hash the arguments as the gateway sent them with SHA-256 and compare the hex with `args_sha256`.
 
-The call id in a receipt is the id of the ledger row at the gateway, so the steward can match a receipt to a row with `ct-gateway admin tool-calls`.
+The call id in a receipt is the id of the call's row in the gateway's `tool_calls` table, and that row holds the id of the key that made the call. To ask about a call, send the steward its call id. The steward reads the row from the gateway's database: no admin command looks up a call id today, and `ct-gateway admin tool-calls` prints counts by tool, node and status.
 
 `receipts.jsonl` grows by one line per call and has no size bound. The node opens the file for each line, so a rotated file is replaced by a new one at the next call. On Linux, a logrotate file such as `/etc/logrotate.d/ct-exec` keeps a year of monthly files:
 

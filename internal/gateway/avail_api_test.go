@@ -36,6 +36,7 @@ func (v changeView) until(t *testing.T, raw []byte) (at *time.Time, ok bool) {
 // when it is back. It was last seen now, since it is connected. The list puts it after the boxes that
 // serve.
 func TestPausedCard(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub, func(g *Gateway) { g.Chat = echoChat })
 	card := testCard("host")
@@ -106,6 +107,7 @@ func TestPausedCard(t *testing.T) {
 // TestPausedCounts (#229): the network's figures count what is shared now, so a paused box is in none
 // of them but the totals and its own count.
 func TestPausedCounts(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc, quietHub)
 	e.online("box-one", cardWith("host-one", 48, 40, "llama3.2:3b"))
@@ -149,6 +151,7 @@ func TestPausedCounts(t *testing.T) {
 
 // TestMCPPausedBoxes (#229): ct_list_boxes knows paused as a status of its own.
 func TestMCPPausedBoxes(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	card := testCard("host")
 	e.online("a-paused", card).avail(proto.StatePaused, proto.ReasonDrain, time.Time{})

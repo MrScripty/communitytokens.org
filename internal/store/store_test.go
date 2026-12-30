@@ -701,6 +701,8 @@ func TestOpenUpgradesOlderDatabase(t *testing.T) {
 		`CREATE TABLE gateway_invites (code TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
 		   used_at INTEGER, gateway_id TEXT NOT NULL DEFAULT '')`,
 		`INSERT INTO gateway_invites (code, note, created_at) VALUES ('gi-1', 'older', 1800000000)`,
+		olderEntries,
+		`INSERT INTO showcase_entries (revision, name, key_id, kind, state, sent_at) VALUES ('rev-1', 'moss', 'k1', 'game', 'live', 1800000000)`,
 		`INSERT INTO enrollments (code, box, display_name, state, expires_at, box_token_hash)
 		   VALUES ('enr-1', 'sevs-mac', 'Sev''s Mac', 'confirmed', 1800000900, 'btk-hash')`,
 		`INSERT INTO boxes (name, display_name, description, owner_key_id, token_hash, machine_id, card_json, created_at, disabled)

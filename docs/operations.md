@@ -1,8 +1,9 @@
 # Operations
 
-How merges, gate changes, flaky tests, the change freeze, CI outages,
-switching a box off, the nightly backups, adding a region, the receipt key and
-the catalog refresh work.
+How merges, gate changes, flaky tests, the change freeze, CI outages, a way
+back to SSH, switching a box off, a key that floods the boxes, the showcase
+queue, counting visits, the nightly backups, adding a region, moving a gateway,
+the receipt key and the catalog refresh work.
 `CONTRIBUTING.md` covers the everyday path.
 
 ## Merges and repository settings
@@ -29,8 +30,11 @@ The gate files are `check.sh`, `test.sh`, `.gitleaks.toml`, `.golangci.yml`,
 `go.mod`, `internal/agent/agent.go` (its Version line, which
 `scripts/build.sh` and `deploy/deploy.sh` read) and everything under
 `scripts/`, `.githooks/`, `.claude/`, `tools/`, `.github/`, `deploy/` and
-`testdata/secrets/`. They are every file a selftest (`scripts/test/*.sh`)
-tests or reads, and `GATE_FILES_RE` in `check.sh` lists them;
+`testdata/secrets/`, with `LICENSE`, `web/vendor/` and `web/fonts/`,
+which a build turns into its licence texts (ADR 0067), and `web/chat/fonts/`,
+which the messenger has emptied: it uses the site's fonts. They
+are every file a selftest (`scripts/test/*.sh`) tests or reads, and
+`GATE_FILES_RE` in `check.sh` lists them;
 `scripts/test/test_check.sh` fails when a selftest reads a file the pattern
 leaves out. A change to any of them makes CI run `selftest`, and the pull
 request's Gate changes section says what changed and why.
@@ -54,6 +58,11 @@ that cannot happen the same day, quarantine it:
 3. Fix the cause from the issue, and remove the skip in the same change.
 
 Retry loops in tests, and reruns until a run passes, are out.
+
+The gateway's tests run side by side: each starts with `t.Parallel()`. A test
+that needs the process to itself, such as one that reads the shared log, says
+why in its comment on a line that starts `Serial: `. `TestEveryTestRunsInParallel`
+fails for a test that does neither.
 
 ## The change freeze and demo day
 
@@ -109,6 +118,87 @@ minute (read on 11 December 2026, when December's use stood at 353
 minutes). Read the remaining minutes before the freeze on Tuesday 15
 December 2026.
 
+## When SSH is out of reach
+
+`deploy/deploy.sh`, with `--status` too, stops with "SSH to ubuntu@ADDRESS
+failed. This computer's public address is ...". `deploy/admin.sh` ends with
+ssh's own error after up to 10 s. The gateway goes on serving.
+
+**An agent or a helper stops here, reports it, and leaves the security group
+as it is**, whatever AWS access the computer has. Sev holds the AWS account and
+changes the rule by hand (ADR 0073).
+
+Read ssh's error first. A timeout fits a changed address. "Permission denied"
+or "Host key verification failed" means the rule let the connection through:
+leave the rule alone and look for another cause. When the site is down as well,
+look at the server.
+
+Each gateway has a security group of its own, in its own region. A changed
+address closes SSH to all three, so repeat the steps for each:
+
+| Gateway | Its file | Check |
+|---|---|---|
+| Vancouver, the hub | `deploy/aws/infra.env` | `deploy/deploy.sh --status` |
+| Frankfurt | `deploy/aws/frankfurt.env` | `deploy/deploy.sh --target frankfurt --status` |
+| Singapore | `deploy/aws/singapore.env` | `deploy/deploy.sh --target singapore --status` |
+
+With the AWS CLI, from the repository's folder, on a network you trust:
+
+1. Set the gateway's file, and read its values and this computer's address:
+
+   ```
+   export AWS_PROFILE=communitytokens AWS_PAGER=
+   TARGET_FILE=deploy/aws/infra.env
+   REGION=$(sed -n 's/^REGION=//p' "$TARGET_FILE")
+   SECURITY_GROUP_ID=$(sed -n 's/^SECURITY_GROUP_ID=//p' "$TARGET_FILE")
+   NEW_IP=$(curl -4 -fsS https://checkip.amazonaws.com)
+   echo "$REGION $SECURITY_GROUP_ID $NEW_IP"
+   ```
+
+   For Frankfurt or Singapore, change the second line to its file from the
+   table. The last line prints the region, the group and the address: check that
+   the region is that gateway's, and stop if one of the three is missing.
+2. List the rules, and note the `sgr-` id of the port 22 rule:
+
+   ```
+   aws --region "$REGION" ec2 describe-security-group-rules \
+     --filters "Name=group-id,Values=$SECURITY_GROUP_ID" \
+     --query 'SecurityGroupRules[?!IsEgress].[SecurityGroupRuleId,IpProtocol,FromPort,ToPort,CidrIpv4,CidrIpv6,Description]' \
+     --output table
+   ```
+
+   When that rule names the new address already, stop: the cause is elsewhere.
+3. Add the new address, beside the old one:
+
+   ```
+   aws --region "$REGION" ec2 authorize-security-group-ingress \
+     --group-id "$SECURITY_GROUP_ID" \
+     --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$NEW_IP/32,Description=operator}]"
+   ```
+
+4. Run the gateway's check from the table. It prints "connected; host key
+   matches deploy/aws/known_hosts". When it fails, repeat step 2 to
+   read the new rule's id, remove that rule with the command in step 5, and look
+   for another cause.
+5. Remove the old rule, by the id from step 2:
+
+   ```
+   aws --region "$REGION" ec2 revoke-security-group-ingress \
+     --group-id "$SECURITY_GROUP_ID" --security-group-rule-ids sgr-OLD
+   ```
+
+6. Repeat step 2. It lists five rules: 80 and 443, each for `0.0.0.0/0` and
+   `::/0`, and 22 once, for the new address. Run the check again.
+
+In the AWS console: open EC2 in the region the file names, then Security
+Groups, the group with that `SECURITY_GROUP_ID`, Inbound rules, Edit inbound
+rules. Add a rule of type SSH with source My IP and description `operator`,
+and save. Run the check. Edit the rules again, delete the old SSH rule, and
+save. One SSH rule stays. Run the check again.
+
+With AWS out of reach as well, deploys and admin commands wait: ADR 0073 says
+what that means.
+
 ## Raising the key limit before an event
 
 The gateway allows 5 new consumer keys per client address each hour by
@@ -163,6 +253,162 @@ the ledger rows, ct-agent stops at its next connect with "the operator has
 disabled NAME", and no command undoes it. `box-off` and `box-on` refuse a
 disabled box. The decision is ADR 0036.
 
+## Reading and enabling keys
+
+`key-info`, `disable-key` and `enable-key` take a key by its id or by the
+6-character label the ledger shows. A label that several keys share is refused,
+and the refusal names their ids.
+
+```
+deploy/admin.sh key-info ID
+deploy/admin.sh top-keys [DAYS]
+deploy/admin.sh disable-key ID
+deploy/admin.sh enable-key ID
+```
+
+- `key-info` prints the key's id, label, owner box, creation and expiry times,
+  disabled flag, the vouches that count for it, and its ledger rows by box and
+  status. It prints no hash, address, note or secret, and changes no row.
+- `top-keys` ranks the 20 keys with the most ledger rows over DAYS UTC days,
+  today included (7 by default), and counts the rest on one line. It changes
+  no row. The count is of ledger rows: a unified call that fails over writes a
+  row for each box it tried, and counts once against the key's limit.
+- `enable-key` clears the disabled flag, and the key works again from its next
+  call. A messenger key whose 24 hours are over still gets 401. It refuses the
+  owner key of a box that `rotate-owner-key` gave a new one, since that key
+  would hold the box's owner rights again (ADR 0047). A released box's former
+  owner key holds no box, and enables as a consumer key.
+
+## Owners' invites
+
+The owner of a box makes invites with their owner key, at YourBox.exe on the
+box's Hero Profile, and the gateway keeps who invited whom (ADR 0086). A box
+that has answered a call for another key has three places. An open invite takes
+one, and so does the computer it brought until that one answers its first call
+for another key. An invite works once, for 30 days, and all of them together
+bring at most 50 boxes in 24 hours.
+
+Each gateway has its own boxes, invites and numbers. These commands work on the
+hub. For the other two, run them again with `--target frankfurt` and
+`--target singapore` after `deploy/admin.sh`.
+
+```
+deploy/admin.sh invite-tree
+deploy/admin.sh invite-tree BOX
+```
+
+Each box stands under the one that brought it, with the day it joined, "with an
+invite" or "with a link", the day of its first call for another key, and how
+many invites it has open. A box that left stays in the tree and says so. Look
+closer when many boxes come from one owner in a few days, and stay at "no call
+yet" or answer one call and go quiet: the badges count such boxes.
+
+**Stop one box.** The first command keeps that box from making more, and the
+second ends the ones that are open:
+
+```
+deploy/admin.sh invites-off BOX
+deploy/admin.sh void-invites BOX
+```
+
+The owner's other boxes go on, and so do the boxes this one brought. A box that
+leaves and joins again starts with its right given back.
+
+**Stop a farm.** Find its first box in the tree. This stops that box and every
+box below it, and ends their open invites, at once:
+
+```
+deploy/admin.sh invites-off BOX --branch
+```
+
+**Give the right back** to one box. Add `--branch` for all below it too:
+
+```
+deploy/admin.sh invites-on BOX
+```
+
+`disable-box`, `release-name` and `rotate-owner-key` end the box's open invites
+themselves. The open invites of a box whose owner key you disabled bring nobody.
+
+**Stop them all** on a gateway, at once. Write down the numbers that the first
+command shows. The open invites bring nobody while it is 0:
+
+```
+deploy/admin.sh owner-invites
+deploy/admin.sh owner-invites 0
+```
+
+**Let them go on** with the places you wrote down, here three. The open invites
+work again:
+
+```
+deploy/admin.sh owner-invites 3
+```
+
+`owner-invites 5 14 100` gives each box five places, new invites 14 days, and
+the gateway 100 boxes in 24 hours from all of them together. A number you leave
+out stays as it is, and the open invites keep their day.
+`deploy/admin.sh owner-invites --clear` sets all three back to 3, 30 and 50.
+Your own invites work whatever these say. Raise the third number ahead of an
+event where many people join: past it, an owner's invite answers "try this one
+again tomorrow".
+
+A computer that never answers a call for another key holds its inviter's place.
+Once such a box is dead, `release-name` frees its name and the place.
+
+## Take a box off the front page
+
+`GET /api/heroes` tells the front page which computer is the hero of the day and
+gives every enrolled computer a line. Owners are not asked first (ADR 0083). When
+one minds, or a name does not belong there, take the box off:
+
+```
+deploy/admin.sh feature-off BOX
+deploy/admin.sh feature-on BOX
+```
+
+- `feature-off BOX` applies from the next request on. The box leaves the hero of
+  the day, the windows and the lines. When it was the day's hero, the next in the
+  queue has the rest of the day. Its card, its Hero Profile, its badges and its
+  row on the leaderboard stay, and it goes on answering calls.
+- Within a minute the box also leaves `/sitemap.xml`, which search engines read, and
+  the hint on the page for a wrong address. A search engine that knows its Hero
+  Profile already may show it for longer.
+- `feature-on BOX` shows it again, with its place in the queue. On the day it was
+  hero it is the hero again.
+- Each command prints what it did, or that the box is already in that state.
+- Each gateway has its own computers: for another city's, add `--target NAME`
+  before the command.
+
+A line can hold the title of a showcase page, in the words of whoever published it.
+When a title does not belong on the front page, disable the publisher's key
+(`disable-key ID`) or take back its vouch (`revoke-vouch key ID`). Its titles leave
+the lines within a minute, and the boxes they named stay. The page itself stays on
+the showcase. `enable-key ID` or a new vouch lets the titles show again.
+
+To see what the front page is told, read `https://communitytokens.org/api/heroes`:
+the day, its hero, and each computer's kind and line. The hero changes at
+midnight in Vancouver. A box that nobody may see at all is a case for
+`disable-box`, and one that should stop answering for a while is a case for
+`box-off`, which keeps its window.
+
+## Take a box off for its producer
+
+A producer takes their own box off with `ct-agent leave`, which needs the
+owner key and the box token on the box's computer (ADR 0069). One who lost
+either asks the operator. Check that the box is theirs, then run:
+
+```
+deploy/admin.sh release-name NAME
+```
+
+Both do the same: the box, its badges, its vouches, its connection history and
+its open invites go, and the name is free. The ledger rows stay public under the
+name, and the showcase pages stay published. The gateway drops the agent at once after a
+leave and within 15 s after `release-name`. It refuses a leave from a box that
+`disable-box` disabled. Its log says `left the network` for each box that
+leaves.
+
 ## Per-key call limits
 
 Each consumer key gets 120 calls in any minute and 2,000 in any 24 hours by
@@ -190,6 +436,468 @@ deploy/admin.sh rate-limit --clear
 
 The decision is ADR 0039.
 
+## A key that floods the boxes
+
+Each gateway has its own keys, limits and ledger. These commands work on the
+hub. For another gateway, put its name first, as in
+`deploy/admin.sh --target frankfurt disable-key LABEL`, and read the ledger at
+that gateway's address.
+
+**Find the key.** The ledger shows a key's label, the six characters after
+`ctk_`. The dashboard lists the last 50 calls. This counts the newest 500, the
+most one request gives:
+
+```
+curl -fsS 'https://communitytokens.org/api/ledger?limit=500' |
+  jq -r '.rows[].key' | sort | uniq -c | sort -rn | head
+```
+
+Calls refused with 401, 403 or 429 "rate limit" leave no row. A call that a full
+box turns away, 429 "box busy", has one.
+
+`deploy/admin.sh top-keys 1` counts every row of the UTC day by key, past those
+500, and `deploy/admin.sh key-info LABEL` shows which box a key owns and which
+boxes it called.
+
+**Stop that key.** Check the label first.
+
+```
+deploy/admin.sh disable-key LABEL
+```
+
+- The key's next call gets 401. Calls already running or waiting in a box's
+  queue finish.
+- When two keys share a label, it disables neither and lists their ids. Give it
+  the id.
+- `deploy/admin.sh enable-key LABEL` undoes it. The key works again from its next
+  call and still has its vouches, and the calls it made before still count toward
+  its limits.
+- A box whose owner key is disabled stays online, and the vouches it gave stop
+  counting. The invites its owner has out bring nobody. `enable-key` brings both
+  back. When someone else has the owner key,
+  `deploy/admin.sh rotate-owner-key NAME` prints a new one once, and those
+  vouches count again. The old key stays off, and `enable-key` refuses it. The
+  rotation ends the open invites for good, since whoever had the old key may
+  have made some.
+
+**Lower the limit for everyone**, when the flood comes from many keys. Write
+down the figures in force first:
+
+```
+curl -fsS https://communitytokens.org/api/site | jq '{rate_per_minute, rate_per_day}'
+deploy/admin.sh rate-limit PER_MIN PER_DAY
+```
+
+- It applies to every key, box owners' included, within 2 seconds. A key past
+  either figure gets 429.
+- Calls made earlier still count, so a lower daily figure can refuse a key at
+  once.
+- To undo it, set the figures you wrote down.
+  `deploy/admin.sh rate-limit --clear` returns to 120 and 2,000, which may
+  differ from them.
+
+**Stop new keys**, when the caller keeps asking for more:
+
+```
+deploy/admin.sh pause-keys on
+```
+
+While it is on, the site refuses every new consumer key with 503, the
+messenger's 24-hour keys included. Keys made before keep working, and boxes can
+still enroll. To undo it:
+
+```
+deploy/admin.sh pause-keys off
+```
+
+**What a producer can do.** With `--vouched-only`, a box refuses consumer keys
+without a vouch with 403, and the pool sends it none of their calls. Vouched
+keys and the owner keys of enabled boxes still pass. Stop the open run first,
+since a second one ends at once and leaves the first as it was:
+
+```
+ct-agent stop
+ct-agent run --vouched-only
+```
+
+The flag lasts for that run. To undo it, stop that run and start `ct-agent run`
+without the flag.
+
+To save the setting for later runs, a service's included, use
+`ct-agent configure --vouched-only --model all`, then start the run or the
+service again. `--model` names the models to share: put their names in place of
+`all` when the box shares some of them, because without `--model` the command
+asks, and Enter saves the first model alone.
+`ct-agent configure --vouched-only=false --model all` takes the setting back the
+same way.
+
+**Afterwards**, count the ledger again. When the flood is over, undo
+`pause-keys` and `rate-limit`.
+
+## The showcase queue
+
+Makers send games, apps, books and creative media with the form at the foot of the
+Showcase page, and each version waits until the steward decides on it (ADR 0078,
+ADR 0088). The hub alone
+takes them: `deploy/ct-gateway.service` has the flag `--showcase-entries`, and
+`deploy/deploy.sh --target` takes it out for every other gateway, whose page
+links to the hub's form. Without the flag a gateway refuses what makers send and
+lists none, whatever its database holds. These commands work on the hub.
+
+A mail tells the steward when an entry arrives, and the desk shows it on a phone
+("The steward's desk", below). The commands here do the same from a terminal, and
+work when the desk and the mails do not. The form tells makers that a person
+looks at each entry, and names no time for the answer.
+
+**See what waits**, the oldest first:
+
+```
+deploy/admin.sh showcase-queue
+```
+
+Each version has a REVISION of its own, and every decision names one. A line
+marked `check` asks for a second look: a title or a maker's name that mixes
+alphabets or has letters that the checks do not know, with its letters spelled
+out, an address or another link that the live version lacks, or a category that
+this gateway does not know. The last comes from a newer release before a rollback, and
+stands on the shelf as another creative project.
+
+**Look at it.** Save the picture to a file and open it. It is a PNG or a JPEG,
+as the queue says:
+
+```
+deploy/admin.sh showcase-picture REVISION > cover.png
+```
+
+Then open the address in a private window, with no key and no account in it, and
+play, read, watch or listen. Open the `trailer` and the `shop` too, where the queue
+has them. The gateway never opened any of them. Check that:
+
+- it is what the title, the line, the picture and the category say, and the two
+  other links lead where their names say;
+- it follows the Community Rules at
+  `https://communitytokens.org/security#community-rules`, the picture included;
+- one that costs money says so: the queue has `costs money`;
+- it is its maker's to show, as far as you can tell.
+
+**Decide.** The maker reads the state and the reason with the key they sent it
+with. A reason is at most 500 characters:
+
+```
+deploy/admin.sh showcase-approve REVISION
+deploy/admin.sh showcase-ask REVISION "REASON"
+deploy/admin.sh showcase-decline REVISION "REASON"
+```
+
+- An approval shows at the next request, in place of the version that was live:
+  as a box on the shelf, and at `/showcase/NAME`, where a shared link shows its
+  title, line and picture. Boxes with the strip stand first, then the newest.
+- When the maker sends a new version while you look, the old REVISION is
+  refused and the answer names the one that waits. Look at that one first.
+- `showcase-ask` leaves the entry's live version on the showcase, and so does
+  `showcase-decline`. A declined version loses its picture after 30 minutes and its
+  text after 30 days.
+- An approval sets the title on the picture of a game, an app or another box, and
+  gives the side a colour near the picture's. The cover of a book, a blog, music, a
+  film or an artwork stays as it is, since it nearly always has its title in it.
+  `showcase-dress`, below, chooses both beforehand or afterwards.
+- `deploy/admin.sh showcase-undo NAME` takes the last decision on an entry back for
+  30 minutes, until its maker sends another version.
+
+**Give the strip** once you have seen the calls to community computers. It says
+"Play with" them on a game, "Thinks on" them on an app or an interactive
+experience, "Written with" them on a book or a blog, and "Made with" them on the
+rest. Calls from a page show in the browser's network panel, at an address under
+`communitytokens.org`. Calls from the maker's own server show in the ledger while
+you play. A finished work such as a book makes no calls any more: look in the
+ledger for those of the maker's key, by the label that the queue shows. When it
+has none, ask the maker which key made it. The maker's word alone is no ground
+for the strip:
+
+```
+deploy/admin.sh showcase-approve REVISION --pool
+```
+
+The same command gives the strip to a version that is live already. A later
+version keeps it at the same address, and a new address drops it.
+
+**Take an entry down.** It goes at the next request, with a version that waits,
+and the name stays with its maker's key. Copies of it stay in the nightly
+backups for up to 407 days:
+
+```
+deploy/admin.sh showcase-remove NAME
+```
+
+A maker who lost their key has to ask for this, since the key alone changes an
+entry or takes it down. Our own games and apps come with the site's code, and a
+pull request takes one off.
+
+**Before a game of ours is added,** check that no maker has its name. The gateway
+refuses our names to makers when they send, so one that a maker held before stays
+theirs: then both boxes stand on the shelf, and `/showcase/NAME` shows our page in
+place of the maker's. Look for the name in `showcase-queue` and in the live list
+that the monthly look below prints. When it is there, give our game another name.
+
+**A key that sends junk.** Disable it first, so that it sends no more, then
+decline what it has waiting. The queue shows the key's label and id:
+
+```
+deploy/admin.sh disable-key LABEL
+deploy/admin.sh showcase-decline-key LABEL "REASON"
+```
+
+`disable-key` stops the key's calls to the boxes too. A disabled key can no
+longer read the reason, and the answer to `showcase-decline-key` says so. It also
+names the key's live entries, which stay until `showcase-remove`. `enable-key LABEL`
+turns the key back on, and what was declined stays declined.
+
+**Once a month, look over the live addresses.** A site can change after it was
+approved. This lists each name, its address, its trailer and its shop, and the
+approval, with `strip` on those that have it:
+
+```
+curl -fsS https://communitytokens.org/api/showcase/entries |
+  jq -r '.[] | [.name, .address, .trailer // "", .shop // "", .approved_at, (if .pool then "strip" else "" end)] | @tsv'
+```
+
+Open each in a private window. Take down one that is gone, that became another
+site or that breaks the Community Rules. The strip has no command of its own to
+take it off: when a game stopped calling community computers, take the entry down
+and ask its maker to send it again.
+
+## The steward's desk
+
+`https://steward.communitytokens.org` shows what waits, as visitors would see it, and
+decides on it: approve, ask for a change, decline, or take it down. **Undo** takes any of
+these four back for 30 minutes (ADR 0090). It also dresses the box and puts it in front.
+Those two have no Undo: dress it again, or press **Stop it**. A passkey opens the desk.
+The hub alone has it, since the hub alone takes entries.
+
+### Setting it up, once
+
+The coordinator, with Sev's yes:
+
+1. Merge and deploy. The desk is closed until a passkey exists, and mails wait in
+   their folder on the server for up to three days.
+2. Make the topic for the mails. Read what the first command prints, then run the
+   second. It asks for the address that gets the mails, and shows it nowhere:
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-alerts.sh --dry-run
+   AWS_PROFILE=communitytokens deploy/aws/create-alerts.sh
+   ```
+
+3. Commit `deploy/aws/alert.env`, which names the topic now, and deploy again.
+
+Sev:
+
+1. **At a terminal,** confirm the mails. Open the mail from AWS Notifications, copy the
+   address of its **Confirm subscription** link without pressing it, and paste it here.
+   It works for two days:
+
+   ```
+   AWS_PROFILE=communitytokens deploy/aws/create-alerts.sh --confirm
+   ```
+
+   Pressed in the mail, the link confirms too, and then each mail holds a link with
+   which whoever reads it, or a program that opens links, ends the mails. `--check`
+   says which of the two happened.
+
+2. **At a terminal,** make a code. It works once, for 10 minutes. It goes from the
+   screen to the phone, and stays out of chats:
+
+   ```
+   deploy/admin.sh desk-code "Sev's phone"
+   ```
+
+3. **On the phone,** open `https://steward.communitytokens.org/register`, type the code
+   and say yes to the passkey.
+4. **On the desk,** press **Send me a test mail**, at the foot of the first page. When
+   it lands in spam, mark it as wanted.
+
+From then on the phone is enough. A mail program may open the link in a browser of its
+own, which asks for the passkey once too. Another device of the same Apple or Google account
+has the passkey already. On any other computer the browser shows a code for the
+phone's camera.
+
+### Every day
+
+A mail names what waits and leads to it. The link decides nothing: the desk asks for
+the passkey the first time, and a device then stays signed in for 30 days after each
+use. **Sign out** at the foot of the first page ends that at once, and `desk-close` ends
+it on every device. A burst of entries makes one mail. Mails are 15 minutes apart, at most 12 go out in 24 hours, and an entry that still
+waits after a day gets one reminder.
+
+- **Look:** the first screen on a phone has the box, the button that opens the game, and
+  **Approve**. Yellow notes above the box ask for a second look. Open the game, and keep
+  the four checks of "The showcase queue" in mind. They stand further down, with the box
+  on a laptop, its own page, and the two other answers. When a note says that it claims
+  community computers, look for the calls and tick the strip before you approve. When it says
+  that there are more links, such as a trailer or a shop, open those too.
+- **Dress the box:** the title in one of five letterings, or none for a picture that has
+  its title in it; the title at the top or the foot; the colour of the side; and the
+  picture closer. The automatic choice is on it already, so Approve alone gives a
+  full box.
+- **Put it in front:** the entry stands first of the makers' boxes on the landing page
+  and the Showcase, for 14 days unless you choose another time. Three may stand
+  there at once. As the big box it takes the landing page's first place.
+- **Undo** lasts 30 minutes, and takes back the answer that the page shows. It ends sooner
+  when the maker sends another version. When another device decided again since, the desk
+  says so. **Forget it now** deletes a declined picture at once.
+
+The terminal has the same powers, and works without the desk:
+
+```
+deploy/admin.sh showcase-dress REVISION --letters gold --place foot --side 7 --closer 120 --at 50,40
+deploy/admin.sh showcase-box REVISION > box.png
+deploy/admin.sh showcase-feature NAME --days 7
+deploy/admin.sh showcase-feature NAME --big
+deploy/admin.sh showcase-unfeature NAME
+deploy/admin.sh showcase-undo NAME
+deploy/admin.sh showcase-forget NAME
+```
+
+### When something is wrong
+
+**A lost phone.** End its passkey, which ends its sessions too, and make a code for the
+next one:
+
+```
+deploy/admin.sh desk-passkeys
+deploy/admin.sh desk-passkey-remove 1
+```
+
+**Somebody may have the desk open.** This ends every session at once. The log says what
+was decided, and `showcase-undo` takes it back:
+
+```
+deploy/admin.sh desk-close
+deploy/admin.sh desk-log
+```
+
+**No mail comes.** `deploy/deploy.sh --status` has a line for the mails: when the last
+one went, how many wait, whether AWS refused one, and whether the last run failed. A
+mail stays in its folder while AWS refuses the server, as for a missing right, and
+goes once it is taken. `deploy/aws/create-alerts.sh --check` says how the subscription
+stands, and **Send me a test mail** on the desk tries the whole way. The desk and
+`deploy/admin.sh showcase-queue` show what waits either way.
+
+**Another address for the mails.** End the old subscription in the AWS console, under SNS
+in `ca-central-1`, then run `create-alerts.sh` again. It asks for an address when the
+topic has none.
+
+**After a rollback** to a release from before the desk, mails and desk are gone until the
+next deploy, boxes show the makers' plain pictures, and `showcase-queue` shows what
+waits. The next deploy brings all of it back, with a mail for what came meanwhile.
+
+## Counting visits
+
+A gateway can have Google Analytics count the visits to its pages (ADR 0087).
+It counts nothing until its steward gives it a Measurement ID.
+
+### Making the property
+
+1. Sign in at `analytics.google.com` with the Google account that is to own the
+   figures.
+2. Open Admin, press Create, then Property. Name it, for instance "Community
+   Tokens", and pick the time zone.
+3. In the new property open Data streams, press Add stream, then Web. Give the
+   site's address, `https://communitytokens.org`, and a name.
+4. Turn Enhanced measurement off. It watches scrolls, clicks and searches in the
+   document that holds Google's script, and that document is empty.
+5. In Admin, Data collection, turn the collection of granular location and
+   device data off for the regions where the country is enough. With it on,
+   Google works out each visitor's city.
+6. In Admin, Data retention, choose 2 months. The other choice is 14.
+7. Copy the Measurement ID. It stands with the details of the stream and starts
+   with `G-`. It is no secret: every page that counts visits hands it to the
+   browser.
+
+Leave Google signals off, and link no Google Ads account. The pages turn both
+features off anyway.
+
+### Before switching it on
+
+The page on security and privacy says what Google hears and links to Google's own
+words, which its terms ask for. What a steward should know:
+
+- The count sets no cookie. It reads the screen size and sends the visitor's
+  network address to Google, from which Google works out country and city.
+- The figures leave the country of the gateway.
+- Google's terms take no name of a person. The name of a box, which its owner
+  chose, is in the address of its pages.
+
+Sev decided on 28 December 2026 to count on all three gateways.
+
+In Google Analytics accept the data processing terms: Admin, Account settings,
+Account details.
+
+### Switching it on and off
+
+```sh
+deploy/admin.sh analytics-id G-XXXXXXXXXX
+deploy/admin.sh analytics-id off
+```
+
+A change applies within 2 seconds, with no restart. A page that is open already
+goes on as it began, until it is closed or reloaded. Each gateway has a setting of its own:
+
+```sh
+deploy/admin.sh --target frankfurt analytics-id G-XXXXXXXXXX
+deploy/admin.sh --target singapore analytics-id G-XXXXXXXXXX
+```
+
+One ID can serve all three, and the reports then tell them apart by Hostname.
+A box's own address, `<box>.communitytokens.org`, shows there too.
+
+To check it, open the site in a browser without an ad blocker and without a
+do-not-track setting. The visit shows in Google Analytics under Reports,
+Realtime.
+
+### What the figures mean
+
+| Figure | What it is here |
+|---|---|
+| Views | Pages opened, by address. The page of a box and that of a game count under their public addresses. |
+| Users and sessions | Visits: the pages of the site that one tab opened, one after another. The two come out close to each other. |
+| Country and city | Worked out by Google from the visitor's network address. |
+| Device, browser and system | What the browser says of itself. |
+| Session source, medium and campaign | The site that led here, without its page, or `utm_source`, `utm_medium` and `utm_campaign` in the link. |
+| Event count, by event name | Steps on the way: `came_by_invite`, `share_opened`, `share_step_2` to `share_step_4`, `share_command_shown`, `share_command_ran`, `share_computer_confirmed`, `key_opened`, `key_made`, `chat_key_made`, `try_public_ai` and `game_opened`. A friend's invite link opens the share door by itself, so it counts `share_opened` too. |
+
+- **A user is a visit.** Somebody who comes back tomorrow, opens a second tab or
+  uses another browser counts again, so fewer people came than the report has
+  users. Its figures on returning users and retention mean nothing.
+- **Some visits are missing.** An ad blocker, a do-not-track setting or leaving
+  before the page has settled keeps a visit out.
+- **Engagement time, engaged sessions and bounce rate mean nothing.** Google's
+  script measures them in a hidden frame that never has the focus.
+- **Anybody can send false figures.** The Measurement ID stands in every page, so a
+  sudden jump may be somebody's script. The public ledger is the count to trust
+  for calls and boxes.
+- **Every page sends `first_visit` and `session_start`.** Read Users and Sessions,
+  and leave the counts of those two events alone.
+- **A link that you post can name its campaign:**
+  `https://communitytokens.org/?utm_source=linkedin&utm_medium=social&utm_campaign=launch`.
+  A word may have 40 letters, digits, spaces, dots, hyphens and underscores. One
+  that looks like a key or a code is dropped.
+
+### When Google changes its script
+
+Google's script writes its visitor number in a cookie, and sends nothing when it
+cannot. The frame gives it a notepad in memory instead (ADR 0087). When visits
+stop in Realtime, run Google's script of that day in the frame, against a server
+on this computer that plays Google:
+
+```sh
+curl -o /tmp/gtag.js 'https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXXXX'
+CT_GTAG_JS=/tmp/gtag.js CT_BROWSER=1 go test -v -count=1 -run TestVisitsWithGooglesScript ./test/browser/
+```
+
+`test/browser/visits_hostile_test.go` holds the frame against a script that means
+harm.
+
 ## Tools and nodes
 
 The steward runs these with `deploy/admin.sh`. Each writes its record to the
@@ -204,7 +912,7 @@ switch applies on the next call, with no restart.
 | `unbind-plugin NAME NODE` | Removes the record that NODE may run that plugin. A plugin with hosts runs on bound nodes alone. |
 | `revoke-vouch key ID [BY]` | Revokes one voucher's vouch for a key. A key with no vouch that counts, and no enabled box of its own, is refused. |
 | `revoke-vouch node NAME [BY]` | Revokes one voucher's vouch for a node. A node with no vouch that counts gets no call. |
-| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. |
+| `disable-key ID` | Marks the key disabled: `/mcp` answers 401 to it. `enable-key ID` clears the mark. |
 
 Setting up a node:
 
@@ -293,7 +1001,10 @@ box was created. The figures are the operator's, as the timings are (ADR
   half as much after 2 days.
 - `TOK/S` is the engine's own token count over the time its answers took. The
   score trusts that count, so a figure far above the hardware's reach is worth
-  a look.
+  a look. While `thinking-tokens` is unset, a call that thinks may write for 8
+  minutes at the box's recent speed, within its context and at most 32,768
+  tokens (ADR 0050). `deploy/admin.sh thinking-tokens N` sets one limit for
+  every box.
 - `AUTO` is the share of first tries for `auto` a connected box gets while every
   box is idle. A box far below the best shows 0.0%: it gets the calls the others
   have no room for.
@@ -426,9 +1137,11 @@ be newer than last night's.
 6. Go over what the copy does not know:
    - Calls, keys and enrollments made since are gone. Those keys get 401, and
      those boxes enroll again.
-   - A key, box, node or plugin disabled since is enabled again, and a revoked
-     vouch counts again. Repeat each with `deploy/admin.sh`.
-   - An invite used since can be used once more.
+   - A key, box, node or plugin disabled since is enabled again, one enabled since
+     is disabled again, and a revoked vouch counts again. Repeat each with `deploy/admin.sh`.
+   - An invite used since can be used once more, and an owner's invite that was
+     taken back or void since is open again. Repeat `invites-off` and
+     `void-invites` for a box you had stopped.
    - The receipt key is outside the copy. On a new server the gateway makes a
      new one, and each node's operator re-enrolls (see "The receipt key").
 7. Delete `ct-restore` on your computer, and `/var/lib/ct/replaced` once the
@@ -521,8 +1234,8 @@ merge the pull request, since a deploy takes a clean tree at a commit on
 ### 5. Deploy
 
 Wait at least five minutes after step 2. Until then a resolver may still hold
-the hub's address for the new names. Each `dig` must print the `ELASTIC_IP` of
-the target's file:
+the hub's address for the new names. Confirm each `dig` answers with the new
+server's address before deploying:
 
 ```sh
 dig +short frankfurt.communitytokens.org
@@ -595,11 +1308,12 @@ the map.
 
 ### 7. Check it
 
-1. Make the first nightly copy now, then prove that it restores. `IP` is the
-   `ELASTIC_IP` in the target's file:
+1. Make the first nightly copy now, then prove that it restores (connect by DNS
+   name with the pinned host keys):
 
    ```sh
-   ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@IP sudo systemctl start ct-backup.service
+   ssh -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@frankfurt.communitytokens.org sudo systemctl start ct-backup.service
+   ssh -o StrictHostKeyChecking=yes -o CheckHostIP=no -o UserKnownHostsFile=deploy/aws/known_hosts ubuntu@singapore.communitytokens.org sudo systemctl start ct-backup.service
    AWS_PROFILE=communitytokens deploy/restore-check.sh --target frankfurt
    AWS_PROFILE=communitytokens deploy/restore-check.sh --target singapore
    ```
@@ -627,6 +1341,140 @@ until the name is reserved. Then follow the steps above. A city may share a
 region with another gateway: its bucket and role carry its own name. S3 takes
 63 characters, so a name of more than 25 can need `--bucket` with a shorter
 one.
+
+## Moving the gateway
+
+Every gateway is reached by its DNS name, never by an IP address (ADR 0097).
+The hub or any regional gateway can move from Amazon Web Services to a Canadian
+hosting provider, a colocation server, or an on-premises Linux host (Ubuntu
+24.04 on either `arm64` or `x86-64`) in an afternoon, with every box coming
+back on its own.
+
+The nightly S3 copy leaves out `/var/lib/ct/receipt-ed25519.key` (see "The
+receipt key") and, on regional gateways,
+`/var/lib/ct-beacon/constellation-beacon.json`. Moving the gateway copies the
+database and the receipt key together so receipts signed before the move still
+verify and Execution Nodes stay enrolled.
+
+### Steps in order
+
+1. **Lower the DNS time to live a day before.** Drop the TTL on the gateway's
+   `A`/`AAAA` records (`communitytokens.org` and the wildcard
+   `*.communitytokens.org`, or `NAME.communitytokens.org` and
+   `*.NAME.communitytokens.org`) from 300 s to 60 s at least 24 hours ahead.
+2. **Prepare the new server.** Provision an Ubuntu 24.04 host (`arm64` or
+   `x86-64`), copy your SSH public key for the deploy user, and give the host a
+   DNS name (for example a staging name before DNS switches, or the final
+   domain once tested).
+   - Set up the host firewall with `deploy/firewall.sh`, matching the security
+     group rules (TCP 80 and 443 open, SSH restricted to the operator's CIDR):
+
+     ```sh
+     sudo deploy/firewall.sh --dry-run --ssh-from OPERATOR_CIDR
+     sudo deploy/firewall.sh --ssh-from OPERATOR_CIDR
+     ```
+
+   - Pin the new server's SSH host keys under its DNS name in
+     `deploy/targets/known_hosts` (read them from the host's console or
+     out-of-band provider panel).
+   - Create a non-AWS target file in `deploy/targets/` (`hub.env` for the hub,
+     or `NAME.env` for another gateway) with `SSH_HOST`, `SSH_USER` and
+     optional `SSH_PORT` (and `DOMAIN` and `GATEWAY_NAME` for a regional
+     gateway). Amazon IDs stay out.
+   - Configure off-server backups in `deploy/targets/hub.backup.env` (or
+     `NAME.backup.env`) with `BACKUP_ENDPOINT` (an `https://` DNS hostname for
+     any S3-compatible store) and
+     `BACKUP_CREDENTIALS_FILE=/etc/ct/backup.credentials`. On the new server,
+     create `/etc/ct/backup.credentials` owned by `ct:ct` with mode `0600`
+     containing `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+   - On the hub, configure steward mail alerts in
+     `deploy/targets/hub.alert.env` with `ALERT_SMTP_URL` (`smtps://HOST:465`
+     or `smtp://HOST:587`) and
+     `ALERT_CREDENTIALS_FILE=/etc/ct/alert.credentials`. On the new server,
+     create `/etc/ct/alert.credentials` owned by `ct-alert:ct-alert` with mode
+     `0600` containing `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` and `SMTP_TO`.
+3. **Deploy on the new server.** Build both server architectures with
+   `scripts/build.sh` and deploy with `deploy/deploy.sh` (or
+   `deploy/deploy.sh --target NAME`). `deploy/remote.sh` detects `arm64` or
+   `x86-64` on the host, installs the matching pinned Caddy binary and
+   `ct-gateway` binary, and creates `/var/lib/ct` and the systemd units.
+4. **Copy the database and the receipt key.** Stop the gateway on both servers
+   so only one copy writes to the database at any moment, take a clean SQLite
+   online backup on the old server, and copy both `/var/lib/ct/ct.db` and
+   `/var/lib/ct/receipt-ed25519.key` to the new server:
+
+   ```sh
+   # On the old server:
+   sudo systemctl stop ct-gateway.service
+   sudo -u ct sqlite3 /var/lib/ct/ct.db ".backup '/tmp/ct-move.db'"
+   ```
+
+   Transfer `/tmp/ct-move.db` and `/var/lib/ct/receipt-ed25519.key` (plus
+   `/var/lib/ct-beacon/constellation-beacon.json` on a regional gateway) over
+   SSH, then delete the temporary copies from `/tmp` on both hosts:
+
+   ```sh
+   # On the new server:
+   sudo systemctl stop ct-gateway.service
+   sudo rm -f /var/lib/ct/ct.db-wal /var/lib/ct/ct.db-shm
+   sudo install -m 0600 -o ct -g ct /tmp/ct-move.db /var/lib/ct/ct.db
+   sudo install -m 0600 -o ct -g ct /tmp/receipt-ed25519.key /var/lib/ct/receipt-ed25519.key
+   sudo rm -f /tmp/ct-move.db /tmp/receipt-ed25519.key
+   sudo systemctl start ct-gateway.service
+   ```
+
+5. **Switch the DNS names.** Update the `A`/`AAAA` records for `DOMAIN` and the
+   wildcard `*.DOMAIN` (every box subdomain, `www`, `gateway` and `vancouver`)
+   to point to the new server. To move DNS away from Route 53, copy all zone
+   records including the wildcard `*.communitytokens.org` to the new DNS
+   provider first, verify answers against the new nameservers, and then update
+   the registrar's NS records.
+6. **Watch the boxes return.** `ct-agent` dials out to port 443 by DNS name
+   with backoff of 1, 2, 4 and up to 30 seconds, resolving the name anew on
+   each try. Box tokens moved inside `/var/lib/ct/ct.db`, so producers stay
+   enrolled. Check `deploy/deploy.sh --status`, confirm `/api/boxes` shows the
+   boxes back online, run `sudo systemctl start ct-backup.service`, and verify
+   with `deploy/restore-check.sh`. Raise the DNS TTL back to 300 s once steady.
+7. **Update the Security & Privacy page.** Edit "Where the gateways run" in
+   `web/security.html` (and its test in `web/security_test.go`) to state the
+   new host location, merge through a pull request, and deploy.
+8. **Keep the old server for one week.** Leave `ct-gateway.service` stopped on
+   the old server for one week so the old copy stays intact while never
+   handling live traffic alongside the new server. Decommission it after a
+   clean week.
+
+### Going back
+
+If the new server fails after the DNS switch:
+
+1. Stop `ct-gateway.service` on the new server so both copies never serve at
+   once.
+2. Point `DOMAIN` and `*.DOMAIN` back to the old server.
+3. If the new server already served calls you want to keep, copy
+   `/var/lib/ct/ct.db` back to the old server using step 4 before starting it.
+4. Start `ct-gateway.service` on the old server and check `/api/boxes` and
+   `deploy/deploy.sh --status` as boxes reconnect within 30 seconds.
+
+### Running on your own premises
+
+Running a gateway on hardware in an office or home adds four operational
+considerations:
+
+- **Ports from the internet:** forward TCP 80 and 443 from the router to the
+  gateway host (80 for ACME HTTP-01 and redirects, 443 for HTTPS and agent
+  WebSockets). Producers' `ct-agent` boxes need zero inbound ports because they
+  dial out to port 443.
+- **When the site's IP address changes:** run a small dynamic DNS updater on
+  the host or router that updates both `DOMAIN` and the wildcard `*.DOMAIN`
+  through your DNS provider's API whenever the WAN address changes.
+- **Power or network cut:** a power or ISP outage takes the gateway offline
+  until connectivity returns. SQLite WAL recovers cleanly on boot, and
+  connected `ct-agent` boxes reconnect automatically within about 30 seconds
+  once the gateway is reachable again.
+- **Nightly copies in another building:** point `BACKUP_ENDPOINT` and
+  `BACKUP_CREDENTIALS_FILE` at an S3-compatible bucket hosted in another
+  building or region so a local fire, flood, or hardware loss leaves an
+  off-site copy intact.
 
 ## The receipt key
 

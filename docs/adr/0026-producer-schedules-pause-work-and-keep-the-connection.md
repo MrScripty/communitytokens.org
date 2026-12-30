@@ -3,7 +3,9 @@
 ## Status
 
 Proposed. Amended 2026-12-24 (#229): one message carries the state with a reason, a drain uses
-it too, and the pages show a paused box.
+it too, and the pages show a paused box. Amended 2026-12-30: the pages of
+ADR 0094 show it on the shelf of heroes, the leaderboard and the map's list
+too.
 
 ## Context
 
@@ -62,8 +64,10 @@ not know (`Hub.read`).
   503 then gives the first time one of them is back, when one is known.
 - The card carries the schedule (declared), the status `paused` and the next
   change. The dashboard, the profile page and the messenger say that the box
-  is paused, and when it is back in the reader's own time zone. The map shows
-  it as offline.
+  is paused, and when it is back in the reader's own time zone. The shelf of
+  heroes, the leaderboard and the map's list and summary say that it is
+  paused. The map draws it dark, as it draws a box that is offline. Where
+  tabs show the boxes online or offline, a paused box is under All alone.
 - The parser lives in `internal/schedule`, apart from the agent, so ct-exec
   (ADR 0017) can use it.
 

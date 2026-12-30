@@ -40,7 +40,9 @@ type fakeTimer struct {
 	id int
 }
 
-func newFakeClock() *fakeClock { return &fakeClock{t: time.Unix(1_800_000_000, 0).UTC()} }
+// newFakeClock is at 15 April 2027, when a computer that joins receives no badge for it (TestJoinDays), so the tests
+// of other badges have those alone.
+func newFakeClock() *fakeClock { return &fakeClock{t: time.Unix(1_807_776_000, 0).UTC()} }
 
 func (c *fakeClock) Now() time.Time {
 	c.mu.Lock()
@@ -255,6 +257,12 @@ func (e *env) connectCard(box, token string, answerPings bool, card *proto.Card)
 // connectAvail is connectCard with the state the agent gives in its hello, nil for none.
 func (e *env) connectAvail(box, token string, answerPings bool, card *proto.Card, avail *proto.Avail) *fakeAgent {
 	e.t.Helper()
+	return e.connectHello(box, token, answerPings, proto.Frame{T: "hello", Card: card, Avail: avail})
+}
+
+// connectHello is connect with the whole hello frame.
+func (e *env) connectHello(box, token string, answerPings bool, hello proto.Frame) *fakeAgent {
+	e.t.Helper()
 	ws, _, err := e.dialAgent(token)
 	if err != nil {
 		e.t.Fatal(err)
@@ -265,7 +273,7 @@ func (e *env) connectAvail(box, token string, answerPings bool, card *proto.Card
 		cancels: make(chan uint64, 64), pings: make(chan struct{}, 64), pongs: make(chan struct{}, 64), done: make(chan struct{}), answerPings: answerPings}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := a.c.Send(ctx, proto.Frame{T: "hello", Card: card, Avail: avail}); err != nil {
+	if err := a.c.Send(ctx, hello); err != nil {
 		e.t.Fatal(err)
 	}
 	w, err := a.c.Recv(ctx)
@@ -420,6 +428,7 @@ func recv(t *testing.T, ch <-chan result) result {
 var m1 = proto.Model{Name: "m1"}
 
 func TestSlotsAndQueue(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-slots"
 	e.addBox(box, "tok")
@@ -472,6 +481,7 @@ func keyID(i int) string     { return fmt.Sprintf("k%c", 'a'+i) }
 func keySecret(i int) string { return fmt.Sprintf("ctk_secret_%c", 'a'+i) }
 
 func TestOwnerFirst(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-owner"
 	e.addBox(box, "tok")
@@ -512,6 +522,7 @@ func TestOwnerFirst(t *testing.T) {
 }
 
 func TestOwnerJoinsFullQueue(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-ownerfull"
 	e.addBox(box, "tok")
@@ -549,6 +560,7 @@ func TestOwnerJoinsFullQueue(t *testing.T) {
 }
 
 func TestQueueTimeout(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newEnv(t, fc, func(h *Hub) { h.PingEvery = 0 }) // heartbeat off: this test moves the clock past 45 s
 	const box = "test-queue"
@@ -578,6 +590,7 @@ func TestQueueTimeout(t *testing.T) {
 }
 
 func TestCancelFreesSlot(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-cancel"
 	e.addBox(box, "tok")
@@ -630,6 +643,7 @@ func TestCancelFreesSlot(t *testing.T) {
 // the box's slot once one write to it has waited WriteTimeout. The agent's answer is larger than
 // the sockets between them hold, so a write blocks; the agent is told to cancel.
 func TestStalledConsumerFreesSlot(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.proxy.WriteTimeout = 300 * time.Millisecond // before connect: the hub's lock orders it before any request
 	const box = "test-stalled"
@@ -671,6 +685,7 @@ func TestStalledConsumerFreesSlot(t *testing.T) {
 }
 
 func TestAgentDropEndsStreams(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-drop"
 	e.addBox(box, "tok")
@@ -702,6 +717,7 @@ func TestAgentDropEndsStreams(t *testing.T) {
 }
 
 func TestHeartbeatOffline(t *testing.T) {
+	t.Parallel()
 	t.Run("silent agent", func(t *testing.T) {
 		fc := newFakeClock()
 		e := newEnv(t, fc)
@@ -764,6 +780,7 @@ func TestHeartbeatOffline(t *testing.T) {
 // The consumer gets the answer so far and "box timed out", the ledger records 504, and the agent
 // is told to cancel.
 func TestTotalTimeout(t *testing.T) {
+	t.Parallel()
 	if h := NewHub(t.Context(), newEnv(t, nil).st, nil); h.Total != 10*time.Minute {
 		t.Fatalf("production total %v, want 10m", h.Total)
 	}
@@ -814,6 +831,7 @@ func TestTotalTimeout(t *testing.T) {
 }
 
 func TestFirstByteTimeout(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		head bool // the agent sends head, then nothing
@@ -894,6 +912,7 @@ func expectCancel(t *testing.T, a *fakeAgent, id uint64) {
 // A stream with no first byte within FirstByte (5 minutes) still gets 504, and not a second sooner.
 // Each limit is a timer on the hub's clock, so the clock's pending timers show which have fired.
 func TestFirstByteStreamsOnly(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	const box = "test-batch"
 	e, a, _ := limitsOnTheClock(t, fc, box)
@@ -948,6 +967,7 @@ func TestFirstByteStreamsOnly(t *testing.T) {
 // logs that the call is still waiting, so an operator sees an engine that hangs while it holds a
 // slot.
 func TestBatchTotalTimeout(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	const box = "test-batch-total"
 	e, a, lines := limitsOnTheClock(t, fc, box)
@@ -983,6 +1003,7 @@ func TestBatchTotalTimeout(t *testing.T) {
 }
 
 func TestHubClose(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-close"
 	e.addBox(box, "tok")
@@ -1028,6 +1049,7 @@ func TestHubClose(t *testing.T) {
 }
 
 func TestAgentAuthAndCard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.addBox("sevslaptop", "tok")
 	if err := e.st.InsertBox(e.t.Context(), store.Box{Name: "test-off", TokenHash: hashSecret("tok-off"), CreatedAt: time.Now(), Disabled: true}); err != nil {
@@ -1062,6 +1084,7 @@ func TestAgentAuthAndCard(t *testing.T) {
 }
 
 func TestReconnectReplacesConnection(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-replace"
 	e.addBox(box, "tok")
@@ -1165,6 +1188,7 @@ func (c *stallConn) Close() error {
 // TestCloseReasonLogged: the hub's line for a closed agent connection says how long it was up
 // and why it closed, so a box that keeps dropping shows its cause in the gateway's log.
 func TestCloseReasonLogged(t *testing.T) {
+	t.Parallel()
 	const box = "test-why"
 	start := func(t *testing.T, fc *fakeClock, tune ...func(*Hub)) (*env, *logLines) {
 		lines := &logLines{}
@@ -1242,6 +1266,7 @@ func TestCloseReasonLogged(t *testing.T) {
 // TestSendEncodeErrorKeepsTheConnection: a frame that cannot be encoded never reaches the socket, so
 // send fails it and leaves the connection, and every call in flight on it, alone.
 func TestSendEncodeErrorKeepsTheConnection(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	const box = "test-encode"
 	e.addBox(box, "tok")
@@ -1270,6 +1295,7 @@ func TestSendEncodeErrorKeepsTheConnection(t *testing.T) {
 // at most once every CardEvery; one sooner is dropped, so an agent sending hellos without pause
 // cannot keep the database busy writing cards.
 func TestHelloCardWrites(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newEnv(t, fc)
 	const box = "test-hellos"
@@ -1317,6 +1343,7 @@ func TestHelloCardWrites(t *testing.T) {
 // timeout (so 13-20 minute local video generations complete cleanly), expires at 30 minutes, while
 // chat calls keep the 10-minute Total timeout.
 func TestVideoCallUses30MinuteTimeout(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newEnv(t, fc)
 	e.hub.PingEvery = 0
@@ -1415,6 +1442,7 @@ func pause(ctx context.Context, d time.Duration) {
 // The node hub needed its shut state for the window between the close and the reader's end; the
 // second case holds the reader in that window.
 func TestSendAfterCloseIsOffline(t *testing.T) {
+	t.Parallel()
 	const box = "test-after-close"
 	noAnswer := func(t *testing.T, e *env, a *fakeAgent) {
 		t.Helper()

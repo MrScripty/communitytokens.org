@@ -87,7 +87,7 @@ change_dns() {
 		route53 change-resource-record-sets --hosted-zone-id "${ZONE}" --change-batch "${batch}" --query ChangeInfo.Id --output text
 }
 
-write_target() { # put the ids into the target file, the other lines as they are
+write_target() { # put the ids and DNS host into the target file, the other lines as they are
 	local text='' line key
 	if [[ -z "${target_name}" ]]; then
 		cat >"${target_file}" <<ENV
@@ -95,13 +95,13 @@ REGION=${REGION}
 INSTANCE_ID=${INSTANCE}
 SECURITY_GROUP_ID=${SG}
 ALLOCATION_ID=${ALLOC}
-ELASTIC_IP=${EIP}
+SSH_HOST=${DOMAIN}
 HOSTED_ZONE_ID=${ZONE}
 SSH_USER=ubuntu
 ENV
 		return 0
 	fi
-	for key in INSTANCE_ID SECURITY_GROUP_ID ALLOCATION_ID ELASTIC_IP HOSTED_ZONE_ID; do
+	for key in INSTANCE_ID SECURITY_GROUP_ID ALLOCATION_ID SSH_HOST HOSTED_ZONE_ID; do
 		grep -q "^${key}=" "${target_file}" || die "${target_file} has no ${key}= line"
 	done
 	while IFS= read -r line || [[ -n "${line}" ]]; do
@@ -109,7 +109,7 @@ ENV
 		INSTANCE_ID=*) line=INSTANCE_ID=${INSTANCE} ;;
 		SECURITY_GROUP_ID=*) line=SECURITY_GROUP_ID=${SG} ;;
 		ALLOCATION_ID=*) line=ALLOCATION_ID=${ALLOC} ;;
-		ELASTIC_IP=*) line=ELASTIC_IP=${EIP} ;;
+		SSH_HOST=*) line=SSH_HOST=${DOMAIN} ;;
 		HOSTED_ZONE_ID=*) line=HOSTED_ZONE_ID=${ZONE} ;;
 		*) ;;
 		esac
@@ -127,15 +127,15 @@ console_keys() { # the host keys in the console's text on standard input, one "T
 		done
 }
 
-pin_host_keys() { # the server's host keys into known_hosts, from its console
+pin_host_keys() { # the server's host keys into known_hosts under its DNS name, from its console
 	local keys='' today type key
 	if [[ "${dry_run}" = 1 ]]; then
 		say "would read the server's host keys from its console and pin them in ${KNOWN_HOSTS}:"
 		printf '      aws --region %s ec2 get-console-output --latest --instance-id %q\n' "${REGION}" "${INSTANCE}"
 		return 0
 	fi
-	if awk -v ip="${EIP}" '$1 == ip { found = 1 } END { exit !found }' "${KNOWN_HOSTS}"; then
-		say "known_hosts holds keys for ${EIP} already"
+	if awk -v host="${DOMAIN}" '$1 == host { found = 1 } END { exit !found }' "${KNOWN_HOSTS}"; then
+		say "known_hosts holds keys for ${DOMAIN} already"
 		return 0
 	fi
 	say "waiting for the server's console to show its host keys (some minutes)"
@@ -148,8 +148,8 @@ pin_host_keys() { # the server's host keys into known_hosts, from its console
 	today=$(date -u +%F)
 	{
 		printf '# Host keys of the %s gateway (%s), read on %s from the console of %s (aws ec2 get-console-output).\n' \
-			"${target_name:-hub}" "${EIP}" "${today}" "${INSTANCE}"
-		while read -r type key; do printf '%s %s %s\n' "${EIP}" "${type}" "${key}"; done <<<"${keys}"
+			"${target_name:-hub}" "${DOMAIN}" "${today}" "${INSTANCE}"
+		while read -r type key; do printf '%s %s %s\n' "${DOMAIN}" "${type}" "${key}"; done <<<"${keys}"
 	} >>"${KNOWN_HOSTS}"
 	say "pinned the server's host keys in ${KNOWN_HOSTS}"
 }

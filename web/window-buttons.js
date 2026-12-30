@@ -1,5 +1,6 @@
-// Window buttons: Minimize, Maximize and Close on the title bar of every window, and a taskbar
-// along the bottom of the screen with a button for each window minimized or closed. Each page
+// Window buttons: Minimize, Maximize and Close on the title bar of every window, and a way back for
+// each window that was put away. A page without a taskbar gets one along the bottom of the screen,
+// with a button for each window minimized or closed. Each page
 // writes the three buttons in its HTML and this script wires them, so without it they are plain
 // buttons and the page reads as before. The state lives in the page only: a reload shows every
 // window normal. The site's pages load this file from /window-buttons.js, the messenger from
@@ -12,6 +13,13 @@
 // off the page. The stylesheets draw each state from the classes set here: is-min and is-max on
 // the window, has-max and has-taskbar on the root.
 //
+// A page in the frame (frame.go) has a taskbar of its own, a nav.task, and no second one. Rolled up, a window
+// still stands on such a page. Closed, it comes back from the taskbar: from a button of class "reopen" that is
+// there as long as it is closed, or from a place that the page keeps for it, a link to the window or a button
+// with the window's id in data-window. The class "gone" on that place says that the window is closed. Where the
+// screen has no room for the button, the link that its data-beside names does its work. A window that fills the
+// screen leaves the taskbar and its menu in reach.
+//
 // A page can open or put away a window of its own with an event on it: ct-window with the detail
 // "open" shows it, out of the taskbar too, and puts the focus on its title; "away" hides it and
 // takes its taskbar button off.
@@ -23,7 +31,8 @@
   let maxed = null; // the maximized window, or null
   let behind = []; // what was made inert behind it
   let held = null; // the page's scroll when the window was maximized
-  let bar = null; // the taskbar, made when first needed
+  const parts = document.querySelector("nav.task .parts"); // the page's own taskbar, or null
+  let bar = null; // the taskbar of a page without one, made when first needed
   let first = null; // the window or taskbar button the latest series of clicks began on, or null
   const NEAR_END = 48; // px: a scroll box this close to its end is at its end (see keepScrolls)
 
@@ -45,14 +54,18 @@
       body.id = freeId((win.id || "window-" + (all.length + 1)) + "-body");
     }
     const w = { win: win, head: head, body: body, title: title, min: min, max: max, name: title.textContent.trim(),
-      state: "normal", task: null, scrolls: [] };
+      state: "normal", task: null, scrolls: [], place: placeOf(win) };
     min.setAttribute("aria-controls", body.id);
     min.setAttribute("aria-expanded", "true");
     min.addEventListener("click", () => set(w, w.state === "min" ? "normal" : "min"));
     max.addEventListener("click", () => set(w, w.state === "max" ? "normal" : "max"));
     close.addEventListener("click", () => {
       set(w, "closed");
-      w.task.focus();
+      const door = w.place ? doorOf(w.place) : w.task;
+      door.focus();
+      if (parts) {
+        door.scrollIntoView({ block: "nearest", inline: "nearest" }); // whole, where the parts slide on a phone
+      }
     });
     head.addEventListener("mousedown", (e) => {
       if (e.detail > 1 && !control(e.target)) {
@@ -73,7 +86,20 @@
         win.hidden = true;
       }
     });
+    if (w.place && w.place.matches("button")) {
+      w.place.addEventListener("click", () => reopen(w));
+    }
     all.push(w);
+  }
+
+  // placeOf is a window's place in the page's own taskbar, or null.
+  function placeOf(win) {
+    return win.id ? document.querySelector('nav.task [data-window="' + win.id + '"]') : null;
+  }
+
+  // doorOf is what a visitor presses to bring a window back from its place.
+  function doorOf(place) {
+    return place.getClientRects().length > 0 || !place.dataset.beside ? place : document.querySelector('nav.task a[href="#' + place.dataset.beside + '"]');
   }
 
   // A double-click on a window or taskbar button acts once. After the first click the window may
@@ -82,7 +108,7 @@
   // clicks reach nothing. A press of Enter or Space makes a click of detail 0.
   document.addEventListener("mousedown", (e) => {
     if (e.detail <= 1) {
-      first = e.target instanceof Element ? e.target.closest(".titlebar button, .taskbar button") : null;
+      first = e.target instanceof Element ? e.target.closest(".titlebar button, .taskbar button, nav.task [data-window], nav.task .reopen") : null;
     } else if (first) {
       e.preventDefault();
     }
@@ -96,9 +122,18 @@
     }, true);
   }
 
+  // over tells whether a menu or a dialog is open over the page, which Escape closes first.
+  function over() {
+    try {
+      return !!document.querySelector("dialog[open], :popover-open");
+    } catch (err) {
+      return false; // a browser without popovers opens none
+    }
+  }
+
   // Escape restores the maximized window, wherever the focus is.
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && maxed && !e.defaultPrevented) {
+    if (e.key === "Escape" && maxed && !e.defaultPrevented && !over()) {
       set(maxed, "normal");
     }
   });
@@ -106,9 +141,9 @@
   // A link to a part of the page that is rolled up, closed or behind the maximized window brings
   // it back before the browser goes there.
   document.addEventListener("click", (e) => {
-    const a = e.target instanceof Element ? e.target.closest('a[href^="#"]') : null;
-    if (!a || a.hash.length < 2) {
-      return;
+    const a = e.target instanceof Element ? e.target.closest('a[href*="#"]') : null;
+    if (!a || a.hash.length < 2 || a.href.split("#")[0] !== window.location.href.split("#")[0]) {
+      return; // it leads to another page
     }
     let to = null;
     try {
@@ -123,8 +158,20 @@
     if (maxed && maxed !== w) {
       set(maxed, "normal");
     }
+    const back = all.filter((x) => x.place && (x.state === "closed" ? doorOf(x.place) : x.state === "min" ? x.place : null) === a);
     if (w && (w.state === "min" || w.state === "closed")) {
       set(w, "normal");
+    }
+    if (back.length > 0) {
+      back.forEach((x) => set(x, "normal"));
+      const own = back.find((x) => x.place === a);
+      if (own) {
+        window.setTimeout(() => { // the browser goes to the part first, and drops the focus
+          if (document.activeElement === document.body || document.activeElement === a) {
+            focusTitle(own);
+          }
+        });
+      }
     }
   });
 
@@ -175,10 +222,10 @@
     root.classList.add("has-max");
     w.max.setAttribute("aria-label", "Restore " + w.name);
     // The page behind the window is out of reach of Tab and of a screen reader until the window
-    // is restored. The taskbar and the page's announcements stay.
+    // is restored. The taskbar, its menu, the page's announcements and its dialogs stay: one may open over the window.
     for (let el = w.win; el.parentElement && el !== document.body; el = el.parentElement) {
       for (const sib of el.parentElement.children) {
-        if (sib !== el && sib !== bar && !sib.inert && !sib.matches("script, template, [aria-live], [role=status], [role=alert]")) {
+        if (sib !== el && sib !== bar && !sib.inert && !sib.matches("dialog, nav.task, #menu, script, template, [aria-live], [role=status], [role=alert]")) {
           sib.inert = true;
           behind.push(sib);
         }
@@ -225,21 +272,34 @@
   }
 
   // task shows or takes away a window's taskbar button, keeping the buttons in page order, and
-  // shows the taskbar while it holds any.
-  function task(w, on) {
+  // shows the taskbar while it holds any. In the page's own taskbar a rolled-up window has none.
+  function task(w, hidden) {
+    if (w.place) {
+      w.place.classList.toggle("gone", w.state === "closed");
+      return;
+    }
+    const on = parts ? w.state === "closed" : hidden;
     if (on && !w.task) {
       w.task = document.createElement("button");
       w.task.type = "button";
       const label = document.createElement("span"); // a long title ends in an ellipsis
       label.textContent = w.name;
       w.task.append(label);
+      if (parts) {
+        w.task.className = "btn reopen";
+        w.task.title = w.name;
+      }
       w.task.addEventListener("click", () => reopen(w));
     }
     if (on && !w.task.isConnected) {
       const next = all.slice(all.indexOf(w) + 1).find((x) => x.task && x.task.isConnected);
-      taskbar().insertBefore(w.task, next ? next.task : null);
+      (parts || taskbar()).insertBefore(w.task, next ? next.task : null);
     } else if (!on && w.task && w.task.isConnected) {
       w.task.remove();
+    }
+    if (parts) {
+      parts.classList.toggle("more", all.some((x) => x.task && x.task.isConnected));
+      return;
     }
     const any = !!bar && bar.childElementCount > 0;
     if (bar) {
@@ -267,6 +327,10 @@
     }
     set(w, "normal");
     w.head.scrollIntoView({ block: "nearest" });
+    focusTitle(w);
+  }
+
+  function focusTitle(w) {
     const t = w.title;
     if (!t.hasAttribute("tabindex")) {
       t.setAttribute("tabindex", "-1");

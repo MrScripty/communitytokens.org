@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -15,11 +14,19 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db   *sql.DB
+	live liveShelf // the live showcase entries, as last read (entries.go)
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS invites (
   code TEXT PRIMARY KEY, note TEXT NOT NULL DEFAULT '', used_at INTEGER);
+CREATE TABLE IF NOT EXISTS owner_invites (
+  code TEXT PRIMARY KEY, inviter TEXT NOT NULL, inviter_since INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ended_at INTEGER, used_at INTEGER, box TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS owner_invites_inviter ON owner_invites(inviter);
+CREATE INDEX IF NOT EXISTS owner_invites_box ON owner_invites(box);
 CREATE TABLE IF NOT EXISTS enrollments (
   code TEXT PRIMARY KEY, box TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
   browser_secret_hash TEXT NOT NULL DEFAULT '', redeem_secret_hash TEXT NOT NULL DEFAULT '',
@@ -35,7 +42,8 @@ CREATE TABLE IF NOT EXISTS boxes (
   created_at INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
   enrollment TEXT NOT NULL DEFAULT '', location TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
   referred_by TEXT NOT NULL DEFAULT '', switched_off INTEGER NOT NULL DEFAULT 0,
-  health_since INTEGER NOT NULL DEFAULT 0, last_disconnect INTEGER);
+  health_since INTEGER NOT NULL DEFAULT 0, invites_off INTEGER NOT NULL DEFAULT 0, feature_off INTEGER NOT NULL DEFAULT 0,
+  computer_id TEXT NOT NULL DEFAULT '', last_disconnect INTEGER);
 CREATE TABLE IF NOT EXISTS connections (
   box TEXT NOT NULL, connected_at INTEGER NOT NULL, disconnected_at INTEGER);
 CREATE TABLE IF NOT EXISTS keys (
@@ -67,6 +75,9 @@ CREATE TABLE IF NOT EXISTS badge_awards (
   box TEXT NOT NULL, badge TEXT NOT NULL, awarded_at INTEGER NOT NULL,
   source TEXT NOT NULL CHECK (source IN ('rule','admin')), note TEXT NOT NULL DEFAULT '', revoked_at INTEGER,
   PRIMARY KEY (box, badge));
+CREATE TABLE IF NOT EXISTS hero_days (
+  day TEXT NOT NULL, box TEXT NOT NULL, picked_at INTEGER NOT NULL, PRIMARY KEY (day, box));
+CREATE INDEX IF NOT EXISTS hero_days_box ON hero_days(box, picked_at);
 CREATE TABLE IF NOT EXISTS vouches (
   subject_type TEXT NOT NULL CHECK (subject_type IN ('box','key','node')),
   subject_id TEXT NOT NULL,
@@ -91,6 +102,21 @@ CREATE TABLE IF NOT EXISTS showcases (
   updated_at INTEGER NOT NULL,
   html TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS showcases_updated ON showcases(updated_at DESC);
+CREATE TABLE IF NOT EXISTS showcase_entries (
+  revision TEXT PRIMARY KEY, name TEXT NOT NULL, key_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('game','app')),
+  title TEXT NOT NULL DEFAULT '', line TEXT NOT NULL DEFAULT '', address TEXT NOT NULL DEFAULT '',
+  made_by TEXT NOT NULL DEFAULT '', made TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL CHECK (state IN ('waiting','live','ask','declined','removed','replaced')),
+  reason TEXT NOT NULL DEFAULT '', ip TEXT NOT NULL DEFAULT '',
+  pool INTEGER NOT NULL DEFAULT 0 CHECK (pool IN (0,1)), paid INTEGER NOT NULL DEFAULT 0 CHECK (paid IN (0,1)),
+  claims_pool INTEGER NOT NULL DEFAULT 0 CHECK (claims_pool IN (0,1)),
+  cover_type TEXT NOT NULL DEFAULT '', sent_at INTEGER NOT NULL, decided_at INTEGER NOT NULL DEFAULT 0,
+  category TEXT NOT NULL DEFAULT '', trailer TEXT NOT NULL DEFAULT '', shop TEXT NOT NULL DEFAULT '', cover BLOB);
+CREATE INDEX IF NOT EXISTS showcase_entries_name ON showcase_entries(name);
+CREATE INDEX IF NOT EXISTS showcase_entries_key ON showcase_entries(key_id, sent_at);
+CREATE UNIQUE INDEX IF NOT EXISTS showcase_entries_waiting ON showcase_entries(name) WHERE state='waiting';
+CREATE UNIQUE INDEX IF NOT EXISTS showcase_entries_live ON showcase_entries(name) WHERE state='live';
 CREATE TABLE IF NOT EXISTS browser_tabs (
   id TEXT PRIMARY KEY,
   key_id TEXT NOT NULL,
@@ -169,6 +195,12 @@ var addedColumns = [][3]string{
 	{"boxes", "referred_by", "TEXT NOT NULL DEFAULT ''"},           // box name of the producer who referred this box; "" when none
 	{"showcases", "nodes_json", "TEXT NOT NULL DEFAULT ''"},        // JSON array of participating {box, model, role} nodes; "" for legacy rows
 	{"boxes", "switched_off", "INTEGER NOT NULL DEFAULT 0"},        // 1 while the steward has the box switched off (box-off); box-on sets 0
+	{"boxes", "invites_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has taken the box's right to make invites (invites-off)
+	{"boxes", "feature_off", "INTEGER NOT NULL DEFAULT 0"},         // 1 while the steward has the box off the front page (feature-off); feature-on sets 0
+	// What a maker chose since the showcase takes more than games and apps (entries.go).
+	{"showcase_entries", "category", "TEXT NOT NULL DEFAULT ''"}, // the word of the category; "" on a row of an older gateway, whose kind has it
+	{"showcase_entries", "trailer", "TEXT NOT NULL DEFAULT ''"},  // a link to a trailer or a video; "" when none
+	{"showcase_entries", "shop", "TEXT NOT NULL DEFAULT ''"},     // a link to where one buys or borrows it; "" when none
 	// A relayed call's per-hop marks (Hops), for admin timings (HopTimings) and the boxes' health
 	// record (BoxHealth) alone; NULL when unknown.
 	{"usage", "queue_ms", "INTEGER"},                   // a slot was granted, in ms from the call's arrival
@@ -191,6 +223,7 @@ var addedColumns = [][3]string{
 	{"keys", "expires_at", "INTEGER"},                              // Unix seconds when a session key expires; NULL for permanent keys
 	{"gateway_invites", "public_url", "TEXT NOT NULL DEFAULT ''"},  // the one origin the invite enrolls; "" takes the address it is used with
 	{"gateway_invites", "approved_id", "TEXT NOT NULL DEFAULT ''"}, // the one gateway id the invite enrolls; "" takes the id it is used with
+	{"boxes", "computer_id", "TEXT NOT NULL DEFAULT ''"},           // the hash of its computer that its agent last sent (SetBoxComputer); "" when none, and private
 }
 
 // Open opens (creating if needed) the database at path and runs migrations.
@@ -198,13 +231,15 @@ var addedColumns = [][3]string{
 // busy_timeout and foreign_keys are in the DSN, so every pooled connection gets them, and so does
 // the admin CLI, a second process on the same file. _txlock=immediate makes a transaction take the
 // write lock at BEGIN, where busy_timeout applies, so it waits for the other process instead of
-// failing when a read inside it would later upgrade to a write.
+// failing when a read inside it would later upgrade to a write. secure_delete writes zeros over what
+// a delete or an update drops: SQLite otherwise leaves the old bytes in the file until it needs the
+// room, and a backup copies them.
 //
 // The migrations run in one transaction: a second process opening the database at the same moment
 // waits at BEGIN and then finds every table, column and index made, and a fresh database is
 // written once.
 func Open(ctx context.Context, path string) (*Store, error) {
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=secure_delete(1)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +264,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, schema); err != nil {
+	if _, err := tx.ExecContext(ctx, schema+deskSchema); err != nil {
 		return err
 	}
 	for _, c := range addedColumns {
@@ -299,7 +334,7 @@ func addColumn(ctx context.Context, tx *sql.Tx, table, column, def string) error
 func (s *Store) Close() error { return s.db.Close() }
 
 // Box is one enrolled computer. Location is the place its producer declared at enrollment, "" when none.
-// ReferredBy is the box whose invite link referred this box at its initial enrollment, "" when none.
+// ReferredBy is the box whose owner's invite or link brought this box at its first enrollment, "" when none.
 // SwitchedOff is true while the gateway steward has the box switched off (admin box-off).
 type Box struct {
 	Name, DisplayName, Description, OwnerKeyID, TokenHash, MachineID, CardJSON string
@@ -308,6 +343,10 @@ type Box struct {
 	Location, Title, ReferredBy                                                string
 	SwitchedOff                                                                bool
 	HealthSince                                                                int64 // Unix seconds of the last box-health-reset; 0 for never
+	FeatureOff                                                                 bool  // the steward took the box off the front page (admin feature-off)
+	// ComputerID is the hash its agent sent of the computer it runs on (ADR 0076), "" when it sent
+	// none. The stats group boxes by it, and it goes in no answer and no log.
+	ComputerID string
 }
 
 // Key is a consumer key. Label is the first 6 characters after ctk_, shown in the public ledger;
@@ -379,18 +418,18 @@ func nullBool(p *bool) any {
 
 func (s *Store) InsertBox(ctx context.Context, b Box) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO boxes(name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,
-location,referred_by,switched_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
-		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy, b.SwitchedOff)
+location,referred_by,switched_off,feature_off) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, b.Name, b.DisplayName, b.Description, b.OwnerKeyID, b.TokenHash, b.MachineID,
+		b.CardJSON, b.CreatedAt.Unix(), b.Disabled, b.Location, b.ReferredBy, b.SwitchedOff, b.FeatureOff)
 	return err
 }
 
-const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since`
+const boxCols = `name,display_name,description,owner_key_id,token_hash,machine_id,card_json,created_at,disabled,location,title,referred_by,switched_off,health_since,feature_off,computer_id`
 
 func scanBox(row interface{ Scan(...any) error }) (Box, error) {
 	var b Box
 	var created int64
 	err := row.Scan(&b.Name, &b.DisplayName, &b.Description, &b.OwnerKeyID, &b.TokenHash, &b.MachineID, &b.CardJSON,
-		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince)
+		&created, &b.Disabled, &b.Location, &b.Title, &b.ReferredBy, &b.SwitchedOff, &b.HealthSince, &b.FeatureOff, &b.ComputerID)
 	b.CreatedAt = time.Unix(created, 0).UTC()
 	return b, err
 }
@@ -411,6 +450,15 @@ func (s *Store) BoxByTokenHash(ctx context.Context, hash string) (Box, error) {
 // SetBoxCard stores the latest card the box's agent sent.
 func (s *Store) SetBoxCard(ctx context.Context, name, cardJSON string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE boxes SET card_json=? WHERE name=?`, cardJSON, name)
+	return err
+}
+
+// SetBoxComputer stores the hash of the computer the box's agent runs on, "" for none, for an agent
+// that connected with the token that hashes to tokenHash. It changes no row when the box has since
+// been enrolled again or released, so an agent on the old computer cannot mark the new one.
+func (s *Store) SetBoxComputer(ctx context.Context, name, tokenHash, computerID string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE boxes SET computer_id=? WHERE name=? AND token_hash=? AND computer_id<>?`,
+		computerID, name, tokenHash, computerID)
 	return err
 }
 
@@ -726,7 +774,7 @@ type Enrollment struct {
 	ConfirmHash                         string
 	ConfirmTries                        int
 	Location                            *string
-	ReferredBy                          string
+	ReferredBy                          string // the box in the link; "" with an owner's invite, which says itself who made it
 }
 
 func (s *Store) InsertEnrollment(ctx context.Context, e Enrollment) error {
@@ -833,13 +881,16 @@ type Confirm struct {
 // with c.OwnerKey as its owner key. For a taken name the enrollment must have proved possession of
 // that same box (its Proof is the box's owner key id); the box keeps its created time, usage and
 // owner key unchanged, takes the new card, and its token is cleared until the agent collects a new
-// one. An uninvited re-enrollment (empty invite) requires an existing, enabled box whose owner key
-// is enabled and matches Proof. Either way the box records the enrollment, so only this
-// enrollment's agent collects the next token. An empty display name keeps the box's own, or on a
-// new box is the box name. The enrollment's location replaces the box's; a nil one keeps it (none
-// on a new box). It returns the owner key id and whether c.OwnerKey was issued.
-// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrNameTaken (no proof for this
-// box), ErrBoxDisabled, ErrKeyDisabled.
+// one. Its computer's hash is cleared too, until that agent sends its own. An uninvited
+// re-enrollment (empty invite) requires an existing, enabled box whose owner key is enabled and
+// matches Proof. An owner's invite makes a new box, which it refers to the box that
+// made it whatever the enrollment says; for a taken name it counts as none and stays open. Either
+// way the box records the enrollment, so only this enrollment's agent collects the next token. An
+// empty display name keeps the box's own, or on a new box is the box name. The enrollment's location
+// replaces the box's; a nil one keeps it (none on a new box). It returns the owner key id and
+// whether c.OwnerKey was issued.
+// Errors: ErrStale (not redeemed, or expired), ErrInviteUsed, ErrInviteEnded, ErrInvitesOff,
+// ErrInvitesToday, ErrNameTaken (no proof for this box), ErrBoxDisabled, ErrKeyDisabled.
 func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -857,7 +908,13 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 	if state != "redeemed" || exp <= c.Now.Unix() {
 		return "", false, ErrStale
 	}
+	var inviter string // the box whose owner made the invite; "" for the steward's
 	if invite != "" {
+		if inviter, err = inviterOf(ctx, tx, invite, c.Now); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", false, err
+		}
+	}
+	if invite != "" && inviter == "" {
 		if err := changed(tx.ExecContext(ctx, `UPDATE invites SET used_at=? WHERE code=? AND used_at IS NULL`, c.Now.Unix(), invite)); err != nil {
 			if errors.Is(err, ErrStale) {
 				return "", false, ErrInviteUsed
@@ -880,8 +937,12 @@ func (s *Store) ConfirmEnrollment(ctx context.Context, c Confirm) (string, bool,
 		if display == "" {
 			display = box
 		}
-		ref := ""
-		if referredBy != "" && referredBy != box {
+		ref := inviter
+		if inviter != "" {
+			if err := useOwnerInvite(ctx, tx, invite, box, c.Now); err != nil {
+				return "", false, err
+			}
+		} else if referredBy != "" && referredBy != box {
 			var disabled bool
 			rerr := tx.QueryRowContext(ctx, `SELECT disabled FROM boxes WHERE name=?`, referredBy).Scan(&disabled)
 			if rerr == nil && !disabled {
@@ -902,7 +963,8 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	if err != nil {
 		return "", false, err
 	}
-	if invite == "" && boxDisabled {
+	invited := invite != "" && inviter == ""
+	if !invited && boxDisabled {
 		return "", false, ErrBoxDisabled
 	}
 	if proof == "" || proof != ownerID {
@@ -911,7 +973,7 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 	issued := false
 	var keyDisabled bool
 	if err := tx.QueryRowContext(ctx, `SELECT disabled FROM keys WHERE id=?`, ownerID).Scan(&keyDisabled); errors.Is(err, sql.ErrNoRows) {
-		if invite == "" {
+		if !invited {
 			return "", false, ErrKeyDisabled
 		}
 		if _, err := tx.ExecContext(ctx, insertKeySQL, keyArgs(k)...); err != nil { // the owner key row is missing: issue one
@@ -920,11 +982,11 @@ VALUES(?,?,?,?,?,?,?,?,?)`, box, display, k.ID, c.MachineID, machine, c.Now.Unix
 		ownerID, issued = k.ID, true
 	} else if err != nil {
 		return "", false, err
-	} else if invite == "" && keyDisabled {
+	} else if !invited && keyDisabled {
 		return "", false, ErrKeyDisabled
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE boxes SET display_name=CASE WHEN ?='' THEN display_name ELSE ? END, card_json=?,
-machine_id=?, owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,
+machine_id=?, computer_id='', owner_key_id=?, token_hash='', enrollment=?, location=COALESCE(?,location) WHERE name=?`, display, display,
 		machine, c.MachineID, ownerID, c.Code, loc, box); err != nil {
 		return "", false, err
 	}
@@ -1036,23 +1098,9 @@ SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT COUNT(*) FROM keys WHERE ip=? AND owner_b
 	return true, time.Time{}, tx.Commit()
 }
 
-// DisableKey disables the key whose id is ref or, failing that, the one key whose label is ref.
+// DisableKey disables the key KeyByRef finds for ref.
 func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
-	k, err := s.GetKey(ctx, ref)
-	if errors.Is(err, sql.ErrNoRows) {
-		var ids []string
-		if qerr := scanRows(ctx, s.db, scanString(&ids), `SELECT id FROM keys WHERE label=?`, ref); qerr != nil {
-			return Key{}, qerr
-		}
-		switch len(ids) {
-		case 0:
-			return Key{}, sql.ErrNoRows
-		case 1:
-			k, err = s.GetKey(ctx, ids[0])
-		default:
-			return Key{}, fmt.Errorf("label %s matches %d keys (%s); give the key id", ref, len(ids), strings.Join(ids, ", "))
-		}
-	}
+	k, err := s.KeyByRef(ctx, ref)
 	if err != nil {
 		return Key{}, err
 	}
@@ -1063,14 +1111,21 @@ func (s *Store) DisableKey(ctx context.Context, ref string) (Key, error) {
 	return k, nil
 }
 
-// DisableBox disables a box: its agent is turned away, and its card, ledger rows and activity are
-// hidden. sql.ErrNoRows if unknown.
+// DisableBox disables a box: its agent is turned away, its card, ledger rows and activity are
+// hidden, and its open invites end. sql.ErrNoRows if unknown.
 func (s *Store) DisableBox(ctx context.Context, name string) error {
-	err := changed(s.db.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name))
-	if errors.Is(err, ErrStale) {
-		return sql.ErrNoRows
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() { _ = tx.Rollback() }()
+	if err := noRows(tx.ExecContext(ctx, `UPDATE boxes SET disabled=1 WHERE name=?`, name)); err != nil {
+		return err
+	}
+	if err := endInvites(ctx, tx, name, time.Now()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetBoxSwitchedOff records whether the gateway steward has the box switched off. Its row, card
@@ -1145,7 +1200,7 @@ func (s *Store) CountedTotals(ctx context.Context) (map[string]CountedTotal, err
 // RotateOwnerKey replaces an active box's owner key in one transaction: inserts the new owner key,
 // disables every previous owner key of the box (keeping owner_box set so historical self-calls stay
 // excluded from consumer totals and consumer key counts), points boxes.owner_key_id at the new key,
-// and expires any unconfirmed enrollment proven with the old owner key. Badges, box token, ledger
+// ends the box's open invites, and expires any unconfirmed enrollment proven with the old owner key. Badges, box token, ledger
 // rows and vouches given stay intact. Returns sql.ErrNoRows if unknown or ErrBoxDisabled if disabled.
 func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1179,13 +1234,20 @@ func (s *Store) RotateOwnerKey(ctx context.Context, name string, k Key) (string,
 			return "", err
 		}
 	}
+	if err := endInvites(ctx, tx, name, k.CreatedAt); err != nil { // whoever had the old key may have made some
+		return "", err
+	}
 	return oldKeyID, tx.Commit()
 }
 
 // ReleaseBox deletes a box and its token so the name can be enrolled again. Its usage rows stay in
 // the ledger; its owner key loses owner priority and its connection history goes, with its online
-// and offline events; its badge awards go, revoked ones included, with their events. Every open
-// enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected.
+// and offline events; its badge awards go, revoked ones included, with their events, and so do its days
+// as hero. Every open
+// enrollment for the name expires: waiting, redeemed, and confirmed with its token uncollected. Its
+// open invites end, and the name's next holder has none of them. Its published showcases stay as they
+// are and move to its owner key, an ordinary key from here on, so the next holder of the name cannot
+// change them.
 // sql.ErrNoRows if unknown.
 func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1193,6 +1255,54 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := releaseBox(ctx, tx, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LeaveBox is ReleaseBox for a producer who proved the box's owner key and box token. In the
+// transaction that deletes the box it checks that the box still has the key ownerKeyID and the token
+// that hashes to tokenHash, and that neither the box nor the key is disabled, so a re-enrollment that
+// lands after the proof keeps its box. sql.ErrNoRows when any of that no longer holds.
+func (s *Store) LeaveBox(ctx context.Context, name, ownerKeyID, tokenHash string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM boxes b JOIN keys k ON k.id=b.owner_key_id
+WHERE b.name=? AND b.owner_key_id=? AND b.token_hash=? AND b.token_hash<>'' AND b.disabled=0 AND k.disabled=0)`,
+		name, ownerKeyID, tokenHash).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return sql.ErrNoRows
+	}
+	if err := releaseBox(ctx, tx, name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// BoxLeft reports whether no box is called name now and tokenHash is the hash of a token that a box
+// of that name once had: a box that left, or that the operator released.
+func (s *Store) BoxLeft(ctx context.Context, name, tokenHash string) (bool, error) {
+	var left bool
+	err := s.db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM boxes WHERE name=?)
+AND EXISTS(SELECT 1 FROM enrollments WHERE box=? AND box_token_hash=? AND box_token_hash<>'')`, name, name, tokenHash).Scan(&left)
+	return left, err
+}
+
+// releaseBox does ReleaseBox's work in tx.
+func releaseBox(ctx context.Context, tx *sql.Tx, name string) error {
+	// Ahead of the box's row, which holds the owner key.
+	if _, err := tx.ExecContext(ctx, `UPDATE showcases SET owner_box='',
+owner_id=COALESCE((SELECT ? || owner_key_id FROM boxes WHERE name=? AND owner_key_id<>''), ?) WHERE owner_id=?`,
+		ShowcaseOwnerKey, name, showcaseOwnerReleased+name, ShowcaseOwnerBox+name); err != nil {
+		return err
+	}
 	if err := changed(tx.ExecContext(ctx, `DELETE FROM boxes WHERE name=?`, name)); err != nil {
 		if errors.Is(err, ErrStale) {
 			return sql.ErrNoRows
@@ -1208,6 +1318,9 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM badge_awards WHERE box=?`, name); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM hero_days WHERE box=?`, name); err != nil { // the name's next holder has had no turn
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE box=? AND kind IN (?,?,?)`, name, EventBoxOnline, EventBoxOffline,
 		EventBadgeAwarded); err != nil {
 		return err
@@ -1216,12 +1329,13 @@ func (s *Store) ReleaseBox(ctx context.Context, name string) error {
 OR (state='confirmed' AND box_token_hash=''))`, name); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE vouches SET revoked_at=? WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
-		time.Now().UTC().Unix(), VouchSubjectBox, name, name); err != nil {
+	if err := endInvites(ctx, tx, name, time.Now()); err != nil {
 		return err
 	}
-	return tx.Commit()
+	_, err := tx.ExecContext(ctx,
+		`UPDATE vouches SET revoked_at=? WHERE revoked_at IS NULL AND ((subject_type=? AND subject_id=?) OR voucher=?)`,
+		time.Now().UTC().Unix(), VouchSubjectBox, name, name)
+	return err
 }
 
 func (s *Store) SetSetting(ctx context.Context, name, value string) error {

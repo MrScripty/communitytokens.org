@@ -11,6 +11,7 @@ import (
 
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 // The Public AI Messenger. A box host serves the messenger page at / and its files under /_/
@@ -71,9 +72,22 @@ func (g *Gateway) boxPage(w http.ResponseWriter, r *http.Request) {
 	case "/_/site": // the site's settings: the page cannot ask the apex, which allows no other origin
 		hd.Set("Cache-Control", "no-store")
 		g.siteInfo(w, r)
+	case "/_/visit":
+		g.visitFrame(w, r)
 	default:
-		g.Chat.ServeHTTP(w, r)
+		g.Chat.ServeHTTP(w, web.As(g.counting(r), g.baseURL(), g.boxPreview(b.Name)))
 	}
+}
+
+// boxPreview is what a shared link to a box's own address shows: the messenger's picture, with the
+// box's name and address. The name is the one in that address, so a disabled box shows no more of
+// itself than the link does.
+func (g *Gateway) boxPreview(name string) web.Preview {
+	p, _ := web.PreviewOf("/messenger")
+	p.Address = g.boxURL(name) + "/"
+	p.Title = "Ask " + name + " a question"
+	p.Line = "Chat with its AI model in your browser. Somebody in the community shares " + name + "."
+	return p
 }
 
 // boxStatus is b's /_/status. A disabled box is offline and shows nothing of its card: no display
@@ -132,5 +146,5 @@ func (g *Gateway) messenger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Frame-Options", "DENY")
-	g.Chat.ServeHTTP(w, r)
+	g.Chat.ServeHTTP(w, web.At(r, g.baseURL()))
 }

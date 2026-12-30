@@ -88,6 +88,7 @@ func TestGatewayChoice(t *testing.T) {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
 	}
 	const listed = `document.querySelectorAll("#gateway-list > li").length > 0`
+	const next = `#enroll-form [data-next]`
 	const enrollsOn = `document.querySelector("#enroll-gateway").textContent.replace(/\s+/g, " ").trim()`
 	for _, vp := range []chatViewport{{name: "gateways-1280x900", width: 1280, height: 900, scale: 1},
 		{name: "gateways-390x844", width: 390, height: 844, scale: 2, mobile: true}} {
@@ -116,7 +117,7 @@ func TestGatewayChoice(t *testing.T) {
 			if got, want := p.eval("choices", choices), "Vancouver Community Gateway|||Online, 0 of 0 boxes online|"+host(s.origin)+"|chosen"; got != want {
 				t.Errorf("one gateway:\n%s\nwant\n%s", got, want)
 			}
-			if got, want := p.eval("the form's gateway", enrollsOn), "This form enrolls on Vancouver Community Gateway, "+host(s.origin)+"."; got != want {
+			if got, want := p.eval("the form's gateway", enrollsOn), "Your computer will join Vancouver Community Gateway, "+host(s.origin)+"."; got != want {
 				t.Errorf("form says %q, want %q", got, want)
 			}
 
@@ -137,6 +138,8 @@ func TestGatewayChoice(t *testing.T) {
 			if got := p.eval("choices", choices); got != want {
 				t.Errorf("three gateways:\n%s\nwant\n%s", got, want)
 			}
+			p.click(`[data-door="share"] [data-open]`)
+			p.click(next)
 			if !p.check("the names are isolated text", `[...document.querySelectorAll(".gateway-name, .gateway-place")].every(e => e.closest("bdi") || e.tagName === "BDI") && !document.querySelector("#gateway-list b")`) {
 				t.Error("a gateway's text is markup or has no bdi around it")
 			}
@@ -147,10 +150,12 @@ func TestGatewayChoice(t *testing.T) {
 
 			// Choosing another opens its own page, with an empty form that names it.
 			p.typeInto("#invite", "cti_typedhere")
+			p.click(next)
 			p.typeInto("#box", "typedbox")
+			p.click(`#enroll-form [data-back]`)
 			p.click(`#gateway-list a`)
 			p.wait("the other gateway's page", `location.origin === "`+peer.origin+`" && `+listed, 10*time.Second)
-			if got, want := p.eval("the form's gateway", enrollsOn), "This form enrolls on Frankfurt Community Gateway, "+host(peer.origin)+"."; got != want {
+			if got, want := p.eval("the form's gateway", enrollsOn), "Your computer will join Frankfurt Community Gateway, "+host(peer.origin)+"."; got != want {
 				t.Errorf("form says %q, want %q", got, want)
 			}
 			if got := p.eval("what came along", `[location.search, document.referrer, document.querySelector("#invite").value, document.querySelector("#box").value,
@@ -178,14 +183,17 @@ func TestGatewayChoice(t *testing.T) {
 			p.expect("/api/constellation", http.StatusServiceUnavailable)
 			p.open(broken.origin + "/")
 			p.wait("the failure", `document.querySelector("#gateway-status").textContent.includes("did not load")`, 10*time.Second)
-			if got, want := p.eval("the form's gateway", enrollsOn), "This form enrolls on "+host(broken.origin)+"."; got != want {
+			if got, want := p.eval("the form's gateway", enrollsOn), "Your computer will join "+host(broken.origin)+"."; got != want {
 				t.Errorf("form says %q, want %q", got, want)
 			}
 			var inv bytes.Buffer
 			if err := gateway.Admin(t.Context(), broken.st, []string{"invite", "gateway choice"}, &inv); err != nil {
 				t.Fatal(err)
 			}
+			p.click(`[data-door="share"] [data-open]`)
+			p.click(next)
 			p.typeInto("#invite", strings.TrimSpace(inv.String()))
+			p.click(next)
 			p.typeInto("#box", "typedbox")
 			p.click("#start-button")
 			p.wait("the command", `document.querySelector("#command").textContent.includes("/install.sh")`, 10*time.Second)

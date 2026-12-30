@@ -168,6 +168,11 @@ func TestOpenSourceCommunityFiles(t *testing.T) {
 		{"LICENSE-ARTWORK", "Partner logos under web/img/partners/ belong to their owners."},
 		{"README.md", "Partner logos:** the logos under `web/img/partners/` belong to their owners"},
 		{"CONTRIBUTING.md", "Partner logos under `web/img/partners/` belong to their owners"},
+		// The pictures of the two pixel cities are drawn from open data, which keeps its own licences (ADR 0077).
+		{"LICENSE-ARTWORK", "map data © OpenStreetMap contributors"},
+		{"LICENSE-ARTWORK", "Open Government Licence – Vancouver"},
+		{"LICENSE-ARTWORK", "docs/design/showcase/"},
+		{"README.md", "OpenStreetMap contributors"},
 		// Artificial Analysis's figures in the catalog stay theirs, outside the code licence.
 		{"README.md", "into `internal/recommend/catalog.json` remain theirs and sit outside the AGPL-3.0 licence"},
 		{"README.md", "https://communitytokens.org/donate"},
@@ -177,7 +182,8 @@ func TestOpenSourceCommunityFiles(t *testing.T) {
 		{"CONTRIBUTING.md", "SECURITY.md"},
 		{"CONTRIBUTING.md", "AGPL-3.0"},
 		{"CODE_OF_CONDUCT.md", "Contributor Covenant"},
-		{"SECURITY.md", "sev@economyofwisdom.com"},
+		{"SECURITY.md", "security@communitytokens.org"},
+		{"CODE_OF_CONDUCT.md", "sysop@communitytokens.org"},
 		{".github/FUNDING.yml", "https://communitytokens.org/donate"},
 	}
 	for _, c := range checks {

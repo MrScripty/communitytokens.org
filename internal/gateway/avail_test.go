@@ -91,6 +91,7 @@ func (e *gwEnv) cooldowns() int {
 
 // TestAvailRows (#229): connection rows, and the feed they write, count the time a box serves.
 func TestAvailRows(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	card := testCard("host")
 	en := e.enroll("box-one", card, "")
@@ -168,6 +169,7 @@ func TestAvailRows(t *testing.T) {
 // callers, the queued ones too, get a 503 that says when it is back, and the pause counts as no
 // failure.
 func TestPausedRouting(t *testing.T) {
+	t.Parallel()
 	t.Run("the box's own host", func(t *testing.T) {
 		p, a := oneBox(t) // one slot
 		chat := chatBody(healthModel, "hi", true)
@@ -247,6 +249,7 @@ func TestPausedRouting(t *testing.T) {
 // TestPausedVideoJob (#229): a video job taken before a pause can be read during it, on the box's
 // host and through the pool, while a new job waits.
 func TestPausedVideoJob(t *testing.T) {
+	t.Parallel()
 	const model = "wan2.1-t2v-1.3b"
 	for _, box := range []string{"box-v", ""} {
 		t.Run("host "+box, func(t *testing.T) {
@@ -285,6 +288,7 @@ func TestPausedVideoJob(t *testing.T) {
 // the box is not blamed even when its connection drops at once. An engine that fails while the box
 // is paused stays the box's fault.
 func TestPauseCutIsNoFault(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ reason, want string }{
 		{proto.ReasonDrain, "box-one 502 false"},
 		{"", "box-one 502 true"},
@@ -308,6 +312,7 @@ func TestPauseCutIsNoFault(t *testing.T) {
 // earlier Retry-After set. It resumes with an avail frame, or with a new connection, as after a drain
 // and a restart. A reconnect with no pause before it keeps the rest.
 func TestEarlyResumeClearsRest(t *testing.T) {
+	t.Parallel()
 	t.Run("an avail frame", func(t *testing.T) {
 		resumeClearsRest(t, func(e *gwEnv, a *fakeAgent, _ func() *fakeAgent) *fakeAgent {
 			a.avail(proto.StateServing, "", time.Time{})
@@ -373,6 +378,7 @@ func resumeClearsRest(t *testing.T, resume func(e *gwEnv, a *fakeAgent, connect 
 // TestPauseIsNotThePoolsAnswer (#229): when one box pauses while the other is busy, the caller hears
 // that the pool is busy, and nothing of the time the paused box is back.
 func TestPauseIsNotThePoolsAnswer(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
 	chat := chatBody(healthModel, "hi", true)
@@ -406,6 +412,7 @@ func TestPauseIsNotThePoolsAnswer(t *testing.T) {
 // TestPauseCutLeavesNoCooldown (#229): a pool call that the agent ends for a pause leaves no mark on
 // the box, and one that its engine fails does.
 func TestPauseCutLeavesNoCooldown(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		reason string
 		want   int
@@ -425,6 +432,7 @@ func TestPauseCutLeavesNoCooldown(t *testing.T) {
 // TestPoolSaysWhenItIsBack (#229): with every box that fits a call paused, the pool's 503 gives the
 // first time one of them is back.
 func TestPoolSaysWhenItIsBack(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	p := &healthPool{gwEnv: e, key: issueConsumerKey(t, e)}
 	agents := map[string]*fakeAgent{}
@@ -463,6 +471,7 @@ func TestPoolSaysWhenItIsBack(t *testing.T) {
 // TestRowCloseFails (#229): a pause that the database fails to record is recorded later, at the time
 // it began, so the paused time stays out of the hours online.
 func TestRowCloseFails(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	card := testCard("host")
 	en := e.enroll("box-one", card, "")
@@ -501,6 +510,7 @@ func TestRowCloseFails(t *testing.T) {
 
 // TestAvailOrder (#229): the state belongs to the connection and changes with avail alone.
 func TestAvailOrder(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	card := testCard("host")
 	en := e.enroll("box-one", card, "")
@@ -549,6 +559,7 @@ func (e *env) hubConn(box string) *agentConn {
 // TestAvailLimits (#229): a time the gateway cannot use is dropped and the state applies, and a
 // flood of avail frames ends the connection.
 func TestAvailLimits(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	log := &logLines{}
 	e.hub.logf = log.logf
@@ -599,6 +610,7 @@ func TestAvailLimits(t *testing.T) {
 
 // TestLastDisconnect (#229): an offline box was last seen when its connection ended, paused or not.
 func TestLastDisconnect(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock(), quietHub)
 	card := testCard("host")
 	t0 := e.clock.Now()

@@ -92,11 +92,33 @@ type site struct {
 
 func startSite(t *testing.T) *site {
 	t.Helper()
+	return startSiteAt(t, time.Now)
+}
+
+// The days the tests of the badges for joining start on: while Genesis Member can be had, while the next one can,
+// and once both are over. The day of December is behind any day that a test runs on, since what an admin awards in one
+// carries the real time and comes after what the gateway found by its own clock.
+var (
+	inDecember = time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)
+	inJanuary  = time.Date(2027, 1, 2, 20, 0, 0, 0, time.UTC)
+	inApril    = time.Date(2027, 4, 1, 20, 0, 0, 0, time.UTC)
+)
+
+// startSiteOn is startSite with a clock that begins at that moment and runs on.
+func startSiteOn(t *testing.T, at time.Time) *site {
+	t.Helper()
+	ahead := time.Until(at)
+	return startSiteAt(t, func() time.Time { return time.Now().Add(ahead) })
+}
+
+// startSiteAt is startSite with a clock of the gateway's own.
+func startSiteAt(t *testing.T, now func() time.Time) *site {
+	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "ct.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub := gateway.NewHub(t.Context(), st, time.Now)
+	hub := gateway.NewHub(t.Context(), st, now)
 	hub.PingEvery, hub.OfflineAfter = 2*time.Second, offlineAfter
 	proxy := gateway.NewProxy(hub)
 	proxy.Domain = domain
@@ -220,6 +242,12 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, " + name}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	return enrollWithInvite(t, s, strings.TrimSpace(inv.String()), name, location, card)
+}
+
+// enrollWithInvite is enrollCardOverHTTP with an invite the caller has.
+func enrollWithInvite(t *testing.T, s *site, invite, name, location string, card proto.Card) string {
+	t.Helper()
 	post := func(path string, body any, hdr map[string]string, out any) {
 		t.Helper()
 		b, _ := json.Marshal(body)
@@ -245,7 +273,7 @@ func enrollCardOverHTTP(t *testing.T, s *site, name, location string, card proto
 		Code          string `json:"code"`
 		BrowserSecret string `json:"browser_secret"`
 	}
-	start := map[string]string{"invite": strings.TrimSpace(inv.String()), "box": name}
+	start := map[string]string{"invite": invite, "box": name}
 	if location != "" {
 		start["location"] = location
 	}
@@ -421,8 +449,9 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 	for {
 		_, err = chromedp.Run(p.ctx, chromedp.Poll[chromedp.Void](predicate,
 			chromedp.WithPollingInterval(100*time.Millisecond), chromedp.WithPollingTimeout(time.Until(deadline))))
-		// A page that has just loaded can drop the context the poll started in; poll again.
-		if err == nil || !strings.Contains(err.Error(), "Cannot find context") || time.Now().After(deadline) {
+		// A page that has just loaded can drop the context the poll started in, before it or during it; poll again.
+		dropped := err != nil && (strings.Contains(err.Error(), "Cannot find context") || strings.Contains(err.Error(), "navigated or closed") || strings.Contains(err.Error(), "Inspected target navigated"))
+		if !dropped || time.Now().After(deadline) {
 			break
 		}
 		pause(p.t.Context(), 100*time.Millisecond)
@@ -431,7 +460,7 @@ func (p *tab) wait(what, predicate string, d time.Duration) {
 		// The screen as it stood, to see why.
 		if b, serr := chromedp.Run(p.ctx, chromedp.CaptureScreenshot()); serr == nil {
 			name := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(what), "-"), "-")
-			path := filepath.Join(p.dir, fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name))
+			path := filepath.Join(p.dir, filepath.Base(fmt.Sprintf("%s-%s-failed-%s.png", p.vp.name, p.name, name)))
 			if os.WriteFile(path, b, 0o600) == nil {
 				p.t.Logf("screenshot %s", path)
 			}
@@ -486,14 +515,8 @@ func chromeOptions(width, height int) []chromedp.ExecAllocatorOption {
 	return append(chromedp.DefaultExecAllocatorOptions[:], chromedp.WindowSize(width, height), chromedp.NoSandbox)
 }
 
-func newTab(t *testing.T, vp viewport) *tab {
+func newTab(t *testing.T, vp viewport, more ...chromedp.ExecAllocatorOption) *tab {
 	t.Helper()
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
-	t.Cleanup(cancel)
-	ctx, cancel := chromedp.NewContext(actx)
-	t.Cleanup(cancel)
-	ctx, cancelT := context.WithTimeout(ctx, 5*time.Minute)
-	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -502,10 +525,8 @@ func newTab(t *testing.T, vp viewport) *tab {
 	for _, f := range old {
 		_ = os.Remove(f)
 	}
-	p := &tab{t: t, ctx: ctx, vp: vp, dir: dir}
-	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
-		t.Fatal(err)
-	}
+	ctx := startChrome(t, 5*time.Minute, append(chromeOptions(int(vp.width), int(vp.height)), more...))
+	p := &tab{t: t, ctx: ctx, vp: vp, dir: dir, expected: []expectedFailure{{"/404", http.StatusNotFound}}} // the page for a wrong address
 	p.setUp()
 	return p
 }
@@ -625,28 +646,35 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Donate shows without a donate URL")
 		}
 	}
-	// The key form's rate line shows the limits /api/site gives, the proxy's defaults here.
-	p.wait("the rate line", `!document.querySelector("[data-rate-line]").hidden`, 5*time.Second)
-	if got, want := eval[string](p, "the rate line", `document.querySelector("[data-rate-line]").textContent`),
-		"Each key allows 120 calls a minute and 2,000 a day."; got != want {
-		t.Errorf("rate line %q, want %q", got, want)
+	// The door to the key and its form each show the limits /api/site gives, the proxy's defaults here.
+	p.wait("the rate lines", `[...document.querySelectorAll("[data-rate-line]")].every((l) => !l.hidden)`, 5*time.Second)
+	if got, want := eval[[]string](p, "the rate lines", `[...document.querySelectorAll("[data-rate-line]")].map((l) => l.textContent)`),
+		[]string{"120 calls a minute and 2,000 a day", "Each key allows 120 calls a minute and 2,000 a day."}; !slices.Equal(got, want) {
+		t.Errorf("rate lines %q, want %q", got, want)
 	}
 	checkPage(t, p)
 	checkTextSizes(t, p)
-	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1 .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
+	if got := eval[[]string](p, "ticker", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")].map(l => l.textContent)`); strings.Join(got, "|") !=
 		"1999: The People Shared Music.|2026: The People Share Compute.|The Next Frontier: Community-Powered Intelligence." {
+		t.Errorf("ticker %q", got)
+	}
+	if got := eval[[]string](p, "headline", `[...document.querySelectorAll("h1")].map(h => h.textContent)`); strings.Join(got, "|") != "AI that runs on computers people share" {
 		t.Errorf("headline %q", got)
 	}
-	if !vp.mobile { // the three lines read as three lines on the projector
-		if wrapped := eval[[]string](p, "headline lines", `[...document.querySelectorAll("h1 .line")]
-			.filter(l => l.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
-			t.Errorf("headline lines wrap at %s: %q", vp.name, wrapped)
+	if !vp.mobile { // at rest each of the three lines is whole on the projector
+		if wrapped := eval[[]string](p, "ticker lines", `[...document.querySelectorAll(".ticker .run:not(.copy) .line")]
+			.filter(l => l.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(l).fontSize)).map(l => l.textContent)`); len(wrapped) > 0 {
+			t.Errorf("ticker lines wrap at %s: %q", vp.name, wrapped)
 		}
 	}
-	// The invite request button sits inside the share window and fits its width.
+	// The invite request button sits inside the share window and fits its width. On a phone the closed door
+	// has room for one button, and the first step behind it asks.
+	if vp.mobile {
+		behindDoor(p, "share")
+	}
 	if got := eval[string](p, "invite request", `(() => {
 		const w = document.querySelector("#share-your-computer");
-		const a = w && w.querySelector('a.button[href^="mailto:sev@economyofwisdom.com?subject=Community%20Tokens%20invite%20request"]');
+		const a = w && [...w.querySelectorAll('a.btn[href^="mailto:compute@communitytokens.org?subject=Community%20Tokens%20invite%20request"]')].find((el) => el.checkVisibility());
 		if (!a) return "missing";
 		const r = a.getBoundingClientRect(), b = w.getBoundingClientRect();
 		if (r.width === 0 || r.height === 0) return "hidden";
@@ -657,20 +685,23 @@ func walk(t *testing.T, vp viewport) {
 	})()`); got != "Request an invite code" {
 		t.Errorf("invite request button at %s: %s", vp.name, got)
 	}
-	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Compute provider: share your computer|AI user: get an API key" {
-		t.Errorf("form window titles %q", got)
+	if got := eval[[]string](p, "form titles", `["#share-title", "#key-title"].map(s => document.querySelector(s).textContent)`); strings.Join(got, "|") != "Share your computer|Get an API key" {
+		t.Errorf("form titles %q", got)
 	}
-	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Compute provider=#share-your-computer|AI user=#get-an-api-key" {
+	if got := eval[[]string](p, "nav", `[...document.querySelectorAll(".menubar a")].slice(0, 3).map(a => a.textContent + "=" + a.getAttribute("href"))`); strings.Join(got, "|") != "How it works=#how-it-works|Share your computer=#share-your-computer|API key=#get-an-api-key" {
 		t.Errorf("nav %q", got)
 	}
 	p.snap("page-top", "")
-	p.snap("header", "header.site-head")
-	p.snap("hero", "section.hero")
+	p.snap("header", "header.headbar")
+	p.snap("night", ".night")
+	p.snap("shelf", "#community-showcase")
 	p.snap("how-it-works", "#how-it-works")
-	p.snap("roles", ".roles")
-	p.snap("share-form", "#share-your-computer")
 	p.snap("get-an-api-key", "#get-an-api-key")
-	p.snap("centre", "#compute-community-centre")
+	if !vp.mobile {
+		behindDoor(p, "share")
+	}
+	p.snap("share-form", "#share-your-computer")
+	p.snap("join", "#join-the-community")
 	p.snap("footer", "footer")
 
 	// ---- The dashboard, empty ----
@@ -706,7 +737,7 @@ func walk(t *testing.T, vp viewport) {
 	checkFits(t, d)
 	d.snap("screen-empty", "")
 	for _, w := range []string{"stats", "network", "console", "activity", "throughput", "load", "top", "mascots"} {
-		d.snap(w+"-empty", "#"+w+"-window")
+		d.snapPart(w+"-empty", w+"-window")
 	}
 	d.snap("compute-empty", "#compute-you-can-use")
 	d.snap("ledger-empty", "#usage-ledger")
@@ -743,6 +774,7 @@ func walk(t *testing.T, vp viewport) {
 	// command masks it whatever Show said, since the form may be scrolled back into view.
 	const inviteState = `[document.querySelector("#invite").type, document.querySelector("#invite-show")?.getAttribute("aria-pressed"),
 		document.querySelector("#invite-show")?.textContent].join(" ")`
+	p.next()
 	p.typeInto("#invite", invite)
 	if got := eval[string](p, "the invite field", inviteState); got != "password false Show" {
 		t.Errorf("invite field %q, want password false Show", got)
@@ -756,6 +788,7 @@ func walk(t *testing.T, vp viewport) {
 			t.Error("Show changed the invite")
 		}
 	}
+	p.next()
 	p.typeInto("#box", box)
 	p.typeInto("#display-name", "Studio laptop")
 	p.do("type the location", chromedp.SetValue(chromedp.CSS("#location"), place))
@@ -822,13 +855,13 @@ func walk(t *testing.T, vp viewport) {
 	p.expect("/api/enroll/confirm", 403)
 	p.typeInto("#confirm-code", wrong)
 	p.click("#confirm-button")
-	p.wait("the wrong-code message", `document.querySelector("#confirm-message").textContent === "confirmation code does not match"`, 10*time.Second)
+	p.wait("the wrong-code message", `document.querySelector("#confirm-message").textContent === "This code differs from the one in your terminal. Check it there, and type it again."`, 10*time.Second)
 	p.snap("wrong-code", "#enroll-machine")
 	p.do("clear the code", chromedp.Evaluate[chromedp.Void](`document.querySelector("#confirm-code").value = ""`))
 	p.typeInto("#confirm-code", strings.ToLower(confirmCode))
 	p.click("#confirm-button")
-	p.wait("Your box is live", `!document.querySelector("#enroll-live").hidden`, 10*time.Second)
-	if got := p.text("#live-title"); got != "Your box is live" {
+	p.wait("Your computer has joined", `!document.querySelector("#enroll-live").hidden`, 10*time.Second)
+	if got := p.text("#live-title"); got != "Your computer has joined" {
 		t.Errorf("live title %q", got)
 	}
 	// The owner key is masked on the screen; Copy copies it without showing it; Show shows it.
@@ -925,7 +958,7 @@ func walk(t *testing.T, vp viewport) {
 		t.Errorf("node label %q, want %q", got, box+" · "+place)
 	}
 	d.wait("the stats", `document.querySelector('[data-stat="boxes_online"]').textContent === "1"`, 3*live)
-	for stat, want := range map[string]string{"memory_gb_shared": "48 GB", "gpus_shared": "1", "gpu_detail_text": "· 20 Apple cores", "boxes_total_text": "of 3 enrolled"} {
+	for stat, want := range map[string]string{"memory_gb_shared": "48 GB", "gpus_shared": "1", "gpu_detail_text": "", "gpu_cores_text": "20 Apple cores", "boxes_total_text": "of 3 enrolled"} {
 		if got := d.text(`[data-stat="` + stat + `"]`); got != want {
 			t.Errorf("stat %s %q, want %q", stat, got, want)
 		}
@@ -938,6 +971,7 @@ func walk(t *testing.T, vp viewport) {
 	}
 	checkIsolated(t, d, box, place)
 	card := "#box-" + box
+	d.pick(box)
 	d.wait("the card online", `document.querySelector("`+card+`")?.dataset.status === "online"`, 3*live)
 	// The badges the box holds from Confirm (GPU Contributor, as its card reports a GPU, and Genesis
 	// Member before the deadline) show on its card, in award order.
@@ -953,9 +987,9 @@ func walk(t *testing.T, vp viewport) {
 	}
 	d.wait("the badges on the card", `[...document.querySelectorAll("`+card+` .badge-row a")].map((a) => a.hash).join(" ") === `+jsString(badgeRow()), 3*live)
 	cardText := d.text(card)
-	for _, want := range []string{"Studio laptop", "Online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
+	for _, want := range []string{"Studio laptop", "Box: online", "Location declared" + place, "Apple M4 Pro, 48 GB memory, 20 GPU cores, macOS",
 		"Ollama", model + " (56.8B, nvfp4, context 1,048,576, model maximum)", boxURL + "/v1", "0 waiting, 0 running", "0 requests, 0 tokens",
-		"Get an API key on the home page to try this box."} {
+		"It takes an API key: get one on the home page, then open the dashboard from its link."} {
 		if !strings.Contains(cardText, want) {
 			t.Errorf("card %q lacks %q", cardText, want)
 		}
@@ -972,11 +1006,11 @@ func walk(t *testing.T, vp viewport) {
 	if got := d.text(card + " .card-title"); got != "Studio laptop declared" {
 		t.Errorf("card title %q, want Studio laptop with its declared tag", got)
 	}
-	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
-		t.Errorf("Chat link without a key %q, want %q", got.Value, boxURL+"/")
+	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != "/messenger?box="+box {
+		t.Errorf("Chat link without a key %q, want the messenger with this box chosen", got.Value)
 	}
-	if got := followed(d, card+" [data-f=chat]"); got != boxURL+"/" {
-		t.Errorf("Chat followed without a key goes to %q, want %q", got, boxURL+"/")
+	if got := followed(d, card+" [data-f=chat]"); got != s.origin+"/messenger?box="+box {
+		t.Errorf("Chat followed without a key goes to %q, want the messenger, which needs none", got)
 	}
 	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
 	checkFits(t, d)
@@ -986,12 +1020,13 @@ func walk(t *testing.T, vp viewport) {
 	d.snap("card-online", card)
 	// The agent prints https://<site>/#<box>: the dashboard follows that to the card.
 	d.do("follow #"+box, chromedp.Evaluate[chromedp.Void](`location.hash = "#`+box+`"`))
-	d.wait("the card scrolled to the top", `Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`, 5*time.Second)
+	d.wait("the card in sight", cardInSight(box), 5*time.Second)
 
 	// ---- Consumer: accept the notice, get a key, hand it to the dashboard ----
 	if got := d.text(`[data-stat="keys_today"]`); got != "0" {
 		t.Errorf("keys issued today %q before the first key, want 0", got)
 	}
+	behindDoor(p, "key")
 	p.click("#key-button")
 	p.wait("the notice reminder", `document.querySelector("#key-message").textContent.includes("accept the notice")`, 5*time.Second)
 	p.click("#accept")
@@ -1092,14 +1127,15 @@ func walk(t *testing.T, vp viewport) {
 	if got := eval[int](d, "history", `history.length`); got < 1 {
 		t.Errorf("history length %d", got)
 	}
-	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != boxURL+"/" {
-		t.Errorf("Chat link shows %q on hover with a key held, want %q", got.Value, boxURL+"/")
+	if got := run(d, "chat link", chromedp.AttributeValue(chromedp.CSS(card+" [data-f=chat]"), "href")); got.Value != "/messenger?box="+box {
+		t.Errorf("Chat link shows %q on hover with a key held, want its plain address", got.Value)
 	}
-	if got := followed(d, card+" [data-f=chat]"); got != boxURL+"/#k="+key {
-		t.Errorf("Chat followed goes to %q, want %q", got, boxURL+"/#k="+key)
+	if got := followed(d, card+" [data-f=chat]"); got != s.origin+"/messenger?box="+box+"#k="+key {
+		t.Errorf("Chat followed goes to %q, want the messenger with this box and the key", got)
 	}
-	if got := d.text(card + " [data-f=note]"); got != "" {
-		t.Errorf("card note with a key %q", got)
+	d.pick(box)
+	if !eval[bool](d, "the form in place of the way to a key", `document.querySelector("`+card+` [data-f=no-key]").hidden && document.querySelector("`+card+` [data-f=send]").checkVisibility()`) {
+		t.Error("with a key held the card still leads to one, or shows no form")
 	}
 
 	// Try it from the card. While the call is in flight the node pulses (without motion here,
@@ -1205,7 +1241,7 @@ func walk(t *testing.T, vp viewport) {
 		if took > 8500*time.Millisecond { // the next poll within 2 s, the 5 s read timeout, 1.5 s of slack
 			t.Errorf("the status line said Live for %.1f s over stalled figures", took.Seconds())
 		}
-		d.snap("status-stale", "header.dash-head")
+		d.snap("status-stale", ".control .lintel")
 		in.stop()
 		d.wait("the status line Live again", statusIs(live), 10*time.Second)
 
@@ -1227,7 +1263,7 @@ func walk(t *testing.T, vp viewport) {
 		fin.start(0)
 		f.do("open a dashboard with its polls held", chromedp.Navigate(s.origin+"/dashboard"))
 		seen = statuses(f, 3*time.Second)
-		f.snap("status-waiting", "header.dash-head")
+		f.snap("status-waiting", ".control .lintel")
 		fin.stop()
 		f.wait("the new dashboard Live", statusIs(live), 10*time.Second)
 		if len(seen) != 1 || seen[0] != waiting {
@@ -1236,7 +1272,7 @@ func walk(t *testing.T, vp viewport) {
 		f.finish(s)
 	}
 	for _, w := range []string{"stats", "console", "activity", "throughput", "top"} {
-		d.snap(w+"-after-call", "#"+w+"-window")
+		d.snapPart(w+"-after-call", w+"-window")
 	}
 
 	// A call from somewhere else, as a phone in the room makes it: the dashboard shows it within
@@ -1268,18 +1304,18 @@ func walk(t *testing.T, vp viewport) {
 	}
 	d.wait("the node offline", `document.querySelector('`+node+`')?.getAttribute("data-status") === "offline"`, offlineAfter)
 	t.Logf("node grey on the dashboard %.1f s after the agent stopped", time.Since(stopped).Seconds())
-	if got := eval[string](d, "screen colour", `getComputedStyle(document.querySelector('`+node+` .screen')).fill`); got != "rgb(64, 64, 64)" {
-		t.Errorf("offline screen fill %q, want grey rgb(64, 64, 64)", got)
+	if got := eval[string](d, "the face and the screen", `document.querySelector('`+node+`').dataset.face + " " + getComputedStyle(document.querySelector('`+node+` .screen')).fill`); got != "asleep rgb(16, 20, 58)" {
+		t.Errorf("offline the computer is %q, want asleep with its screen dark, rgb(16, 20, 58)", got)
 	}
 	d.wait("the card offline", `document.querySelector("`+card+`")?.dataset.status === "offline"`, 3*live)
-	if got := d.text(card + " .status"); got != "Offline" {
+	if got := d.text(card + " .status"); got != "Box: offline" {
 		t.Errorf("status label %q", got)
 	}
 	d.wait("the offline line", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.endsWith(`+jsString(box+" · "+place+" offline")+`)) &&
 		document.querySelector('[data-stat="boxes_online"]').textContent === "0" && !document.querySelector("#net-empty").hidden`, 3*live)
 	d.expect("/v1/chat/completions", 503)
 	d.click(card + " button[type=submit]")
-	d.wait("the offline message", `document.querySelector("`+card+` [data-f=meta]").textContent === "box offline"`, 10*time.Second)
+	d.wait("the offline message", `document.querySelector("`+card+` [data-f=meta]").textContent === "This computer is offline now. Try again later, or pick another one."`, 10*time.Second)
 	d.wait("the refused call in the console", `[...document.querySelectorAll("#console-lines .line")].some(l => l.textContent.includes(`+jsString("call ended "+box)+`) && l.textContent.endsWith("status 503"))`, 3*live)
 	d.snap("card-offline", card)
 	d.do("scroll to the top", chromedp.Evaluate[chromedp.Void](`window.scrollTo(0, 0)`))
@@ -1291,12 +1327,15 @@ func walk(t *testing.T, vp viewport) {
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "browser test, second"}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	behindDoor(p, "share")
 	p.click("#share-another")
 	p.do("empty the location", chromedp.Evaluate[chromedp.Void](`document.querySelector("#location").value = ""`))
+	p.next()
 	p.typeInto("#invite", strings.TrimSpace(inv.String()))
+	p.next()
 	p.click("#start-button")
 	p.wait("the taken note", `!document.querySelector("#taken").hidden`, 10*time.Second)
-	if got := p.text("#taken .note"); got != "This name is taken. To re-enroll that box, run the command on the computer that serves it, or enter its owner key." {
+	if got := p.text("#taken .note"); got != "This name is taken. Is the box yours? Run the command on the computer that serves it, or enter its owner key. Otherwise press Start again and choose another name." {
 		t.Errorf("taken note %q", got)
 	}
 	p.wait("the location filled in", `document.querySelector("#location").value === `+jsString(place), 5*time.Second)
@@ -1338,11 +1377,11 @@ func walk(t *testing.T, vp viewport) {
 		p.do("clear the code", chromedp.Evaluate[chromedp.Void](`document.querySelector("#confirm-code").value = ""`))
 		p.typeInto("#confirm-code", wrong)
 		p.click("#confirm-button")
-		p.wait(fmt.Sprintf("wrong code %d", i), `document.querySelector("#confirm-message").textContent.startsWith("confirmation code does not match") &&
+		p.wait(fmt.Sprintf("wrong code %d", i), `/^(This code differs|That was the fifth code)/.test(document.querySelector("#confirm-message").textContent) &&
 			!document.querySelector("#confirm-button").disabled`, 10*time.Second)
 	}
 	p.wait("Start again", `!document.querySelector("#enroll-expired").hidden`, 10*time.Second)
-	if got := p.text("#expired-message"); got != "confirmation code does not match: that was the fifth wrong code, so this enrollment has expired; start again" {
+	if got := p.text("#expired-message"); got != "That was the fifth code that did not match, so this command has ended. Press Start again for a new one." {
 		t.Errorf("expired message %q", got)
 	}
 	p.snap("expired-start-again", "#share-your-computer")
@@ -1363,7 +1402,7 @@ func walk(t *testing.T, vp viewport) {
 	arrived := false
 	for deadline := time.Now().Add(10 * time.Second); !arrived && time.Now().Before(deadline); pause(t.Context(), 200*time.Millisecond) {
 		ok, err := chromedp.Run(p.ctx, chromedp.Evaluate[bool](`location.pathname === "/dashboard" && location.hash === "#`+box+`" &&
-			document.querySelector("`+card+`") !== null && Math.abs(document.querySelector("`+card+`").getBoundingClientRect().top) < 60`))
+			`+cardInSight(box)))
 		arrived = err == nil && ok
 	}
 	if !arrived {
@@ -1520,14 +1559,22 @@ func checkIsolated(t *testing.T, p *tab, name, place string) {
 // scroll, and every control has a name.
 func checkPage(t *testing.T, p *tab) {
 	t.Helper()
+	// The landing page has the look of the showcase, with its font.
+	font, least := "Pixelify Sans normal", 20.0
+	if run(p, "the page's look", chromedp.Evaluate[bool](atNight)) {
+		font = "Pixelify CT normal"
+		if run(p, "the showcase", chromedp.Evaluate[bool](`/^\/(showcase|sysop)/.test(location.pathname)`)) {
+			least = 16
+		}
+	}
 	fonts := run(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, "") + " " + f.style)`))
-	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans normal") {
-		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
+	if !strings.Contains(strings.Join(fonts, ","), font) {
+		t.Errorf("fonts loaded %q, want %s", fonts, font)
 	}
 	size := run(p, "body font size", chromedp.Evaluate[float64](`parseFloat(getComputedStyle(document.body).fontSize)`))
-	if p.vp.width >= 1920 && size < 20 {
-		t.Errorf("body text %.1f px at %d wide, want at least 20", size, p.vp.width)
+	if p.vp.width >= 1920 && size < least {
+		t.Errorf("body text %.1f px at %d wide, want at least %.0f", size, p.vp.width, least)
 	}
 	if p.vp.mobile {
 		if size < 16 {
@@ -1543,7 +1590,7 @@ func checkPage(t *testing.T, p *tab) {
 			t.Errorf("the page lays out %d px wide on a %d px phone: something is too wide", w, p.vp.width)
 		}
 		cols := run(p, "grid columns", chromedp.Evaluate[[]string](
-			`[".cards", ".steps", ".fields", ".hero", ".dash-grid", ".centre .window-body"].filter(s => document.querySelector(s))
+			`[".cards", ".consoles", ".two", ".opening", ".plan ol", ".doors", ".door-in", ".pair", ".gateway-list", ".next .glowing"].filter(s => document.querySelector(s) && document.querySelector(s).checkVisibility() && getComputedStyle(document.querySelector(s)).display === "grid")
 				.map(s => s + ": " + getComputedStyle(document.querySelector(s)).gridTemplateColumns)`))
 		for _, c := range cols {
 			if _, v, _ := strings.Cut(c, ": "); strings.Contains(strings.TrimSpace(v), " ") {
@@ -1554,7 +1601,11 @@ func checkPage(t *testing.T, p *tab) {
 	checkNames(t, p)
 }
 
-// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px.
+// atNight tells whether a page has the look of the showcase, whose pages all have a taskbar of their own.
+const atNight = `document.querySelector("nav.task") !== null`
+
+// checkTextSizes checks that at 1920 wide every piece of text on the screen is at least 20 px, or 16 px in the
+// showcase.
 func checkTextSizes(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.width < 1920 {
@@ -1564,19 +1615,18 @@ func checkTextSizes(t *testing.T, p *tab) {
 		.filter(el => [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()))
 		.filter(el => el.getClientRects().length && !el.closest(".visually-hidden, [hidden], template, .skip"))
 		.map(el => [el, parseFloat(getComputedStyle(el).fontSize)])
-		.filter(([, size]) => size < 20)
+		.filter(([, size]) => size < (location.pathname.startsWith("/showcase") ? 16 : 20))
 		.map(([el, size]) => el.tagName.toLowerCase() + "." + (el.className.baseVal ?? el.className) + " " + JSON.stringify(el.textContent.trim().slice(0, 30)) + " " + size + "px")`))
 	if len(small) > 0 {
-		t.Errorf("text under 20 px at %d wide: %q", p.vp.width, small)
+		t.Errorf("text too small at %d wide: %q", p.vp.width, small)
 	}
 }
 
 // checkFits checks the dashboard's live windows on a wide screen. On a projector (1920x1080, 1800x1080, the
-// same less a classic scrollbar, and 2560x1440) every window ends inside the viewport; 1040 high (a
-// 1080 screen less a browser's bar) they end at most 40 px past it. While the taskbar shows, the
-// screen ends at the taskbar's top. At every wide size nothing in a window is cut off or drawn over
-// (the console scrolls by design), the two drawings keep their height while their windows show, and
-// every label in the network stays inside it.
+// same less a classic scrollbar, and 2560x1440) every window ends above the taskbar; 1040 high (a
+// 1080 screen less a browser's bar) they end at most 40 px past its top. At every wide size nothing
+// in a window is cut off or drawn over (the console and the lists scroll by design), the two drawings
+// keep their height while their windows show, and every label in the network stays inside it.
 func checkFits(t *testing.T, p *tab) {
 	t.Helper()
 	if p.vp.mobile {
@@ -1595,19 +1645,18 @@ func checkFits(t *testing.T, p *tab) {
 		const out = [];
 		const oneScreen = matchMedia("(min-width: 1700px) and (min-height: 1040px)").matches;
 		const shown = (el) => !!el && el.getClientRects().length > 0;
-		const bar = document.querySelector(".taskbar");
-		const foot = shown(bar) ? bar.getBoundingClientRect().top : innerHeight;
+		const bar = document.querySelector("nav.task");
+		const foot = bar.getBoundingClientRect().top;
 		let fits = true;
-		for (const w of document.querySelectorAll(".dash-head, .dash-grid .window")) {
+		for (const w of document.querySelectorAll("#stats-window, .consoles .window")) {
 			const r = w.getBoundingClientRect();
 			if (r.bottom > foot + 0.5 || r.right > innerWidth + 0.5) fits = false;
 		}
-		for (const b of document.querySelectorAll(".dash-head .window-body, .dash-grid .window-body")) {
-			if (b.closest("#console-window")) continue;
+		for (const b of document.querySelectorAll("#stats-window .window-body, .consoles .window-body")) {
 			if (b.scrollHeight > b.clientHeight + 1 || b.scrollWidth > b.clientWidth + 1)
 				out.push(b.parentElement.id + " body " + b.scrollWidth + "x" + b.scrollHeight + " in " + b.clientWidth + "x" + b.clientHeight);
 		}
-		for (const s of document.querySelectorAll(".dash-grid .titlebar h2, .dash-head .titlebar .title, .stat-label, .stat-value")) {
+		for (const s of document.querySelectorAll("h1, #dash-status, #stats-window h2, .consoles .titlebar h2, .stat-label, .stat-value")) {
 			if (s.scrollWidth > s.clientWidth + 1 || s.scrollHeight > s.clientHeight + 1) out.push("cut: " + s.textContent);
 		}
 		const net = document.querySelector("#net-svg").getBoundingClientRect();
@@ -1623,10 +1672,10 @@ func checkFits(t *testing.T, p *tab) {
 			if (r.left < net.left - 0.5 || r.right > net.right + 0.5 || r.top < net.top - 0.5 || r.bottom > net.bottom + 0.5)
 				out.push("network label outside the drawing: " + text.textContent);
 		}
-		const screen = document.querySelector(".dash-grid").getBoundingClientRect(); // the first screen ends with the live windows
+		const screen = document.querySelector(".consoles").getBoundingClientRect(); // the first screen ends with the live windows
 		return { size: innerWidth + "x" + innerHeight, fits: fits, over: screen.bottom - foot, problems: out,
 			info: (oneScreen ? "one-screen layout" : "scrolling layout") + ", windows end at " + Math.round(screen.bottom) + " of " + innerHeight +
-				(shown(bar) ? ", the taskbar starts at " + Math.round(foot) : "") +
+				", the taskbar starts at " + Math.round(foot) +
 				", network " + Math.round(net.height) + " px, throughput " + Math.round(thr.height) + " px" };
 	})())`))
 	if err := json.Unmarshal([]byte(got), &r); err != nil {
@@ -1669,7 +1718,7 @@ func checkCode(t *testing.T, p *tab) {
 // aria-label or its own text.
 func checkNames(t *testing.T, p *tab) {
 	t.Helper()
-	unnamed := run(p, "control names", chromedp.Evaluate[[]string](`[...document.querySelectorAll("button, input, select, textarea, a[href]")]
+	unnamed := run(p, "control names", chromedp.Evaluate[[]string](`[...document.querySelectorAll("button, input:not([type=hidden]), select, textarea, a[href]")]
 		.filter(el => !(el.closest("template")))
 		.filter(el => {
 			const label = el.labels && el.labels.length ? el.labels[0].textContent.trim() : "";

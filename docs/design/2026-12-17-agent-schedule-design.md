@@ -313,7 +313,7 @@ same `status` values, and the MCP directory tools list a paused box as
 
 The dashboard card, the profile page and the messenger say "Paused", with the
 time the box is back in the reader's own zone when it gave one. The messenger
-takes no message for a paused box. The map shows it as offline.
+takes no message for a paused box. The heroes, the leaderboard and the map's list say "Paused" too, and the map draws the box dark.
 
 ## Compatibility
 

@@ -8,13 +8,13 @@ After=network.target
 # Keep restarting a gateway that fails; deploy/remote.sh rolls back a release that never comes up.
 StartLimitIntervalSec=0
 
-# The hub answers vancouver.communitytokens.org too. For another gateway, deploy.sh --target puts
-# --domain and --gateway-name in the place of --alias, so --alias stays last (ADR 0062).
+# The hub alone answers vancouver.communitytokens.org and takes entries for the showcase. deploy.sh --target
+# drops --showcase-entries and --alert-dir, and puts --domain and --gateway-name for --alias, which stays last (ADR 0062, 0078, 0090).
 [Service]
 Type=exec
 User=ct
 Group=ct
-ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --alias vancouver.communitytokens.org
+ExecStart=/opt/ct/ct-gateway serve --db /var/lib/ct/ct.db --listen 127.0.0.1:8080 --internal-listen 127.0.0.1:8081 --dl /opt/ct/dl --showcase-entries --alert-dir /var/lib/ct-alert --alias vancouver.communitytokens.org
 Restart=always
 RestartSec=2
 # The gateway closes agent connections and waits up to 15 s for requests in flight.
@@ -22,9 +22,11 @@ TimeoutStopSec=20
 LimitNOFILE=65536
 UMask=0077
 
-# Files: the release is read-only; only the database folder is writable.
+# Files: the release is read-only; only the database folder is writable, and on the hub the folder through
+# which ct-alert.service sends the steward's mails.
 ProtectSystem=strict
 ReadWritePaths=/var/lib/ct
+ReadWritePaths=-/var/lib/ct-alert
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

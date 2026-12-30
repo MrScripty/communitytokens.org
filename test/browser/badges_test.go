@@ -3,7 +3,7 @@ package browser
 // Badges on the dashboard's cards and in Recent Activity, and the /badges page, against a real
 // gateway whose database already holds the records that earn them.
 //
-//	CT_BROWSER=1 go test -v -count=1 -run 'TestBadgeRow|TestBadgesPage' ./test/browser/
+//	CT_BROWSER=1 go test -v -count=1 -run 'TestBadgeRow|TestBadges' ./test/browser/
 
 import (
 	"bytes"
@@ -45,12 +45,12 @@ var badgeViewports = []viewport{
 // badgeSite is a gateway over a database with history, as the demo's will hold it: sevslaptop,
 // created on 9 December, has a card that reports a GPU, 25 hours online and 100 consumer calls,
 // and the Foundation granted it two badges, so it holds seven; studio holds Genesis
-// Member and Community Builder; garage, created after the Genesis deadline, holds none. The boxes
+// Member and Community Builder; garage, created when joining brings no badge, holds none. The boxes
 // are written straight into the store with fixed creation times, so the awards are the same on
 // any day the test runs.
 func badgeSite(t *testing.T) *site {
 	t.Helper()
-	s := startSite(t)
+	s := startSiteOn(t, inDecember)
 	ctx := t.Context()
 	must := func(err error) {
 		t.Helper()
@@ -72,7 +72,7 @@ func badgeSite(t *testing.T) *site {
 	for _, b := range []store.Box{
 		{Name: box, DisplayName: "Studio laptop", Location: "Vancouver", OwnerKeyID: "owner-" + box, CardJSON: cardJSON(true), CreatedAt: created},
 		{Name: "studio", OwnerKeyID: "owner-studio", CardJSON: cardJSON(false), CreatedAt: created},
-		{Name: "garage", OwnerKeyID: "owner-garage", CardJSON: cardJSON(false), CreatedAt: time.Date(2027, 1, 2, 18, 0, 0, 0, time.UTC)},
+		{Name: "garage", OwnerKeyID: "owner-garage", CardJSON: cardJSON(false), CreatedAt: inApril},
 	} {
 		must(s.st.InsertBox(ctx, b))
 	}
@@ -133,9 +133,10 @@ func TestBadgeRow(t *testing.T) {
 			d.name = "dash"
 			d.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 			card := "#box-" + box
-			d.wait("the badges on the cards", `document.fonts.status === "loaded" &&
+			d.pick(box)
+			d.wait("the badges on the card", `document.fonts.status === "loaded" &&
 				document.querySelectorAll("`+card+` .badge-row img").length === 7 &&
-				[...document.querySelectorAll(".badge-row img")].every((i) => i.complete && i.naturalWidth > 0) &&
+				[...document.querySelectorAll("`+card+` .badge-row img")].every((i) => i.complete && i.naturalWidth > 0) &&
 				document.querySelector("#dash-status").textContent.startsWith("Live")`, 10*time.Second)
 
 			var row []struct {
@@ -170,7 +171,7 @@ func TestBadgeRow(t *testing.T) {
 			for i, a := range as {
 				b, _ := badges.Get(a.Badge)
 				g := row[i]
-				name := b.Label + ". " + b.HowEarned + " Awarded " + a.AwardedAt.In(time.Local).Format("2 January 2006") + "."
+				name := b.Label + ". " + b.HowEarned + " Awarded " + a.AwardedAt.In(time.FixedZone("Vancouver", -7*3600)).Format("2 January 2006") + "."
 				if g.Path != "/badges" || g.Hash != "#"+b.ID || g.Box != box {
 					t.Errorf("badge %d (%s) links to %q, want /badges?box=%s#%s", i, b.ID, g.Href, box, b.ID)
 				}
@@ -230,7 +231,7 @@ func TestBadgeRow(t *testing.T) {
 					t.Errorf("Recent Activity reads %q, want line %d to end %q", lines, i+1, want)
 				}
 			}
-			if href := eval[string](d, "the nav link", `document.querySelector('.dash-head nav a[href="/badges"]')?.textContent || ""`); href != "Badges" {
+			if href := eval[string](d, "the nav link", `document.querySelector('header.top nav a[href="/badges"]')?.textContent || ""`); href != "Badges" {
 				t.Errorf("the dashboard's nav has no Badges link: %q", href)
 			}
 			checkPage(t, d)
@@ -239,7 +240,7 @@ func TestBadgeRow(t *testing.T) {
 			if !vp.mobile {
 				d.snap("screen", "")
 			}
-			d.snap("activity", "#activity-window")
+			d.snapPart("activity", "activity-window")
 			d.snap("card", card)
 			d.snap("cards", "#compute-you-can-use")
 
@@ -253,12 +254,15 @@ func TestBadgeRow(t *testing.T) {
 	}
 }
 
-// TestBadgesPage: /badges at 1920x1080 and 390x844, in the site's window style. It lists every
-// badge from /api/badges with its image (2x, and 4x on the phone), label, kind and how it is
-// earned, and the code that shows it on another site, which Copy copies. The code links to the
-// verified hero profile of the box named in ?box= when the page is opened from a card, and has
-// YOUR-BOX in its place otherwise; the entry named in the address is marked and scrolled to. The icon library
-// follows by group, each master at four times its size and each mark at full size, with its description and id.
+// near loads every picture of the page, which waits until somebody comes near.
+const near = `(document.querySelectorAll("img[loading=lazy]").forEach((i) => { i.loading = "eager"; }), true)`
+
+// TestBadgesPage: /badges at 1920x1080 and 390x844. The badges for the first day stand in front, and every other
+// badge from /api/badges in its case, with its image, label, kind and how it is awarded. The window "Code for your
+// site" has the code of the badge that somebody presses, which Copy copies. The code links to the verified hero
+// profile of the box named in ?box= when the page is opened from a card, and has YOUR-BOX in its place otherwise;
+// the entry named in the address is marked and scrolled to. The icon library follows by group, each master at four
+// times its size and each mark at full size, with its description and id.
 func TestBadgesPage(t *testing.T) {
 	if os.Getenv("CT_BROWSER") != "1" {
 		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
@@ -285,7 +289,7 @@ func TestBadgesPage(t *testing.T) {
 	}
 	err = json.NewDecoder(resp.Body).Decode(&lib)
 	_ = resp.Body.Close()
-	if err != nil || len(lib) != len(badges.All()) {
+	if err != nil || len(lib) != len(badges.All())-1 { // the next badge for joining begins on 1 January
 		t.Fatalf("/api/badges: %d badges, %v", len(lib), err)
 	}
 	var icons []struct{ ID, Group, Alt, Master string }
@@ -315,52 +319,81 @@ func TestBadgesPage(t *testing.T) {
 			}
 			p.do("open /badges", chromedp.Navigate(s.origin+"/badges"))
 			ready := `document.fonts.status === "loaded" && document.querySelectorAll(".badge-entry").length === ` + fmt.Sprint(len(lib)) + ` &&
-				document.querySelectorAll(".icon-list li").length === ` + fmt.Sprint(len(icons)) + ` &&
-				[...document.querySelectorAll("main img")].every((i) => i.complete && i.naturalWidth > 0)`
+				document.querySelectorAll(".sticker-entry").length === 4 &&
+				document.querySelectorAll(".icon-list li").length === ` + fmt.Sprint(len(icons))
 			p.wait("the badges and icons", ready, 10*time.Second)
+			eval[bool](p, "come near", near)
+			p.wait("the pictures", `[...document.querySelectorAll("main img")].every((i) => i.complete && i.naturalWidth > 0)`, 10*time.Second)
 
-			var entries []struct {
-				ID, Label, Kind, How, Code, Copy, Src string
-				File, Width, Height                   float64
+			type entry struct {
+				ID, Label, Kind, How, Case, Src string
+				File, Width, Height             float64
 			}
+			var entries []entry
 			got := run(p, "the entries", chromedp.Evaluate[string](`(async () => { `+fileWidthJS+` return JSON.stringify(await Promise.all(
 				[...document.querySelectorAll(".badge-entry")].map(async (e) => {
 					const img = e.querySelector("img");
 					const r = img.getBoundingClientRect();
-					return { id: e.id, label: e.querySelector("h3").textContent, kind: e.querySelector(".badge-kind").textContent,
-						how: e.querySelector(".badge-how").textContent, code: e.querySelector("code").textContent,
-						copy: e.querySelector("button.copy").getAttribute("aria-label"), src: img.currentSrc, file: await fileWidth(img.currentSrc),
+					return { id: e.id, label: e.querySelector("h3 button, h4 button").textContent, kind: e.querySelector(".badge-kind").textContent,
+						how: e.querySelector(".badge-how").textContent, case: e.closest(".window").id, src: img.currentSrc, file: await fileWidth(img.currentSrc),
 						width: r.width, height: r.height };
 				}))); })()`, chromedp.EvalAwaitPromise))
 			if err := json.Unmarshal([]byte(got), &entries); err != nil {
 				t.Fatal(err)
 			}
-			// Shown at twice the badge's size: the 2x file at 1x, the 4x file on the phone's 2x screen.
-			suffix, file := "@2x.png", 176.0
-			if vp.scale == 2 {
-				suffix, file = "@4x.png", 352
+			// In front the 4x file is drawn, five pixels to one of the badge's on the big screen and three on the phone.
+			// The others show at three times the badge's size there, and at twice it on the phone and beside the
+			// Foundation's pictures: the 2x file at 1x, and the 4x file on the phone's 2x screen.
+			first := []string{"genesis-member", "compute-provider", "gpu-contributor"}
+			for i, id := range first {
+				if len(entries) <= i || entries[i].ID != id || entries[i].Case != "first-day" {
+					t.Errorf("place %d in front is not %s's: %+v", i+1, id, entries)
+				}
 			}
-			for i, b := range lib {
-				if i >= len(entries) {
-					break
+			for _, b := range lib {
+				i := slices.IndexFunc(entries, func(e entry) bool { return e.ID == b.ID })
+				if i < 0 {
+					t.Errorf("the page lacks %s", b.ID)
+					continue
 				}
 				g := entries[i]
-				if g.ID != b.ID || g.Label != b.Label || g.Kind != kinds[b.Kind] || g.How != b.HowEarned {
-					t.Errorf("entry %d reads %+v, want %s: %q, %q, %q", i, g, b.ID, b.Label, kinds[b.Kind], b.HowEarned)
+				home, suffix, file, times := "badges-window", "@2x.png", 176.0, 3.0
+				if vp.scale == 2 {
+					suffix, file, times = "@4x.png", 352, 2
 				}
-				if want := snippet("YOUR-BOX", b.ID, b.Label); g.Code != want {
-					t.Errorf("%s's code %q, want %q", b.ID, g.Code, want)
+				if b.Kind == badges.KindAdmin {
+					home, times = "group-admin", 2
 				}
-				if g.Copy != "Copy the code for "+b.Label {
-					t.Errorf("%s's Copy is named %q", b.ID, g.Copy)
+				if slices.Contains(first, b.ID) {
+					home, suffix, file, times = "first-day", "@4x.png", 352, map[bool]float64{true: 3, false: 5}[vp.mobile]
 				}
-				if !strings.HasSuffix(g.Src, "/img/badges/"+b.ID+suffix) || g.File != file || g.Width != 176 || g.Height != 62 {
-					t.Errorf("%s shows %s (a file %v px wide) at %vx%v, want %s%s at 176x62", b.ID, g.Src, g.File, g.Width, g.Height, b.ID, suffix)
+				if g.Case != home || g.Label != b.Label || g.Kind != kinds[b.Kind] || g.How != b.HowEarned {
+					t.Errorf("%s reads %+v, want %q, %q, %q in %s", b.ID, g, b.Label, kinds[b.Kind], b.HowEarned, home)
 				}
+				if !strings.HasSuffix(g.Src, "/img/badges/"+b.ID+suffix) || g.File != file || g.Width != 88*times || g.Height != 31*times {
+					t.Errorf("%s shows %s (a file %v px wide) at %vx%v, want %s%s at %v times its size", b.ID, g.Src, g.File, g.Width, g.Height, b.ID, suffix, times)
+				}
+				p.click("#" + b.ID + " [data-pick]")
+				if code := p.text("#embed-" + b.ID); code != snippet("YOUR-BOX", b.ID, b.Label) {
+					t.Errorf("%s's code %q, want %q", b.ID, code, snippet("YOUR-BOX", b.ID, b.Label))
+				}
+				if name := eval[string](p, "Copy's name", `document.querySelector("#holder button.copy").getAttribute("aria-label")`); name != "Copy the code for "+b.Label {
+					t.Errorf("%s's Copy is named %q", b.ID, name)
+				}
+			}
+			p.click("#modality-images [data-pick]")
+			if code := p.text("#embed-modality-images"); code != snippet("YOUR-BOX", "modality-images", "Image generation") {
+				t.Errorf("a sticker's code %q", code)
+			}
+			if name := eval[string](p, "Copy's name", `document.querySelector("#holder button.copy").getAttribute("aria-label")`); name != "Copy the code for Images sticker" {
+				t.Errorf("a sticker's Copy is named %q", name)
+			}
+			if got := p.text("#modality-audio .badge-kind"); got != "Modality sticker · speech, transcriptions" {
+				t.Errorf("the kind of a sticker reads %q", got)
 			}
 			checkArt(t, p, vp, lib2art(lib))
 			if got := p.text("#embed-for"); got != "To show a badge on your own site, copy its code and put your box's name in place of YOUR-BOX. Each badge links to that box's verified hero profile." {
-				t.Errorf("the line above the badges reads %q", got)
+				t.Errorf("the line under the code reads %q", got)
 			}
 
 			// The icon library, by group in the design's order, each master at 4x and each mark at full size, with its words.
@@ -376,7 +409,7 @@ func TestBadgesPage(t *testing.T) {
 				icons: [...g.querySelectorAll("li")].map((li) => {
 					const img = li.querySelector("img");
 					return { src: img.getAttribute("src"), caption: li.querySelector(".icon-alt").textContent,
-						id: li.querySelector(".icon-id").textContent, natural: img.naturalWidth, width: img.getBoundingClientRect().width };
+						id: li.dataset.icon, natural: img.naturalWidth, width: img.getBoundingClientRect().width };
 				}),
 			})))`)
 			if err := json.Unmarshal([]byte(got), &groups); err != nil {
@@ -412,13 +445,13 @@ func TestBadgesPage(t *testing.T) {
 			if !slices.Equal(shown, want) {
 				t.Errorf("the icon library shows %q, want %q", shown, want)
 			}
-			if cur := eval[string](p, "the nav", `document.querySelector('nav a[aria-current="page"]')?.getAttribute("href") || ""`); cur != "/badges" {
+			if cur := eval[string](p, "the nav", `document.querySelector('#menu a[aria-current="page"]')?.getAttribute("href") || ""`); cur != "/badges" {
 				t.Errorf("the nav marks %q as this page", cur)
 			}
-			checkPage(t, p)
-			checkTextSizes(t, p)
-			checkCode(t, p)
-			p.snap("top", "")
+			for _, f := range eval[[]string](p, "faults", pageFaults) {
+				t.Error(f)
+			}
+			p.snap("first-day", "#first-day")
 			p.snap("badges", "#badges-window")
 			p.snap("foundation", "#group-admin")
 			p.snap("icons", "#icons-window")
@@ -430,8 +463,9 @@ func TestBadgesPage(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p.click("#genesis-member button.copy")
-			p.wait("Copied", `document.querySelector("#genesis-member button.copy").textContent === "Copied"`, 5*time.Second)
+			p.click("#genesis-member [data-pick]")
+			p.click("#holder button.copy")
+			p.wait("Copied", `document.querySelector("#holder button.copy").textContent === "Copied"`, 5*time.Second)
 			b, _ := badges.Get("genesis-member")
 			if copied := run(p, "clipboard", chromedp.Evaluate[string](`navigator.clipboard.readText()`, chromedp.EvalAwaitPromise)); copied != snippet("YOUR-BOX", b.ID, b.Label) {
 				t.Errorf("Copy copied %q", copied)
@@ -448,7 +482,7 @@ func TestBadgesPage(t *testing.T) {
 				t.Errorf("the code from a card %q, want %q", code, snippet(box, gpu.ID, gpu.Label))
 			}
 			if got := p.text("#embed-for"); got != "Each code links to the verified hero profile of "+box+". Open "+box+" hero profile" {
-				t.Errorf("the line above the badges from a card reads %q", got)
+				t.Errorf("the line under the code from a card reads %q", got)
 			}
 			if href := eval[string](p, "the hero profile link", `document.querySelector("#embed-for a")?.getAttribute("href") || ""`); href != "/hero/"+box {
 				t.Errorf("the hero profile link points to %q, want /hero/%s", href, box)
@@ -457,6 +491,7 @@ func TestBadgesPage(t *testing.T) {
 			// A name that is not a box name leaves the placeholder.
 			p.do("open /badges with a bad name", chromedp.Navigate(s.origin+"/badges?box=Not%20a%20box%22%3E"))
 			p.wait("the badges", ready, 10*time.Second)
+			p.click("#gpu-contributor [data-pick]")
 			if code := p.text("#embed-gpu-contributor"); code != snippet("YOUR-BOX", gpu.ID, gpu.Label) {
 				t.Errorf("the code with a bad name %q", code)
 			}
@@ -499,7 +534,7 @@ func lib2art(lib []struct {
 	return out
 }
 
-// checkArt: on /badges each badge with supplied art shows its picture beside its row, at the size
+// checkArt: on /badges each badge with supplied art shows its picture between badge and label, at the size
 // the manifest gives, from the WebP file at the screen's density, with the badge's words as alt
 // text; the other rows show none; and the EoW emblem heads the Foundation badges group, 120 px wide
 // with the alt text "EoW", before the group's first row. Nothing runs past the screen.
@@ -547,7 +582,7 @@ func checkArt(t *testing.T, p *tab, vp viewport, want []artWant) {
 		if (!i) { return "none"; }
 		const r = i.getBoundingClientRect(), first = g.querySelector(".badge-entry");
 		return [i.alt, i.complete && i.naturalWidth > 0, r.width, r.height, i.currentSrc.split("/").pop(),
-			!!(i.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING), g.querySelector("h3").textContent].join("|"); })()`)
+			!!(i.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING), g.querySelector("h2").textContent].join("|"); })()`)
 	file := "eow-emblem.webp"
 	if vp.scale == 2 {
 		file = "eow-emblem@2x.webp"

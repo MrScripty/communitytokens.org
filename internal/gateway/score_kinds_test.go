@@ -38,6 +38,7 @@ func (e *gwEnv) speak(key string) apiResp {
 // speech answer from a chat model, or a failed speech call, leaves its chat score, its counts and its
 // place in the draw as they were, and shows under speech.
 func TestKindsOfWorkKeepApart(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	card := unifiedCard("host", []string{"qwen3.5-9b"}, []string{"chat", "speech"})
 	en := e.enroll("dread", card, "")
@@ -87,6 +88,7 @@ func TestKindsOfWorkKeepApart(t *testing.T) {
 // TestCardNamesTheWork (#408): a model whose name shows no kind of work is scored on what its box's
 // card lists, also when its first call fails and when one fails after a reset.
 func TestCardNamesTheWork(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	card := unifiedCard("host", []string{"dreamshaper-8"}, []string{"images"})
 	en := e.enroll("custom", card, "")
@@ -119,6 +121,7 @@ func TestCardNamesTheWork(t *testing.T) {
 // TestStandardIsMeasured (#408): the seconds for a standard answer are the box's own measured time.
 // They show from 6 timed calls, hold no assumed call, and stay as they are while the box is quiet.
 func TestStandardIsMeasured(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"images"}, []string{"flux"}, "pic")
 	check := func(when, want string) {
@@ -141,6 +144,7 @@ func TestStandardIsMeasured(t *testing.T) {
 // call goes to boxes with a free slot alone. With the other box full the caller gets their 400 at
 // once, and it blames nobody.
 func TestRefusalWaitsInNoQueue(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t, func(c *proto.Card) { c.Slots = 1 })
 	p.gw.random = func() float64 { return 0.5 }
 	entered, gate := make(chan struct{}, 1), make(chan struct{})
@@ -172,6 +176,7 @@ func TestRefusalWaitsInNoQueue(t *testing.T) {
 // one's takes no part in the draw. It follows the other free boxes, ahead of the full ones, so it
 // gets the calls they have no room for.
 func TestPoorBoxComesAfterTheOtherFreeOnes(t *testing.T) {
+	t.Parallel()
 	p := newHealthPool(t)
 	left := abandoned()
 	left.DurationMS = 180_000
@@ -194,6 +199,7 @@ func TestPoorBoxComesAfterTheOtherFreeOnes(t *testing.T) {
 // TestUnknownLengthIsServed (#408, #409): a transcription whose length is unknown counts as served,
 // with no work and no time.
 func TestUnknownLengthIsServed(t *testing.T) {
+	t.Parallel()
 	e := newPerfEnv(t)
 	e.add([]string{"transcriptions"}, []string{"whisper-1"}, "ear")
 	u := fault(200, false)

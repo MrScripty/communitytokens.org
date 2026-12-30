@@ -15,7 +15,7 @@ import (
 
 var fuzzShared = []proto.Model{{Name: "m1"}, {Name: "qwen4:35b-a3b", ThinkOff: json.RawMessage(`{"think":false}`)},
 	{Name: "enable", ThinkSwitch: proto.SwitchEnableThinking}, {Name: "variable", ThinkSwitch: proto.SwitchThinking},
-	{Name: "effort", ThinkSwitch: proto.SwitchEffort}, {Name: "plain", ThinkSwitch: proto.SwitchNone}, {Name: "qwen3-8b"},
+	{Name: "effort", ThinkSwitch: proto.SwitchEffort}, {Name: "plain", ThinkSwitch: proto.SwitchNone}, {Name: "always", ThinkSwitch: proto.SwitchAlways}, {Name: "qwen3-8b"},
 	{Name: "deepseek-r1:7b"}, {Name: "small", ThinkSwitch: proto.SwitchEnableThinking, ContextLength: 8192}}
 
 var fuzzLimits = ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384}
@@ -38,7 +38,7 @@ func FuzzShapeRequest(f *testing.F) {
 		`{"model":"enable","chat_template_kwargs":[]}`, `{"model":"variable","chat_template_kwargs":null}`,
 		`{"model":"variable","reasoning":{"enabled":false,"effort":"low"}}`,
 		`{"model":"effort","chat_template_kwargs":{"thinking":false},"reasoning":{"effort":"none"}}`,
-		`{"model":"plain","reasoning_effort":"medium"}`, `{"model":"qwen3-8b","think":"off"}`,
+		`{"model":"plain","reasoning_effort":"medium"}`, `{"model":"always","reasoning_effort":"none"}`, `{"model":"qwen3-8b","think":"off"}`,
 		`{"model":"deepseek-r1:7b","max_tokens":700}`, `{"model":"enable","think":true,"max_completion_tokens":900}`,
 		`{"model":"small","think":true,"max_tokens":700,"messages":[{"role":"user","content":"<b>hi</b>"}],"tools":[]}`,
 		`{"model":"m1","num_predict":-1,"options":{"num_predict":-2,"temperature":0.1}}`,
@@ -58,7 +58,7 @@ func FuzzShapeRequest(f *testing.F) {
 		f.Add([]byte(s))
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
-		out, model, err := ShapeRequest(body, fuzzShared, proto.EngineLlama, fuzzLimits)
+		out, model, _, err := ShapeRequest(body, fuzzShared, proto.EngineLlama, fuzzLimits)
 		if err != nil {
 			if out != nil {
 				t.Fatalf("an error with a body: %v", err)
@@ -66,7 +66,7 @@ func FuzzShapeRequest(f *testing.F) {
 			return
 		}
 		checkShaped(t, body, out, model)
-		again, model2, err := ShapeRequest(out, fuzzShared, proto.EngineLlama, fuzzLimits)
+		again, model2, _, err := ShapeRequest(out, fuzzShared, proto.EngineLlama, fuzzLimits)
 		if err != nil || model2 != model || !bytes.Equal(again, out) {
 			t.Fatalf("shaping again changed it:\n%s\n%s\n%q %v", out, again, model2, err)
 		}
@@ -109,7 +109,7 @@ func checkShaped(t *testing.T, in, out []byte, model string) {
 	// The thinking limit is for a caller who speaks of thinking, on a model that has a switch, and
 	// for a model that always thinks.
 	limit := fuzzLimits.Answer
-	if model == "deepseek-r1:7b" || !quiet && model != "plain" {
+	if model == "deepseek-r1:7b" || model == "always" || !quiet && model != "plain" {
 		limit = fuzzLimits.Thinking
 	}
 	if !withinCap(engine.MaxTokens, limit) {
@@ -207,6 +207,7 @@ func sameCount(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil ||
 // of a few sizes, give the counts the engine reported; Qwen4's first token is its first
 // reasoning chunk.
 func TestMeterCapturedStreams(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string][2]int{"sse-qwen2.5-0.5b.txt": {33, 6}, "sse-qwen4-35b-a3b.txt": {26, 28}} {
 		b, err := fs.ReadFile(os.DirFS("testdata"), name)
 		if err != nil {

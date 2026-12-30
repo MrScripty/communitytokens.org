@@ -14,6 +14,7 @@ import (
 // an agent before 0.1.21 is read as detected, or when a limit an agent did detect is dropped. The
 // report shows the hardware it used, so a dropped guess leaves gpu_allocatable_gb out.
 func TestOldMetalGuessReadAsUnset(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	var ownerKey string
 	for _, tc := range []struct {

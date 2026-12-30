@@ -43,7 +43,8 @@ the human text, and that falls short in four ways, read from the code at main `0
 - The results are `confirm` (the confirmation code and when it expires, written before enroll
   waits), `enrolled` (with `box_token` when `--no-save-token` leaves the token to the supervisor),
   `configured`, and `error`. The events of run are `starting`, `engine_detected`, `engine_lost`,
-  `connected`, `disconnected` (with the retry delay), `call`, `shutting_down` and `stopped`.
+  `models_changed`, `connected`, `disconnected` (with the retry delay), `call`, `shutting_down`
+  and `stopped`.
 - A `call` line carries the endpoint, model, status, outcome, the engine's token counts and the
   duration. It comes from the record each relayed call has already for the per-hop timings of
   ADR 0035 (`internal/agent/timing.go`), which now keeps these too: one record per call. Prompt
@@ -73,10 +74,10 @@ the human text, and that falls short in four ways, read from the code at main `0
 - The field names become an interface the project keeps. A new type or code needs a row in
   `docs/architecture/3-components-agent.md`; `event_test.go` reads the types and codes from the
   source and fails when the page lacks one.
-- `engine_lost` follows the calls: an engine that stops while the box is idle shows lost at the
-  next call. A rescan of the engine's models (#252) also sees it. Whichever of #252 and this
-  change lands second routes that rescan into `engine_lost` and adds a `models_changed` event,
-  so one mechanism reports each.
+- `engine_lost` follows the calls and the rescans of the engine's models (#252): an engine that
+  stops while the box is idle shows lost at the next rescan, or at the next call with
+  `--rescan-every 0`. An outage writes one `engine_lost`, whichever finds it first. A rescan
+  that withdraws or shares a model writes `models_changed` (#329).
 - CI has no Windows runner (ADR 0031), and Wine delivers no Ctrl-Break to a process group, so
   the Windows drain runs only where a maintainer runs `go test ./cmd/ct-agent` on Windows.
 

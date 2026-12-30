@@ -58,6 +58,14 @@ func TestOwnBoxWindows(t *testing.T) {
 		card.Hostname = "host-" + name
 		keys[name] = enrollCardOverHTTP(t, s, name, "", card)
 	}
+	keys["both"] = enrollCardOverHTTP(t, s, "both", "", proto.Card{Hostname: "host-both", Engine: proto.EngineInfo{Name: "Ollama"},
+		Models: []proto.Model{{Name: "qwen3.5:9b"}}, Hardware: card.Hardware, Capabilities: []string{"chat", "speech"}})
+	keys["embed"] = enrollCardOverHTTP(t, s, "embed", "", proto.Card{Hostname: "host-embed", Engine: proto.EngineInfo{Name: "Ollama"},
+		Models: []proto.Model{{Name: "nomic-embed-text"}}, Hardware: card.Hardware, Capabilities: []string{"chat"}})
+	keys["blank"] = enrollCardOverHTTP(t, s, "blank", "", proto.Card{Hostname: "host-blank", Engine: proto.EngineInfo{Name: "bridge"},
+		Models: []proto.Model{{Name: "z-image-turbo"}}, Hardware: card.Hardware})
+	// The calls below are dated now, so every box is enrolled first: the scores leave out a call from an
+	// earlier second than its box's enrollment, as an earlier holder's (#435).
 	now := time.Now()
 	performed(t, s, "sev", "qwen3.5:4b", now, 180, 850)
 	performed(t, s, "sev", "qwen3.5:35b-a3b-instruct", now, 12, 4200)
@@ -68,8 +76,6 @@ func TestOwnBoxWindows(t *testing.T) {
 	}
 	performed(t, s, "young", "qwen3.5:4b", now, 12, 1200)
 	performed(t, s, "young", "qwen3.5:4b", now, 1, 0)
-	keys["both"] = enrollCardOverHTTP(t, s, "both", "", proto.Card{Hostname: "host-both", Engine: proto.EngineInfo{Name: "Ollama"},
-		Models: []proto.Model{{Name: "qwen3.5:9b"}}, Hardware: card.Hardware, Capabilities: []string{"chat", "speech"}})
 	performed(t, s, "both", "qwen3.5:9b", now, 20, 9500)
 	for i := range 3 {
 		served, spoken := false, 300.0
@@ -78,10 +84,6 @@ func TestOwnBoxWindows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	keys["embed"] = enrollCardOverHTTP(t, s, "embed", "", proto.Card{Hostname: "host-embed", Engine: proto.EngineInfo{Name: "Ollama"},
-		Models: []proto.Model{{Name: "nomic-embed-text"}}, Hardware: card.Hardware, Capabilities: []string{"chat"}})
-	keys["blank"] = enrollCardOverHTTP(t, s, "blank", "", proto.Card{Hostname: "host-blank", Engine: proto.EngineInfo{Name: "bridge"},
-		Models: []proto.Model{{Name: "z-image-turbo"}}, Hardware: card.Hardware})
 
 	const shut = `["#own-perf-window", "#own-hw-window"].every((q) => document.querySelector(q).hidden)`
 	const cleared = shut + ` && document.querySelector("#own-key").value === "" && !document.querySelector("#own-perf").firstChild && !document.querySelector("#own-hw").firstChild`
@@ -156,12 +158,12 @@ func TestOwnBoxWindows(t *testing.T) {
 
 			// Close goes to the taskbar and back; closing the second clears both.
 			p.click("#own-perf-window .tb-close")
-			p.click(".taskbar button")
+			p.click(":is(.taskbar button, .task .reopen)")
 			p.wait("the window back with its figures", opened+` && document.querySelector("#own-perf").textContent.includes("2nd of 6")`, 5*time.Second)
 			p.click("#own-perf-window .tb-close")
 			p.click("#own-hw-window .tb-close")
 			p.wait("closing both clears the page", cleared, 5*time.Second)
-			if got := eval[string](p, "the focus and the taskbar", `document.activeElement.id + " " + document.querySelectorAll(".taskbar button").length`); got != "own-key 0" {
+			if got := eval[string](p, "the focus and the taskbar", `document.activeElement.id + " " + document.querySelectorAll(".taskbar button, .task .reopen").length`); got != "own-key 0" {
 				t.Errorf("after closing both: focus and taskbar buttons %q, want own-key 0", got)
 			}
 

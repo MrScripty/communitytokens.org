@@ -178,7 +178,7 @@ EOF
 	done
 	code=$(curl -s -o /dev/null -w '%{http_code}' \
 		-H "X-Browser-Secret: ${browser_secret}" -H "X-Redeem-Secret: ${redeem_secret}" \
-		-H "Authorization: Bearer ${bearer}" -H "X-Enroll-Code: ${enroll_code}" -H "X-Visible: kept-header" \
+		-H "Authorization: Bearer ${bearer}" -H "X-Enroll-Code: ${enroll_code}" -H "X-Visible: kept-header" -H "Cookie: __Host-desk=${bearer}" \
 		"http://127.0.0.1:${port}/v1/chat/completions?code=${query_code}&box=kept-param" || true)
 	sleep 0.5
 	kill "${caddy_pid}"
@@ -213,7 +213,7 @@ no_leaks() { # succeeds when no secret reached the log
 }
 names_absent() { # no line of the log names a secret header
 	local h
-	for h in X-Browser-Secret X-Redeem-Secret Authorization X-Enroll-Code; do
+	for h in X-Browser-Secret X-Redeem-Secret Authorization X-Enroll-Code Cookie; do
 		if grep -Fq -- "\"${h}\"" "${logfile}"; then
 			printf '      header %s is in the log\n' "${h}"
 			return 1

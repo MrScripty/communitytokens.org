@@ -120,14 +120,16 @@ clean() { # clean NAME: the working copy is gone and the credentials leaked nowh
 }
 
 # A database in WAL mode with rows that a connection still holds in the write-ahead log, as the
-# gateway's is while it serves.
+# gateway's is while it serves. The holder and the count below open it at the same moment. The first
+# to open it locks it while it sets up the log's index, and a count that closes last locks it while
+# it clears the log, so both wait for a lock (#441).
 "${real_sqlite3}" "${db}" "PRAGMA journal_mode=WAL; CREATE TABLE usage(id INTEGER PRIMARY KEY, ts INTEGER); INSERT INTO usage(ts) VALUES (1),(2);" >/dev/null
 mkfifo "${work}/hold"
 "${real_sqlite3}" "${db}" <"${work}/hold" >/dev/null &
 exec 8>"${work}/hold"
-printf 'INSERT INTO usage(ts) VALUES (3);\n' >&8
+printf '.timeout 5000\nINSERT INTO usage(ts) VALUES (3);\n' >&8
 for _ in $(seq 50); do
-	rows=$("${real_sqlite3}" "${db}" 'SELECT COUNT(*) FROM usage;')
+	rows=$("${real_sqlite3}" "${db}" ".timeout 5000" 'SELECT COUNT(*) FROM usage;')
 	if [[ "${rows}" = 3 ]]; then break; fi
 	sleep 0.1
 done
@@ -219,6 +221,56 @@ configure 'Bad_Bucket/../x'
 run
 check "a bucket name S3 does not allow fails the run" 1 "${rc}"
 check "a bucket name S3 does not allow calls nothing" "" "$(cat "${work}/curl.args")"
+
+# Non-AWS S3-compatible store with static credentials from a protected file (ADR 0097).
+reset norole # fails if ct-backup.sh ever tries IMDSv2
+cat >"${config}" <<ENV
+BACKUP_BUCKET=offsite-bucket
+BACKUP_REGION=auto
+BACKUP_PREFIX=db
+BACKUP_DB=${db}
+BACKUP_STATE=${state}
+BACKUP_ENDPOINT=http://127.0.0.1:${port}
+BACKUP_CREDENTIALS_FILE=${s3}/backup.credentials
+ENV
+NOW='1798104000 2026 12 20261224T092000Z 2026-12-24T09:20:00Z'
+run
+check "an S3-compatible store with a key file succeeds without IMDS" 0 "${rc}"
+check "a custom endpoint uses path-style /BUCKET/KEY" \
+	"objects/offsite-bucket/db/monthly/2026/12/ct-20261224T092000Z.db.gz " "$(objects)"
+clean "S3-compatible key file"
+
+# Loose permissions on the credentials file are refused before calling curl.
+reset norole
+cp "${s3}/backup.credentials" "${work}/loose.credentials"
+chmod 0644 "${work}/loose.credentials"
+sed "s#${s3}/backup.credentials#${work}/loose.credentials#" "${config}" >"${work}/loose.env"
+mv "${work}/loose.env" "${config}"
+run
+check "a world-readable credentials file is refused" 1 "${rc}"
+says "the refusal mentions permissions" "mode"
+check "a world-readable credentials file calls nothing" "" "$(cat "${work}/curl.args")"
+
+# Production mode refuses an IP address or plain http in BACKUP_ENDPOINT.
+for bad_ep in "https://192.0.2.10" "http://s3.example.org" "https://s3.example.org/path"; do
+	cat >"${config}" <<ENV
+BACKUP_BUCKET=offsite-bucket
+BACKUP_REGION=auto
+BACKUP_PREFIX=db
+BACKUP_DB=${db}
+BACKUP_STATE=${state}
+BACKUP_ENDPOINT=${bad_ep}
+BACKUP_CREDENTIALS_FILE=${s3}/backup.credentials
+ENV
+	rc=0
+	(
+		# shellcheck source=deploy/ct-backup.sh
+		source "${root}/deploy/ct-backup.sh"
+		CONFIG=${config}
+		load_config
+	) >"${work}/out" 2>&1 || rc=$?
+	check "bad BACKUP_ENDPOINT ${bad_ep} is refused" 1 "${rc}"
+done
 
 exec 8>&-
 printf '\n%d passed, %d failed\n' "${passed}" "${failed}"

@@ -29,8 +29,13 @@ type Frame struct {
 	Header map[string]string `json:"h,omitempty"`
 	Body   []byte            `json:"b,omitempty"`
 	Err    string            `json:"e,omitempty"`
-	Card   *Card             `json:"card,omitempty"`   // hello only
-	Timing *Timing           `json:"timing,omitempty"` // end only, from agents that measure it
+	Card   *Card             `json:"card,omitempty"` // hello only
+	// ComputerID is the agent's keyed hash of its computer's machine id for this gateway, 64 lowercase
+	// hex digits, by which the gateway counts one computer's hardware once (ADR 0076). It is on a
+	// connection's first hello only, and "" when the agent has none. It stands beside the card,
+	// which is saved and read as a whole, so no view of a card can show it.
+	ComputerID string  `json:"computer_id,omitempty"`
+	Timing     *Timing `json:"timing,omitempty"` // end only, from agents that measure it
 	// Loaded names the shared models the engine has loaded, in card order; loaded only, and empty
 	// when none is. The gateway keeps it in memory to route "auto" and shows it on no page.
 	Loaded []string `json:"loaded,omitempty"`
@@ -239,7 +244,8 @@ const (
 	SwitchEnableThinking = "enable_thinking" // the chat template reads the variable enable_thinking
 	SwitchThinking       = "thinking"        // the chat template reads the variable thinking
 	SwitchEffort         = "effort"          // the engine reads reasoning_effort "none"
-	SwitchNone           = "none"            // the model has no switch
+	SwitchNone           = "none"            // the model has no switch: it never reasons, or the agent cannot tell that it always does
+	SwitchAlways         = "always"          // the model reasons on every call and has no switch
 )
 
 // ModelKeyOnce reports whether a chat request body is a JSON object with at most one top-level key

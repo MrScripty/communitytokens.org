@@ -20,6 +20,7 @@ func deg(v float64) *float64 { return &v }
 // the hub's own entry carries it within 2 seconds; a place out of range, not a number or without a
 // text is refused with a message and leaves the setting as it was; --clear removes it.
 func TestAdminGatewayPlace(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	if !strings.Contains(AdminUsage, "\n  gateway-place \"PLACE\" LAT LON") || !strings.Contains(AdminUsage, "gateway-place --clear") {
@@ -129,6 +130,7 @@ func (p placePeer) beat(t *testing.T, payload string) apiResp {
 // older beacon sends neither and its entry has neither. One without the other, or either out of
 // range, is refused and the entry keeps the last good heartbeat's.
 func TestHeartbeatPlace(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	p := enrollPlacePeer(t, e, "frankfurt", "https://frankfurt.example.org")
@@ -174,6 +176,7 @@ func TestHeartbeatPlace(t *testing.T) {
 // when the config has none (what an older hub and an older beacon exchange), and sends no heartbeat
 // for a place out of range.
 func TestBeaconPlace(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	hub, local := newGatewayEnv(t, fc), newGatewayEnv(t, fc)
 	enroll := func(id string, lat, lon *float64) (BeaconConfig, error) {
@@ -222,6 +225,7 @@ func TestBeaconPlace(t *testing.T) {
 // TestBoxesOpenRead: any site's page may read the public box list, with no credentials; every other
 // API route keeps refusing other origins, and no preflight is granted.
 func TestBoxesOpenRead(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	h := e.do("GET", "/api/boxes", nil).want(t, 200).hdr
 	if h.Get("Access-Control-Allow-Origin") != "*" || h.Get("Access-Control-Allow-Credentials") != "" {
@@ -242,6 +246,7 @@ func TestBoxesOpenRead(t *testing.T) {
 // TestDashboardPolicy: the dashboard's connect-src names the origin of each enabled, opted-in peer,
 // the first 20 by id, and drops one that is disabled or opts out; every other page keeps its policy.
 func TestDashboardPolicy(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	policy := func(path string) string {
@@ -249,7 +254,7 @@ func TestDashboardPolicy(t *testing.T) {
 		fc.Advance(2 * time.Second)
 		return e.do("GET", path, nil).hdr.Get("Content-Security-Policy")
 	}
-	base := policy("/badges") // the landing page and the showcase add one frame (TestLiveAppFrame)
+	base := policy("/badges") // the showcase adds one frame (TestLiveAppFrame)
 	const own = "connect-src 'self' https://*.communitytokens.org"
 	if !strings.Contains(base, own+";") {
 		t.Fatalf("the site's policy is %q", base)
@@ -297,6 +302,7 @@ func TestDashboardPolicy(t *testing.T) {
 // the hub's steward approved, and the one the list gives the page. A heartbeat that names another is
 // refused and changes neither, and after gateway-url both are the new address alone.
 func TestDashboardReadsTheApprovedAddress(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	p := enrollPlacePeer(t, e, "frankfurt", "https://frankfurt.example.org")
@@ -329,6 +335,7 @@ func TestDashboardReadsTheApprovedAddress(t *testing.T) {
 
 // TestConstellationURLHost: a public address is a plain host name: letters, digits, hyphens and dots.
 func TestConstellationURLHost(t *testing.T) {
+	t.Parallel()
 	for _, c := range [][2]string{
 		{"https://frankfurt.communitytokens.org", "https://frankfurt.communitytokens.org"},
 		{"https://Fraser.Example.org/", "https://fraser.example.org"},

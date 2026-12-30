@@ -87,7 +87,8 @@ func (b *ruleBox) friendFirsts(ctx context.Context, g *Gateway) (*friendCalls, e
 // rules holds the rule of every rule badge in the manifest, by badge id.
 var rules = map[string]rule{
 	"compute-provider":    callsRule,
-	"genesis-member":      genesisRule,
+	"genesis-member":      joinRule,
+	"first-light":         joinRule,
 	"gpu-contributor":     gpuRule,
 	"network-node":        onlineRule,
 	"public-ai-supporter": callsRule,
@@ -184,18 +185,6 @@ func callsRule(ctx context.Context, g *Gateway, b *ruleBox, p map[string]int, _ 
 	}
 	at, met := t.nth(p["calls"])
 	return at, met, nil
-}
-
-// genesisRule: the box was enrolled by the end of the date in p, Vancouver time; since it was
-// enrolled.
-func genesisRule(_ context.Context, _ *Gateway, b *ruleBox, p map[string]int, _ time.Time) (time.Time, bool, error) {
-	return b.CreatedAt, b.CreatedAt.Before(dayAfter(p)), nil
-}
-
-// dayAfter is the start of the day after the date in p (year, month, day) in Vancouver, as the
-// gateway's embedded zone gives it.
-func dayAfter(p map[string]int) time.Time {
-	return time.Date(p["year"], time.Month(p["month"]), p["day"]+1, 0, 0, 0, 0, vancouver)
 }
 
 // mediaRule: the box has answered a counted call of the media kind, as the gateway measured it on

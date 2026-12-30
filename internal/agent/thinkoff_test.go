@@ -54,6 +54,8 @@ const lmModels = `{"models":[
 {"type":"llm","key":"google/gemma-4-e4b","loaded_instances":[{"id":"gemma-4-e4b-it"}],"capabilities":{"vision":true,"reasoning":{"allowed_options":["off","on"],"default":"on"}}},
 {"type":"llm","key":"qwen4-levels","loaded_instances":[],"capabilities":{"reasoning":{"allowed_options":["none","low","high"],"default":"high"}}},
 {"type":"llm","key":"qwen3-fixed","loaded_instances":[],"capabilities":{"reasoning":{"allowed_options":["on"],"default":"on"}}},
+{"type":"llm","key":"muse-levels","loaded_instances":[],"capabilities":{"reasoning":{"allowed_options":["low","medium","high"],"default":"medium"}}},
+{"type":"llm","key":"no-options","loaded_instances":[],"capabilities":{"reasoning":{"allowed_options":[]}}},
 {"type":"llm","key":"qwen3-coder","loaded_instances":[],"capabilities":{"vision":false}},
 {"type":"embedding","key":"nomic","loaded_instances":[]}]}`
 
@@ -84,11 +86,14 @@ func TestThinkSwitchPerEngine(t *testing.T) {
 		{"LM Studio, a loaded instance", engine.NameLMStudio, lm, answers(lmModels), "gemma-4-e4b-it", proto.SwitchEffort},
 		{"LM Studio, a model's key", engine.NameLMStudio, lm, answers(lmModels), "google/gemma-4-e4b", proto.SwitchEffort},
 		{"LM Studio, off spelled none", engine.NameLMStudio, lm, answers(lmModels), "qwen4-levels", proto.SwitchEffort},
-		{"LM Studio, always on", engine.NameLMStudio, lm, answers(lmModels), "qwen3-fixed", proto.SwitchNone},
+		{"LM Studio, always on", engine.NameLMStudio, lm, answers(lmModels), "qwen3-fixed", proto.SwitchAlways},
+		{"LM Studio, levels without off", engine.NameLMStudio, lm, answers(lmModels), "muse-levels", proto.SwitchAlways},
+		{"LM Studio, an empty list of options", engine.NameLMStudio, lm, answers(lmModels), "no-options", proto.SwitchNone},
 		{"LM Studio, no reasoning", engine.NameLMStudio, lm, answers(lmModels), "qwen3-coder", proto.SwitchNone},
 		{"LM Studio, a model it does not list", engine.NameLMStudio, lm, answers(lmModels), "elsewhere", ""},
 		{"LM Studio, an older release", engine.NameLMStudio, "", nil, "qwen3-8b", ""},
 		{"LM Studio on another port, which no reply names", engine.NameGeneric, lm, answers(lmModels), "gemma-4-e4b-it", proto.SwitchEffort},
+		{"LM Studio on another port, always on", engine.NameGeneric, lm, answers(lmModels), "qwen3-fixed", proto.SwitchAlways},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := http.NewServeMux()

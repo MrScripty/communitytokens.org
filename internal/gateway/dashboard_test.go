@@ -144,6 +144,7 @@ type statsJSON struct {
 // shared totals leave it out. A modified agent cannot put a billion gigabytes, or a negative
 // figure, on the projected dashboard.
 func TestHardwareFiguresPlausible(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 	e.online("sevslaptop", cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b"))
@@ -181,6 +182,7 @@ func TestHardwareFiguresPlausible(t *testing.T) {
 //  2. /api/stats aggregates GPUs and discrete VRAM across both Apple Silicon and multi-GPU NVIDIA
 //     boxes while keeping gpu_cores_shared/total for detected Apple cores and rejecting spoofed counts.
 func TestCrossVendorGPUStatsAndNullCores(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 
@@ -237,6 +239,7 @@ func TestCrossVendorGPUStatsAndNullCores(t *testing.T) {
 // calls, and the last 60 minutes by the minute each call finished. Test boxes and disabled boxes
 // are left out of all of it.
 func TestStats(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 	e.online("sevslaptop", cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b"))
@@ -317,6 +320,7 @@ func TestStats(t *testing.T) {
 // included, test boxes and disabled boxes left out. Seconds of speech are not transcription. Before
 // any media call both figures are 0, and the fields are there.
 func TestStatsMedia(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 	e.online("sevslaptop", cardWith("sevs-mbp", 48, 40, "z-image-turbo"))
@@ -383,6 +387,7 @@ func (g *Gateway) statsComputations() int {
 // TestStatsCache: the stats are computed at most once every 2 seconds, however many requests
 // arrive at once.
 func TestStatsCache(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 	get := func() statsJSON {
@@ -450,6 +455,7 @@ func (g *Gateway) cardReads() int {
 // however many phones on /messenger ask at once; the rest of the card (status, calls in flight
 // and waiting, the declared fields, the models) is fresh on every request.
 func TestCardCache(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 	card := cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b")
@@ -568,6 +574,7 @@ func (g *Gateway) listReads() int {
 // (what was declared, disabled) and the hub's figures (status, calls in flight and waiting) are
 // fresh on every request.
 func TestCardListCache(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 	card := cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b")
@@ -720,6 +727,7 @@ func evFields(ev map[string]any) []string {
 // happened, with monotonic ids an after cursor pages through; test and disabled boxes hidden;
 // counts and timings only, never text, key ids or labels, addresses, hostnames or engine URLs.
 func TestActivity(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow)
 	e := newGatewayEnv(t, fc, quietHub)
 	if a, _ := e.activity(""); len(a.Events) != 0 || a.NextAfter != 0 {
@@ -889,6 +897,7 @@ func TestActivity(t *testing.T) {
 // and badge_awarded events older than 24 hours are not served either. Calls stay however old they
 // are.
 func TestActivityPrivacy(t *testing.T) {
+	t.Parallel()
 	fc := clockAt(demoNow) // 03:30:20 UTC
 	e := newGatewayEnv(t, fc, quietHub)
 	card := cardWith("sevs-mbp", 48, 40, "qwen4:35b-a3b")
@@ -994,6 +1003,7 @@ func TestActivityPrivacy(t *testing.T) {
 // apostrophes and periods, and at least one letter. Confirm stores it on the box; cards and events
 // show it; a re-enrollment changes it, keeps it when it sends none, and clears it with "".
 func TestEnrollLocation(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	const rule = "location must be at most 40 characters of letters, spaces, hyphens, apostrophes and periods"
 	for _, bad := range []any{"Vancouver, BC", "V6B 1A1", "Vancouver!", "<b>Vancouver</b>", "Van\ncouver", "Van\tcouver",
@@ -1073,6 +1083,7 @@ func TestEnrollLocation(t *testing.T) {
 // TestDonateURL: serve --donate-url takes a Stripe payment link only; GET /api/site gives it to
 // the page, empty when unset, beside the answer cap.
 func TestDonateURL(t *testing.T) {
+	t.Parallel()
 	for _, good := range []string{"https://buy.stripe.com/test_00g5kE0aB1cD2eF3gH", "https://donate.stripe.com/abc123",
 		"https://buy.stripe.com/a-b_c/D9"} {
 		if err := checkDonateURL(good); err != nil {
@@ -1154,6 +1165,7 @@ func TestDonateURL(t *testing.T) {
 // TestVancouverDay: "today" starts at midnight in Vancouver: PST and PDT until 1 November 2026,
 // UTC-7 all year from then (tzdata 2026f), whatever zone files the machine has.
 func TestVancouverDay(t *testing.T) {
+	t.Parallel()
 	utc := func(y int, m time.Month, d, h, min int) time.Time { return time.Date(y, m, d, h, min, 0, 0, time.UTC) }
 	for _, tc := range []struct{ now, want time.Time }{
 		{demoNow, demoDay},

@@ -65,18 +65,10 @@ func TestRunbookSetsPlaces(t *testing.T) {
 	if err := os.CopyFS(filepath.Join(dir, "deploy"), os.DirFS("../../deploy")); err != nil {
 		t.Fatal(err)
 	}
-	hosts := map[string]string{}
-	for file, ip := range map[string]string{"infra": "192.0.2.1", "frankfurt": "192.0.2.2", "singapore": "192.0.2.3"} {
-		path := filepath.Join(dir, "deploy", "aws", file+".env")
-		b, err := os.ReadFile(path) //nolint:gosec // G304: this test's own copy of a target file
-		if err != nil {
-			t.Fatal(err)
-		}
-		b = regexp.MustCompile(`(?m)^ELASTIC_IP=.*$`).ReplaceAll(b, []byte("ELASTIC_IP="+ip))
-		if err := os.WriteFile(path, b, 0o600); err != nil { //nolint:gosec // G703: the same copy
-			t.Fatal(err)
-		}
-		hosts["ubuntu@"+ip] = file
+	hosts := map[string]string{
+		"ubuntu@communitytokens.org":           "infra",
+		"ubuntu@frankfurt.communitytokens.org": "frankfurt",
+		"ubuntu@singapore.communitytokens.org": "singapore",
 	}
 	calls := filepath.Join(dir, "calls")
 	bin := filepath.Join(dir, "bin")

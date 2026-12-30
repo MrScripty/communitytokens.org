@@ -20,7 +20,8 @@
 # versions, and expires copies after 35 days and each month's first copy after 400. A copy someone
 # deletes stays 7 more days as an old version. The role, named after the bucket, may only
 # s3:PutObject under BACKUP_PREFIX/ of this bucket in this account, and only to a key that is free:
-# it can read, list, replace and delete nothing.
+# it can read, list, replace and delete nothing. On the hub the role holds a second policy, send-alerts, which
+# deploy/aws/create-alerts.sh gives it, and this script leaves that one as it is.
 #
 # Safe to run again: it makes what is missing and sets the bucket's settings and the policies to
 # those in this file. Before its first change it reads everything it depends on, and stops when the
@@ -34,6 +35,7 @@ set -euo pipefail
 export AWS_PAGER='' LC_ALL=C
 
 readonly POLICY_NAME=put-backups
+readonly ALERT_POLICY=send-alerts # on the hub's role, from create-alerts.sh (ADR 0090)
 readonly KEEP_DAYS=35 KEEP_MONTHLY_DAYS=400 KEEP_DELETED_DAYS=7
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -170,7 +172,12 @@ if lookup NoSuchEntity iam get-role --role-name "${role}" --query Role.RoleName 
 	[[ -z "${found}" || "${found}" = None ]] || die "the role ${role} has other policies attached (${found}); nothing changed"
 	lookup none iam list-role-policies --role-name "${role}" --query 'PolicyNames[]' --output text ||
 		die "could not read the role's policies"
-	[[ -z "${found}" || "${found}" = None || "${found}" = "${POLICY_NAME}" ]] || die "the role ${role} holds other policies (${found}); nothing changed"
+	for name in ${found}; do
+		case ${name} in
+		"${POLICY_NAME}" | "${ALERT_POLICY}" | None) ;;
+		*) die "the role ${role} holds other policies (${name}); nothing changed" ;;
+		esac
+	done
 fi
 have_profile=0
 profile_roles=

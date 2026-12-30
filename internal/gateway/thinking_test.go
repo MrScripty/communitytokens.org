@@ -37,11 +37,11 @@ var thinkShared = []proto.Model{
 // shaped body.
 func shapeOn(t *testing.T, body, engineName string, lim ChatLimits) map[string]any {
 	t.Helper()
-	out, _, err := ShapeRequest([]byte(body), thinkShared, engineName, lim)
+	out, _, _, err := ShapeRequest([]byte(body), thinkShared, engineName, lim)
 	if err != nil {
 		t.Fatalf("%s: %v", body, err)
 	}
-	again, _, err := ShapeRequest(out, thinkShared, engineName, lim)
+	again, _, _, err := ShapeRequest(out, thinkShared, engineName, lim)
 	if err != nil || !bytes.Equal(again, out) {
 		t.Fatalf("shaping again changed it:\n%s\n%s\n%v", out, again, err)
 	}
@@ -93,6 +93,7 @@ var offForms = []string{
 // in any form the engines define, reaches the engine with the model's own switch alone. An engine
 // can refuse a form it lacks: vLLM 0.11 takes only low, medium and high as reasoning_effort.
 func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
+	t.Parallel()
 	engineName, lim := proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens}
 	for model, want := range map[string]map[string]any{
 		"ollama":   {"think": false},
@@ -139,6 +140,7 @@ func TestThinkingOffInTheEnginesOwnForm(t *testing.T) {
 // Ollama's /v1, which ignores think and reads the effort. An agent before 0.1.17 leaves the body
 // as it comes, so the caller's "none" stays beside think.
 func TestOllamaKeepsTheCallersNone(t *testing.T) {
+	t.Parallel()
 	engineName, lim := proto.EngineOllama, ChatLimits{Answer: DefaultMaxTokens, Thinking: 16384}
 	want := map[string]any{"think": false, "reasoning_effort": "none"}
 	for _, extra := range []string{
@@ -161,6 +163,7 @@ func TestOllamaKeepsTheCallersNone(t *testing.T) {
 // and the model's name decide. On Ollama an older agent already reports ThinkOff for a model that
 // thinks, so its silence means the model does not.
 func TestThinkingOffByName(t *testing.T) {
+	t.Parallel()
 	enable, effort, none := kwargs("enable_thinking", false), map[string]any{"reasoning_effort": "none"}, map[string]any{}
 	for _, tc := range []struct {
 		engine, model string
@@ -190,6 +193,7 @@ func TestThinkingOffByName(t *testing.T) {
 // the "on" goes. Chat templates refuse each other's effort levels, so a model switched by a
 // template variable loses the level.
 func TestThinkingOnInTheEnginesOwnForm(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		model, extra string
 		want         map[string]any
@@ -220,6 +224,7 @@ func TestThinkingOnInTheEnginesOwnForm(t *testing.T) {
 // TestTemplateKwargsLeftWhenMalformed: kwargs that are no object go to the engine as sent, which
 // answers for them.
 func TestTemplateKwargsLeftWhenMalformed(t *testing.T) {
+	t.Parallel()
 	for _, model := range []string{"ollama", "enable", "variable", "effort", "plain", "unknown"} {
 		for raw, want := range map[string]any{`[]`: []any{}, `"x"`: "x", `5`: 5.0, `true`: true} {
 			m := shapeOn(t, `{"model":"`+model+`","chat_template_kwargs":`+raw+`}`, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
@@ -231,11 +236,12 @@ func TestTemplateKwargsLeftWhenMalformed(t *testing.T) {
 }
 
 func TestTemplateKwargsSpelledExactly(t *testing.T) {
+	t.Parallel()
 	for body, want := range map[string]string{
 		`{"model":"enable","Chat_Template_Kwargs":{"enable_thinking":true}}`: `key "Chat_Template_Kwargs" must be spelled "chat_template_kwargs"`,
 		`{"model":"enable","Reasoning":{"enabled":true}}`:                    `key "Reasoning" must be spelled "reasoning"`,
 	} {
-		_, _, err := ShapeRequest([]byte(body), thinkShared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
+		_, _, _, err := ShapeRequest([]byte(body), thinkShared, proto.EngineVLLM, ChatLimits{Answer: DefaultMaxTokens})
 		if err == nil || err.Error() != want {
 			t.Errorf("%s: err %v, want %s", body, err, want)
 		}
@@ -245,6 +251,7 @@ func TestTemplateKwargsSpelledExactly(t *testing.T) {
 // TestRelayedCallTurnsThinkingOff: a call relayed to a box carries the switch of the engine its
 // card names, for a card from an agent too old to report one.
 func TestRelayedCallTurnsThinkingOff(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]map[string]any{
 		proto.EngineLMStudio: {"reasoning_effort": "none"},
 		proto.EngineVLLM:     kwargs("enable_thinking", false),

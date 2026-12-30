@@ -84,6 +84,8 @@ type scoreRecord struct {
 	at        int64   // Unix ms
 	work      float64 // standard jobs served
 	took      float64 // seconds they took
+	wrote     float64 // answer tokens of the chats whose writing was timed
+	writing   float64 // seconds they were written in
 	lost      float64 // seconds callers waited on chats they abandoned
 	good, bad float64 // calls served, and calls failed
 
@@ -94,6 +96,7 @@ type scoreRecord struct {
 	tokens       int64   // answer tokens, and the seconds they took, for tokens a second
 	tokenSeconds float64
 	timed        int // served calls whose size the ledger holds
+	written      int // chats whose writing was timed
 }
 
 func fadeOver(ms int64) float64 {
@@ -116,6 +119,10 @@ func (r *scoreRecord) add(c store.PerfCall) {
 		if c.Tokens != nil && c.MediaKind == "" {
 			r.tokens += int64(*c.Tokens)
 			r.tokenSeconds += secs
+			if ms := writingMS(c); ms > 0 {
+				part.wrote, part.writing = float64(*c.Tokens), float64(ms)/1000
+				r.written++
+			}
 		}
 	case store.OutcomeFault:
 		part.bad = 1
@@ -140,12 +147,48 @@ func (r *scoreRecord) add(c store.PerfCall) {
 	r.lost = r.lost*keep + part.lost*count
 	r.good = r.good*keep + part.good*count
 	r.bad = r.bad*keep + part.bad*count
+	// Calls that tell no speed leave the evidence on it as it is, so one odd answer after many short
+	// ones weighs what one answer should.
+	if part.writing == 0 {
+		keep /= scoreFade
+	}
+	r.wrote = r.wrote*keep + part.wrote*count
+	r.writing = r.writing*keep + part.writing*count
 }
 
 // measured is the seconds the box took for a standard job, by its own calls alone. ok is false for
 // fewer than perfMinShare timed ones. The fade weighs both sums alike, so a quiet box's time stays.
 func (r *scoreRecord) measured() (seconds float64, ok bool) {
 	return r.took / r.work, r.timed >= perfMinShare
+}
+
+const (
+	leastWritingMS = 1000 // the least time of writing that tells a speed
+	leastWritten   = 128  // and the least answer tokens: of shorter answers, a fast box passes that time with its stalled ones alone
+	longAnswer     = 2000 // the answer tokens from which the whole call's time stands in for the writing
+)
+
+// writingMS is the time the box took to write served chat c's answer, 0 when the ledger cannot say. A
+// chat in one body, or one of tool calls alone, shows no first word, so its time holds the prompt
+// too: it counts when its answer is long enough to outweigh that.
+func writingMS(c store.PerfCall) int {
+	switch {
+	case c.WriteMS >= leastWritingMS && *c.Tokens >= leastWritten:
+		return c.WriteMS
+	case *c.Tokens >= longAnswer:
+		return c.SpentMS
+	}
+	return 0
+}
+
+// speed is the answer tokens a second the box writes, once a chat's first word is out. It is 0
+// before perfMinShare chats have shown it, and again when they are so old that the fade has worn both
+// sums down to rounding errors.
+func (r *scoreRecord) speed() float64 {
+	if r.written < perfMinShare || r.writing < 1e-100 {
+		return 0
+	}
+	return r.wrote / r.writing
 }
 
 // workOf is a served call's work in standard jobs. ok is false when the ledger holds no size for it.
@@ -173,6 +216,7 @@ type boxScore struct {
 	standard    float64 // seconds for a standard job, with the prior's
 	served      bool    // it has served a call since its record began
 	counted     int     // calls the record rests on
+	speed       float64 // answer tokens a second (scoreRecord.speed)
 }
 
 // scoreOf is r's score at now, as kind work.
@@ -181,7 +225,7 @@ func (r *scoreRecord) scoreOf(kind string, now time.Time) boxScore {
 	if ms := now.UnixMilli(); ms > r.at {
 		f = fadeOver(ms - r.at)
 	}
-	return boxScore{kind: kind, served: r.served > 0, counted: r.served + r.failed + r.abandoned,
+	return boxScore{kind: kind, served: r.served > 0, counted: r.served + r.failed + r.abandoned, speed: r.speed(),
 		reliability: (scorePriorGood + r.good*f) / (scorePrior + (r.good+r.bad)*f),
 		standard:    (scorePrior*jobs[kind].half + (r.took+r.lost)*f) / (scorePrior + r.work*f)}
 }

@@ -24,12 +24,14 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -491,6 +493,14 @@ func (p *chatTab) expect(path string, status int64) {
 	p.expected = append(p.expected, chatExpected{path, status})
 }
 
+// expectRoomReads allows status as the answer to a read of any one room.
+func (p *chatTab) expectRoomReads(status int64) {
+	p.expect(chatAnyRoom, status)
+}
+
+// chatAnyRoom stands for the path of any one room in expect.
+const chatAnyRoom = "/api/rooms/*"
+
 func (p *chatTab) isExpected(rawURL string, status int64) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -499,7 +509,7 @@ func (p *chatTab) isExpected(rawURL string, status int64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, e := range p.expected {
-		if u.Path == e.path && (status == 0 || status == e.status) {
+		if ok, _ := path.Match(e.path, u.Path); ok && (status == 0 || status == e.status) {
 			return true
 		}
 	}
@@ -650,7 +660,7 @@ func (p *chatTab) checkDonate(where string) {
 		return
 	}
 	got := p.eval("the Donate line", `(() => { const l = document.querySelector("[data-donate-line]"), a = l.querySelector("a[data-donate]");
-		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
+		return [a.getAttribute("href"), a.target, a.rel, a.hidden, l.closest("#about footer.foot") !== null, l.textContent.replace(/\s+/g, " ").trim()].join(" | "); })()`)
 	if want := chatDonate + " | _blank | noopener noreferrer | false | true | " + chatDonateLine; got != want {
 		p.t.Errorf("Donate line %s %q, want %q", where, got, want)
 	}
@@ -704,12 +714,6 @@ func (p *chatTab) typeInto(sel, s string) {
 
 func newChatTab(t *testing.T, vp chatViewport) *chatTab {
 	t.Helper()
-	actx, cancel := chromedp.NewExecAllocator(context.Background(), chromeOptions(int(vp.width), int(vp.height))...)
-	t.Cleanup(cancel)
-	ctx, cancel := chromedp.NewContext(actx)
-	t.Cleanup(cancel)
-	ctx, cancelT := context.WithTimeout(ctx, 4*time.Minute)
-	t.Cleanup(cancelT)
 	dir := filepath.Join("..", "..", "dist", "screenshots")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -718,10 +722,8 @@ func newChatTab(t *testing.T, vp chatViewport) *chatTab {
 	for _, f := range old {
 		_ = os.Remove(f)
 	}
+	ctx := startChrome(t, 4*time.Minute, chromeOptions(int(vp.width), int(vp.height)))
 	p := &chatTab{t: t, ctx: ctx, vp: vp, dir: dir}
-	if err := chromedp.Do(ctx); err != nil { // starts Chrome and opens the tab
-		t.Fatal(err)
-	}
 	p.listen()
 	vopts := []chromedp.EmulateViewportOption{chromedp.EmulateScale(vp.scale)}
 	if vp.mobile {
@@ -1033,7 +1035,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.expect("/v1/chat/completions", 413)
 	p.do("a message over 1 MB", chromedp.Evaluate[chromedp.Void](`document.querySelector("#message").value = "word ".repeat(220000)`))
 	p.click("#send")
-	p.waitOr("request too large", jsSystem+`.includes("`+chatBox+`: request too large.`+clearHint+`")`, 15*time.Second)
+	p.waitOr("request too large", jsSystem+`.includes("`+chatBox+`: This is too much for one message. Make it shorter, or send a smaller file.`+clearHint+`")`, 15*time.Second)
 	if got := chatRun(p, "system lines", chromedp.Evaluate[[]string](jsSystem)); len(got) != 3 {
 		t.Errorf("error lines %q, want 3", got)
 	}
@@ -1046,7 +1048,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("engine requests %d; a failed turn must stay out of the history", len(rs))
 	}
 
-	// 5. Busy: two calls hold both slots; the page shows the load and the gateway's "box busy".
+	// 5. Busy: two calls hold both slots; the page shows the load and says that the computer is busy.
 	held := make(chan int, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
@@ -1068,7 +1070,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	p.wait("both slots in use", `document.querySelector("#load").textContent === "2 of 2 slots in use, 0 waiting"`, 10*time.Second)
 	p.expect("/v1/chat/completions", 429)
 	p.send("Are you there?", false)
-	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box busy")`, 10*time.Second)
+	p.waitOr("box busy", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is busy with other questions. Try again in a minute, or pick another one.")`, 10*time.Second)
 	p.snap("busy", "")
 	close(eng.release)
 	for i := 0; i < 2; i++ {
@@ -1125,7 +1127,7 @@ func chatWalk(t *testing.T, vp chatViewport) {
 	t.Logf("offline on the site %.1f s after the agent stopped", time.Since(stopped).Seconds())
 	p.expect("/v1/chat/completions", 503)
 	p.send("Still there?", false)
-	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
+	p.waitOr("box offline", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("site-offline", "")
 
 	// The box host without a key: the paste field, then the offline answer.
@@ -1145,13 +1147,14 @@ func chatWalk(t *testing.T, vp chatViewport) {
 		t.Errorf("contacts' marks while offline %q, want grey on all four", got)
 	}
 	p.snap("box-host-offline", "")
+	p.click("#box-start-paste")
 	p.typeInto("#key", key)
 	p.click("#key-use")
 	if !p.check("key taken", `document.querySelector("#key-ask").hidden && document.querySelector("#key").value === ""`) {
 		t.Error("the pasted key was not taken, or stays in its field")
 	}
 	p.send("Hello?", true)
-	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: box offline")`, 10*time.Second)
+	p.waitOr("box offline on the box host", `[...`+jsConvo+`.querySelectorAll(".system")].some(e => e.textContent === "`+chatBox+`: This computer is offline now. Try again later, or pick another one.")`, 10*time.Second)
 	p.snap("box-host-offline-answer", "")
 	checkChatPage(t, p)
 
@@ -1209,18 +1212,18 @@ func checkChatPage(t *testing.T, p *chatTab) {
 	t.Helper()
 	fonts := chatRun(p, "fonts", chromedp.Evaluate[[]string](
 		`[...document.fonts].filter(f => f.status === "loaded").map(f => f.family.replace(/"/g, ""))`))
-	if !strings.Contains(strings.Join(fonts, ","), "Pixelify Sans") {
-		t.Errorf("fonts loaded %q, want Pixelify Sans", fonts)
+	if !strings.Contains(strings.Join(fonts, ","), "Pixelify CT") {
+		t.Errorf("fonts loaded %q, want Pixelify CT", fonts)
 	}
 	fam := chatRun(p, "families", chromedp.Evaluate[[]string](`["h1", ".contact-name", "#transcript", "#message", "body"]
 		.map(s => s + ": " + getComputedStyle(document.querySelector(s)).fontFamily)`))
 	for _, f := range fam {
 		heading := strings.HasPrefix(f, "h1") || strings.HasPrefix(f, ".contact-name")
-		if heading != strings.Contains(f, "Pixelify Sans") || (!heading && !strings.Contains(f, "Verdana")) {
+		if heading != strings.Contains(f, "Pixelify CT") || (!heading && !strings.Contains(f, "Verdana")) {
 			t.Errorf("font family %q", f)
 		}
 	}
-	minSize := 14.0
+	minSize := 16.0
 	if p.vp.width >= 1920 {
 		minSize = 20
 	}
@@ -1265,7 +1268,7 @@ func checkChatPage(t *testing.T, p *chatTab) {
 		}
 	}
 	// A code block scrolls sideways on purpose (overflow-x auto), so its own scroll is no cut.
-	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact, .toolbar, .statusbar")]
+	cut := chatRun(p, "cut off", chromedp.Evaluate[[]string](`[...document.querySelectorAll(".code, .transcript, .contact-plate, .toolbar, .statusbar")]
 		.filter(el => el.offsetParent !== null && el.scrollWidth > el.clientWidth + 1 &&
 			!(el.matches("pre.code") && getComputedStyle(el).overflowX === "auto"))
 		.map(el => { const edge = el.getBoundingClientRect().right;
@@ -1347,7 +1350,10 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 					continue
 				}
 				switch pu.Path {
-				case "/_/status", "/_/site", "/_/img/logo-32.png", "/api/boxes", "/api/site", "/api/boxes/" + chatBox:
+				case "/_/status", "/_/site", "/api/boxes", "/api/browser-nodes", "/api/site", "/api/stats", "/api/boxes/" + chatBox:
+					continue
+				}
+				if strings.Contains(pu.Path, "/img/") { // the edge of a button that is pressed for the first time
 					continue
 				}
 				reqs = append(reqs, u)
@@ -1454,7 +1460,9 @@ func chatCommandsWalk(t *testing.T, vp chatViewport) {
 
 	// Box host without a key (local commands work before pasting a key), site /messenger with key,
 	// then box host with key (real document navigation between each).
-	checkOrigin("box host no key", s.boxOrigin+"/", false)
+	if !vp.mobile { // on a phone the start has the whole screen until there is a key
+		checkOrigin("box host no key", s.boxOrigin+"/", false)
+	}
 	checkOrigin("site /messenger", s.origin+"/messenger#k="+key, true)
 	checkOrigin("box host with key", s.boxOrigin+"/#k="+key, true)
 
@@ -1537,7 +1545,7 @@ func TestChatRooms(t *testing.T) {
 
 	// 1. No key: the room bar says to get one, with the key field's link.
 	p.click("#room-new")
-	p.wait("the room bar to ask for a key", meta+` === "Paste an API key first. Get a key"`, 5*time.Second)
+	p.wait("the room bar to ask for a key", meta+` === "Press Accept & Start Chatting first. Get a key"`, 5*time.Second)
 	if got, want := p.eval("the room bar's link", `document.querySelector("#room-meta a").href`), s.origin+"/#get-an-api-key"; got != want {
 		t.Errorf("the room bar links %q, want the key field's link %q", got, want)
 	}
@@ -1546,8 +1554,9 @@ func TestChatRooms(t *testing.T) {
 	}
 
 	// 2. A made-up key: the gateway refuses it, and the page forgets it.
-	const refused = "The gateway refused this key. Paste another one."
+	const refused = "We do not know this key. Paste another one."
 	p.expect("/api/rooms", http.StatusUnauthorized)
+	p.click("#quick-start-paste")
 	p.typeInto("#key", "ctk_"+strings.Repeat("a", 32))
 	p.click("#key-use")
 	p.click("#room-new")
@@ -1562,7 +1571,7 @@ func TestChatRooms(t *testing.T) {
 	p.typeInto("#key", busy)
 	p.click("#key-use")
 	p.click("#room-new")
-	p.wait("the gateway's words", meta+`.startsWith("this key has 3 open rooms")`, 5*time.Second)
+	p.wait("the gateway's words", meta+`.startsWith("This key has 3 open rooms")`, 5*time.Second)
 	if !p.check("the key stays", `document.querySelector("#key-ask").hidden && !document.querySelector("#key-held").hidden`) {
 		t.Fatal("the page forgot a key the gateway did not refuse")
 	}
@@ -1648,6 +1657,173 @@ func TestChatRooms(t *testing.T) {
 	for _, pr := range p.problems {
 		t.Error(pr)
 	}
+}
+
+// roomReads is how often one address may read Co-Create rooms in a minute, and roomStreams how many
+// room streams it may hold open (#373).
+const (
+	roomReads   = 300
+	roomStreams = 150
+)
+
+// chatRoomTab opens the messenger on the room contact with a new key in use. It returns the tab and
+// the key.
+func chatRoomTab(t *testing.T, s *chatSite, name string) (*chatTab, string) {
+	t.Helper()
+	var k struct {
+		Key string `json:"key"`
+	}
+	chatPost(t, s, "/api/keys", map[string]any{"accept": true, "label": name}, nil, &k)
+	p := newChatTab(t, chatViewport{name: name, width: 1920, height: 1080, scale: 1})
+	p.open(s.origin + "/messenger")
+	p.wait("the room contact", `document.querySelector('.contact[data-preset="group"]').offsetParent !== null`, 5*time.Second)
+	p.click(`.contact[data-preset="group"]`)
+	p.typeInto("#room-handle", "Sev")
+	p.click("#quick-start-paste")
+	p.typeInto("#key", k.Key)
+	p.click("#key-use")
+	return p, k.Key
+}
+
+func chatOpenRoom(t *testing.T, s *chatSite, key string) string {
+	t.Helper()
+	var rm struct {
+		Code string `json:"code"`
+	}
+	chatPost(t, s, "/api/rooms", map[string]string{"title": "Limits"}, map[string]string{"Authorization": "Bearer " + key}, &rm)
+	return rm.Code
+}
+
+// chatGetRoom reads path under /api/rooms/ from the page's own address and wants a 200. The caller
+// closes the body.
+func chatGetRoom(t *testing.T, s *chatSite, path string) io.ReadCloser {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, s.server+"/api/rooms/"+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		t.Fatalf("GET /api/rooms/%s: status %d", path, resp.StatusCode)
+	}
+	return resp.Body
+}
+
+func chatSpendRoomReads(t *testing.T, s *chatSite, code string, n int) {
+	t.Helper()
+	for range n {
+		body := chatGetRoom(t, s, code)
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}
+}
+
+// TestChatRoomStreamRefused: the page joins a room and the gateway refuses its stream. An
+// EventSource that is refused stays closed, so the room bar says that live updates stopped and what
+// to do, which depends on why.
+func TestChatRoomStreamRefused(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	for _, c := range []struct {
+		name string
+		// before runs with the page ready to join; gone sends the page's stream, and each room read
+		// after it, to a code that opens no room.
+		before func(t *testing.T, s *chatSite, code string)
+		gone   bool
+		status int64 // the stream's answer
+		again  int64 // the answer to the read that follows it
+		want   string
+	}{
+		{name: "too many reads", status: http.StatusTooManyRequests, again: http.StatusTooManyRequests,
+			before: func(t *testing.T, s *chatSite, code string) { chatSpendRoomReads(t, s, code, roomReads-1) },
+			want:   "Live updates stopped. Leave the room, wait a minute, then join again."},
+		{name: "too many streams", status: http.StatusTooManyRequests, again: http.StatusOK,
+			before: func(t *testing.T, s *chatSite, code string) {
+				for range roomStreams {
+					body := chatGetRoom(t, s, code+"/stream")
+					t.Cleanup(func() { _ = body.Close() })
+				}
+			},
+			want: "Live updates stopped. Too many people may be watching from this address. Leave the room and join again later."},
+		{name: "room gone", status: http.StatusNotFound, again: http.StatusNotFound, gone: true,
+			want: "This room has closed. Copy what you want to keep: leaving clears it from this page."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var gone atomic.Bool
+			s := startChatSiteWith(t, func(h http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if rest, ok := strings.CutPrefix(r.URL.Path, "/api/rooms/"); ok && c.gone && r.Method == http.MethodGet {
+						_, sub, stream := strings.Cut(rest, "/")
+						if stream {
+							gone.Store(true)
+							sub = "/" + sub
+						}
+						if gone.Load() {
+							r = r.Clone(r.Context())
+							r.URL.Path = "/api/rooms/cedar-22222222" + sub
+						}
+					}
+					h.ServeHTTP(w, r)
+				})
+			})
+			p, key := chatRoomTab(t, s, "room stream refused")
+			code := chatOpenRoom(t, s, key)
+			p.typeInto("#room-code-in", code)
+			if c.before != nil {
+				c.before(t, s, code)
+			}
+			p.expect("/api/rooms/"+code+"/stream", c.status)
+			p.expect("/api/rooms/"+code, c.again)
+			p.click("#room-join")
+
+			says := fmt.Sprintf(`document.querySelector("#room-meta").textContent.startsWith(%q)`, c.want)
+			if !p.waitOr("the room bar to say what to do", says, 5*time.Second) {
+				t.Fatalf("the room bar says %q, want %q", p.text("#room-meta"), c.want)
+			}
+			if !c.gone {
+				p.send("anyone here?", false)
+				p.wait("the member list to show my post", `/#[a-z2-7]{5}/.test(document.querySelector("#room-meta").textContent)`, 10*time.Second)
+				if !p.check("the room bar after a post", says) {
+					t.Errorf("after a post the room bar says %q", p.text("#room-meta"))
+				}
+			}
+			p.done()
+		})
+	}
+}
+
+// TestChatRoomKeepsCodeWhenRefused: opening a room spends no read, so a person at the read limit
+// opens one and is refused its first read. The code stays in the box, ready to join a minute later,
+// for a new room and for an invite link.
+func TestChatRoomKeepsCodeWhenRefused(t *testing.T) {
+	if os.Getenv("CT_BROWSER") != "1" {
+		t.Skip("set CT_BROWSER=1 to run the browser test: it starts headless Chrome")
+	}
+	s := startChatSite(t)
+	p, key := chatRoomTab(t, s, "room code kept")
+	code := chatOpenRoom(t, s, key)
+	chatSpendRoomReads(t, s, code, roomReads)
+
+	const refused = `document.querySelector("#room-meta").textContent.startsWith("Too many room reads from this address. Try again in a minute.")`
+	const field = `document.querySelector("#room-code-in").value`
+	p.expectRoomReads(http.StatusTooManyRequests)
+	p.click("#room-new")
+	p.wait("the new room's read to be refused", refused, 5*time.Second)
+	if !p.check("the new room's code in the box", `/^[a-z]+-[2-9a-z]{8}$/.test(`+field+`)`) {
+		t.Error("the new room's code is not in the code box")
+	}
+
+	p.open(s.origin + "/messenger?invite#room=" + code)
+	p.wait("the invited room's read to be refused", refused, 5*time.Second)
+	if !p.check("the invited room's code in the box", field+` === "`+code+`"`) {
+		t.Error("the invite's code is not in the code box")
+	}
+	p.done()
 }
 
 // roomGap is longer than the gateway's gap between one key's room posts (400 ms).
