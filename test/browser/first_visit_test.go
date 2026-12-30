@@ -158,7 +158,7 @@ func TestFirstVisitLater(t *testing.T) {
 				defer mu.Unlock()
 				return []int{asked[pg.early[0]], asked[pg.early[1]]}
 			}
-			srv := siteWith(t, func(p string) <-chan struct{} {
+			srv := siteHeldBack(t, func(p string) <-chan struct{} {
 				mu.Lock()
 				defer mu.Unlock()
 				asked[p]++

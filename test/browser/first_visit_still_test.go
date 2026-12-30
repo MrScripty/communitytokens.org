@@ -23,8 +23,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// siteWith is the whole site, in front of which hold says what an address waits for, or nil.
-func siteWith(t *testing.T, hold func(path string) <-chan struct{}) *httptest.Server {
+// siteHeldBack is the whole site, in front of which hold says what an address waits for, or nil.
+func siteHeldBack(t *testing.T, hold func(path string) <-chan struct{}) *httptest.Server {
 	t.Helper()
 	to, err := url.Parse(startWholeSite(t).origin())
 	if err != nil {
@@ -78,7 +78,7 @@ func TestFirstVisitStandsStill(t *testing.T) {
 			var mu sync.Mutex
 			asked := map[string]bool{} // the calls that wait for the figures
 			showFigures, showFonts := sync.OnceFunc(func() { close(figures) }), sync.OnceFunc(func() { close(fonts) })
-			srv := siteWith(t, func(p string) <-chan struct{} {
+			srv := siteHeldBack(t, func(p string) <-chan struct{} {
 				switch {
 				case strings.HasPrefix(p, "/api/"):
 					mu.Lock()
@@ -127,7 +127,7 @@ func TestFirstVisitStandsStill(t *testing.T) {
 func TestFirstVisitStreet(t *testing.T) {
 	skipWithoutBrowser(t)
 	never := make(chan struct{})
-	srv := siteWith(t, func(p string) <-chan struct{} {
+	srv := siteHeldBack(t, func(p string) <-chan struct{} {
 		if path.Ext(p) == ".js" {
 			return never
 		}
@@ -162,7 +162,7 @@ func TestFirstVisitStays(t *testing.T) {
 	skipWithoutBrowser(t)
 	fonts := make(chan struct{})
 	showFonts := sync.OnceFunc(func() { close(fonts) })
-	srv := siteWith(t, func(p string) <-chan struct{} {
+	srv := siteHeldBack(t, func(p string) <-chan struct{} {
 		if path.Ext(p) == ".ttf" {
 			return fonts
 		}
