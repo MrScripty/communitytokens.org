@@ -299,6 +299,10 @@ func (g *Gateway) createRoom(w http.ResponseWriter, r *http.Request) {
 		title = "Co-Create Room"
 	}
 	handle := cleanRoomName(req.Handle, maxRoomAuthor)
+	if teamName(handle) {
+		writeError(w, http.StatusBadRequest, errMsgTeamName)
+		return
+	}
 	now := g.now().UTC()
 
 	g.rooms.mu.Lock()
@@ -416,6 +420,10 @@ func (g *Gateway) postRoomMessage(w http.ResponseWriter, r *http.Request) {
 	author := cleanRoomName(req.Author, maxRoomAuthor)
 	if author == "" {
 		writeError(w, http.StatusBadRequest, "author is required")
+		return
+	}
+	if teamName(author) {
+		writeError(w, http.StatusBadRequest, errMsgTeamName)
 		return
 	}
 	text := cleanRoomMessage(req.Text, maxRoomText)
