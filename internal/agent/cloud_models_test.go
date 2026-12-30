@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,12 +26,21 @@ type cloudOllama struct {
 	mu            sync.Mutex
 	local, remote []string
 	called        []string // the model of every chat and every /api/generate, in order
+	show          func()   // runs before each /api/show answer; nil: at once
 }
 
 func newCloudOllama(t *testing.T, local, remote []string) *cloudOllama {
 	t.Helper()
 	e := &cloudOllama{local: local, remote: remote}
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/show" {
+			e.mu.Lock()
+			show := e.show
+			e.mu.Unlock()
+			if show != nil {
+				show()
+			}
+		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -308,5 +318,69 @@ func TestNoKeepAliveForWithdrawnModel(t *testing.T) {
 	rl.refresh(t.Context(), "beta")
 	if eng.calledFor("alpha") || !eng.calledFor("beta") {
 		t.Errorf("Ollama was asked to keep %q, want beta alone", eng.called)
+	}
+}
+
+// TestRescanReadsOneListOfLlamaServer (#526): llama-server's /v1/models names its model twice, in
+// OpenAI's "data" and in a "models" shaped as Ollama's. A rescan takes the first, so a box that
+// shares every model names it once and sends no second card.
+func TestRescanReadsOneListOfLlamaServer(t *testing.T) {
+	const list = `{"models":[{"name":"alpha","model":"alpha","size":"","tags":[""],"details":{"parameter_size":"","quantization_level":""}}],
+		"object":"list","data":[{"id":"alpha","object":"model"}]}`
+	var reads atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, list)
+		reads.Add(1)
+	}))
+	t.Cleanup(srv.Close)
+	gw := newFakeGateway(t)
+	env, out, rescan := shareAllEnv(t, gw, &listEngine{srv: srv})
+	startRun(t, env)
+	c := gw.next(t)
+	if got := modelNames(c.hello.Card.Models); !slices.Equal(got, []string{"alpha"}) {
+		t.Fatalf("opening card %v, want [alpha]", got)
+	}
+	want := reads.Load() + 2
+	rescan <- time.Now()
+	rescan <- time.Now()
+	waitFor(t, "two rescans", func() bool { return reads.Load() >= want })
+	noHello(t, c)
+	if strings.Contains(out.String(), "alpha, alpha") {
+		t.Errorf("the box names its model twice:\n%s", out)
+	}
+}
+
+// TestCloudModelWithdrawnAtOnce (#526): a rescan that finds a cloud model under a shared name
+// refuses its calls as soon as the list says so, while it still reads the details of a model that
+// came back.
+func TestCloudModelWithdrawnAtOnce(t *testing.T) {
+	eng, gw := newCloudOllama(t, []string{"alpha"}, nil), newFakeGateway(t)
+	env, out, rescan, _ := rescanEnv(t, gw, eng.asList(), "alpha", "beta")
+	startRun(t, env)
+	c := gw.next(t)
+	reading, release := make(chan struct{}), make(chan struct{})
+	eng.mu.Lock()
+	eng.local, eng.remote = []string{"beta"}, []string{"alpha"}
+	eng.show = func() {
+		reading <- struct{}{}
+		<-release
+	}
+	eng.mu.Unlock()
+	rescan <- time.Now()
+	<-reading
+	s, b := chatStatus(t, c, 1, "alpha")
+	eng.mu.Lock()
+	eng.show = nil
+	eng.mu.Unlock()
+	close(release)
+	if s != 400 || !strings.Contains(b, "model not shared: alpha") {
+		t.Errorf("call for alpha while the rescan reads beta: %d %q, want 400\n%s", s, b, out)
+	}
+	if got := nextHello(t, c); !slices.Equal(got, []string{"beta"}) {
+		t.Errorf("card after the rescan %v, want [beta]", got)
 	}
 }

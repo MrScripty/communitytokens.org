@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
@@ -1995,6 +1996,7 @@ func (r *runner) rescan(ctx context.Context) bool {
 		r.listDown = false
 	}
 	r.sayLeftOut(remote)
+	r.relay.withdraw(remote) // now, before the reads below: each of them may take seconds
 	card := r.currentCard()
 	old := card.Models
 	var contexts map[string]engine.Context
@@ -2126,15 +2128,18 @@ func (r *runner) listed(ctx context.Context, base string) (names, remote []strin
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
-		Models []engine.OllamaModel `json:"models"` // Ollama's
+		Models []engine.OllamaModel `json:"models"` // Ollama's; llama-server sends one beside data
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEngineJSON)).Decode(&list); err != nil {
 		return nil, nil, late(errors.New("the engine sent a model list ct-agent cannot read"))
 	}
-	for _, d := range list.Data {
-		if !slices.Contains(names, d.ID) {
-			names = append(names, d.ID)
+	if !r.relay.ollama {
+		for _, d := range list.Data {
+			if !slices.Contains(names, d.ID) {
+				names = append(names, d.ID)
+			}
 		}
+		return names, nil, nil
 	}
 	version := r.currentCard().Engine.Version
 	for _, m := range list.Models {
@@ -2531,7 +2536,7 @@ type relay struct {
 	base       string
 	client     *http.Client
 	sharedMu   sync.RWMutex
-	shared     map[string]bool  // replaced whole by setShared, read through isShared
+	shared     map[string]bool  // replaced whole by setShared and withdraw, read through isShared
 	native     map[string]int   // model: the num_ctx its calls ask for; under sharedMu once run serves
 	keepAlive  time.Duration    // sent with each native chat and in each refresh; 0 sends none
 	ollama     bool             // the engine is Ollama, so a call through its /v1 gets a refresh
@@ -2735,6 +2740,16 @@ func (rl *relay) setShared(models []proto.Model) {
 	rl.sharedMu.Lock()
 	rl.shared = m
 	rl.sharedMu.Unlock()
+}
+
+// withdraw takes names out of the shared set. Calls already past the check carry on.
+func (rl *relay) withdraw(names []string) {
+	rl.sharedMu.Lock()
+	defer rl.sharedMu.Unlock()
+	rl.shared = maps.Clone(rl.shared)
+	for _, n := range names {
+		delete(rl.shared, n)
+	}
 }
 
 // nativeCtx reports whether model's chats go through Ollama's native chat, and the num_ctx they ask
