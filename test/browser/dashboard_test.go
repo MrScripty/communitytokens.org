@@ -205,6 +205,10 @@ func startFakeAPI(t *testing.T) *fakeAPI {
 			body = map[string]any{"total_gateways": max(1, len(gws)), "online_gateways": max(1, len(gws)), "total_online_boxes": 0, "gateways": gws}
 		case "/api/showcase":
 			body = []any{}
+		case "/api/badges":
+			body = []any{}
+		case "/api/vouches":
+			body = map[string]any{"vouchers": []any{}}
 		case "/api/heroes":
 			body = f.heroesOf(boxes)
 		case "/api/site":

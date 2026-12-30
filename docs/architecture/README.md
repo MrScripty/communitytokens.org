@@ -68,7 +68,7 @@ The agent opens every connection it uses. We haven't found a listening socket an
 | Command | What it sends to the gateway | Code |
 |---|---|---|
 | `ct-agent enroll CODE` | `POST /api/enroll/redeem` with the enrollment code, the machine's card and, when the computer already holds a box token for the same server, that token. Then `GET /api/enroll/token` every 2 s, with the code and the redeem secret in the `X-Enroll-Code` and `X-Redeem-Secret` headers, until the producer presses Confirm or 10 minutes pass; the answer to the last poll carries the box token. | `internal/agent/agent.go:63`, `:194-195`, `:760-765`, `:874-912`, `internal/gateway/api.go:126`, `:129` |
-| `ct-agent status` | `GET /api/boxes/<box>`, to show whether the box is online. | `internal/agent/agent.go:962`, `internal/gateway/api.go:126` |
+| `ct-agent status` | `GET /api/boxes/<box>`, to show whether the box is online, paused or offline. | `internal/agent/agent.go:962`, `internal/gateway/api.go:126` |
 | `ct-agent leave` | `POST /api/boxes/<box>/leave` with the owner key in `Authorization` and the box token in the body, to take the box off the network ([ADR 0069](../adr/0069-a-producer-takes-their-own-box-off-the-network.md)). | `internal/agent/leave.go`, `internal/gateway/leave.go` |
 | `ct-agent run` | One WebSocket to `wss://<server host>/agent/connect`, which it keeps open and dials again when it drops. | `internal/agent/agent.go:1010`, `:1208-1254`, `:1318-1362`, `internal/gateway/api.go:164` |
 

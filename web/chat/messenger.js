@@ -777,7 +777,8 @@
       return {
         name: String(card.name || ""),
         display_name: String(card.display_name || ""),
-        status: card.status === "online" ? "online" : "offline",
+        status: card.status === "online" || card.status === "paused" ? card.status : "offline",
+        next_change: String(card.next_change || ""),
         slots: Number.isFinite(card.slots) ? card.slots : 0,
         in_flight: Number.isFinite(card.in_flight) ? card.in_flight : 0,
         queue: Number.isFinite(card.queue) ? card.queue : 0,
@@ -1001,6 +1002,19 @@
       state.checkFailed = "";
       fillModels();
       showStatus();
+      showButtons();
+    }
+
+    // pausedText is what follows a paused box's name: " is paused, back at 18:00" in the reader's own
+    // time, with the date when that is another day, and " is paused" when the box gave no time.
+    // backText in common.js, which this page does not load, words it the same way.
+    function pausedText(b) {
+      const at = new Date(b.next_change);
+      if (Number.isNaN(at.getTime())) {
+        return " is paused";
+      }
+      const day = at.toDateString() === new Date().toDateString() ? "" : "on " + at.toLocaleDateString("en-CA") + " ";
+      return " is paused, back " + day + "at " + at.toLocaleTimeString("en-CA", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     }
 
     function modelOptionLabel(name) {
@@ -1169,7 +1183,9 @@
         parts = [NOBODY];
       } else if (b && !b.isPool) {
         const chat = resolveTarget("chat");
-        if (b.status !== "online") {
+        if (b.status === "paused") {
+          parts = [name, pausedText(b) + "."];
+        } else if (b.status !== "online") {
           parts = [name, " is not online now."];
         } else if (boxSupports(b, "chat")) {
           parts = ["You chat with ", name].concat(state.model ? [" · ", { iso: state.model }] : []);
@@ -1196,6 +1212,9 @@
       } else if (b.isPool) {
         parts = ["Waiting for a box to come online."];
         st = "offline";
+      } else if (b.status === "paused") {
+        parts = [{ iso: b.name }, pausedText(b)];
+        st = "paused";
       } else {
         parts = [{ iso: b.name }, " is offline"];
         st = "offline";
@@ -1444,6 +1463,7 @@
         fillBoxes();
         fillModels();
         showStatus();
+        showButtons();
         ui.boxPick.value = POOL_ID;
         statusPoller.now();
         return;
@@ -2077,6 +2097,10 @@
         return null;
       }
       ui.keyNote.textContent = "";
+      if (target.box.status === "paused") {
+        note(p, "system", isolated(target.box.name) + pausedText(target.box) + ".");
+        return null;
+      }
       return target;
     }
 
@@ -2379,9 +2403,10 @@
       const inGroup = !!state.preset.isGroup;
       const inVoice = state.interactionMode === "voice" && !inGroup;
       ui.send.hidden = busy || inVoice;
-      ui.send.disabled = busy || rec || (inGroup && !state.room.code);
+      const paused = state.box !== null && state.box.status === "paused"; // a room's own messages still go out
+      ui.send.disabled = busy || rec || (inGroup ? !state.room.code : paused);
       ui.askAI.hidden = !inGroup || busy;
-      ui.askAI.disabled = busy || rec || !state.room.code;
+      ui.askAI.disabled = busy || rec || paused || !state.room.code;
       ui.stop.hidden = !busy || inVoice;
       ui.stop.disabled = !busy || state.stopGuard;
       if (ui.chatModeVoice) {
