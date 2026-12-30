@@ -155,6 +155,7 @@ func TestTrustedProxySpellings(t *testing.T) {
 }
 
 // TestProxyNoticed: callers who all arrive under a proxy's address share one limit, so the journal says it, once.
+// Serial: it reads the process's log.
 func TestProxyNoticed(t *testing.T) {
 	for _, tc := range []struct {
 		name, trusted, xff string
