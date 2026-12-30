@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -526,8 +529,7 @@ func TestAdminGatewayInviteSaysWhatItIsTiedTo(t *testing.T) {
 }
 
 // TestServerHardening (#512): newServer caps header bytes to 64 KiB while leaving WriteTimeout
-// open for streamed answers; limitListener bounds concurrent accepted connections; parseServe
-// handles --max-conns, --trusted-proxies and CT_TRUSTED_PROXIES.
+// open for streamed answers, and serve's flags for the network edge reach the gateway.
 func TestServerHardening(t *testing.T) {
 	srv := newServer(http.NotFoundHandler())
 	if srv.ReadHeaderTimeout != 10*time.Second || srv.IdleTimeout != 120*time.Second ||
@@ -561,14 +563,17 @@ func TestServerHardening(t *testing.T) {
 	}
 	t.Cleanup(hub.Close)
 	t.Cleanup(nodes.Close)
-	r := httptest.NewRequestWithContext(t.Context(), "GET", "/api/site", nil)
-	r.Host = "communitytokens.org"
-	r.RemoteAddr = "127.0.0.1:5555"
-	r.Header.Set("X-Forwarded-For", "203.0.113.5, 172.31.1.9")
-	rec := httptest.NewRecorder()
-	gw.ServeHTTP(rec, r)
-	if rec.Code != 200 {
-		t.Fatalf("trusted proxy request: %d %s", rec.Code, rec.Body)
+	// Ten people behind one proxy each get a key. Counted as the proxy, the sixth would get none.
+	for n := range 10 {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/api/keys", strings.NewReader(`{"accept":true}`))
+		r.Host, r.RemoteAddr = "communitytokens.org", "127.0.0.1:5555"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("203.0.113.%d, 172.31.1.9", n+1))
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, r)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("person %d behind the trusted proxy: %d %s", n+1, rec.Code, rec.Body)
+		}
 	}
 	badCfg := cfg
 	badCfg.trustedProxies = "not-a-cidr"
@@ -577,55 +582,68 @@ func TestServerHardening(t *testing.T) {
 		t.Error("invalid --trusted-proxies was accepted")
 	}
 
-	// limitListener caps concurrent accepted connections to 2; the third waits until one closes.
+}
+
+// TestMaxConns (ADR 0102): a connection over --max-conns is closed at once, so whoever asks gets an answer from Caddy
+// and nobody waits. When one ends, the next is served.
+func TestMaxConns(t *testing.T) {
 	var lc net.ListenConfig
-	rawLn, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	free, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln := limitListener(rawLn, 2)
-	defer func() { _ = ln.Close() }()
-
-	accepted := make(chan net.Conn, 4)
+	addr := free.Addr().String()
+	_ = free.Close()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan error, 1)
 	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			accepted <- c
-		}
+		done <- serve(ctx, []string{"--db", filepath.Join(t.TempDir(), "ct.db"), "--listen", addr, "--internal-listen", "127.0.0.1:0", "--max-conns", "2"})
 	}()
+	t.Cleanup(func() { stop(); <-done })
 
-	var dialer net.Dialer
-	dial := func() net.Conn {
+	// ask sends a request on a connection of its own and returns the answer's first line, "" for a closed connection.
+	ask := func() (net.Conn, string) {
 		t.Helper()
-		c, err := dialer.DialContext(t.Context(), "tcp", ln.Addr().String())
-		if err != nil {
-			t.Fatal(err)
+		var d net.Dialer
+		var c net.Conn
+		for late := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if c, err = d.DialContext(t.Context(), "tcp", addr); err == nil {
+				break
+			}
+			if time.Now().After(late) {
+				t.Fatal(err)
+			}
 		}
 		t.Cleanup(func() { _ = c.Close() })
-		return c
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = c.Write([]byte("GET /api/site HTTP/1.1\r\nHost: communitytokens.org\r\n\r\n"))
+		line, err := bufio.NewReader(c).ReadString('\n')
+		var late net.Error
+		if errors.As(err, &late) && late.Timeout() {
+			t.Fatal("a connection over the most was left waiting")
+		}
+		return c, strings.TrimSpace(line)
 	}
-	_ = dial()
-	_ = dial()
-	s1 := <-accepted
-	s2 := <-accepted
-	_ = dial()
-	select {
-	case c := <-accepted:
-		_ = c.Close()
-		t.Fatal("third connection was accepted while 2 slots were full")
-	case <-time.After(80 * time.Millisecond):
+	const ok = "HTTP/1.1 200 OK"
+	first, line := ask()
+	if line != ok {
+		t.Fatalf("the first connection: %q", line)
 	}
-	// Closing twice must not release two slots.
-	_ = s1.Close()
-	_ = s1.Close()
-	select {
-	case s3 := <-accepted:
-		defer func() { _ = s3.Close() }()
-	case <-time.After(2 * time.Second):
-		t.Fatal("third connection was not accepted after one closed")
+	if _, line = ask(); line != ok {
+		t.Fatalf("the second connection: %q", line)
 	}
-	_ = s2.Close()
+	for range 3 { // a refused connection takes no place
+		if _, line = ask(); line != "" {
+			t.Fatalf("a connection over the most got %q", line)
+		}
+	}
+	_ = first.Close()
+	for late := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, line = ask(); line == ok {
+			break
+		}
+		if time.Now().After(late) {
+			t.Fatal("no connection was served after one ended")
+		}
+	}
 }

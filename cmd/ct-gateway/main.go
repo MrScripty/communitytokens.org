@@ -27,7 +27,7 @@ import (
 const (
 	defaultDB       = "/var/lib/ct/ct.db"
 	shutdownTimeout = 15 * time.Second
-	defaultMaxConns = 4096
+	defaultMaxConns = 8192 // at about 115 KB for each in Caddy and here, half of a 2 GB computer's memory
 	maxHeaderBytes  = 64 << 10
 )
 
@@ -121,9 +121,9 @@ func parseServe(args []string) (serveConfig, error) {
 	fs.StringVar(&c.latestAgentVersion, "latest-agent-version", "", "latest published ct-agent MAJOR.MINOR.PATCH for advisory update notices\n"+
 		"(default: this gateway's stamped release version)")
 	fs.StringVar(&c.updateReason, "update-reason", "", "optional explanation included in required or advisory agent update notices")
-	fs.StringVar(&c.trustedProxies, "trusted-proxies", "", "comma-separated proxy CIDRs or IPs behind Caddy whose X-Forwarded-For hops are peeled\n"+
+	fs.StringVar(&c.trustedProxies, "trusted-proxies", "", "comma-separated networks or addresses of the proxies in front of Caddy, whose X-Forwarded-For counts\n"+
 		"(default: CT_TRUSTED_PROXIES env var, or none)")
-	fs.IntVar(&c.maxConns, "max-conns", defaultMaxConns, "maximum concurrent TCP connections on the public listener (0 disables the cap)")
+	fs.IntVar(&c.maxConns, "max-conns", defaultMaxConns, "connections open at once on the public listener; the next is closed at once (0: as many as come)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -291,49 +291,35 @@ func newServer(h http.Handler) *http.Server {
 	}
 }
 
-// limitListener wraps ln so at most max connections are open at once.
+// limitListener keeps at most max connections of ln open and closes the next one at once. Left waiting, it would hang
+// without an answer, since the kernel has accepted it already.
 func limitListener(ln net.Listener, max int) net.Listener {
-	return &boundedListener{
-		Listener: ln,
-		sem:      make(chan struct{}, max),
-		done:     make(chan struct{}),
-	}
+	return &boundedListener{Listener: ln, open: make(chan struct{}, max)}
 }
 
 type boundedListener struct {
 	net.Listener
-	sem       chan struct{}
-	closeOnce sync.Once
-	done      chan struct{}
+	open chan struct{}
+	said time.Time // when the journal last said that a connection was refused; Accept has one caller
 }
-
-func (l *boundedListener) acquire() bool {
-	select {
-	case <-l.done:
-		return false
-	case l.sem <- struct{}{}:
-		return true
-	}
-}
-
-func (l *boundedListener) release() { <-l.sem }
 
 func (l *boundedListener) Accept() (net.Conn, error) {
-	if !l.acquire() {
-		return nil, net.ErrClosed
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case l.open <- struct{}{}:
+			return &boundedConn{Conn: c, release: func() { <-l.open }}, nil
+		default:
+			_ = c.Close()
+			if now := time.Now(); now.Sub(l.said) >= time.Minute {
+				l.said = now
+				log.Printf("%d connections are open, the most that --max-conns allows: new ones are refused", cap(l.open))
+			}
+		}
 	}
-	c, err := l.Listener.Accept()
-	if err != nil {
-		l.release()
-		return nil, err
-	}
-	return &boundedConn{Conn: c, release: l.release}, nil
-}
-
-func (l *boundedListener) Close() error {
-	err := l.Listener.Close()
-	l.closeOnce.Do(func() { close(l.done) })
-	return err
 }
 
 type boundedConn struct {
