@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	_ "embed"
 	"html/template"
 	"regexp"
@@ -269,9 +268,13 @@ func DeskEntryPage(e Entry) []byte {
 // DeskPremierePage is a premiere as it stands at the end of its opening, which takes the script that the desk leaves out.
 func DeskPremierePage(p Premiere) []byte { return stillPage(PremierePage(p)) }
 
+// takesFocus is a tag of our markup with autofocus among its attributes. A maker's words stand between tags or in
+// quotes, so the same word there is none.
+var takesFocus = regexp.MustCompile(`(<[a-z][a-z0-9]*(?:\s+[a-z-]+(?:="[^"]*")?)*?)\s+autofocus([\s>])`)
+
 // stillPage is a page of the site for a frame that runs no script and takes no focus.
 func stillPage(page []byte) []byte {
-	return bytes.ReplaceAll(deskScripts.ReplaceAll(page, nil), []byte(" autofocus"), nil)
+	return takesFocus.ReplaceAll(deskScripts.ReplaceAll(page, nil), []byte("$1$2"))
 }
 
 // deskShares are the files of the site that the desk's pages use, beside its pictures and fonts.

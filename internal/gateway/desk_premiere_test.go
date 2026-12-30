@@ -47,6 +47,9 @@ func TestDeskOpensAPremiere(t *testing.T) {
 	if at, entry := strings.Index(after, `id="premiere"`), strings.Index(after, `id="share"`); at > entry {
 		t.Error("the premiere's link stands below the entry's")
 	}
+	if at, form := strings.Index(after, `id="premiere"`), strings.Index(after, `id="front-title"`); at > form {
+		t.Error("the premiere's link stands below the form that made it, which on a phone is off the first screen")
+	}
 
 	goes(t, "stopped", e.at("POST", "/n/moss-garden/unfront", nil), "/n/moss-garden")
 	lacks("stopped, with its premiere", page("stopped", "Put it in front", mossPremiere), premiereTick)

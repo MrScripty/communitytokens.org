@@ -831,7 +831,9 @@ waits. The next deploy brings all of it back, with a mail for what came meanwhil
 
 **After a rollback** to a release from before the premieres, their links answer 404 until the
 next deploy, which brings back those of the entries that are still live. Entries keep what
-their makers created them with, and the older release shows it nowhere.
+their makers created them with, and the older release shows it nowhere. An entry that the older
+release took down and approved again has its old premiere after the next deploy: press
+**End the premiere** if it is to have none.
 
 ## Counting visits
 

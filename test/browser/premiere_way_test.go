@@ -108,6 +108,19 @@ func TestPremiereWay(t *testing.T) {
 				t.Fatalf("the desk gives the link %q", link)
 			}
 
+			openAdd(maker, s)
+			maker.click("#add-sent")
+			maker.wait("the field for the key", `document.getElementById("yours-key").checkVisibility()`, 5*time.Second)
+			maker.typeInto("#yours-key", makerKey+"\r")
+			maker.wait("the maker's list", `document.querySelectorAll("#yours-list > li").length === 1`, 10*time.Second)
+			if got, want := yoursList(maker)[0], "Moss Garden | On the shelf: We looked at it, and it is up. It opens with a premiere, a small show with a link to share. | Change it, Take it down, See its page, See its premiere"; got != want {
+				t.Errorf("the maker reads %q, want %q", got, want)
+			}
+			if to := followed(maker, `[data-do="premiere"]`); to != link {
+				t.Errorf("the maker's own list leads to the premiere at %q", to)
+			}
+			maker.snap("told", "#yours-list")
+
 			visitor := as("3-visitor")
 			openShowcase(visitor, s.origin+"/")
 			loadAll(visitor)
@@ -125,9 +138,10 @@ func TestPremiereWay(t *testing.T) {
 			if to := followed(visitor, ".go"); to != "https://moss.example.org/play" {
 				t.Errorf("Play leads to %q", to)
 			}
+			// Without motion from here on: the browser carries one page over into the next with some.
+			visitor.do("no motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "reduce") }))
 			visitor.click(`.ways a.share`)
 			visitor.wait("the entry's page", `location.pathname === "/showcase/moss-garden" && document.readyState === "complete"`, 10*time.Second)
-			visitor.do("no motion", chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error { return setMotion(ctx, tg, "reduce") }))
 			openShowcase(visitor, s.origin+"/showcase/moss-garden")
 			visitor.snap("the-entry", "")
 			if to := followed(visitor, ".to-premiere a"); to != link {

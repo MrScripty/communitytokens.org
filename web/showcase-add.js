@@ -642,7 +642,7 @@
   // SAYS is what each state means, by the class of its picture.
   const SAYS = {
     waiting: ["wait", "Waiting", () => "We have your link and will open it."],
-    live: ["up", "On the shelf", (e) => "We looked at it, and it is up." + (e.claims_pool && !e.pool ? " The lime strip comes once we have seen the calls." : "")],
+    live: ["up", "On the shelf", (e) => "We looked at it, and it is up." + (e.premiere ? " It opens with a premiere, a small show with a link to share." : "") + (e.claims_pool && !e.pool ? " The lime strip comes once we have seen the calls." : "")],
     ask: ["fix", "To change", (e) => e.reason],
     declined: ["off", "Declined", (e) => e.reason],
     removed: ["off", "Taken down", () => "It is gone, and you can send it again."],
@@ -698,7 +698,11 @@
     if (live) {
       part("look").href = "/showcase/" + encodeURIComponent(live.name);
     }
-    for (const what of ["change", "remove", "look", "yes", "keep"]) {
+    if (live && live.premiere) {
+      part("premiere").href = live.premiere;
+      part("premiere").hidden = false;
+    }
+    for (const what of ["change", "remove", "look", "premiere", "yes", "keep"]) {
       part(what).append(quiet(" " + last.title));
     }
     li.querySelector(".sure p").textContent = live ? "Take it down? It leaves the shelf at once." : "Take it down? We then stop looking at it.";

@@ -71,6 +71,7 @@ type myEntryView struct {
 	Shop        string    `json:"shop,omitempty"`
 	CreatedWith string    `json:"created_with,omitempty"`
 	Cover       string    `json:"cover,omitempty"`
+	Premiere    string    `json:"premiere,omitempty"` // the path of its page, while the entry has one
 	SentAt      time.Time `json:"sent_at"`
 	DecidedAt   time.Time `json:"decided_at,omitzero"`
 }
@@ -81,6 +82,9 @@ func myEntryViewOf(e store.ShowcaseEntry) myEntryView {
 		CreatedWith: e.CreatedWith, SentAt: e.SentAt, DecidedAt: e.DecidedAt}
 	if e.State == store.EntryLive {
 		v.Cover = entryCoverPath(e)
+	}
+	if !e.Premiere.IsZero() {
+		v.Premiere = premierePath(e.Name)
 	}
 	return v
 }
