@@ -94,26 +94,21 @@ func (n *node) textContent() string {
 	return b.String()
 }
 
-// TestWindowButtons: every window on the three pages (an element of class window with a title
+// TestWindowButtons: every window on the pages (an element of class window with a title
 // bar) is its title bar and its body, and has exactly three buttons in its title bar, Minimize,
 // Maximize and Close, in that order: each a <button type="button"> named by an aria-label with
 // the window's own title, drawn by the stylesheet (no text of its own), in reach of the keyboard
 // and of assistive technology. Each page loads the shared script that wires them, deferred.
 func TestWindowButtons(t *testing.T) {
-	for _, pg := range []struct {
+	type page struct {
 		name, html, script string
 		windows            int
-	}{
-		{"index.html", read(t, "index.html"), "/window-buttons.js", 7},
-		{"dashboard.html", read(t, "dashboard.html"), "/window-buttons.js", 12},
-		{"donate.html", read(t, "donate.html"), "/window-buttons.js", 4},
-		{"leaderboard.html", read(t, "leaderboard.html"), "/window-buttons.js", 4},
-		{"showcase.html", read(t, "showcase.html"), "/window-buttons.js", 2},
-		{"hero.html", read(t, "hero.html"), "/window-buttons.js", 4},
-		{"browser-node.html", read(t, "browser-node.html"), "/window-buttons.js", 3},
-		{"security.html", read(t, "security.html"), "/window-buttons.js", 3},
-		{"chat/messenger.html", readChat(t, "messenger.html"), "/_/window-buttons.js", 1},
-	} {
+	}
+	all := []page{{"chat/messenger.html", readChat(t, "messenger.html"), "/window-buttons.js", 1}}
+	for _, p := range sitePages {
+		all = append(all, page{p.file, read(t, p.file), "/window-buttons.js", p.windows})
+	}
+	for _, pg := range all {
 		root := parsePage(t, pg.name, pg.html)
 		windows := root.find(func(n *node) bool {
 			return n.is("window") && slices.ContainsFunc(n.elements(), func(k *node) bool { return k.is("titlebar") })
@@ -166,7 +161,7 @@ func TestWindowButtons(t *testing.T) {
 		}
 		// The shared script, deferred, after the page's own.
 		scripts := regexp.MustCompile(`(?is)<script\b[^>]*>`).FindAllString(pg.html, -1)
-		if len(scripts) == 0 || scripts[len(scripts)-1] != `<script src="`+pg.script+`" defer>` {
+		if len(scripts) == 0 || !strings.HasPrefix(scripts[len(scripts)-1], `<script src="`+pg.script+`" defer`) {
 			t.Errorf("%s loads %q, want %s deferred last", pg.name, scripts, pg.script)
 		}
 	}

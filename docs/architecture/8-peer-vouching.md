@@ -8,7 +8,7 @@ For the decision record, see [ADR 0013](../adr/0013-peer-vouching.md). For gener
 
 Getting vouched and vouching take a few clicks on a phone or a computer, with no command line.
 
-1. **Get vouched.** After Get a key on the home page (AI user: get an API key), the key panel shows the key's public label, the 6 characters after `ctk_`, with Copy, and a Copy vouch link button. The vouch link is `<origin>/dashboard#vouch=<label>`. The key holder sends the label or the link to someone who runs a box and keeps the key to themselves. The panel shows the key's vouch status from `GET /api/vouches` ("Vouched by 1 box.", "Not vouched yet."), and Check again reads it anew.
+1. **Get vouched.** After Get a key on the home page (the window For your own code), the key panel shows the key's public label, the 6 characters after `ctk_`, with Copy, and a Copy vouch link button. The vouch link is `<origin>/dashboard#vouch=<label>`. The key holder sends the label or the link to someone who runs a box and keeps the key to themselves. The panel shows the key's vouch status from `GET /api/vouches` ("Vouched by 1 box.", "Not vouched yet."), and Check again reads it anew.
 2. **Vouch.** A box owner opens the vouch link, presses Vouch on a box's card, or presses Vouch or revoke on the Community trust line of the dashboard's Compute you can use window. The vouch window opens with the key's label or the box's name filled in. The owner picks a key or a box, enters their box's owner key (the home page showed it once, when they shared their computer) and presses Vouch. The result line names who now vouches, and a refusal says why in plain words: a wrong owner key, a box vouching for itself, a label that matches no key.
 3. **Revoke.** Revoke in the same window takes the box's vouch back.
 4. **Your vouches.** The window lists the vouches the owner's box gave that stand, from `GET /api/vouches/mine`, each with Revoke.
@@ -70,7 +70,7 @@ Each vouch row in SQLite (`internal/store/store.go`, `internal/store/vouches.go`
 
 One row holds each subject and voucher pair. A new vouch after a revoke overwrites `vouched_at` and clears `revoked_at`, so the row keeps the latest vouch time, and a revoke time only while that vouch stays revoked. The row holds no history.
 
-A vouch counts while its voucher is `steward`, or a box that exists, is enabled (`boxes.disabled = 0`), and has no owner key or an enabled one (`boxes.owner_key_id` names a key with `keys.disabled = 0`). The three queries that count vouches (`ActiveVouchers`, `CountActiveVouches`, `BoxVouchCountsAll`) share this check. Disabling a compromised box (`ct-gateway admin disable-box`) or its owner key (`ct-gateway admin disable-key`) stops every vouch it gave from counting at the next read. `ct-gateway admin vouch` refuses a BY box whose vouches would not count: a missing or disabled box, or one whose owner key is disabled. The admin has no command to enable a key; a key enabled again in the database gets its box's vouches back.
+A vouch counts while its voucher is `steward`, or a box that exists, is enabled (`boxes.disabled = 0`), and has no owner key or an enabled one (`boxes.owner_key_id` names a key with `keys.disabled = 0`). The three queries that count vouches (`ActiveVouchers`, `CountActiveVouches`, `BoxVouchCountsAll`) share this check. Disabling a compromised box (`ct-gateway admin disable-box`) or its owner key (`ct-gateway admin disable-key`) stops every vouch it gave from counting at the next read. `ct-gateway admin vouch` refuses a BY box whose vouches would not count: a missing or disabled box, or one whose owner key is disabled. `ct-gateway admin enable-key` enables a key again, and its box's vouches count again at the next read. It refuses a box's retired owner key, the one `rotate-owner-key` replaced (ADR 0047).
 
 ### 2. Peer Vouching Flow (Box Owner or Steward)
 
@@ -113,7 +113,7 @@ Producers choose their own access policy locally with `ct-agent`:
 
 - **Open (default):** `ct-agent run` accepts calls from any valid key (`vouched_only: false`).
 - **Vouched-only (opt-in):** `ct-agent run --vouched-only` sets `Card.VouchedOnly = true` for that run. `ct-agent configure --vouched-only` and `ct-agent enroll CODE --vouched-only` save `vouched_only` in `config.json`, and every later run sends it. `ct-agent run` then prints `access: vouched keys and box owners only (--vouched-only)`, and `ct-agent status` prints `Access: vouched keys and box owners only`.
-- **Enrolling again:** `ct-agent enroll CODE` keeps each producer control saved in `config.json` (`vouched_only`, `allow_tools`, `allow_endpoints`) unless the command passes that control's flag, and the card it sends carries the kept values. Enrolling again without `--vouched-only` leaves a vouched-only box vouched-only; `--vouched-only=false` turns it off. A computer with no `config.json` takes the flags as given. A `config.json` that exists but cannot be read, such as one with a typo from a hand edit, stops enroll before it redeems the code and stays as it is.
+- **Enrolling again:** `ct-agent enroll CODE` keeps each producer control saved in `config.json` (`vouched_only`, `allow_tools`, `allow_endpoints`) unless the command passes that control's flag, and the card it sends carries the kept values. Enrolling again without `--vouched-only` leaves a vouched-only box vouched-only; `--vouched-only=false` turns it off. From ct-agent 0.1.25 a `ct-agent run` that is open meanwhile takes the saved controls with the new token; a control passed to that `run` as a flag keeps the flag's value until the run ends. A computer with no `config.json` takes the flags as given. A `config.json` that exists but cannot be read, such as one with a typo from a hand edit, stops enroll before it redeems the code and stays as it is.
 - **Versions:** ct-agent 0.1.9 is the first agent with `--vouched-only`. An older agent sends no setting, and its box stays open. The gateway enforces the setting and the agent makes no check of its own, so a gateway older than this release ignores the setting and serves the box open, for example after `deploy.sh --rollback`. The agent prints its access line whatever the gateway's release.
 
 A vouched-only box takes three kinds of key: the box's own owner key, the owner key of any other enabled box, and a consumer key with at least one vouch that counts.
@@ -151,7 +151,8 @@ flowchart TD
     A["Voucher revoked (POST /api/vouches/revoke or admin revoke-vouch)"] --> B["revoked_at = now"]
     C["Voucher box disabled (admin disable-box)"] --> D["Vouch queries skip vouchers whose box or owner key is disabled"]
     H["Voucher's owner key disabled (admin disable-key)"] --> D
-    E["Box name released (admin release-name)"] --> F["ReleaseBox transaction revokes vouches for and by that box"]
+    I["Voucher's owner key enabled again (admin enable-key)"] --> J["Its box's vouches count again at the next read"]
+    E["Box name released (admin release-name or ct-agent leave)"] --> F["ReleaseBox transaction revokes vouches for and by that box"]
     B --> G["Vouched-only boxes refuse newly unvouched keys on their next call; cards show the new count within 2 s"]
     D --> G
     F --> G
@@ -159,7 +160,7 @@ flowchart TD
 
 The box proxy reads the store on each call to a vouched-only box, so a revoke or a disable applies to the next call. Cards read their vouch counts at most once every 2 s (`cardAggTTL`).
 
-**Owner key recovery:** A box owner who loses their owner key can ask the operator to run `ct-gateway admin rotate-owner-key <box>`, which mints a fresh owner key once and disables the previous one while keeping the box token, badges, ledger history and active vouches intact. A box token from `config.json` alone cannot mint an owner key over HTTP; self-service rotation requires hardware-backed Secure Enclave / TPM 2.0 proof (#117).
+**Owner key recovery:** A box owner who loses their owner key can ask the operator to run `ct-gateway admin rotate-owner-key <box>`, which mints a fresh owner key once and disables the previous one while keeping the box token, badges, ledger history and active vouches intact. `enable-key` refuses the previous key, so the rotation stands. A box token from `config.json` alone cannot mint an owner key over HTTP; self-service rotation requires hardware-backed Secure Enclave / TPM 2.0 proof (#117).
 
 ## Example Commands
 

@@ -3,10 +3,18 @@
 # Deploys dist/, as scripts/build.sh made it from a clean pushed commit, to the gateway host named in
 # deploy/aws/infra.env, then checks https://communitytokens.org from this computer.
 #
-# Usage: deploy/deploy.sh [--demo-day-override]
-#        deploy/deploy.sh --rollback [--demo-day-override]
-#        deploy/deploy.sh --status
-#        deploy/deploy.sh --follow JOB
+# Usage: deploy/deploy.sh [--target NAME] [--dry-run] [--demo-day-override]
+#        deploy/deploy.sh [--target NAME] --rollback [--demo-day-override]
+#        deploy/deploy.sh [--target NAME] --status
+#        deploy/deploy.sh [--target NAME] --follow JOB
+#
+# --target NAME works on another gateway (ADR 0062): the host in deploy/aws/NAME.env and the site
+# NAME.communitytokens.org. Its domain and name are filled into a temporary copy of the Caddyfile,
+# ct-gateway.service and remote.sh, and it gets deploy/ct-beacon.service too. The hub gets the files
+# as they are.
+#
+# --dry-run makes the checks on this computer, prints what a deploy would upload and what it filled in,
+# and connects to no server. It is refused with --rollback, --status and --follow.
 #
 # Before it touches the host, a deploy refuses: 2026-12-16 in Vancouver (the demo) without
 # --demo-day-override; a working tree with changes; a commit on no branch the release gate accepts,
@@ -33,7 +41,9 @@
 # recorded, an atomic switch of /opt/ct, restart, health checks, a switch back on failure). The
 # units and Caddyfile go back with the release: a job that fails before its release is healthy, the
 # switch back included, puts back the ones the old release ran under, and a rollback puts back the
-# ones of the release it returns to (deploy/remote.sh). deploy.sh
+# ones of the release it returns to (deploy/remote.sh). Once the release is healthy the job installs
+# the nightly copy of the database to S3 (deploy/ct-backup.sh, its unit and timer, and
+# deploy/aws/backup.env); a fault there prints a warning and the release stays live. deploy.sh
 # prints the job's log as it runs. A Ctrl-C here or a dropped connection leaves the job to finish on
 # the host; --follow JOB prints its log again. Last, deploy.sh checks the site from here and starts
 # a rollback job when that fails.
@@ -41,12 +51,13 @@
 # --rollback starts a rollback job: /opt/ct goes back to the previous release. A rollback names the
 # release it expects to leave (after a failed site check, the one this deploy made live; with
 # --rollback, the one /opt/ct names when asked), and the host refuses when /opt/ct has moved on, so
-# a late rollback never undoes a later deploy. --status prints the host's state, the lock and recent
-# jobs; it and --follow work on any day.
+# a late rollback never undoes a later deploy. --status prints the host's state, the last nightly
+# copy in S3 with a warning past 36 hours, the lock and recent jobs; it and --follow work on any day.
 #
-# SSH is ubuntu@ELASTIC_IP with ~/.ssh/id_rsa (CT_SSH_KEY names another key), no agent or port
-# forwarding. The security group admits SSH only from the operator's address: when this computer's
-# address has changed, SSH fails, and the security group stays as it is.
+# SSH is SSH_USER@SSH_HOST (by DNS name, never by IP address) with ~/.ssh/id_rsa (CT_SSH_KEY names
+# another key), no agent or port forwarding. The firewall or security group admits SSH only from the
+# operator's address: when that has changed, SSH fails and the script stops (docs/operations.md,
+# "When SSH is out of reach").
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 
@@ -55,18 +66,20 @@ readonly DEMO_DAY=2026-12-16
 # origin/main (origin_gate). Until then it needs the commit on origin/main or origin/INTERIM_BRANCH.
 readonly RELEASE_GATE=origin-main
 readonly INTERIM_BRANCH=build/demo
-readonly DOMAIN=communitytokens.org
 readonly REPO=economyofwisdom/communitytokens.org
+readonly GATEWAYS="ct-gateway-linux-arm64 ct-gateway-linux-amd64"
 readonly AGENTS="ct-agent-darwin-arm64 ct-agent-darwin-amd64 ct-agent-linux-arm64 ct-agent-linux-amd64
 	ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 readonly EXECS="ct-exec-darwin-arm64 ct-exec-darwin-amd64 ct-exec-linux-arm64 ct-exec-linux-amd64"
+# The licence texts scripts/build.sh ships with the binaries (ADR 0067).
+readonly LICENCES="LICENSE THIRD_PARTY_NOTICES"
 readonly REMOTE=/usr/local/lib/ct/deploy-remote.sh
 readonly JOBS=/var/lib/ct-deploy
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "${here}/.." && pwd)
 dist=${root}/dist # the release to upload
-config=${here}    # remote.sh, the Caddyfile and the units to upload
+config=${here}    # remote.sh, the Caddyfile and the units to upload; render_config moves it for a target
 
 step() { printf '\n== %s\n' "$*"; }
 say() { printf '  %s\n' "$*"; }
@@ -75,20 +88,59 @@ die() {
 	exit 1
 }
 
+# shellcheck source=deploy/target.sh
+source "${here}/target.sh"
 target=
-load_infra() { # infra.env: KEY=VALUE lines, read without running them
-	local key value
-	ELASTIC_IP=
-	SSH_USER=
-	while IFS='=' read -r key value; do
-		case ${key} in
-		ELASTIC_IP | SSH_USER) printf -v "${key}" '%s' "${value}" ;;
-		*) ;;
-		esac
-	done <"${here}/aws/infra.env"
-	[[ "${ELASTIC_IP}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "deploy/aws/infra.env has no ELASTIC_IP"
-	[[ "${SSH_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "deploy/aws/infra.env has no SSH_USER"
-	target=${SSH_USER}@${ELASTIC_IP}
+self=deploy/deploy.sh # this script with its --target, for the messages that say what to run
+load_infra() { # load_infra NAME: the gateway to work on, "" for the hub
+	load_target "$1" "${here}/aws"
+	need_server
+	target=${SSH_USER}@${SSH_HOST}
+	if [[ -n "${target_name}" ]]; then self="${self} --target ${target_name}"; fi
+}
+
+# render_config: for a target, copy the files a host gets to a temporary folder with the target's
+# domain and name filled in, and upload those. The hub alone takes entries for the showcase and mails its
+# steward about them, so a target's unit loses both flags (ADR 0078, 0090). When the hub uses
+# deploy/targets/hub.env with its own backup or alert file, stage those under aws/ names too.
+render_config() {
+	local out=${ctl}/config f line
+	if [[ -z "${target_name}" ]]; then
+		if [[ "${target_backup}" = "${here}/aws/backup.env" && "${target_alert}" = "${here}/aws/alert.env" ]]; then
+			return 0
+		fi
+		mkdir -p "${out}/aws"
+		for f in remote.sh Caddyfile ct-gateway.service caddy.service ct-backup.sh ct-backup.service ct-backup.timer \
+			ct-alert.sh ct-alert.service ct-alert.timer; do
+			if [[ -f "${here}/${f}" ]]; then cp "${here}/${f}" "${out}/${f}"; fi
+		done
+		if [[ -f "${target_backup}" ]]; then cp "${target_backup}" "${out}/aws/backup.env"; fi
+		if [[ -f "${target_alert}" ]]; then cp "${target_alert}" "${out}/aws/alert.env"; fi
+		config=${out}
+		return 0
+	fi
+	mkdir -p "${out}/aws"
+	for f in caddy.service ct-beacon.service ct-hardening.sysctl ct-backup.sh ct-backup.service ct-backup.timer; do
+		if [[ -f "${here}/${f}" ]]; then cp "${here}/${f}" "${out}/${f}"; fi
+	done
+	if [[ -f "${target_backup}" ]]; then cp "${target_backup}" "${out}/aws/backup.env"; fi
+	sed "s/${HUB_DOMAIN//./\\.}/${DOMAIN}/g" "${here}/Caddyfile" >"${out}/Caddyfile"
+	sed "s/^readonly DOMAIN=${HUB_DOMAIN//./\\.}\$/readonly DOMAIN=${DOMAIN}/" "${here}/remote.sh" >"${out}/remote.sh"
+	sed -e '/^ExecStart=/s/ --showcase-entries / /' -e '/^ExecStart=/s# --alert-dir /var/lib/ct-alert # #' \
+		-e "/^ExecStart=/s/ --alias ${HUB_ALIAS//./\\.}\$/ --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"/" \
+		"${here}/ct-gateway.service" >"${out}/ct-gateway.service"
+	for line in "Caddyfile:${DOMAIN} {" "Caddyfile:www.${DOMAIN} {" "remote.sh:readonly DOMAIN=${DOMAIN}"; do
+		grep -qxF -- "${line#*:}" "${out}/${line%%:*}" || die "deploy/${line%%:*} has no place for the domain ${DOMAIN}"
+	done
+	grep -q -- "^ExecStart=.* --domain ${DOMAIN} --gateway-name \"${GATEWAY_NAME}\"\$" "${out}/ct-gateway.service" ||
+		die "deploy/ct-gateway.service has no place for the domain ${DOMAIN}"
+	if grep -q -- '^ExecStart=.*--showcase-entries' "${out}/ct-gateway.service"; then
+		die "deploy/ct-gateway.service leaves --showcase-entries in: a gateway other than the hub takes entries for the showcase"
+	fi
+	if grep -q -- '^ExecStart=.*--alert-dir' "${out}/ct-gateway.service"; then
+		die "deploy/ct-gateway.service leaves --alert-dir in: a gateway other than the hub mails the steward"
+	fi
+	config=${out}
 }
 
 demo_day_override=0
@@ -109,7 +161,8 @@ job_done=0
 init_ssh() {
 	ctl=$(mktemp -d "${TMPDIR:-/tmp}/ct-deploy.XXXXXX")
 	ssh_opts=(-i "${CT_SSH_KEY:-${HOME}/.ssh/id_rsa}" -o IdentitiesOnly=yes -o BatchMode=yes
-		-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${here}/aws/known_hosts"
+		-o StrictHostKeyChecking=yes -o CheckHostIP=no -o "Port=${SSH_PORT}"
+		-o "UserKnownHostsFile=${target_known_hosts}"
 		-o ForwardAgent=no -o ClearAllForwardings=yes
 		-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ControlMaster=auto
 		-o "ControlPath=${ctl}/ssh" -o ControlPersist=300)
@@ -122,8 +175,8 @@ init_ssh() {
 cleanup() {
 	local status=$?
 	if [[ -n "${job_id}" && "${job_done}" = 0 ]]; then
-		printf '\ndeploy.sh: stopped following job %s. The host carries on: the job finishes, switches back if its checks fail, and holds the deploy lock until then.\nFollow it with: deploy/deploy.sh --follow %s\n' \
-			"${job_id}" "${job_id}" >&2
+		printf '\ndeploy.sh: stopped following job %s. The host carries on: the job finishes, switches back if its checks fail, and holds the deploy lock until then.\nFollow it with: %s --follow %s\n' \
+			"${job_id}" "${self}" "${job_id}" >&2
 	fi
 	if [[ -n "${staging}" ]]; then on_host rm -rf "${staging}" 2>/dev/null || true; fi
 	if [[ -n "${ctl}" ]]; then
@@ -148,9 +201,9 @@ connect() {
 	if ! on_host true; then
 		local address
 		address=$(curl -fsS --max-time 5 https://checkip.amazonaws.com || echo unknown)
-		die "SSH to ${target} failed. This computer's public address is ${address}; the security group admits SSH only from the operator's address. Stop here and report; leave the security group as it is."
+		die "SSH to ${target} failed. This computer's public address is ${address}; the security group admits SSH only from the operator's address. An agent or a helper stops here, reports this, and leaves the security group as it is. Sev follows docs/operations.md, \"When SSH is out of reach\"."
 	fi
-	say "connected; host key matches deploy/aws/known_hosts"
+	say "connected; host key matches ${target_known_hosts#"${root}/"}"
 }
 
 valid_job_id() { [[ "$1" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z0-9]+$ ]]; }
@@ -257,7 +310,7 @@ ci_green() { # ci_green COMMIT [REPO [RUN]]
 
 rev=
 local_checks() { # sets rev
-	local changes found=0 commit version os arch said built f
+	local changes found=0 commit version os arch said built f url stamped have
 	step "Checks on this computer"
 	cd "${root}"
 	changes=$(git status --porcelain)
@@ -278,14 +331,20 @@ local_checks() { # sets rev
 	ci_green "${commit}" ||
 		die "commit ${rev} has not passed CI: deploy a commit whose ci-status check runs all succeeded (definition of done, item 7)"
 
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh SHA256SUMS BUILDINFO; do
+	for f in ${GATEWAYS} ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do
 		[[ -f "${dist}/${f}" ]] || die "dist/${f} is missing: run scripts/build.sh"
 	done
 	(cd "${dist}" && shasum -a 256 --check --quiet SHA256SUMS) || die "dist/ does not match dist/SHA256SUMS: run scripts/build.sh"
-	cmp -s "${dist}/install.sh" "${here}/install.sh" || die "dist/install.sh is not deploy/install.sh: run scripts/build.sh"
 	built=$(sed -n 's/^revision //p' "${dist}/BUILDINFO")
 	[[ "${built}" = "${rev}" ]] || die "dist/BUILDINFO names revision ${built:-none} where HEAD is ${rev}: run scripts/build.sh"
 	version=$(sed -n 's/^[[:space:]]*Version[[:space:]]*= "\([^"]*\)"$/\1/p' internal/agent/agent.go)
+	# dist/install.sh is deploy/install.sh stamped with this release and dist/'s agents (ADR 0046).
+	url=$(sed -n "s/^release_url='\(.*\)'\$/\1/p" "${dist}/install.sh")
+	stamped=$("${root}/scripts/stamp-install.sh" "${dist}" "${version}" "${rev}" "${url}") ||
+		die "dist/install.sh could not be stamped again from deploy/install.sh: run scripts/build.sh"
+	have=$(<"${dist}/install.sh")
+	[[ "${have}" = "${stamped}" ]] ||
+		die "dist/install.sh is not deploy/install.sh stamped with ${version} (${rev}) and dist/'s agents: run scripts/build.sh"
 	os=$(uname -s | tr '[:upper:]' '[:lower:]')
 	arch=$(uname -m)
 	case ${arch} in
@@ -299,15 +358,45 @@ local_checks() { # sets rev
 	say "dist/ matches SHA256SUMS and was built from ${rev} (${said})"
 }
 
+files=()
+upload_files() { # the files a deploy uploads, into files
+	local f
+	files=()
+	for f in ${GATEWAYS} ${AGENTS} ${EXECS} install.sh ${LICENCES} SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
+	for f in remote.sh Caddyfile ct-gateway.service caddy.service ct-hardening.sysctl; do files+=("${config}/${f}"); done
+	# The nightly copy to S3 (ADR 0061). A missing part leaves the deploy to go on, and the host warns.
+	for f in ct-backup.sh ct-backup.service ct-backup.timer aws/backup.env; do
+		if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi
+	done
+	# The steward's mails (ADR 0090), from the hub alone, which takes the entries that they tell of.
+	if [[ -z "${target_name}" ]]; then
+		for f in ct-alert.sh ct-alert.service ct-alert.timer aws/alert.env; do
+			if [[ -f "${config}/${f}" ]]; then files+=("${config}/${f}"); else say "WARNING: deploy/${f} is missing"; fi
+		done
+	fi
+	# The hub lists the other gateways and sends no heartbeat, so it gets no beacon.
+	if [[ -n "${target_name}" && -f "${config}/ct-beacon.service" ]]; then files+=("${config}/ct-beacon.service"); fi
+}
+
+show_deploy() { # what a deploy would do, for --dry-run
+	local f
+	step "Dry run: a deploy would"
+	upload_files
+	say "upload ${#files[@]} files to ${target}:"
+	for f in "${files[@]}"; do say "  ${f##*/}"; done
+	say "start a deploy job there for ${rev}, then check https://${DOMAIN}"
+	if [[ -n "${target_name}" ]]; then
+		step "Filled in for ${DOMAIN}"
+		for f in Caddyfile ct-gateway.service remote.sh; do diff -u "${here}/${f}" "${config}/${f}" || true; done
+	fi
+}
+
 deployed=
 host_deploy() { # host_deploy REV: upload the release, start the deploy job, follow it; sets deployed
-	local release=$1 f id
-	local -a files
+	local release=$1 id
 	step "Upload"
 	staging=$(on_host mktemp -d /tmp/ct-deploy.XXXXXX)
-	files=()
-	for f in ct-gateway-linux-arm64 ${AGENTS} ${EXECS} install.sh SHA256SUMS BUILDINFO; do files+=("${dist}/${f}"); done
-	for f in remote.sh Caddyfile ct-gateway.service caddy.service; do files+=("${config}/${f}"); done
+	upload_files
 	scp -q "${ssh_opts[@]}" "${files[@]}" "${target}:${staging}/"
 	say "uploaded ${#files[@]} files to ${target}:${staging}"
 
@@ -317,7 +406,7 @@ host_deploy() { # host_deploy REV: upload the release, start the deploy job, fol
 	valid_job_id "${id}" || die "the host answered '${id}' where a job id belongs"
 	staging= # the job folder holds the upload now
 	say "job ${id} runs as ct-deploy-${id}; its log follows"
-	follow_job "${id}" || die "deploy job ${id} failed on the host (its log is above)"
+	follow_job "${id}" || die "deploy job ${id} failed on the host (its log is above); see ${self} --status"
 	deployed=$(on_host sudo cat "${JOBS}/${id}/release") || die "job ${id} recorded no release"
 	[[ "${deployed}" = /opt/ct-releases/2* ]] || die "job ${id} recorded '${deployed}' as its release"
 }
@@ -379,12 +468,18 @@ site_checks() { # site_checks MODE: the site answers from here; after a deploy i
 }
 
 main() {
-	local mode=deploy follow_id='' current
+	local mode=deploy dry_run=0 follow_id='' name='' current
 	while [[ $# -gt 0 ]]; do
 		case $1 in
 		--demo-day-override) demo_day_override=1 ;;
 		--rollback) mode=rollback ;;
+		--dry-run) dry_run=1 ;;
 		--status) mode=status ;;
+		--target)
+			[[ $# -ge 2 && -n "$2" ]] || die "--target needs a name, as in deploy/aws/NAME.env"
+			name=$2
+			shift
+			;;
 		--follow)
 			[[ $# -ge 2 ]] || die "--follow needs a job id"
 			mode=follow
@@ -402,9 +497,19 @@ main() {
 		esac
 		shift
 	done
-	load_infra
+	if [[ "${dry_run}" = 1 ]]; then
+		[[ "${mode}" = deploy ]] || die "--dry-run goes with a deploy alone: leave out --${mode}, or --dry-run"
+		mode=dry-run
+	fi
+	load_infra "${name}"
 
 	case ${mode} in
+	dry-run)
+		local_checks
+		init_ssh # for its temporary folder: this mode makes no connection
+		render_config
+		show_deploy
+		;;
 	status)
 		init_ssh
 		connect
@@ -420,6 +525,7 @@ main() {
 	rollback)
 		refuse_on_demo_day
 		init_ssh
+		render_config
 		connect
 		current=$(on_host readlink /opt/ct) || die "could not read /opt/ct on the host"
 		host_rollback "${current}" || die "the rollback job failed on the host (its log is above)"
@@ -431,10 +537,19 @@ main() {
 		refuse_on_demo_day
 		local_checks
 		init_ssh
+		render_config
 		connect
+		# Empty on a first deploy: readlink exits 1 when there is no /opt/ct, and ssh 255 when it fails.
+		current=$(on_host readlink /opt/ct) || [[ $? -eq 1 ]] || die "could not read /opt/ct on the host"
 		host_deploy "${rev}"
 		if ! site_checks deploy; then
-			host_rollback "${deployed}" || true
+			if ! host_rollback "${deployed}"; then
+				if [[ -z "${current}" ]]; then
+					say "a first deploy has no earlier release to go back to: check that ${DOMAIN} leads to ${SSH_HOST}, then deploy again"
+				else
+					say "the rollback failed (the reason is above): see ${self} --status"
+				fi
+			fi
 			die "the site failed its checks from this computer"
 		fi
 		step "Done"

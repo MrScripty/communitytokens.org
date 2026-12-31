@@ -104,7 +104,10 @@ func TestBoxOffAndOnWithTheAgent(t *testing.T) {
 	if c := s.card(t, box); c.Status != "online" {
 		t.Errorf("card after box-on: %q", c.Status)
 	}
-	if n := strings.Count(out.String(), "connected: "+box+" is online"); n != 2 {
+	// The gateway knows the box as online a moment before the agent has read its answer and says so.
+	const connected = "connected: " + box + " is online"
+	waitFor(t, "the agent's second line", 5*time.Second, func() bool { return strings.Count(out.String(), connected) >= 2 })
+	if n := strings.Count(out.String(), connected); n != 2 {
 		t.Errorf("the agent connected %d times, want 2:\n%s", n, out)
 	}
 	if err := stopAgent(); err != nil {

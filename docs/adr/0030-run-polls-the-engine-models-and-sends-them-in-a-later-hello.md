@@ -4,6 +4,16 @@
 
 Proposed
 
+Amended 2026-12-26: on LM Studio a rescan also sends a context that changed
+(ADR 0050, "What the agent reports").
+
+Amended 2026-12-29: a model a rescan shares gets the thinking setting start-up
+reads, on Ollama too (#338).
+
+Amended 2026-12-30: on Ollama a rescan reads `/api/tags` in place of
+`/v1/models`, and withdraws a model that turns out to be a cloud model
+(ADR 0103).
+
 ## Context
 
 `ct-agent run` reads the engine's models once, when it starts. It shares the
@@ -88,9 +98,11 @@ replaced card leaves calls in flight alone.
   30 s. An owner who does not want it passes `--rescan-every 0`.
 - A change shows on the box up to one interval late; a call in that window
   for a model just unloaded gets the engine's own error.
-- A model that returns after start goes through the engine's OpenAI
-  passthrough. Ollama's native chat with thinking off, which start-up sets
-  up, applies only to models start-up read.
+- A model that returns after start, or starts serving after it, gets the
+  thinking setting start-up reads, and on Ollama the native chat with
+  thinking off when it thinks (#338). A rescan that shares such a model asks
+  Ollama whether it serves that chat, and once more after 1 s when it gets no
+  answer.
 - The agent repeats the gateway's 10 s spacing as a constant. A change to
   `CardEvery` needs the same change in the agent.
 - A box can enrol before its engine has a model loaded. A name `--model`

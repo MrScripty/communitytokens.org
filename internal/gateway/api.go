@@ -12,9 +12,11 @@ import (
 	"log"
 	"maps"
 	"math"
+	mathrand "math/rand/v2"
 	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -30,6 +32,7 @@ import (
 	"github.com/past5/communitytokens.org/internal/badges"
 	"github.com/past5/communitytokens.org/internal/proto"
 	"github.com/past5/communitytokens.org/internal/store"
+	"github.com/past5/communitytokens.org/web"
 )
 
 const (
@@ -45,15 +48,22 @@ const (
 	maxEventLimit      = 200
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
+	ledgerTTL          = 2 * time.Second // the whole ledger is added up at most once in this time
 
-	settingKeysPaused  = "keys_paused"           // "1" while admin pause-keys is on
-	settingToolsPaused = "tools_paused"          // "1" while admin pause-tools is on
-	settingKeyRate     = "key_rate"              // keys per address per hour, set by admin key-rate
-	settingMaxTokens   = "max_tokens"            // the answer cap, set by admin max-tokens (Proxy.maxTokens)
-	settingPerMinute   = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit
-	settingPerDay      = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
-	settingGatewayName = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
-	settingDonateURL   = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
+	settingKeysPaused     = "keys_paused"           // "1" while admin pause-keys is on
+	settingToolsPaused    = "tools_paused"          // "1" while admin pause-tools is on
+	settingKeyRate        = "key_rate"              // keys per address per hour, set by admin key-rate
+	settingMaxTokens      = "max_tokens"            // the answer cap, set by admin max-tokens (Proxy.maxTokens)
+	settingThinkingTokens = "thinking_tokens"       // the limit for a call that thinks, or "off", set by admin thinking-tokens (Proxy.chatLimits)
+	settingPerMinute      = "rate_limit_per_minute" // calls per key per rolling minute, set by admin rate-limit
+	settingPerDay         = "rate_limit_per_day"    // calls per key per rolling 24 hours, set by admin rate-limit
+	settingHealthOrder    = "health_order"          // "0" while admin health-order is off (Gateway.orderPool)
+	settingGatewayName    = "gateway_name"          // the community the gateway serves, set by admin gateway-name (Gateway.gatewayNameNow)
+	settingGatewayPlace   = "gateway_place"         // the gateway's declared place as JSON, set by admin gateway-place (Gateway.gatewayPlaceNow)
+	settingSiteOrigin     = "site_origin"           // the site's public URL, recorded by serve at each start (Gateway.RecordSite) for the admin command to name
+	settingServedName     = "served_gateway_name"   // serve's --gateway-name, "" when it has none, recorded beside the site's URL (Gateway.RecordSite)
+	settingAnalyticsID    = "analytics_id"          // the Google Analytics Measurement ID, set by admin analytics-id (Gateway.analyticsIDNow)
+	settingDonateURL      = "donate_url"            // the Stripe payment link, set by admin donate-url (Gateway.donateLink)
 )
 
 // Gateway is the public listener's top-level handler. Requests for the apex domain or www get the
@@ -69,9 +79,18 @@ type Gateway struct {
 	Chat  http.Handler // the Public AI Messenger: its page at / and /messenger, its files at /_/{file}; nil answers 404
 	DLDir string       // install.sh and the agent binaries, served at /install.sh and /dl/{file}; "" serves none
 
+	// ShowcaseEntries says that this gateway takes the entries that makers send for the
+	// showcase (entries.go). Without it the gateway refuses them and lists none.
+	ShowcaseEntries bool
+
+	// AlertDir is the folder through which the gateway mails the steward (mailbox.go); "" sends none.
+	AlertDir string
+
 	// scheme and port of the site's public URL, set by SetOrigin: the site is
 	// scheme://<domain>[:port] and each box scheme://<box>.<domain>[:port]. "" is https, no port.
 	scheme, port string
+	alias        string     // a second host the site answers, set by SetAlias; "" is none (alias.go)
+	defaultName  string     // the name until admin gateway-name sets one, set by SetDefaultName; "" is DefaultGatewayName
 	donateURL    string     // a Stripe payment link, set by SetDonateURL; "" hides the page's Donate
 	donateMu     sync.Mutex // held while the donate setting is read, so one read serves every request in capTTL
 	donateAt     time.Time  // when donateSet was read; zero before the first read
@@ -79,10 +98,18 @@ type Gateway struct {
 	nameAt       time.Time  // when nameSet was read; zero before the first read
 	nameSet      string     // the gateway_name setting as the settings table gave it at nameAt
 	donateSet    string     // the donate_url setting as the settings table gave it at donateAt
+	visitsMu     sync.Mutex // held while the analytics_id setting is read, so one read serves every page in capTTL
+	visitsAt     time.Time  // when visitsID was read; zero before the first read
+	visitsID     string     // the Measurement ID that visits count under, "" for none (visits.go)
+	originsMu    sync.Mutex // held while the peers' addresses are read, so one read serves every dashboard in capTTL
+	originsAt    time.Time  // when origins was read; zero before the first read
+	origins      []string   // the peers the dashboard may read (peerOrigins)
 
 	hub   *Hub
 	proxy *Proxy
-	nodes *NodeHub // the Execution Node hub behind /exec/connect, set by SetNodes; nil serves neither route
+	// tallies is what the badge rules know of each box's counted calls (tallies.go).
+	tallies callTallies
+	nodes   *NodeHub // the Execution Node hub behind /exec/connect, set by SetNodes; nil serves neither route
 	// nodeTurn counts the plugin tool calls that reached node choice, so each starts at the next
 	// node in turn (toolchain.go).
 	nodeTurn atomic.Uint64
@@ -94,14 +121,44 @@ type Gateway struct {
 	mux               *http.ServeMux
 	stats             statsCache
 	board             statsCache // the leaderboard, cached as the stats are
+	heroes            heroState  // what the lines of the front page's heroes rest on (heroes.go)
 	cardAggs          cardAggCache
 	banter            banterState        // ephemeral live mascot banter, in memory only
 	showcase          showcaseState      // ephemeral community-built portfolios, in memory only
 	rooms             roomState          // ephemeral co-creative group chat rooms, in memory only
 	browserNodes      browserNodeState   // ephemeral vouched WebAssembly browser workers, in memory only
 	replicaHealth     replicaHealthState // ephemeral per-(box, model) failover cooldowns, in memory only
+	presence          presenceState      // which boxes' owners share that they are here, in memory only (presence.go)
+	presenceRate      *rateWindow        // bounds turning that on and renewing it per box
+	performance       perfState          // the boxes' scores and figures, read from the ledger in the background (box_score.go)
+	random            func() float64     // the pool's draw, from 0 up to 1; tests replace it
+	inviteRate        *rateWindow        // bounds the invites that owners ask for, per owner key id and per client address, and the enrollments one starts
+	inviteReads       *rateWindow        // bounds the other requests about a box's invites, per owner key id
 	ownerReenroll     *rateWindow        // bounds owner-key-only re-enrollment starts per owner key id
-	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts per client address
+	roomReadIP        *rateWindow        // bounds Co-Create room reads per client address
+	cover             coverMaker         // makes the served cover from the picture a maker sent: normalCover, and tests may replace it
+	smallCovers       coverShelf         // the covers of live entries at half their size, for phones (entry_cover.go)
+	drawn             drawnShelf         // the previews of shared links that stand for one box or one maker's entry (drawn.go)
+	lost              lostState          // the page for an address that leads nowhere, ready to send (lost.go)
+	shown             shownBoxes         // the computers that the front page shows, for the sitemap and for a hint on that page (sitemap.go)
+	entryTries        *rateWindow        // bounds the entries sent for the showcase, the refused ones included, per key and per client address
+	entrySends        openSends          // the entries being sent now
+	steward           deskHolder         // the steward's desk on a host of its own (desk.go)
+	entryBodyTime     time.Duration      // how long the body of an entry may take to arrive; tests shorten it
+	inviteRequests    *inviteRequests    // what the limits on requests for an invite know, in memory only (invite_requests.go)
+	enrollUninvitedIP *rateWindow        // bounds failed uninvited enrollment starts and failed leaves per client address
+	trustedProxies    []netip.Prefix     // proxies in front of Caddy, whose word on who sent a request counts
+	proxyNoticed      sync.Once          // says once that callers arrive under a proxy's address
+	flood             *floodTable        // the calls each network address has left (hardening.go)
+	open              openRequests       // the requests each network address has open (hardening.go)
+	held              heldBytes          // the bytes of bodies and showcase pages in memory (hardening.go)
+	pages             sharedPages        // the showcase pages that somebody reads (shared_pages.go)
+	pieceWait         time.Duration      // how long a caller may take for a piece of a file or a page; tests shorten it
+	wholeLedger       ledgerSums         // sums over the whole ledger, for whoever asks without a key
+	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
+	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
+	ipRateAt          time.Time          // when it was last read
+	ipRateSet         atomic.Int64       // the calls a minute that an address has
 }
 
 // statsCache holds the last /api/stats body. Requests wait on mu while one computes, so each
@@ -119,19 +176,49 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	g := &Gateway{
 		hub: h, proxy: p, st: h.st, now: h.now, mux: http.NewServeMux(), toolChecks: baseToolChecks(),
 		ownerReenroll:     newRateWindow(24 * time.Hour),
+		inviteRate:        newRateWindow(24 * time.Hour),
+		inviteReads:       newRateWindow(time.Minute),
+		inviteRequests:    newInviteRequests(),
+		random:            mathrand.Float64, // it spreads calls over boxes and guards no secret
 		enrollUninvitedIP: newRateWindow(time.Minute),
+		roomReadIP:        newRateWindow(time.Minute),
+		entryTries:        newRateWindow(time.Minute),
+		entryBodyTime:     entryBodyTime,
+		cover:             normalCover,
+		presenceRate:      newRateWindow(time.Minute),
+		flood:             newFloodTable(floodAddresses),
+		open:              openRequests{most: openPerNetwork},
+		held:              heldBytes{most: heldMost},
+		bodyGrace:         bodyGrace,
+		pieceWait:         pieceWait,
 	}
+	g.ipRateSet.Store(DefaultIPRatePerMinute)
 	h.checkBadges = g.checkBadges
+	h.resumed = g.replicaHealth.clearBox
+	h.pickHero = g.pickHero
+	p.speed = func(box, model string) float64 { return g.performance.book.Load().of(box, model, proto.CapChat).speed }
 	m := g.mux
 	m.HandleFunc("POST /api/enroll/start", g.enrollStart)
 	m.HandleFunc("POST /api/enroll/redeem", g.enrollRedeem)
 	m.HandleFunc("GET /api/enroll/status", g.enrollStatus)
 	m.HandleFunc("POST /api/enroll/confirm", g.enrollConfirm)
 	m.HandleFunc("GET /api/enroll/token", g.enrollToken)
+	m.HandleFunc("POST "+inviteRequestsPath, g.requestInvite)
 	m.HandleFunc("POST /api/keys", g.issueKey)
 	m.HandleFunc("GET /api/boxes", g.listCards)
 	m.HandleFunc("GET /api/boxes/{name}", g.getCard)
+	m.HandleFunc("GET /api/boxes/{name}/recommendations", g.boxRecommendations)
+	m.HandleFunc("GET /api/boxes/{name}/performance", g.boxPerformance)
+	m.HandleFunc("POST /api/recommend", g.postRecommend)
 	m.HandleFunc("PATCH /api/boxes/{name}", g.updateBoxProfile)
+	m.HandleFunc("POST /api/boxes/{name}/leave", g.leaveNetwork)
+	m.HandleFunc("GET /api/boxes/{name}/invites", g.listInvites)
+	m.HandleFunc("POST /api/boxes/{name}/invites", g.makeInvite)
+	m.HandleFunc("DELETE /api/boxes/{name}/invites/{id}", g.takeBackInvite)
+	m.HandleFunc("POST /api/presence", g.startPresence)
+	m.HandleFunc("PUT /api/presence", g.renewPresence)
+	m.HandleFunc("DELETE /api/presence", g.stopPresence)
+	m.HandleFunc("GET /api/pool/order", g.poolOrder)
 	m.HandleFunc("GET /api/ledger", g.ledger)
 	m.HandleFunc("GET /api/stats", g.serveStats)
 	m.HandleFunc("GET /api/banter", g.getBanter)
@@ -140,6 +227,12 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("POST /api/showcase", g.postShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/preview", g.previewShowcase)
 	m.HandleFunc("GET /api/showcase/{id}/download", g.downloadShowcase)
+	m.HandleFunc("GET /api/showcase/entries", g.listEntries)
+	m.HandleFunc("POST /api/showcase/entries", g.sendEntry)
+	m.HandleFunc("PUT /api/showcase/entries/{name}", g.sendEntry)
+	m.HandleFunc("DELETE /api/showcase/entries/{name}", g.removeEntry)
+	m.HandleFunc("GET /api/showcase/entries/{name}/cover", g.entryCover)
+	m.HandleFunc("GET /api/showcase/mine", g.myEntries)
 	m.HandleFunc("POST /api/rooms", g.createRoom)
 	m.HandleFunc("GET /api/rooms/{code}", g.getRoom)
 	m.HandleFunc("POST /api/rooms/{code}/messages", g.postRoomMessage)
@@ -153,13 +246,29 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 	m.HandleFunc("GET /api/badges", g.badgeLibrary)
 	m.HandleFunc("GET /api/stickers", g.stickerLibrary)
 	m.HandleFunc("GET /api/leaderboard", g.serveLeaderboard)
+	m.HandleFunc("GET /api/heroes", g.serveHeroes)
 	m.HandleFunc("GET /api/vouches", g.getVouches)
 	m.HandleFunc("GET /api/vouches/mine", g.myVouches)
 	m.HandleFunc("POST /api/vouches", g.addVouch)
 	m.HandleFunc("POST /api/vouches/revoke", g.revokeVouch)
 	m.HandleFunc("GET /api/site", g.siteInfo)
+	m.HandleFunc("GET /api/constellation", g.listConstellation)
+	m.HandleFunc("POST /api/constellation/enroll", g.enrollConstellation)
+	m.HandleFunc("POST /api/constellation/heartbeat", g.heartbeatConstellation)
+	m.HandleFunc("POST /api/constellation/leave", g.leaveConstellation)
+	m.HandleFunc("GET /{$}", g.home)
+	m.HandleFunc("GET /showcase", g.showcaseShelves)
+	m.HandleFunc("GET /showcase/{name}", g.showcaseEntry)
+	m.HandleFunc("GET /showcase/{name}/preview.png", g.makerPreview)
+	m.HandleFunc("GET /showcase/{name}/premiere", g.premiere)
+	m.HandleFunc("GET /showcase/{name}/premiere.png", g.premierePreview)
+	m.HandleFunc("GET /hero/{box}", g.heroPage)
+	m.HandleFunc("GET /hero/{box}/preview.png", g.heroPreview)
 	m.HandleFunc("GET /messenger", g.messenger)
 	m.HandleFunc("GET /_/", g.messenger)
+	m.HandleFunc("GET /_/visit", g.visitFrame)
+	m.HandleFunc("GET /robots.txt", g.robots)
+	m.HandleFunc("GET /sitemap.xml", g.sitemap)
 	m.HandleFunc("GET /install.sh", g.installScript)
 	m.HandleFunc("GET /dl/{file}", g.download)
 	m.HandleFunc("/agent/connect", h.ServeAgent)
@@ -176,9 +285,25 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(g.baseURL(), "https://") {
 		w.Header().Set("Strict-Transport-Security", "max-age=300")
 	}
+	if admitted, done := g.admit(w, r); admitted != nil {
+		defer done()
+		g.route(w, admitted)
+	}
+}
+
+// route hands r to the host and the path it asks for.
+func (g *Gateway) route(w http.ResponseWriter, r *http.Request) {
+	if g.isDesk(r) {
+		g.theDesk().ServeHTTP(w, r)
+		return
+	}
 	if g.isGatewayHost(r) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			g.serveUnified(w, r)
+			return
+		}
+		if r.URL.Path == "/api/constellation" || strings.HasPrefix(r.URL.Path, "/api/constellation/") {
+			g.handleConstellationOnGatewayHost(w, r)
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -194,20 +319,30 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.proxy.ServeHTTP(w, r)
 		return
 	}
+	if g.redirectAlias(w, r) {
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/v1/") {
 		g.serveUnified(w, r)
 		return
 	}
 	hd := w.Header()
 	hd.Set("X-Content-Type-Options", "nosniff")
-	if r.URL.Path == "/browser-node" || r.URL.Path == "/browser-node-worker.js" {
+	switch path := r.URL.Path; {
+	case path == "/browser-node", path == "/browser-node-worker.js":
 		hd.Set("Content-Security-Policy", g.browserNodeCSP())
-	} else {
+	case path == "/dashboard":
+		hd.Set("Content-Security-Policy", g.dashboardCSP(context.WithoutCancel(r.Context())))
+	case path == "/showcase", strings.HasPrefix(path, "/showcase/"):
+		hd.Set("Content-Security-Policy", g.csp()+"; frame-src 'self' "+liveAppURL)
+	default:
 		hd.Set("Content-Security-Policy", g.csp())
 	}
 	hd.Set("Referrer-Policy", "no-referrer")
 	if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 		w.Header().Set("Cache-Control", "no-store") // responses carry secrets shown once
+	} else {
+		r = g.counting(r)
 	}
 	g.mux.ServeHTTP(w, r)
 }
@@ -230,7 +365,7 @@ func (g *Gateway) isGatewayHost(r *http.Request) bool {
 	return host == "gateway."+g.proxy.Domain
 }
 
-// isApex reports whether r is for the site: the apex domain or www. For local runs, an IP address
+// isApex reports whether r is for the site: the apex domain, www or the alias. For local runs, an IP address
 // or localhost is the site too, unless X-CT-Box names a box.
 func (g *Gateway) isApex(r *http.Request) bool {
 	host := strings.ToLower(r.Host)
@@ -238,7 +373,7 @@ func (g *Gateway) isApex(r *http.Request) bool {
 		host = h
 	}
 	host = strings.TrimSuffix(host, ".")
-	if d := g.proxy.Domain; host == d || host == "www."+d {
+	if d := g.proxy.Domain; host == d || host == "www."+d || g.isAlias(r) {
 		return true
 	}
 	return (net.ParseIP(host) != nil || host == "localhost") && r.Header.Get("X-CT-Box") == ""
@@ -249,7 +384,21 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	g.Site.ServeHTTP(w, r)
+	if r.URL.Path == "/faq" {
+		r = g.allowing(r)
+	}
+	g.Site.ServeHTTP(g.steady(w), web.Nowhere(web.At(r, g.baseURL()), g.notFound))
+}
+
+// allowing is r with the limits of a key, for a page that says them. While they cannot be read the page leaves
+// them out.
+func (g *Gateway) allowing(r *http.Request) *http.Request {
+	perMin, perDay, err := g.proxy.rateLimits(context.WithoutCancel(r.Context()))
+	if err != nil {
+		log.Printf("rate limit setting: %v", err)
+		return r
+	}
+	return web.Allowing(r, grouped(int64(perMin)), grouped(int64(perDay)))
 }
 
 // SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional
@@ -290,6 +439,15 @@ func (g *Gateway) SetOrigin(origin string) error {
 	return nil
 }
 
+// RecordSite stores the site's public URL and serve's --gateway-name, "" included, in the settings
+// table. The admin command is another process, which has the database and none of serve's flags.
+func (g *Gateway) RecordSite(ctx context.Context) error {
+	if err := g.st.SetSetting(ctx, settingServedName, g.defaultName); err != nil {
+		return err
+	}
+	return g.st.SetSetting(ctx, settingSiteOrigin, g.baseURL())
+}
+
 // hostURL is scheme://host[:port] on the site's scheme and port.
 func (g *Gateway) hostURL(host string) string {
 	scheme := g.scheme
@@ -308,11 +466,19 @@ func (g *Gateway) baseURL() string { return g.hostURL(g.proxy.Domain) }
 // boxURL is a box's public URL; its API is at boxURL + "/v1".
 func (g *Gateway) boxURL(name string) string { return g.hostURL(name + "." + g.proxy.Domain) }
 
+// liveAppURL is Box Fighters, the one app that the showcase and its page for each entry may show in a
+// frame (ADR 0066). It is our own, runs on an address of its own, and holds no key of a visitor.
+const liveAppURL = "https://fighters.app.communitytokens.org"
+
 // csp is the site's Content-Security-Policy: every resource from the site itself, and calls to
 // the boxes, which the page's Try it makes from the browser.
-func (g *Gateway) csp() string {
+func (g *Gateway) csp() string { return g.cspWith(nil) }
+
+// cspWith is csp with more origins the page may call. Each comes from validConstellationURL.
+func (g *Gateway) cspWith(origins []string) string {
+	connect := strings.Join(append([]string{"'self'", g.hostURL("*." + g.proxy.Domain)}, origins...), " ")
 	return "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; " +
-		"media-src 'self' blob:; connect-src 'self' " + g.hostURL("*."+g.proxy.Domain) + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+		"media-src 'self' blob:; connect-src " + connect + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
 // browserNodeCSP scopes WebAssembly instantiation ('wasm-unsafe-eval') and WebSocket / model weight
@@ -331,13 +497,13 @@ func (g *Gateway) browserNodeCSP() string {
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 }
 
-// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www, gateway,
-// and every enrolled box name (under <box>.<domain> or <box>.gateway.<domain>), 404 otherwise.
+// tlsAsk answers Caddy before it gets a certificate on demand: 200 for the apex, www, gateway, the alias,
+// the steward's desk where there is one, and every enrolled box name (under <box>.<domain> or <box>.gateway.<domain>), 404 otherwise.
 func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain"))), ".")
 	apex := g.proxy.Domain
-	if d == apex || d == "www."+apex || d == "gateway."+apex {
+	if d == apex || d == "www."+apex || d == "gateway."+apex || (g.alias != "" && d == g.alias) || g.ShowcaseEntries && d == g.deskHost() {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -360,25 +526,6 @@ func (g *Gateway) tlsAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(http.StatusNotFound)
-}
-
-// clientIP is the address a request came from. Behind Caddy (a request from loopback) it is the
-// last X-Forwarded-For entry, the one Caddy appended; a client can forge the entries before it.
-// From anywhere else X-Forwarded-For is ignored.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			entries := strings.Split(xff, ",")
-			if fwd := net.ParseIP(strings.TrimSpace(entries[len(entries)-1])); fwd != nil {
-				return fwd.String()
-			}
-		}
-	}
-	return host
 }
 
 // Secrets are random bytes in lowercase base32 behind a prefix secret scanners can recognise.
@@ -430,6 +577,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // body without the browser asking first, while a JSON one needs a CORS preflight, which the apex
 // never grants.
 func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	return decodeJSONOr(w, r, limit, v, "request too large")
+}
+
+// decodeJSONOr is decodeJSON with the route's own words for a body over limit. A route that sets a
+// read deadline gets 408 when the body misses it.
+func decodeJSONOr(w http.ResponseWriter, r *http.Request, limit int64, v any, tooLarge string) bool {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 		return false
@@ -438,7 +591,11 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool
 	var tooBig *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooBig):
-		writeError(w, http.StatusRequestEntityTooLarge, "request too large")
+		writeError(w, http.StatusRequestEntityTooLarge, tooLarge)
+	case errors.Is(err, errHeldFull):
+		bodyFailed(w, err)
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		writeError(w, http.StatusRequestTimeout, "the request took too long to arrive: try again")
 	case err != nil:
 		writeError(w, http.StatusBadRequest, "request body must be a JSON object")
 	default:
@@ -471,7 +628,7 @@ func (g *Gateway) keyRate(ctx context.Context) (int, error) {
 
 // The key limits past the per-address one (#242, ADR 0049), each over store.KeyRateWindow.
 const (
-	defaultKeySubnetRate = 20                // consumer keys per /24 or /64 network, until admin key-subnet-rate
+	defaultKeySubnetRate = 20                // consumer keys per IPv4 /24, until admin key-subnet-rate
 	defaultKeyCeiling    = 500               // new consumer keys across the gateway, until admin key-ceiling
 	settingKeySubnetRate = "key_subnet_rate" // set by admin key-subnet-rate
 	settingKeyCeiling    = "key_ceiling"     // set by admin key-ceiling
@@ -479,7 +636,8 @@ const (
 
 // keyLimits are the limits a new consumer key is held to, from the database so the admin commands
 // apply live. The limit by network is never below the one by address, so key-rate alone opens a
-// venue whose people share one address.
+// venue whose people share one address. An IPv6 address is its /64 already (clientNetwork), so
+// there the limit by address is the one that refuses.
 func (g *Gateway) keyLimits(ctx context.Context) (store.KeyLimits, error) {
 	var l store.KeyLimits
 	var err error
@@ -520,18 +678,25 @@ func (g *Gateway) keyCount(ctx context.Context, name string, def int) (int, erro
 }
 
 // keyNetwork is the network a client address counts in for the key limit by network: its /24 for
-// IPv4, an IPv4 address written as IPv6 included, and its /64 for IPv6. A value that is no address
-// has none, "".
+// IPv4, an IPv4 address written as IPv6 included, and its /64 for IPv6, which is the form
+// clientNetwork already gives it. A value that is no address has none, "".
 func keyNetwork(addr string) string {
-	ip := net.ParseIP(addr)
-	switch {
-	case ip == nil:
-		return ""
-	case ip.To4() != nil:
-		return ip.Mask(net.CIDRMask(24, 32)).String() + "/24"
-	default:
-		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	if p, err := netip.ParsePrefix(addr); err == nil {
+		return p.Masked().String()
 	}
+	a, err := netip.ParseAddr(addr)
+	if err != nil {
+		return ""
+	}
+	bits := 24
+	if a = a.Unmap(); a.Is6() {
+		bits = 64
+	}
+	p, err := a.Prefix(bits)
+	if err != nil {
+		return ""
+	}
+	return p.String()
 }
 
 // issueKey issues a consumer key once the consumer accepts the notice. Limits: admin pause-keys;
@@ -573,7 +738,7 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 		exp = &t
 	}
 	key := newKey()
-	ip := clientIP(r)
+	ip := g.clientNetwork(r)
 	k := store.Key{ID: newKeyID(), Label: keyLabel(key), Hash: hashSecret(key), CreatedAt: now, ExpiresAt: exp, IP: ip, Net: keyNetwork(ip), Note: clip(req.Label)}
 	refused, retryAt, err := g.st.InsertKeyWithin(sctx, k, now.Add(-store.KeyRateWindow), limits)
 	if err != nil {
@@ -607,15 +772,23 @@ func (g *Gateway) issueKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// Card JSON. The hostname (a machine id input), the engine's URL and ThinkOff stay private.
+// Card JSON. The hostname (a machine id input), the engine's URL, ThinkOff and ThinkSwitch stay private.
 type cardView struct {
-	Name         string       `json:"name"`
-	NodeKind     string       `json:"node_kind"` // "dedicated" for enrolled ct-agent boxes
-	Address      string       `json:"address"`
-	APIBase      string       `json:"api_base"`
-	DisplayName  string       `json:"display_name"` // declared by the producer
-	Description  string       `json:"description"`  // declared by the producer
-	Status       string       `json:"status"`       // online or offline
+	Name        string `json:"name"`
+	NodeKind    string `json:"node_kind"` // "dedicated" for enrolled ct-agent boxes
+	Address     string `json:"address"`
+	APIBase     string `json:"api_base"`
+	DisplayName string `json:"display_name"` // declared by the producer
+	Description string `json:"description"`  // declared by the producer
+	Status      string `json:"status"`       // the box's: online, paused or offline
+	// NextChange is when the status changes next, as the agent said; null when unknown or offline.
+	NextChange *time.Time `json:"next_change"`
+	// EnrolledAt is when the box joined, as its row among the founding players has it. A box that
+	// enrolls again keeps it.
+	EnrolledAt time.Time `json:"enrolled_at"`
+	// OwnerStatus is what the box's owner shares of themselves now, online or away, and left out when
+	// they share nothing (ADR 0070). The MCP tools leave it out always.
+	OwnerStatus  string       `json:"owner_status,omitempty"`
 	LastSeen     *time.Time   `json:"last_seen"`
 	HoursOnline  float64      `json:"hours_online"`
 	Queue        int          `json:"queue"`
@@ -681,6 +854,8 @@ type badgeView struct {
 	AwardedAt time.Time `json:"awarded_at"`
 	Image     string    `json:"image"`
 	Image2x   string    `json:"image_2x"`
+	// ShowOrder is the badge's place when a page has room for a few (badges.ShowOrder).
+	ShowOrder int `json:"show_order"`
 }
 
 // badgeImage is where web/ serves a badge's image at a scale: "" for 88×31, "@2x" or "@4x".
@@ -700,7 +875,7 @@ func badgeViews(box string, as []store.Award) []badgeView {
 			continue
 		}
 		out = append(out, badgeView{ID: b.ID, Label: b.Label, HowEarned: b.HowEarned, AwardedAt: a.AwardedAt.UTC(),
-			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x")})
+			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), ShowOrder: badges.ShowOrder(b.ID)})
 	}
 	return out
 }
@@ -788,6 +963,9 @@ func plausibleHardware(h proto.Hardware) proto.Hardware {
 // dashboard totals.
 func countHardwareGPUs(h proto.Hardware) (gpus, vramGB int) {
 	h = plausibleHardware(h)
+	if h.GPUCount > 0 && h.GPUCount <= maxGPUsPerBox && h.GPUVRAMGB >= 0 && h.GPUVRAMGB <= h.GPUCount*maxVRAMGBPerGPU {
+		return h.GPUCount, h.GPUVRAMGB
+	}
 	raw := strings.TrimSpace(h.GPU)
 	if raw == "" {
 		if h.GPUCores > 0 {
@@ -935,8 +1113,8 @@ func (g *Gateway) cards(ctx context.Context, keep func(store.Box) bool) ([]cardV
 		out = append(out, g.card(b, aggs[b.Name])) // a box enrolled since the read has none yet
 	}
 	slices.SortStableFunc(out, func(a, b cardView) int {
-		if (a.Status == "online") != (b.Status == "online") {
-			if a.Status == "online" {
+		if (a.Status == statusOnline) != (b.Status == statusOnline) {
+			if a.Status == statusOnline {
 				return -1
 			}
 			return 1
@@ -948,8 +1126,10 @@ func (g *Gateway) cards(ctx context.Context, keep func(store.Box) bool) ([]cardV
 
 // listCards serves the cards; test boxes only with include_test=1. The boxes' rows are read on
 // each request, and their ledger totals, connection histories and badges through cardAggs,
-// together, at most once every 2 seconds.
+// together, at most once every 2 seconds. A page on any site may read the list, without
+// credentials: it is public, and another gateway's dashboard draws it on its map (ADR 0060).
 func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
 	sctx := context.WithoutCancel(r.Context()) // store calls run to the end (Gateway.st)
 	withTest := includeTest(r)
 	cs, err := g.cards(sctx, func(b store.Box) bool { return withTest || !isTest(b.Name) })
@@ -960,27 +1140,34 @@ func (g *Gateway) listCards(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cs)
 }
 
-// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
-// totals t, connection history cs and badge awards as; and from the hub, its status, its calls in
-// flight and waiting, and when it was last seen.
-func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []store.Award) cardView {
+// sentCard is the latest card b's agent sent, empty when it sent none or the stored one does not read.
+func sentCard(b store.Box) proto.Card {
 	var c proto.Card
 	if b.CardJSON != "" {
 		if err := json.Unmarshal([]byte(b.CardJSON), &c); err != nil {
 			log.Printf("box %s: card: %v", b.Name, err)
 		}
 	}
+	return c
+}
+
+// cardOf is b's card: what the producer declared and the agent detected, from b; the ledger
+// totals t, connection history cs and badge awards as; and from the hub, its status, its calls in
+// flight and waiting, and when it was last seen.
+func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []store.Award) cardView {
+	c := sentCard(b)
 	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
-		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
+		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name),
+		EnrolledAt:  b.CreatedAt.UTC(),
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
 		Engine: engineView{Name: c.Engine.Name}, Models: modelsOf(c.Models),
 		Capabilities: caps, AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly,
 		Usage: totalsOf(t), Badges: badgeViews(b.Name, as), ModalityStickers: stickerViews(caps), Test: isTest(b.Name)}
 	v.Usage.Box = ""
-	if g.hub.Online(b.Name) {
-		v.Status = "online"
+	v.Status, v.NextChange = g.hub.state(b.Name)
+	if v.Status != statusOffline {
 		if seen := g.hub.lastSeen(b.Name); !seen.IsZero() {
 			seen = seen.UTC()
 			v.LastSeen = &seen
@@ -1025,6 +1212,7 @@ func (g *Gateway) card(b store.Box, agg cardAgg) cardView {
 	}
 	v := g.cardOf(b, agg.totals, cs, agg.awards)
 	v.Vouches = agg.vouches
+	v.OwnerStatus = g.presence.status(b.Name, b.OwnerKeyID, g.now()) // read each time, so a stop shows at once
 	if g.hub.Online(b.Name) {
 		v.VouchedOnly = g.hub.vouchedOnly(b.Name)
 	}
@@ -1131,7 +1319,7 @@ func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 		a.totals = t
 		all[name] = a
 	}
-	for name, cs := range conns { // an online box has an open connection, so every one is here
+	for name, cs := range conns { // a box that has only ever been paused is here once it leaves
 		a := all[name]
 		a.conns = cs
 		all[name] = a
@@ -1179,6 +1367,52 @@ type ledgerRowView struct {
 	EquivalentTokens *int      `json:"equivalent_tokens,omitempty"`
 }
 
+// ledgerSums holds what adding up the whole ledger gave, for the answers that need no key: each sum is read at most
+// once in ledgerTTL, however many ask. Whoever comes during a read waits for it.
+type ledgerSums struct {
+	totals, withTest, day lately[[]store.Totals]
+	reads                 atomic.Int64 // so far, for tests
+}
+
+type lately[T any] struct {
+	mu sync.Mutex
+	at time.Time
+	v  T
+}
+
+func (l *lately[T]) get(now func() time.Time, read func() (T, error)) (T, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if age := now().Sub(l.at); !l.at.IsZero() && age >= 0 && age < ledgerTTL {
+		return l.v, nil
+	}
+	v, err := read()
+	if err == nil {
+		l.v, l.at = v, now()
+	}
+	return v, err
+}
+
+// ledgerTotals is the store's LedgerTotals, at most ledgerTTL old. Callers leave the slice as it is.
+func (g *Gateway) ledgerTotals(ctx context.Context, withTest bool) ([]store.Totals, error) {
+	s := &g.wholeLedger.totals
+	if withTest {
+		s = &g.wholeLedger.withTest
+	}
+	return s.get(g.now, func() ([]store.Totals, error) {
+		g.wholeLedger.reads.Add(1)
+		return g.st.LedgerTotals(ctx, withTest)
+	})
+}
+
+// dayTotals is the totals of the last 24 hours, at most ledgerTTL old.
+func (g *Gateway) dayTotals(ctx context.Context, now time.Time) ([]store.Totals, error) {
+	return g.wholeLedger.day.get(g.now, func() ([]store.Totals, error) {
+		g.wholeLedger.reads.Add(1)
+		return g.st.LedgerTotalsSince(ctx, now.Add(-24*time.Hour), false)
+	})
+}
+
 // ledger serves the newest rows (limit, default 50) and totals per box. Every call a box answered,
 // and every call to an offline box, has a row with its status; a call the proxy refuses before
 // that (rate limit, disabled box, a body it cannot pass on) has none. Totals count only 2xx rows.
@@ -1195,7 +1429,7 @@ func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "ledger", err)
 		return
 	}
-	totals, err := g.st.LedgerTotals(sctx, withTest)
+	totals, err := g.ledgerTotals(sctx, withTest)
 	if err != nil {
 		internalError(w, "ledger", err)
 		return
@@ -1270,11 +1504,17 @@ func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string)
 		return
 	}
 	ct := "application/octet-stream"
-	if strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".txt") || name == "SHA256SUMS" {
+	if strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".txt") ||
+		name == "SHA256SUMS" || name == "LICENSE" || name == "THIRD_PARTY_NOTICES" {
 		ct = "text/plain; charset=utf-8"
 	}
 	w.Header().Set("Content-Type", ct)
-	http.ServeContent(w, r, name, fi.ModTime(), f)
+	if g.hub != nil {
+		if rel := g.hub.agentReleaseLabel(); rel != "" {
+			w.Header().Set("X-CT-Agent-Version", rel)
+		}
+	}
+	http.ServeContent(g.steady(w), r, name, fi.ModTime(), f)
 }
 
 // SetDonateURL sets the Stripe payment link GET /api/site gives the page, as `ct-gateway serve
@@ -1358,7 +1598,7 @@ func (g *Gateway) siteInfo(w http.ResponseWriter, r *http.Request) {
 type siteView struct {
 	DonateURL string `json:"donate_url"`
 	MaxTokens int    `json:"max_tokens"` // the answer cap: admin max-tokens' setting, 4096 until it is set
-	// GatewayName is the community the gateway serves: admin gateway-name's setting, or DefaultGatewayName.
+	// GatewayName is the community the gateway serves: admin gateway-name's setting, serve's --gateway-name or DefaultGatewayName.
 	GatewayName string `json:"gateway_name"`
 	// RatePerMinute and RatePerDay are the calls each key may make, as the proxy enforces them:
 	// admin rate-limit's setting, or DefaultPerMinute and DefaultPerDay. The landing page shows them.
@@ -1366,8 +1606,21 @@ type siteView struct {
 	RatePerDay    int `json:"rate_per_day"`
 }
 
-// DefaultGatewayName is the name the pages show for the gateway until admin gateway-name sets another.
+// DefaultGatewayName is the name the pages show for the gateway until serve --gateway-name or admin
+// gateway-name sets another.
 const DefaultGatewayName = "Vancouver Community Gateway"
+
+// SetDefaultName sets the name the pages show while admin gateway-name has set none, as `ct-gateway
+// serve --gateway-name` passes it; "" keeps DefaultGatewayName.
+func (g *Gateway) SetDefaultName(name string) error {
+	if name != "" {
+		if err := checkGatewayName(name); err != nil {
+			return err
+		}
+	}
+	g.defaultName = name
+	return nil
+}
 
 const maxGatewayName = 40 // characters in a gateway name
 
@@ -1389,8 +1642,8 @@ func checkGatewayName(s string) error {
 }
 
 // gatewayNameNow is the name the pages show for the gateway: admin gateway-name's setting, or
-// DefaultGatewayName while it is unset, unreadable or holds a name the checks refuse. It reads the
-// database at most once in capTTL, so a change applies within capTTL.
+// serve's --gateway-name, or DefaultGatewayName (shownGatewayName). It reads the database at most
+// once in capTTL, so a change applies within capTTL.
 func (g *Gateway) gatewayNameNow(ctx context.Context) string {
 	g.nameMu.Lock()
 	defer g.nameMu.Unlock()
@@ -1403,8 +1656,16 @@ func (g *Gateway) gatewayNameNow(ctx context.Context) string {
 		}
 		g.nameSet, g.nameAt = v, now
 	}
-	if g.nameSet != "" && checkGatewayName(g.nameSet) == nil {
-		return g.nameSet
+	return shownGatewayName(g.nameSet, g.defaultName)
+}
+
+// shownGatewayName is the first of these the name checks accept: set, which is admin gateway-name's
+// setting; served, which is serve's --gateway-name; DefaultGatewayName.
+func shownGatewayName(set, served string) string {
+	for _, name := range []string{set, served} {
+		if checkGatewayName(name) == nil {
+			return name
+		}
 	}
 	return DefaultGatewayName
 }
@@ -1434,8 +1695,9 @@ func dayStart(t time.Time) time.Time {
 
 // statsView is /api/stats: counted from the database and the hub, never estimated. Live hardware
 // totals (memory_gb_shared, gpu_cores_shared) come from the cards of boxes online now; enrolled
-// hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Keys are
-// consumer keys issued (today and all time). Calls and tokens count served calls (2xx) and the
+// hardware totals (memory_gb_total, gpu_cores_total) come from every enrolled box. Both count a
+// computer that runs several boxes once (computers). Keys are consumer keys issued (today and all
+// time). Calls and tokens count served calls (2xx) and the
 // tokens their engines reported (prompt plus completion), both today and all time; "today" is
 // since midnight in Vancouver, by when the call arrived. Equivalent tokens (all time), images
 // created and seconds transcribed (all time) sum the media accounting recorded on the same served
@@ -1445,7 +1707,8 @@ func dayStart(t time.Time) time.Time {
 // last minute is the current one, still filling. Test boxes and disabled boxes are left out of
 // every figure.
 type statsView struct {
-	BoxesOnline           int          `json:"boxes_online"`
+	BoxesOnline           int          `json:"boxes_online"` // connected and serving
+	BoxesPaused           int          `json:"boxes_paused"` // connected, and taking no new work
 	BoxesTotal            int          `json:"boxes_total"`
 	BrowserTabsOnline     int          `json:"browser_tabs_online"`
 	BrowserTabsAll        int          `json:"browser_tabs_all"`
@@ -1513,6 +1776,37 @@ func (g *Gateway) statsBody(ctx context.Context) ([]byte, error) {
 	return c.body, nil
 }
 
+// hardwareFigures are the hardware figures the stats add up.
+type hardwareFigures struct{ memoryGB, gpus, vramGB, gpuCores int }
+
+// computers holds the figures of each computer that boxes stand on, so the stats count one that runs
+// several boxes once (ADR 0076). A box whose agent named no computer is one of its own.
+type computers map[string]hardwareFigures
+
+// add counts what b's card reports. Each figure is the largest that any box on the computer reports,
+// so the order of the boxes changes nothing and no box lowers what another one adds.
+func (c computers) add(b store.Box, has hardwareFigures) {
+	id := b.ComputerID
+	if id == "" {
+		id = "box " + b.Name // no id has a space (computerIDRE)
+	}
+	most := c[id]
+	c[id] = hardwareFigures{memoryGB: max(most.memoryGB, has.memoryGB), gpus: max(most.gpus, has.gpus),
+		vramGB: max(most.vramGB, has.vramGB), gpuCores: max(most.gpuCores, has.gpuCores)}
+}
+
+// sum adds the computers up.
+func (c computers) sum() hardwareFigures {
+	var all hardwareFigures
+	for _, has := range c {
+		all.memoryGB += has.memoryGB
+		all.gpus += has.gpus
+		all.vramGB += has.vramGB
+		all.gpuCores += has.gpuCores
+	}
+	return all
+}
+
 func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, error) {
 	v := statsView{Throughput: make([]minuteView, 60)}
 	boxes, err := g.st.ListBoxes(ctx)
@@ -1521,6 +1815,7 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 	}
 	disabled := map[string]bool{}
 	models := map[string]bool{}
+	enrolled, online := computers{}, computers{}
 	for _, b := range boxes {
 		if b.Disabled {
 			disabled[b.Name] = true
@@ -1537,22 +1832,24 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 		}
 		hw := plausibleHardware(c.Hardware)
 		gpus, vramGB := countHardwareGPUs(hw)
-		v.MemoryGBTotal += hw.MemoryGB
-		v.GPUsTotal += gpus
-		v.GPUVRAMGBTotal += vramGB
-		v.GPUCoresTotal += hw.GPUCores
-		if !g.hub.Online(b.Name) {
+		has := hardwareFigures{memoryGB: hw.MemoryGB, gpus: gpus, vramGB: vramGB, gpuCores: hw.GPUCores}
+		enrolled.add(b, has)
+		switch status, _ := g.hub.state(b.Name); status {
+		case statusPaused:
+			v.BoxesPaused++
+			continue
+		case statusOffline:
 			continue
 		}
 		v.BoxesOnline++
-		v.MemoryGBShared += hw.MemoryGB
-		v.GPUsShared += gpus
-		v.GPUVRAMGBShared += vramGB
-		v.GPUCoresShared += hw.GPUCores
+		online.add(b, has)
 		for _, m := range c.Models {
 			models[m.Name] = true
 		}
 	}
+	total, shared := enrolled.sum(), online.sum()
+	v.MemoryGBTotal, v.GPUsTotal, v.GPUVRAMGBTotal, v.GPUCoresTotal = total.memoryGB, total.gpus, total.vramGB, total.gpuCores
+	v.MemoryGBShared, v.GPUsShared, v.GPUVRAMGBShared, v.GPUCoresShared = shared.memoryGB, shared.gpus, shared.vramGB, shared.gpuCores
 	hidden := func(box string) bool { return isTest(box) || disabled[box] }
 	v.ModelsShared = len(models)
 	v.BrowserTabsOnline = g.countOnlineBrowserTabs()
@@ -1738,6 +2035,10 @@ type libraryBadgeView struct {
 	Image     string `json:"image"`
 	Image2x   string `json:"image_2x"`
 	Image4x   string `json:"image_4x"`
+	// LastDay is the last day, in Vancouver, on which a computer that joins receives the badge, as 2026-12-31,
+	// and Over says that the day has passed. Only a badge for the day a computer joined has one.
+	LastDay string `json:"last_day,omitempty"`
+	Over    bool   `json:"over,omitempty"`
 	// Picture is the badge's large picture, set only for a badge with supplied art.
 	Picture *pictureView `json:"picture,omitempty"`
 }
@@ -1764,14 +2065,23 @@ func pictureOf(p *badges.Picture, alt string) *pictureView {
 		Width: p.Width, Height: p.Height, Alt: alt}
 }
 
-// badgeLibrary serves GET /api/badges: every badge in the manifest, in its order. It names no box.
+// badgeLibrary serves GET /api/badges: every badge in the manifest, in its order, a badge for the day a computer
+// joined from its first day on. It names no box.
 func (g *Gateway) badgeLibrary(w http.ResponseWriter, r *http.Request) {
-	all := badges.All()
+	all, now := badges.All(), g.now()
 	out := make([]libraryBadgeView, 0, len(all))
 	for _, b := range all {
-		out = append(out, libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
+		v := libraryBadgeView{ID: b.ID, Label: b.Label, Kind: b.Kind, HowEarned: b.HowEarned,
 			Image: badgeImage(b.ID, ""), Image2x: badgeImage(b.ID, "@2x"), Image4x: badgeImage(b.ID, "@4x"),
-			Picture: pictureOf(b.Picture, b.Label)})
+			Picture: pictureOf(b.Picture, b.Label)}
+		if tellsOfJoining(b) {
+			from, until := joinDays(b.Params)
+			if now.Before(from) {
+				continue
+			}
+			v.LastDay, v.Over = lastDay(until).Format(time.DateOnly), !now.Before(until)
+		}
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

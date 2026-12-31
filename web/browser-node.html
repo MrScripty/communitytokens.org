@@ -1,207 +1,160 @@
-<!DOCTYPE html>
-<html lang="en-CA">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BrowserNode.exe · Community Tokens</title>
-<meta name="description" content="Run a small local WebAssembly or on-device AI model in your browser tab, and optionally lend it as a vouched community compute worker.">
-<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
-<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
-<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
-<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
-<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
-<link rel="stylesheet" href="/style.css">
-<script src="/common.js" defer></script>
-<script type="module" src="/browser-node.js" defer></script>
-<script src="/window-buttons.js" defer></script>
-</head>
-<body>
-<a class="skip" href="#main">Skip to BrowserNode.exe</a>
-<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+<main id="main">
 
-<div class="page">
-
-<header class="window site-head">
-  <div class="titlebar">
-    <p class="title">CommunityTokens.org</p>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize CommunityTokens.org"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close CommunityTokens.org"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <a href="/" aria-label="Community Tokens home">
-      <picture>
-        <source type="image/webp" srcset="/img/logo.webp">
-        <img class="logo" src="/img/logo.png" width="280" height="280" alt="">
-      </picture>
-    </a>
-    <div>
-      <h1 class="wordmark">BrowserNode.exe</h1>
-      <p class="operator">Community Tokens, an initiative under the Economy of Wisdom Foundation</p>
+<!-- A room under the roof, with one computer in it. -->
+<section class="floor attic" aria-labelledby="attic-sign">
+  <div class="desk">
+    <div class="lintel">
+      <h1 class="neon" id="attic-sign">BrowserNode.exe</h1>
+      <img class="panes" src="/img/papers/panes-narrow.webp" width="317" height="66" alt="">
+      <span class="sill" aria-hidden="true"><i class="pc sign-mac" id="bn-pc"></i></span>
+      <img class="pet late" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="">
     </div>
-    <a class="donate-head" href="/donate" aria-label="Donate">
-      <picture>
-        <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
-        <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate">
-      </picture>
-    </a>
-    <nav class="menubar-wrap" aria-label="Pages">
-      <ul class="menubar">
-        <li><a href="/">Home</a></li>
-        <li><a href="/#share-your-computer">Compute provider</a></li>
-        <li><a href="/dashboard">Dashboard</a></li>
-        <li><a href="/messenger">Messenger</a></li>
-        <li><a href="/showcase">Showcase</a></li>
-        <li><a href="/badges">Badges</a></li>
-        <li><a href="/leaderboard">Leaderboard</a></li>
-        <li><a href="/donate">Support</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+    <section class="window node" id="bn-setup-window" aria-labelledby="bn-setup-title">
+      <div class="titlebar"><img src="/img/icons/gpu-chip-24.png" width="24" height="24" alt=""><h2 id="bn-setup-title">BrowserNode.exe<span class="tail"> - Local WebGPU &amp; WebAssembly Worker</span></h2>{{template "buttons" "BrowserNode.exe - Local WebGPU & WebAssembly Worker"}}</div>
+      <div class="window-body">
+        <p class="lede">Load a small AI model into this browser tab and ask it something. It runs on your own device: what you ask stays here, and you need no account.</p>
+        <div class="steps">
 
-<main id="main" class="page-main">
+          <section class="step well" id="bn-load-step" aria-labelledby="bn-load-title">
+            <h3 id="bn-load-title"><b>1.</b> <span>Load a model</span></h3>
+            <p class="visually-hidden">This step is done.</p>
+            <noscript><p class="bad">BrowserNode.exe needs JavaScript.</p></noscript>
+            <p class="picked" id="bn-picked"><b>SmolLM2 360M Instruct</b> <span>A small model. It runs on a phone too.</span></p>
 
-<section id="bn-setup-window" class="window" aria-labelledby="bn-setup-title">
-  <div class="titlebar">
-    <h2 id="bn-setup-title">BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close BrowserNode.exe - Local WebGPU &amp; WebAssembly Worker"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body bn-body">
-    <p class="lede">Run a local AI model right inside this browser tab using WebGPU and WebAssembly. Best in desktop Chrome, Edge or Brave (full WebGPU support for 3B to 9B models); phones and Safari work best with the 360M to 1.7B models or the CPU WebAssembly fallback. Anyone can test locally without a key; sharing your tab to the community pool requires a peer-vouched key or a box owner key so every browser worker stays accountable.</p>
+            <!-- While a model loads this stands in place of the list. -->
+            <div class="wait" id="bn-wait" hidden>
+              <p class="label" id="bn-wait-title"></p>
+              <div class="haul well picture">
+                <img class="pet" src="/img/showcase/cast-robot.webp" width="96" height="84" alt="" loading="lazy">
+                <progress id="bn-bar" max="1" aria-label="How much of this part has loaded"></progress>
+                <i class="pc sign-mac" aria-hidden="true"></i>
+              </div>
+              <dl class="led">
+                <div><dt>Now</dt><dd id="bn-wait-now">–</dd></div>
+                <div><dt>Loaded</dt><dd id="bn-wait-size">–</dd></div>
+                <div><dt>Time</dt><dd id="bn-wait-time">–</dd></div>
+              </dl>
+            </div>
 
-    <dl id="bn-caps" class="bn-caps">
-      <div class="bn-cap"><dt>WebAssembly kernel</dt><dd id="cap-wasm">Checking...</dd></div>
-      <div class="bn-cap"><dt>WebGPU adapter</dt><dd id="cap-webgpu">Checking...</dd></div>
-      <div class="bn-cap"><dt>Browser built-in AI</dt><dd id="cap-builtin">Checking...</dd></div>
-      <div class="bn-cap"><dt>CPU threads</dt><dd id="cap-cores">Checking...</dd></div>
-    </dl>
+            <div class="own-files" id="bn-local-files" hidden>
+              <div class="field"><label for="bn-model-file">Model weights (.bin, llama2.c format)</label><input id="bn-model-file" type="file" accept=".bin"></div>
+              <div class="field"><label for="bn-tok-file">Tokenizer (tokenizer.bin)</label><input id="bn-tok-file" type="file" accept=".bin"></div>
+            </div>
+            <button type="button" class="btn go" id="bn-load" disabled>Load model</button>
+            <div class="says">
+              <p id="bn-load-status" role="status"></p>
+              <p id="bn-load-took"></p>
+              <p class="hint" id="bn-load-note">The first load downloads ~215 MB. The model comes from Hugging Face, and this browser keeps it for the next time while it has room.</p>
+            </div>
+            <details class="fold others" id="bn-others"><summary>Choose another model</summary>
+            <fieldset class="field" id="bn-model">
+              <legend class="label">Model</legend>
+              <!-- What each one downloads was asked for at the addresses that the page uses: browser_node_test.go has the bytes. -->
+              <div class="rows models">
+                <h4 id="bn-fast">Small and quick, for phones too</h4>
+                <ul role="group" aria-labelledby="bn-fast">
+                  <li><label class="row"><input type="radio" name="bn-model" value="SmolLM2-360M-Instruct-q4f16_1-MLC" checked> <b>SmolLM2 360M Instruct</b> <small>WebGPU + WASM · ~376 MB VRAM · <span class="first">~215 MB</span> to download · fastest</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 0.5B Instruct</b> <small>WebGPU + WASM · ~945 MB VRAM · <span class="first">~293 MB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 1.5B Instruct</b> <small>WebGPU + WASM · ~1.6 GB VRAM · <span class="first">~884 MB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="SmolLM2-1.7B-Instruct-q4f16_1-MLC"> <b>SmolLM2 1.7B Instruct</b> <small>WebGPU + WASM · ~1.8 GB VRAM · <span class="first">~974 MB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-3B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 3B Instruct</b> <small>WebGPU + WASM · ~2.5 GB VRAM · <span class="first">~1.8 GB</span> to download</small></label></li>
+                </ul>
+                <h4 id="bn-large">Large, for a strong laptop or desktop</h4>
+                <ul role="group" aria-labelledby="bn-large">
+                  <li><label class="row"><input type="radio" name="bn-model" value="gemma-4-E2B-it-q4f16_1-MLC"> <b>Gemma 4 E2B Instruct</b> <small>WebGPU + WASM · ~3.4 GB VRAM · <span class="first">~2.8 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3.5-4B-q4f16_1-MLC"> <b>Qwen 3.5 4B</b> <small>WebGPU + WASM · ~3.9 GB VRAM · <span class="first">~2.4 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Mistral-7B-Instruct-v0.3-q4f16_1-MLC"> <b>Mistral 7B Instruct v0.3</b> <small>WebGPU + WASM · ~4.6 GB VRAM · <span class="first">~4.1 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Llama-3.1-8B-Instruct-q4f16_1-MLC"> <b>Llama 3.1 8B Instruct</b> <small>WebGPU + WASM · ~5.0 GB VRAM · <span class="first">~4.5 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="DeepSeek-R1-Distill-Llama-8B-q4f16_1-MLC"> <b>DeepSeek-R1 Distill Llama 8B</b> <small>WebGPU + WASM · ~5.0 GB VRAM · <span class="first">~4.5 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-7B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 7B Instruct</b> <small>WebGPU + WASM · ~5.1 GB VRAM · <span class="first">~4.3 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC"> <b>Qwen 2.5 Coder 7B Instruct</b> <small>WebGPU + WASM · ~5.1 GB VRAM · <span class="first">~4.3 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3-8B-q4f16_1-MLC"> <b>Qwen 3 8B</b> <small>WebGPU + WASM · ~5.7 GB VRAM · <span class="first">~4.6 GB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="Qwen3.5-9B-q4f16_1-MLC"> <b>Qwen 3.5 9B</b> <small>WebGPU + WASM · ~6.4 GB VRAM · <span class="first">~5.1 GB</span> to download</small></label></li>
+                </ul>
+                <h4 id="bn-small">Where the browser has no use of the graphics chip</h4>
+                <ul role="group" aria-labelledby="bn-small">
+                  <li><label class="row"><input type="radio" name="bn-model" value="browser-ai"> <b>Browser built-in on-device AI</b> <small>Chrome/Edge, which may download its model first</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="stories15M-wasm"> <b>TinyStories 15M CPU fallback</b> <small>WebAssembly only · <span class="first">~61 MB</span> to download</small></label></li>
+                  <li><label class="row"><input type="radio" name="bn-model" value="local-bin-wasm"> <b>Load local Llama2 .bin + tokenizer.bin from disk</b> <small>CPU WASM</small></label></li>
+                </ul>
+              </div>
+            </fieldset>
+            </details>
+            <p class="hint best">Best in desktop Chrome, Edge or Brave (full WebGPU support for 3B to 9B models); phones and Safari work best with the 360M to 1.7B models or the CPU WebAssembly fallback.</p>
+          </section>
 
-    <div class="bn-panel">
-      <h3>1. Choose and load a local model</h3>
-      <div class="bn-form-row">
-        <label class="bn-field">
-          <span>Model</span>
-          <select id="bn-model">
-            <optgroup label="Phone &amp; fast WebGPU (376 MB - 2.5 GB VRAM)">
-              <option value="SmolLM2-360M-Instruct-q4f16_1-MLC" selected>SmolLM2 360M Instruct (WebGPU + WASM · ~376 MB VRAM · fastest)</option>
-              <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Qwen 2.5 0.5B Instruct (WebGPU + WASM · ~945 MB VRAM)</option>
-              <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Qwen 2.5 1.5B Instruct (WebGPU + WASM · ~1.6 GB VRAM)</option>
-              <option value="SmolLM2-1.7B-Instruct-q4f16_1-MLC">SmolLM2 1.7B Instruct (WebGPU + WASM · ~1.8 GB VRAM)</option>
-              <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">Qwen 2.5 3B Instruct (WebGPU + WASM · ~2.5 GB VRAM)</option>
-            </optgroup>
-            <optgroup label="Laptop &amp; Desktop WebGPU (3.4 - 6.4 GB VRAM)">
-              <option value="gemma-4-E2B-it-q4f16_1-MLC">Gemma 4 E2B Instruct (WebGPU + WASM · ~3.4 GB VRAM)</option>
-              <option value="Qwen3.5-4B-q4f16_1-MLC">Qwen 3.5 4B (WebGPU + WASM · ~3.9 GB VRAM)</option>
-              <option value="Mistral-7B-Instruct-v0.3-q4f16_1-MLC">Mistral 7B Instruct v0.3 (WebGPU + WASM · ~4.6 GB VRAM)</option>
-              <option value="Llama-3.1-8B-Instruct-q4f16_1-MLC">Llama 3.1 8B Instruct (WebGPU + WASM · ~5.0 GB VRAM)</option>
-              <option value="DeepSeek-R1-Distill-Llama-8B-q4f16_1-MLC">DeepSeek-R1 Distill Llama 8B (WebGPU + WASM · ~5.0 GB VRAM)</option>
-              <option value="Qwen2.5-7B-Instruct-q4f16_1-MLC">Qwen 2.5 7B Instruct (WebGPU + WASM · ~5.1 GB VRAM)</option>
-              <option value="Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC">Qwen 2.5 Coder 7B Instruct (WebGPU + WASM · ~5.1 GB VRAM)</option>
-              <option value="Qwen3-8B-q4f16_1-MLC">Qwen 3 8B (WebGPU + WASM · ~5.7 GB VRAM)</option>
-              <option value="Qwen3.5-9B-q4f16_1-MLC">Qwen 3.5 9B (WebGPU + WASM · ~6.4 GB VRAM)</option>
-            </optgroup>
-            <optgroup label="Built-in &amp; CPU WebAssembly fallbacks">
-              <option value="browser-ai">Browser built-in on-device AI (0 MB download, Chrome/Edge)</option>
-              <option value="stories15M-wasm">TinyStories 15M CPU fallback (WebAssembly only · 60 MB)</option>
-              <option value="local-bin-wasm">Load local Llama2 .bin + tokenizer.bin from disk (CPU WASM)</option>
-            </optgroup>
-          </select>
-        </label>
-        <button type="button" id="bn-load" class="button go">Load model</button>
+          <section class="step well" id="bn-test-step" aria-labelledby="bn-test-title">
+            <h3 id="bn-test-title"><b>2.</b> <span>Ask it something</span></h3>
+            <p class="visually-hidden">This step is done.</p>
+            <p class="hint">Your question and its answer stay in this tab. You need no key to try it.</p>
+            <div class="field"><label for="bn-test-prompt">Your question</label><textarea id="bn-test-prompt" rows="2" maxlength="400">In two sentences, explain why community-owned public AI matters.</textarea></div>
+            <button type="button" class="btn" id="bn-test-run" disabled>Run locally</button>
+            <pre class="console out" id="bn-test-out" aria-live="polite">The answer appears here once a model is loaded.</pre>
+          </section>
+
+          <section class="step well" id="bn-share-step" aria-labelledby="bn-share-title">
+            <h3 id="bn-share-title"><b>3.</b> <span>Share this tab, if you like</span></h3>
+            <p class="visually-hidden">This step is done.</p>
+            <p class="hint">Let others use the model in this tab for as long as it stays open.</p>
+            <details class="fold" id="bn-share-how"><summary>How to share it</summary>
+            <p class="hint">To share this tab you need a key that a box owner has vouched for, or a box's owner key. That way somebody stands behind every shared tab. <a href="/#get-an-api-key">Get an API key</a>, then ask someone who runs a box to vouch for it.</p>
+            <div class="field"><label for="bn-share-key">Your vouched key, or a box's owner key</label><input id="bn-share-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_..."></div>
+            <div class="field"><label for="bn-display-name">Tab display name</label><input id="bn-display-name" type="text" maxlength="64" placeholder="For example Spare Laptop Tab"></div>
+            <p class="hint trust">A shared tab is listed as <strong>Vouched browser tab (wasm-tab)</strong>, apart from the boxes and the leaderboard. It answers one call at a time, and it disconnects at once when its key or its vouch is revoked.</p>
+            <div class="acts">
+              <button type="button" class="btn" id="bn-share-start" disabled>Share this tab</button>
+              <button type="button" class="btn" id="bn-share-stop" hidden>Stop sharing</button>
+              <span class="mark off" id="bn-share-pill">LOCAL ONLY</span>
+            </div>
+            <p id="bn-share-status" role="status"></p>
+            <p class="hint" id="bn-endpoint-line" hidden>OpenAI API base: <code id="bn-endpoint" class="well"></code></p>
+            </details>
+          </section>
+
+          <section class="step well" id="bn-log-step" aria-labelledby="bn-log-title">
+            <h3 class="label" id="bn-log-title">Activity in this session (counts and times only)</h3>
+            <ol class="console log" id="bn-log" role="list" tabindex="0" aria-labelledby="bn-log-title"></ol>
+          </section>
+
+          <!-- For whoever wants to know what is under the hood. -->
+          <section class="step well" id="bn-able" aria-labelledby="bn-able-title">
+            <details class="fold"><summary><h3 class="label" id="bn-able-title">What this browser can do</h3></summary>
+            <p class="hint">Run a local AI model right inside this browser tab using WebGPU and WebAssembly.</p>
+            <dl class="caps" id="bn-caps">
+              <div><dt>WebAssembly kernel</dt><dd><span id="cap-wasm">Checking...</span></dd></div>
+              <div><dt>WebGPU adapter</dt><dd><span id="cap-webgpu">Checking...</span></dd></div>
+              <div><dt>Browser built-in AI</dt><dd><span id="cap-builtin">Checking...</span></dd></div>
+              <div><dt>CPU threads</dt><dd><span id="cap-cores">Checking...</span></dd></div>
+            </dl>
+            </details>
+          </section>
+
+        </div>
       </div>
-
-      <div id="bn-local-files" class="bn-local-files" hidden>
-        <label class="bn-field">
-          <span>Model weights (.bin, llama2.c format)</span>
-          <input id="bn-model-file" type="file" accept=".bin">
-        </label>
-        <label class="bn-field">
-          <span>Tokenizer (tokenizer.bin)</span>
-          <input id="bn-tok-file" type="file" accept=".bin">
-        </label>
-      </div>
-
-      <p id="bn-load-status" class="message" role="status"></p>
-    </div>
-
-    <div class="bn-panel">
-      <h3>2. Test locally in this tab (private, key optional)</h3>
-      <div class="bn-form-row">
-        <label class="bn-field bn-grow">
-          <span>Local prompt</span>
-          <input id="bn-test-prompt" type="text" maxlength="400" value="In two sentences, explain why community-owned public AI matters.">
-        </label>
-        <button type="button" id="bn-test-run" class="button" disabled>Run locally</button>
-      </div>
-      <pre id="bn-test-out" class="bn-output" aria-live="polite">Load a model above to generate tokens locally in this browser tab.</pre>
-    </div>
-
-    <div class="bn-panel bn-share-panel">
-      <h3>3. Share this tab as a Vouched Browser Node</h3>
-      <p class="hint">Trust boundary: browser tabs carry the explicit label <strong>Vouched browser tab (wasm-tab)</strong>, stay separate from dedicated boxes and the Founding Heroes leaderboard, serve 1 call at a time, and disconnect at once if the key or peer vouch is revoked.</p>
-      <div class="bn-share-grid">
-        <label class="bn-field">
-          <span>Peer-vouched key or box owner key</span>
-          <input id="bn-share-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ctk_...">
-        </label>
-        <label class="bn-field">
-          <span>Tab display name</span>
-          <input id="bn-display-name" type="text" maxlength="64" placeholder="For example Spare Laptop Tab">
-        </label>
-      </div>
-      <div class="bn-actions">
-        <button type="button" id="bn-share-start" class="button go" disabled>Share this tab</button>
-        <button type="button" id="bn-share-stop" class="button" hidden>Stop sharing</button>
-        <span id="bn-share-pill" class="bn-pill">LOCAL ONLY</span>
-      </div>
-      <p id="bn-share-status" class="message" role="status"></p>
-      <p id="bn-endpoint-line" class="hint" hidden></p>
-      <div class="bn-log-wrap">
-        <p class="label">Session activity (metadata only; prompts stay private)</p>
-        <ol id="bn-log" class="bn-log"></ol>
-      </div>
-    </div>
+    </section>
   </div>
 </section>
 
-<section id="bn-live-window" class="window" aria-labelledby="bn-live-title">
-  <div class="titlebar">
-    <h2 id="bn-live-title">Online Vouched Browser Tabs</h2>
-    <span class="title-buttons">
-      <button type="button" class="tb-min" aria-label="Minimize Online Vouched Browser Tabs"><span></span></button>
-      <button type="button" class="tb-max" aria-label="Maximize Online Vouched Browser Tabs"><span></span></button>
-      <button type="button" class="tb-close" aria-label="Close Online Vouched Browser Tabs"><span></span></button>
-    </span>
-  </div>
-  <div class="window-body">
-    <p id="bn-pool-empty" class="empty">Online vouched browser tabs appear here while their contributors keep BrowserNode.exe open.</p>
-    <div id="bn-pool-list" class="bn-grid"></div>
+<!-- The house from outside: a tab that is shared is a window with its light on. -->
+<section class="floor scene-brick homes" id="bn-live-window" aria-labelledby="bn-live-title">
+  <div class="desk">
+    <div class="lintel"><h2 class="sign" id="bn-live-title">Online Vouched Browser Tabs</h2></div>
+    <p class="win stale" id="bn-pool-stale" role="status" hidden></p>
+    <ul class="lit" id="bn-pool-list" role="list">
+      <li class="dark">
+        <div class="room" aria-hidden="true"><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
+        <div class="room" aria-hidden="true"><img class="pet late" src="/img/figures/computer-mac-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
+        <div class="room" aria-hidden="true"><img class="pet later" src="/img/figures/computer-station-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
+        <div class="room" aria-hidden="true"><img class="pet" src="/img/figures/computer-pc-asleep.webp" width="96" height="84" alt="" loading="lazy"></div>
+        <div class="win plate">
+          <h3>Each shared tab lights up a window of this house.</h3>
+          <p id="bn-pool-empty">A shared tab appears here while somebody keeps BrowserNode.exe open.</p>
+          <p>A computer with a model of its own can be shared too.</p>
+          <div class="acts"><a class="btn" href="#bn-share-step">How to share a tab</a> <a class="btn" href="/#share-your-computer">Share your computer</a></div>
+        </div>
+      </li>
+    </ul>
   </div>
 </section>
 
 </main>
-
-<footer class="window site-foot">
-  <div class="window-body">
-    <picture>
-      <source type="image/webp" srcset="/img/economyofwisdom-logo.webp">
-      <img class="eow" src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo">
-    </picture>
-    <div class="foot-text">
-      <p class="label">An initiative under the Economy of Wisdom Foundation · <a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a></p>
-      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
-      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
-    </div>
-  </div>
-</footer>
-
-</div>
-</body>
-</html>

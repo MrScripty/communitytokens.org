@@ -1,0 +1,2047 @@
+/* The page of one entry, taken from the shelf: its own world above, the counter of the shop below with its
+   box at the left and its plate beside it, who thinks in it, and the back of the box. It goes with showcase.css.
+   The colours, the scenes and the scenery of each entry come from /entries.css, which the gateway writes from
+   entries.json. */
+
+/* --stage is the height of the world, --drop how far the box stands below it, --column the room of the box,
+   and --middle the middle of what the box leaves free. */
+.entry {
+  --stage: 27rem;
+  --drop: 140px;
+  --column: 25rem;
+  --middle: calc((100vw + var(--side) + var(--column)) / 2);
+  --box-h: calc(var(--art-h) + var(--strip-h));
+  background: #071048;
+}
+
+/* ---- Its own world ---- */
+
+.entry main > article {
+  position: relative;
+}
+
+.stage {
+  position: relative;
+  height: var(--stage);
+  overflow: clip;
+  background: #0a0c28;
+}
+
+.scene {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+
+.scene:only-child,
+.entry:has([name="scene"][value="1"]:checked) .scene:nth-child(1),
+.entry:has([name="scene"][value="2"]:checked) .scene:nth-child(2),
+.entry:has([name="scene"][value="3"]:checked) .scene:nth-child(3),
+.entry:has([name="scene"][value="4"]:checked) .scene:nth-child(4),
+.entry:has([name="scene"][value="5"]:checked) .scene:nth-child(5) {
+  display: block;
+}
+
+.stage .sky {
+  background-position: 50% calc(100% + 210px);
+}
+
+[data-entry="project-picket"] .stage {
+  background: #0b2b2e;
+}
+
+[data-entry="wisdom-orb"] .stage {
+  background: #03040f;
+}
+
+/* A scene in its own pixels, --s of the page's to one. --centre is the column to keep in view and --ground
+   the row that figures stand on. */
+.reel {
+  --s: 3;
+  --shown: calc(var(--w) * 1px * var(--s));
+  position: absolute;
+  left: clamp(100% - var(--shown), var(--middle) - var(--centre) * 1px * var(--s), 0px);
+  top: min(0px, 100% - 10px - var(--ground) * 1px * var(--s));
+  width: var(--shown);
+  height: calc(var(--h) * 1px * var(--s));
+  background: 0 0 / var(--shown) auto no-repeat;
+  image-rendering: pixelated;
+}
+
+.reel.tiles {
+  left: calc(var(--middle) - (var(--centre) + var(--w)) * 1px * var(--s));
+  width: calc(var(--shown) * 3);
+  background-repeat: repeat-x;
+}
+
+.reel.fades {
+  left: calc(var(--middle) - var(--centre) * 1px * var(--s));
+  -webkit-mask: linear-gradient(90deg, transparent, #000 12% 88%, transparent);
+  mask: linear-gradient(90deg, transparent, #000 12% 88%, transparent);
+}
+
+.stage .tiles {
+  --s: 5;
+}
+
+/* Another maker's entry has no world of its own here, so the light of its cover fills the place. */
+.backdrop {
+  position: absolute;
+  left: -10%;
+  top: -30%;
+  width: 120%;
+  max-width: none;
+  height: 160%;
+  object-fit: cover;
+  image-rendering: auto;
+  filter: blur(52px) saturate(1.3) brightness(0.6);
+}
+
+.sent .stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--checker);
+  opacity: 0.35;
+}
+
+.crumbs {
+  position: absolute;
+  left: var(--side);
+  top: 1.2rem;
+  z-index: 2;
+}
+
+.crumbs .btn {
+  min-height: 2.75rem;
+  padding: 0.2rem 1rem 0.3rem;
+  font-size: 1.125rem;
+}
+
+.crumbs .btn::before {
+  content: "";
+  width: 0;
+  border: 7px solid transparent;
+  border-right-color: #000;
+  border-left: 0;
+}
+
+/* ---- The counter, the box and the plate ---- */
+
+.shopfloor {
+  position: relative;
+  display: flow-root;
+  overflow-x: clip;
+  background: linear-gradient(rgb(2 4 30 / 0.5), rgb(2 4 30 / 0.5)), #0b1a70 url("/img/showcase/wall.webp") 50% 0;
+  image-rendering: pixelated;
+}
+
+.shopfloor > * {
+  image-rendering: auto;
+}
+
+.counter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--drop) - 40px);
+  height: 76px;
+  background: url("/img/showcase/board.webp") 50% 0 / 640px 76px;
+  image-rendering: pixelated;
+  box-shadow: 0 10px 0 rgb(2 4 28 / 0.55), 0 22px 0 rgb(2 4 28 / 0.25);
+}
+
+.pick {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: var(--column) minmax(0, 1fr);
+  gap: 0 1.5rem;
+  align-items: start;
+  margin-top: calc(var(--drop) - var(--box-h));
+}
+
+.pick .box {
+  margin: 0 0 0 48px;
+}
+
+.plate {
+  grid-column: 2;
+  margin-top: calc(var(--box-h) - var(--drop));
+}
+
+.plate .in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem 2rem;
+  align-items: center;
+  padding: 1.2rem 1.6rem 1.35rem;
+}
+
+.plate h1 {
+  font-size: 2.75rem;
+}
+
+/* What a maker typed breaks inside its place, a word of sixty letters too. */
+.plate h1,
+.plate .say,
+.plate .bar bdi,
+.words p {
+  overflow-wrap: anywhere;
+}
+
+/* Of the taskbar's buttons, the one with the game's name gives way. */
+.entry .task .parts .btn:not([href="#top"]) {
+  flex-shrink: 0;
+}
+
+/* An entry that tells of no cast and no computers has no such part to go to. */
+.entry:not(:has(#inside)) .task [href="#inside"] {
+  display: none;
+}
+
+.plate h1 img {
+  max-width: none;
+}
+
+.plate .say {
+  grid-column: 1 / -1;
+  max-width: 50rem;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+.plate .acts {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.5rem;
+  min-width: 14rem;
+  margin: 0;
+}
+
+.plate .acts p {
+  font: 1.3rem/1.15 var(--term);
+  text-align: center;
+}
+
+.plate .acts [data-play-here] {
+  min-height: 2.75rem;
+  padding-block: 0.2rem 0.3rem;
+  font-size: 1.125rem;
+}
+
+.traits {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+}
+
+.traits div {
+  padding: 0.55rem 0.9rem 0.6rem;
+}
+
+.traits div + div {
+  border-left: 2px solid #808080;
+  box-shadow: inset 2px 0 0 #fff;
+}
+
+.traits dt {
+  font: 1.25rem/1 var(--term);
+  color: #262626;
+}
+
+.traits dd {
+  margin-top: 0.25rem;
+  font: 700 1rem/1.35 var(--body);
+  text-wrap: balance;
+}
+
+.warn {
+  grid-column: 1 / -1;
+  padding: 0.7rem 1rem 0.75rem;
+  background: var(--paper);
+  color: #000;
+  border: 2px solid;
+  border-color: var(--sunk);
+  box-shadow: var(--well);
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+/* A maker's title may have sixty letters, and Play keeps its place beside it. */
+.sent .plate h1.long {
+  font-size: 2rem;
+  line-height: 1.12;
+}
+
+.sent .plate .acts {
+  width: 15rem;
+}
+
+/* the name of the site beside Play, whole however long it is */
+.plate .site b {
+  font-weight: 400;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+
+/* The way to the entry's premiere */
+.to-premiere {
+  grid-column: 1 / -1;
+}
+
+.to-premiere .btn {
+  min-height: 2.75rem;
+}
+
+/* The links beside the main one, each with the name of the site that it opens */
+.extras {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem 1.2rem;
+}
+
+.extras li {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.extras .btn {
+  justify-self: start;
+  min-height: 2.75rem;
+}
+
+.extras .site {
+  font: 1.25rem/1.1 var(--term);
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+
+/* some of the cast stand along the top of the plate */
+.passers {
+  position: absolute;
+  right: 1.5rem;
+  bottom: calc(100% - 3px);
+  display: flex;
+  gap: 1.5rem;
+}
+
+.passers .pet {
+  margin: 0 -14px;
+}
+
+.clockset {
+  position: absolute;
+  z-index: 3;
+  right: var(--edge);
+  top: calc(var(--box-h) - var(--drop) - var(--stage) + 1.2rem);
+  padding: 0.4rem 0.5rem 0.5rem;
+  background: var(--grey);
+  color: #000;
+  border: 3px solid;
+  border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-raised.svg") 3;
+  box-shadow: 0 0 0 1px #05061a;
+}
+
+.clockset fieldset {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.clockset legend {
+  float: left;
+  padding: 0 0 0 0.3rem;
+  font: 1.3rem/1 var(--term);
+  white-space: nowrap;
+}
+
+.clockset .set {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.clockset label {
+  position: relative;
+}
+
+.clockset input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.clockset span {
+  display: grid;
+  place-items: center;
+  min-height: 2.2rem;
+  padding: 0 0.75rem 0.1rem;
+  border: 2px solid;
+  border-color: #fff #404040 #404040 #fff;
+  border-image: url("/img/edge-thin.svg") 2;
+  font: 500 1.0625rem/1 var(--pixel);
+  white-space: nowrap;
+}
+
+.clockset label:hover span {
+  background: var(--light);
+}
+
+.clockset input:checked + span {
+  background: #fff;
+  border-color: #404040 #fff #fff #404040;
+  border-image-source: url("/img/edge-thin-down.svg");
+}
+
+.clockset input:focus-visible + span {
+  outline: 3px solid #000;
+  box-shadow: 0 0 0 6px var(--lime);
+}
+
+/* In Solnechnogorsk the church stands clear between the box and the choice of hours, --church from the box. The
+   figures stand on a snowdrift of their own, since the town behind it has their colours. */
+[data-entry="solnechnogorsk-pixels"] .stage {
+  --s: 2;
+  --church: 170px;
+  --down: 210px;
+  --at: calc(var(--side) + var(--column) + var(--church));
+}
+
+[data-entry="solnechnogorsk-pixels"] .stage .sky {
+  background-position: calc(var(--at) - 490px * var(--s)) calc(100% + var(--down));
+}
+
+[data-entry="solnechnogorsk-pixels"] .sky::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--at) - 470px * var(--s));
+  width: calc(1200px * var(--s));
+  height: calc(60px * var(--s));
+  background-size: 100% 100%;
+  image-rendering: pixelated;
+}
+
+[data-scene="solnechnogorsk-pixels-1"]::after {
+  background-image: url("/img/showcase/solnechnogorsk-drift-day.webp");
+}
+
+[data-scene="solnechnogorsk-pixels-2"]::after {
+  background-image: url("/img/showcase/solnechnogorsk-drift-evening.webp");
+}
+
+[data-scene="solnechnogorsk-pixels-3"]::after {
+  background-image: url("/img/showcase/solnechnogorsk-drift-night.webp");
+}
+
+[data-entry="solnechnogorsk-pixels"] .passers {
+  gap: 0;
+}
+
+[data-entry="solnechnogorsk-pixels"] .passers .pet {
+  margin: 0 -34px;
+}
+
+/* The game, played in the page */
+.arcade {
+  padding-top: 3rem;
+}
+
+.arcade:has(> [hidden]) {
+  display: none;
+}
+
+.screen {
+  flex: 1;
+  min-height: 0;
+  background: #000;
+}
+
+.screen iframe {
+  display: block;
+  width: 100%;
+  height: min(80vh, 48rem);
+  border: 0;
+}
+
+.window.is-max .screen iframe {
+  height: 100%;
+}
+
+/* ---- Who thinks, and with which computer ---- */
+
+.inside {
+  position: relative;
+  padding-top: 4.5rem;
+}
+
+.inside-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem 2.5rem;
+  margin-bottom: 1.75rem;
+}
+
+.inside-head h2 {
+  font-size: clamp(2.25rem, 4.2vw, 3.6rem);
+  text-shadow: 4px 4px 0 #02041c;
+}
+
+.inside-head div p {
+  max-width: 44rem;
+  margin-top: 0.8rem;
+  font-size: 1.0625rem;
+}
+
+.casts {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 1.5rem;
+}
+
+.wide-1 {
+  grid-column: span 1;
+}
+
+.wide-2 {
+  grid-column: span 2;
+}
+
+.wide-3 {
+  grid-column: span 3;
+}
+
+.wide-4 {
+  grid-column: span 4;
+}
+
+.wide-5 {
+  grid-column: span 5;
+}
+
+.wide-6 {
+  grid-column: span 6;
+}
+
+.wide-7 {
+  grid-column: span 7;
+}
+
+.wide-8 {
+  grid-column: span 8;
+}
+
+.cast .bar {
+  min-height: 3.4rem;
+}
+
+.cast .bar .sign-mac {
+  width: 44px;
+}
+
+.cast .bar .sign-station {
+  width: 68px;
+}
+
+.cast .bar small {
+  display: block;
+  font: 1.25rem/1 var(--term);
+}
+
+/* The place behind the figures comes from their own game, and the band under it holds the names. --g is the
+   height of that ground, --name the width of a name, --in what the figure's empty margins let names share. */
+.planks {
+  --g: 10.6rem;
+  --name: 138px;
+  --in: -27px;
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  padding: 0 0.4rem 0.9rem;
+  color: #fff;
+  background: linear-gradient(#070a2c, #070a2c) 0 var(--g) / 100% 100% no-repeat, var(--floor) 50% calc(var(--g) - 212px) / auto 212px repeat-x #0a0c28;
+  image-rendering: pixelated;
+}
+
+.who {
+  width: var(--name);
+  text-align: center;
+  font: 1.3rem/1.1 var(--term);
+  color: #cfd6ff;
+}
+
+.who b {
+  display: block;
+  margin-bottom: 0.1rem;
+  color: #fff;
+  font: 700 1rem/1.25 var(--title);
+  white-space: nowrap;
+}
+
+.who span {
+  display: block;
+}
+
+.who .pet {
+  margin: calc(var(--g) - 12px - 84px * var(--k)) 0 calc(0.85rem + 6px) var(--in);
+}
+
+[data-entry="battlehorn"] .planks {
+  --name: 112px;
+  --in: -40px;
+}
+
+/* one or two in a window: the next whole size */
+:is([data-entry="bear-bunny-lizard"], [data-entry="box-fighters"], [data-entry="project-picket"]) .planks {
+  --g: 15.5rem;
+  --name: 224px;
+  --in: -32px;
+  background-position: 0 var(--g), 50% calc(var(--g) - 318px);
+  background-size: 100% 100%, auto 318px;
+}
+
+:is([data-entry="bear-bunny-lizard"], [data-entry="box-fighters"], [data-entry="project-picket"]) .who .pet {
+  --k: 3;
+}
+
+[data-entry="bear-bunny-lizard"] .who b {
+  white-space: normal;
+}
+
+[data-entry="bear-bunny-lizard"] .planks {
+  background-position: 0 var(--g), 12% calc(var(--g) - 318px);
+}
+
+[data-entry="solnechnogorsk-pixels"] .planks {
+  --name: 116px;
+  --in: -38px;
+}
+
+[data-entry="solnechnogorsk-pixels"] .n8 .planks {
+  --name: 138px;
+  --in: -27px;
+}
+
+[data-entry="solnechnogorsk-pixels"] .n3 .planks {
+  --name: 94px;
+  --in: -49px;
+}
+
+/* The kinds of computers that shared a model that day, where any free one may answer */
+.kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.4rem 1.25rem;
+  margin-top: 1.5rem;
+}
+
+.kinds ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.5rem;
+  color: #cfd6ff;
+  font: 1.3rem/1.2 var(--term);
+}
+
+/* The way a question goes, for an app without a cast */
+.way {
+  grid-column: 1 / -1;
+}
+
+.way .in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 21rem;
+}
+
+.way ol {
+  display: grid;
+  grid-template-columns: auto 1fr auto 1fr auto;
+  align-items: center;
+  padding: 1.75rem 2rem 1.5rem;
+  background: #04051a;
+  color: #fff;
+}
+
+.way li {
+  display: grid;
+  justify-items: center;
+  align-content: end;
+  gap: 0.9rem;
+  min-height: 11.5rem;
+  text-align: center;
+}
+
+.way li b {
+  max-width: 9rem;
+  font: 700 1rem/1.25 var(--title);
+}
+
+.way .cable {
+  min-height: 0;
+  height: 4px;
+  margin: 0 0.6rem 2rem;
+  background: repeating-linear-gradient(90deg, var(--lime) 0 12px, transparent 12px 20px);
+  background-size: 20px 4px;
+}
+
+.way .pc {
+  width: 104px;
+  height: 96px;
+}
+
+.way .pet {
+  margin: -1rem -0.75rem -0.4rem;
+}
+
+.talk {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 120px;
+  height: 72px;
+  margin-bottom: 14px;
+  background: #fff;
+  border: 4px solid #1a1a4a;
+  box-shadow: 0 0 0 4px #fff;
+}
+
+.talk::after {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 100%;
+  width: 20px;
+  height: 20px;
+  margin-top: 4px;
+  background: linear-gradient(135deg, #fff 50%, transparent 50%);
+}
+
+.talk i {
+  width: 12px;
+  height: 12px;
+  background: #1a1a4a;
+}
+
+.way .why {
+  display: flex;
+  align-items: center;
+  padding: 1.5rem;
+  background: var(--paper);
+  border-left: 2px solid #404040;
+  font-size: 1.0625rem;
+}
+
+/* ---- The back of the box, on a shelf of its own ---- */
+
+.backroom {
+  position: relative;
+  padding-top: 7rem;
+}
+
+.backroom::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 1rem;
+  width: 1680px;
+  height: 1280px;
+  margin-left: -840px;
+  background: url("/img/showcase/spot.webp") 50% 0 / 156px 60px no-repeat, url("/img/showcase/pool-wide.webp") 0 40px / 1680px 1280px no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.big-box {
+  --depth: 6.5rem;
+  --slant: 2.25rem;
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: var(--depth) minmax(0, 1fr);
+  margin-top: var(--slant);
+}
+
+.big-lid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: var(--slant);
+  background: linear-gradient(rgb(255 225 170 / 0.4), rgb(255 225 170 / 0.4)), var(--side-colour, #223);
+  clip-path: polygon(0 0, calc(100% - var(--depth)) 0, 100% 100%, var(--depth) 100%);
+}
+
+/* the pages of a book, and the ribs of a tape */
+.as-book .big-lid {
+  background: linear-gradient(var(--side-colour) 0 4px, transparent 4px calc(100% - 4px), var(--side-colour) 0), repeating-linear-gradient(#f6ecd2 0 3px, #cbb888 3px 5px);
+}
+
+.as-tape .big-lid {
+  background: repeating-linear-gradient(90deg, #34343f 0 12px, #1b1b23 12px 18px);
+}
+
+.big-spine {
+  position: relative;
+  margin-top: calc(-1 * var(--slant));
+  background: linear-gradient(90deg, rgb(0 0 20 / 0.5), rgb(0 0 20 / 0.2)), var(--side-colour, #223);
+  clip-path: polygon(0 0, 100% var(--slant), 100% 100%, 0 calc(100% - var(--slant)));
+}
+
+.big-spine b {
+  position: absolute;
+  left: 50%;
+  top: 6rem;
+  translate: -50% 0;
+  writing-mode: vertical-rl;
+  font: 600 3.25rem/1 var(--pixel);
+  color: var(--ink, #fff);
+  white-space: nowrap;
+}
+
+/* The back of a maker's box is lower, since it has no pictures, and the name may be long. */
+.big-spine b[dir] {
+  top: 4.5rem;
+  max-height: calc(100% - 4.5rem - 64px - 1.5rem);
+  font-size: 2.25rem;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.big-spine .lime {
+  position: absolute;
+  inset: auto 0 0;
+  height: 64px;
+  transform: skewY(19deg);
+  transform-origin: 100% 100%;
+  filter: brightness(0.8);
+}
+
+.back {
+  min-width: 0;
+  padding: 2.75rem 3.25rem 0;
+  background: radial-gradient(color-mix(in srgb, var(--side-colour, #223) 70%, #8b97ff) 1.5px, transparent 1.6px) 0 0 / 10px 10px, color-mix(in srgb, var(--side-colour, #223) 42%, #07081f);
+  box-shadow: inset 3px 3px 0 rgb(255 255 255 / 0.35), inset -3px 0 0 rgb(0 0 0 / 0.5);
+}
+
+.back > h2 {
+  max-width: 24ch;
+  font-size: clamp(2.4rem, 4.4vw, 3.9rem);
+  text-shadow: 4px 4px 0 #05051a;
+}
+
+/* One large picture and two beside it, with the same edges above and below. A tall first picture makes a
+   narrow column. */
+.shots {
+  display: grid;
+  grid-template: "one two" auto "one three" auto / minmax(0, 7fr) minmax(0, 5fr);
+  gap: 16px;
+  margin-top: 2rem;
+}
+
+.shots figure {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--night);
+  border: 4px solid #fff;
+  box-shadow: 6px 6px 0 rgb(0 0 0 / 0.5);
+}
+
+.shots figure:nth-child(1) {
+  grid-area: one;
+}
+
+.shots figure:nth-child(2) {
+  grid-area: two;
+}
+
+.shots figure:nth-child(3) {
+  grid-area: three;
+}
+
+.shot {
+  position: relative;
+  flex: 1 0 12rem;
+  overflow: hidden;
+  background: #101615;
+}
+
+.shot .reel {
+  --middle: 50%;
+}
+
+/* --wide is the width at which a picture shows, and --at-x and --at-y are the part of it to keep, as in
+   background-position. */
+.shot img {
+  position: absolute;
+  left: var(--at-x, 50%);
+  top: var(--at-y, 50%);
+  width: var(--wide, 100%);
+  max-width: none;
+  min-height: var(--least, 100%);
+  object-fit: cover;
+  translate: calc(-1 * var(--at-x, 50%)) calc(-1 * var(--at-y, 50%));
+}
+
+.shots figcaption {
+  min-height: 3.9rem;
+  padding: 0.55rem 0.8rem 0.6rem;
+  border-top: 4px solid #fff;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.shots figure:first-child figcaption {
+  min-height: 0;
+}
+
+.shots figcaption b {
+  margin-right: 0.35rem;
+  color: #ffd84a;
+  font-family: var(--title);
+}
+
+.shots.tall {
+  grid-template-columns: 24.5rem minmax(0, 1fr);
+}
+
+.tall figure:first-child .shot {
+  --wide: auto;
+  flex: none;
+  height: 507px;
+}
+
+.shots:has(figure:only-child) {
+  grid-template: "one" auto / minmax(0, 1fr);
+}
+
+figure:only-child .shot {
+  flex-basis: 22rem;
+  background-color: #03040f;
+}
+
+figure:only-child .reel {
+  top: calc(50% - 88px * var(--s));
+}
+
+[data-entry="vancouver-pixels"] figure:nth-child(2) .shot {
+  --wide: 780px;
+  --at-y: 60%;
+}
+
+[data-entry="vancouver-pixels"] figure:nth-child(3) .shot {
+  --wide: 672px;
+  --at-y: 66%;
+}
+
+[data-entry="box-fighters"] figure:first-child .reel {
+  --s: 4;
+}
+
+[data-entry="bear-bunny-lizard"] figure:nth-child(1) .shot {
+  --wide: 1280px;
+  --at-x: 100%;
+  --at-y: 82%;
+}
+
+[data-entry="bear-bunny-lizard"] figure:nth-child(2) .shot {
+  --wide: 640px;
+  --at-x: 0%;
+  --at-y: 92%;
+}
+
+[data-entry="bear-bunny-lizard"] figure:nth-child(3) .shot {
+  --wide: 960px;
+  --at-x: 100%;
+  --at-y: 85%;
+}
+
+[data-entry="battlehorn"] .shot .reel {
+  --s: 2;
+  --centre: 412;
+}
+
+[data-entry="battlehorn"] figure:nth-child(2) .shot {
+  --wide: 680px;
+  --at-x: 20%;
+  --at-y: 70%;
+}
+
+[data-entry="project-picket"] figure:nth-child(1) .shot {
+  --wide: 1100px;
+  --at-y: 100%;
+}
+
+[data-entry="project-picket"] figure:nth-child(2) .shot {
+  --wide: 810px;
+  --at-x: 5%;
+  --at-y: 10%;
+}
+
+[data-entry="project-picket"] figure:nth-child(3) .shot {
+  --wide: 700px;
+  --at-y: 55%;
+}
+
+:is([data-entry="battlehorn"], [data-entry="project-picket"]) .shot img {
+  image-rendering: auto;
+}
+
+.words {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 17rem;
+  gap: 2rem clamp(1.75rem, 3vw, 3.25rem);
+  margin-top: 2.5rem;
+}
+
+.words h3 {
+  margin-bottom: 0.7rem;
+  font-size: 1.75rem;
+  color: #ffd84a;
+}
+
+.words p + p {
+  margin-top: 1rem;
+}
+
+.needs {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.needs > div {
+  min-width: 0;
+  padding: 0.9rem 1rem 1rem;
+  background: #fff;
+  color: #000;
+  border: 3px solid #000;
+  box-shadow: 0 0 0 3px #fff;
+}
+
+.sent .words {
+  grid-template-columns: minmax(0, 1fr) 19rem;
+}
+
+/* The line breaks of a maker's text stay. */
+.sent .words > div:not(.needs) p {
+  white-space: pre-line;
+}
+
+.sent .needs:only-child {
+  grid-column: 1 / -1;
+  grid-template-columns: 1fr 1fr;
+}
+
+.needs h3 {
+  margin-bottom: 0.4rem;
+  color: #000;
+  font: 700 1.0625rem/1.2 var(--title);
+}
+
+.needs p {
+  font-size: 1rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.needs p + p {
+  margin-top: 0.5rem;
+}
+
+.needs .signs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.needs .pc {
+  width: 39px;
+  height: 30px;
+}
+
+.back > .lime {
+  height: 64px;
+  margin: 2.75rem -3.25rem 0;
+  gap: 0.9rem;
+  font-size: 1.875rem;
+}
+
+.back > .lime .pc {
+  width: 52px;
+  height: 40px;
+}
+
+.back > .no-strip {
+  height: 2.75rem;
+}
+
+.deck {
+  position: relative;
+  z-index: 1;
+  height: 92px;
+  margin-top: -26px;
+  background: url("/img/showcase/board.webp") 50% 0 / 774px 92px;
+  image-rendering: pixelated;
+  box-shadow: 0 10px 0 rgb(2 4 28 / 0.55), 0 22px 0 rgb(2 4 28 / 0.25);
+}
+
+.deck.lit-green::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -30px;
+  width: min(100%, 1500px);
+  height: 150px;
+  translate: -50% 0;
+  background: url("/img/showcase/strip-glow.webp") 0 0 / 100% 100%;
+}
+
+/* ---- More boxes ---- */
+
+.more-boxes {
+  --box-w: 240px;
+  --art-h: 300px;
+  --strip-h: 30px;
+  --box-d: 66px;
+  --above: 72px;
+  position: relative;
+  padding: 6.5rem 0 3rem;
+}
+
+.more-boxes .sign {
+  --chain: 60px;
+}
+
+.more-boxes .shelf {
+  --cols: 4;
+}
+
+.more-boxes .slot {
+  padding-bottom: 36px;
+  padding-left: 14px;
+}
+
+.more-boxes .slot::before {
+  width: 480px;
+  margin-left: -233px;
+  background-size: 78px 30px, 480px 396px;
+}
+
+.more-boxes .spine b {
+  top: 14px;
+  font-size: 26px;
+}
+
+.more-boxes .tag {
+  width: calc(100% - 34px);
+  padding: 14px 13px 20px 14px;
+}
+
+.more-boxes .tag h3 {
+  font-size: 1.3125rem;
+}
+
+.more-boxes .tag .btn {
+  padding: 4px 11px 6px;
+}
+
+/* A name that takes the whole line has its button in a line of its own, clear of who plays. */
+@media (min-width: 701px) and (max-width: 1439px) {
+  .more-boxes .slot[data-entry="solnechnogorsk-pixels"] .tag .btn {
+    grid-area: 4 / 1 / auto / -1;
+    justify-self: start;
+    margin-top: 0.4rem;
+  }
+}
+
+/* "Vancouver" stands whole beside Watch, the widest of the buttons. */
+@media (max-width: 1439px) {
+  .more-boxes .tag h3 {
+    font-size: 1.125rem;
+  }
+
+  .more-boxes .tag h3 a {
+    display: inline-block;
+    min-height: 24px;
+  }
+}
+
+/* A name of 14 letters takes the whole width of its card, as on the narrower shelves, and Play stands under it. */
+@media (min-width: 701px) {
+  .more-boxes [data-entry="solnechnogorsk-pixels"] .tag h3 {
+    grid-column: 1 / -1;
+  }
+
+  .more-boxes [data-entry="solnechnogorsk-pixels"] .tag .btn {
+    grid-area: 3 / 2;
+  }
+
+  .more-boxes [data-entry="solnechnogorsk-pixels"] .tag p {
+    grid-row: 2;
+  }
+
+  .more-boxes [data-entry="solnechnogorsk-pixels"] .tag .on {
+    grid-area: 3 / 1;
+    align-self: center;
+    margin: 0;
+  }
+}
+
+.more-boxes .cover .lime {
+  gap: 0.3rem;
+  padding: 0 0.2rem 0.1rem;
+  font-size: 1.1875rem;
+}
+
+.more-boxes .cover .lime .pc,
+.more-boxes .prop {
+  display: none;
+}
+
+.report {
+  margin-top: 1.5rem;
+  font-size: 1rem;
+  text-align: center;
+}
+
+.report a {
+  display: inline-block;
+  padding: 1px 0;
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1291px) and (min-height: 1000px) {
+  .entry {
+    --stage: 33rem;
+  }
+}
+
+@media (min-width: 1601px) {
+  .stage .reel {
+    --s: 4;
+  }
+
+  .stage .tiles {
+    --s: 6;
+  }
+
+  .stage .sky {
+    background-size: 2880px 1620px;
+    background-position: 50% calc(100% + 420px);
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .stage {
+    --s: 3;
+    --church: 215px;
+    --down: 504px;
+  }
+}
+
+@media (min-width: 1601px) and (min-height: 1000px) {
+  .entry {
+    --stage: 36rem;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .stage {
+    --down: 420px;
+  }
+}
+
+@media (max-width: 1360px) {
+  .more-boxes .shelf {
+    --cols: 3;
+  }
+
+  .more-boxes .slot:nth-child(4) {
+    display: none;
+  }
+}
+
+@media (max-width: 1290px) {
+  .entry {
+    --stage: 20.5rem;
+    --drop: 100px;
+    --column: 17.5rem;
+  }
+
+  .stage .reel {
+    --s: 2;
+  }
+
+  .stage .tiles {
+    --s: 4;
+  }
+
+  [data-entry="box-fighters"] .stage .tiles {
+    --s: 3;
+  }
+
+  [data-entry="battlehorn"] h1 img {
+    width: 290px;
+    height: 54px;
+  }
+
+  .pick .box {
+    margin-left: 34px;
+  }
+
+  .plate .in {
+    gap: 0.9rem 1.2rem;
+    padding: 1rem 1.2rem 1.2rem;
+  }
+
+  .plate .acts {
+    min-width: 12rem;
+  }
+
+  .clockset span {
+    padding: 0 0.55rem 0.1rem;
+  }
+
+  .passers {
+    right: 0.5rem;
+    gap: 0.5rem;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .stage {
+    --down: 368px;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .passers .pet {
+    margin: 0 -38px;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .passers .pet:nth-child(n + 4) {
+    display: none;
+  }
+}
+
+/* The windows of the cast get wider before their figures fall into a second row. */
+@media (max-width: 1439px) {
+  .casts {
+    gap: 1.25rem;
+  }
+
+  .cast {
+    grid-column: span 4;
+  }
+
+  :is([data-entry="vancouver-pixels"], [data-entry="project-picket"], [data-entry="solnechnogorsk-pixels"]) .cast:nth-child(1),
+  [data-entry="solnechnogorsk-pixels"] .cast:nth-child(2),
+  [data-entry="battlehorn"] .cast {
+    grid-column: 1 / -1;
+  }
+
+  [data-entry="vancouver-pixels"] .cast:nth-child(2),
+  [data-entry="solnechnogorsk-pixels"] .cast:nth-child(4) {
+    grid-column: span 3;
+  }
+
+  [data-entry="vancouver-pixels"] .cast:nth-child(3),
+  [data-entry="solnechnogorsk-pixels"] .cast:nth-child(3) {
+    grid-column: span 5;
+  }
+
+  [data-entry="bear-bunny-lizard"] .cast:nth-child(3),
+  [data-entry="project-picket"] .cast:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .n8 .planks {
+    --name: 112px;
+    --in: -40px;
+  }
+
+  [data-entry="vancouver-pixels"] .planks {
+    --name: 128px;
+    --in: -32px;
+  }
+
+  [data-entry="vancouver-pixels"] .who b {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 1290px) {
+  .way .in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .way .why {
+    padding: 1rem 1.25rem;
+    border-width: 2px 0 0;
+    border-top: 2px solid #404040;
+  }
+
+  .big-box {
+    --depth: 4rem;
+  }
+
+  .big-spine b {
+    font-size: 2.25rem;
+  }
+
+  .big-spine .lime {
+    transform: skewY(29deg);
+  }
+
+  .back {
+    padding: 2.2rem 2.2rem 0;
+  }
+
+  .back > .lime {
+    margin-inline: -2.2rem;
+  }
+
+  .shots.tall {
+    grid-template-columns: 21rem minmax(0, 1fr);
+  }
+
+  .words {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .needs {
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .sent .words {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Eight figures in two rows of four, each row --row high with the ground of the town under it */
+@media (min-width: 701px) and (max-width: 1023px) {
+  [data-entry="solnechnogorsk-pixels"] .n8 .planks {
+    --row: 14.75rem;
+    --name: auto;
+    --in: calc(50% - 96px);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: var(--row);
+    padding: 0;
+    background: linear-gradient(transparent var(--g), #070a2c var(--g)) 0 0 / 100% var(--row) repeat-y, var(--floor) 50% calc(var(--g) - 212px) / auto 212px repeat-x, var(--floor) 50% calc(var(--row) + var(--g) - 212px) / auto 212px repeat-x #0a0c28;
+  }
+}
+
+@media (max-width: 960px) {
+  [data-entry="vancouver-pixels"] .planks {
+    --name: 100px;
+    --in: -46px;
+  }
+
+  .more-boxes .shelf {
+    --cols: 2;
+  }
+
+  .more-boxes .slot:nth-child(4) {
+    display: flex;
+  }
+}
+
+/* three and four figures in one row on the narrowest screen that has the cards beside each other */
+@media (min-width: 701px) and (max-width: 767px) {
+  [data-entry="vancouver-pixels"] .planks {
+    --name: 90px;
+    --in: -51px;
+  }
+
+  [data-entry="project-picket"] .planks {
+    --name: 200px;
+  }
+}
+
+@media (max-width: 900px) {
+  .stage .tiles,
+  [data-entry="box-fighters"] .stage .tiles {
+    --s: 3;
+  }
+
+  .plate .in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plate .acts,
+  .sent .plate .acts {
+    width: auto;
+    min-width: 0;
+  }
+
+  .traits {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .traits div {
+    display: grid;
+    grid-template-columns: 7.4rem minmax(0, 1fr);
+    gap: 0.6rem;
+    align-items: baseline;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .traits dd {
+    margin: 0;
+    text-wrap: wrap;
+  }
+
+  .traits div + div {
+    border-left: 0;
+    border-top: 2px solid #808080;
+    box-shadow: inset 0 2px 0 #fff;
+  }
+
+  .passers .pet:nth-child(n + 3),
+  [data-entry="solnechnogorsk-pixels"] .passers .pet:nth-child(n + 2) {
+    display: none;
+  }
+
+  .words,
+  .shots,
+  .shots.tall,
+  .shots:has(figure:only-child) {
+    grid-template: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shots figure:nth-child(n) {
+    grid-area: auto;
+  }
+
+  .tall figure:first-child {
+    justify-self: center;
+    width: min(100%, 25rem);
+  }
+
+  .shot {
+    flex: none;
+    height: 19rem;
+  }
+
+  .shots figcaption {
+    min-height: 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .entry {
+    --stage: 18.5rem;
+    --drop: 26px;
+    --middle: calc(50vw + 95px);
+  }
+
+  .stage .reel,
+  .stage .tiles,
+  [data-entry="box-fighters"] .stage .tiles {
+    --s: 2;
+    left: clamp(100% - var(--shown), var(--middle) - var(--narrow) * 1px * var(--s), 0px);
+  }
+
+  .stage .tiles {
+    left: calc(var(--middle) - (var(--narrow) + var(--w)) * 1px * var(--s));
+  }
+
+  .stage .fades {
+    left: calc(var(--middle) - var(--narrow) * 1px * var(--s));
+  }
+
+  .stage .sky {
+    background-position: 44% 72%;
+    background-size: 960px 540px;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .stage .sky {
+    background-position: 44% 72%;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .sky::after {
+    display: none;
+  }
+
+  .backdrop {
+    filter: blur(28px) saturate(1.3) brightness(0.6);
+  }
+
+  .crumbs {
+    left: 0.7rem;
+    top: 0.7rem;
+  }
+
+  .counter {
+    top: calc(var(--drop) - 26px);
+    height: 50px;
+    background-size: 421px 50px;
+  }
+
+  .pick {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 0.5rem;
+  }
+
+  .pick .box {
+    margin: 0 0 0 1.4rem;
+  }
+
+  .plate {
+    grid-column: 1;
+    margin-top: 2.1rem;
+  }
+
+  .plate .in {
+    gap: 0.9rem;
+    padding: 0.9rem 0.9rem 1.1rem;
+  }
+
+  .plate .acts p:not(.site),
+  .passers {
+    display: none;
+  }
+
+  .clockset {
+    position: relative;
+    right: auto;
+    top: auto;
+    margin: 2rem 0 -1.25rem;
+    padding: 0.35rem 0.4rem 0.4rem;
+  }
+
+  .clockset fieldset {
+    display: block;
+  }
+
+  .clockset legend {
+    float: none;
+    padding-bottom: 0.35rem;
+  }
+
+  .clockset .set {
+    flex-wrap: wrap;
+  }
+
+  .clockset label {
+    flex: 1 1 auto;
+  }
+
+  .clockset span {
+    padding: 0 0.2rem 0.1rem;
+  }
+
+  .inside {
+    padding-top: 3.5rem;
+  }
+
+  .arcade {
+    padding: 2rem 0.5rem 0;
+  }
+
+  .casts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .casts .cast:nth-child(n) {
+    grid-column: auto;
+  }
+
+  /* Up to two in a window stay large. More go in rows, each on its own ground. */
+  .casts .cast .planks {
+    --g: 10.6rem;
+    --name: 150px;
+    --in: -21px;
+    padding-bottom: 0.8rem;
+    background-position: 0 var(--g), 50% calc(var(--g) - 212px);
+    background-size: 100% 100%, auto 212px;
+  }
+
+  .casts .cast .who .pet {
+    --k: 2;
+  }
+
+  .casts .cast .who b {
+    white-space: normal;
+  }
+
+  .casts .cast.n3 .planks {
+    --g: 7rem;
+    --name: 106px;
+    --in: 5px;
+  }
+
+  .casts .cast.n3 .who .pet {
+    --k: 1;
+  }
+
+  .casts .cast:is(.n4, .n5, .n6, .n7, .n8) .planks {
+    --name: 106px;
+    --in: 5px;
+    row-gap: 0.8rem;
+    background: #0a0c28;
+  }
+
+  .casts .cast:is(.n4, .n5, .n6, .n7, .n8) .who .pet {
+    --k: 1;
+    margin-block: 6px 0.75rem;
+  }
+
+  .casts .cast.n4 .planks {
+    --name: 164px;
+    --in: -14px;
+  }
+
+  .casts .cast.n4 .who .pet {
+    --k: 2;
+    margin-block: -20px 0.75rem;
+  }
+
+  /* the animals of the lake are small, so they keep their size */
+  [data-entry="solnechnogorsk-pixels"] .casts .cast.n3 .planks {
+    --g: 10.6rem;
+    --in: -43px;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .casts .cast.n3 .who .pet {
+    --k: 2;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .casts .cast:is(.n5, .n8) .planks {
+    --in: -43px;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .casts .cast:is(.n5, .n8) .who .pet {
+    --k: 2;
+    margin-block: -60px 0.5rem;
+  }
+
+  .way ol {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    padding: 1.5rem 1rem;
+  }
+
+  .way li {
+    min-height: 0;
+  }
+
+  .way .cable {
+    width: 4px;
+    height: 44px;
+    margin: 0.6rem 0;
+    background: repeating-linear-gradient(var(--lime) 0 12px, transparent 12px 20px);
+  }
+
+  .backroom {
+    padding-top: 5rem;
+  }
+
+  .backroom .desk {
+    padding-inline: 0.5rem;
+  }
+
+  .big-box {
+    --depth: 1.1rem;
+    --slant: 1.1rem;
+  }
+
+  .big-spine b {
+    display: none;
+  }
+
+  .big-spine .lime {
+    height: 44px;
+    padding: 0;
+    transform: skewY(45deg);
+  }
+
+  .back {
+    padding: 1.6rem 0.9rem 0;
+  }
+
+  .back > .lime {
+    height: 44px;
+    margin: 2rem -0.9rem 0;
+    gap: 0.6rem;
+    font-size: 1.375rem;
+  }
+
+  .back > .lime .pc {
+    width: 39px;
+    height: 30px;
+  }
+
+  .needs,
+  .sent .needs:only-child {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shot {
+    height: 14rem;
+  }
+
+  .shot .reel,
+  [data-entry="box-fighters"] figure:first-child .reel {
+    --s: 2;
+  }
+
+  [data-entry="bear-bunny-lizard"] figure:nth-child(n) .shot {
+    --wide: 640px;
+  }
+
+  [data-entry="project-picket"] figure:nth-child(1) .shot {
+    --wide: 560px;
+  }
+
+  .deck {
+    height: 62px;
+    margin-top: -14px;
+    background-size: 521px 62px;
+  }
+
+  .deck.lit-green::before {
+    top: -14px;
+    height: 90px;
+  }
+
+  .more-boxes {
+    --box-w: 160px;
+    --art-h: 200px;
+    --strip-h: 36px;
+    --box-d: 32px;
+    --above: 60px;
+    padding: 4rem 0 7rem;
+  }
+
+  .more-boxes .desk {
+    padding-inline: 0;
+  }
+
+  .more-boxes .slot {
+    padding: var(--above) 0 14px 10px;
+  }
+
+  .more-boxes .slot::before {
+    width: 270px;
+    margin-left: -130px;
+    background-position: 50% 0, 50% 16px;
+    background-size: 52px 20px, 270px calc(100% - 16px);
+  }
+
+  .more-boxes .tag {
+    width: calc(100% - 14px);
+    padding: 13px 9px 14px;
+  }
+
+  .more-boxes .tag h3 {
+    font-size: 1.1875rem;
+  }
+
+  .more-boxes .tag .btn {
+    padding: 4px 6px 6px;
+  }
+
+  .more-boxes .cover .lime {
+    padding: 0 0.3rem 0.1rem;
+    font-size: 1.125rem;
+  }
+
+  .report {
+    padding-inline: 1rem;
+  }
+}
+
+/* A phone shows the bench and what is said there in the picture's own pixels, without the floors above. The
+   narrowest leaves the words to the caption and shows the three on the bench at two to one. */
+@media (max-width: 470px) {
+  [data-entry="solnechnogorsk-pixels"] figure:first-child .shot {
+    height: 17.5rem;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] figure:first-child .shot img {
+    left: max(-38px, 100% - 392px);
+    top: auto;
+    bottom: 0;
+    width: 392px;
+    min-height: 0;
+    translate: none;
+  }
+}
+
+@media (max-width: 374px) {
+  [data-entry="solnechnogorsk-pixels"] figure:first-child .shot {
+    height: 11.25rem;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] figure:first-child .shot img {
+    left: calc(50% - 384px);
+    bottom: -76px;
+    width: 784px;
+  }
+
+  .casts .cast.n2 .planks {
+    --name: 132px;
+    --in: -30px;
+  }
+
+  .casts .cast.n3 .planks {
+    --name: 88px;
+    --in: -4px;
+  }
+
+  [data-entry="solnechnogorsk-pixels"] .casts .cast.n3 .planks {
+    --in: -52px;
+  }
+}
+
+@media (max-width: 374px) {
+  .entry {
+    --stage: 17.25rem;
+  }
+
+  .plate h1 img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  .clockset {
+    order: 3;
+    margin: 1.5rem 0 0;
+  }
+
+  .back > .lime {
+    font-size: 1.1875rem;
+  }
+
+  .back > .lime .pc {
+    display: none;
+  }
+
+  .more-boxes .slot {
+    padding-left: 0;
+  }
+
+  .more-boxes .shelf {
+    --cols: 1;
+  }
+
+  .more-boxes .tag {
+    width: auto;
+    margin: 0 8px 40px 0;
+  }
+}
+
+/* A phone held sideways: the title and Play first */
+@media (max-height: 460px) {
+  .entry {
+    --stage: 12rem;
+    --drop: 104px;
+    --box-w: 160px;
+    --art-h: 200px;
+    --strip-h: 36px;
+    --box-d: 32px;
+  }
+
+  .pick .box {
+    margin-left: 4.5rem;
+  }
+
+  .pick .spine b,
+  .pick .lime .pc,
+  .plate .acts p:not(.site),
+  .clockset {
+    display: none;
+  }
+
+  .pick .cover .lime {
+    padding: 0 0.3rem 0.1rem;
+    font-size: 1.125rem;
+    line-height: 0.86;
+    text-align: center;
+  }
+
+  .pick .cover .lime br {
+    display: inline;
+  }
+
+  .plate .in {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0.7rem 1rem 1rem;
+  }
+
+  .stage .reel,
+  .stage .tiles {
+    --s: 2;
+  }
+}
+
+/* Where the visitor's own colours replace ours, the chosen scene takes the highlight of the system. */
+@media (forced-colors: active) {
+  .clockset input:checked + span {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* ---- Motion ---- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .reel {
+    animation: reel var(--seconds) steps(var(--frames)) infinite;
+  }
+
+  .way .cable {
+    animation: go 0.7s linear infinite;
+  }
+
+  .pick .cover {
+    view-transition-name: the-box;
+  }
+
+  .scene {
+    transition: opacity 0.9s steps(8, end);
+  }
+
+  @starting-style {
+    .scene {
+      opacity: 0;
+    }
+  }
+
+  @keyframes reel {
+    to {
+      background-position-y: calc(-1px * var(--h) * var(--s) * var(--frames));
+    }
+  }
+
+  @keyframes go {
+    to {
+      background-position-x: 20px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (max-width: 700px) {
+  .way .cable {
+    animation: none;
+  }
+}

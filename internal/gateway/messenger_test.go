@@ -82,6 +82,7 @@ func checkHeaders(t *testing.T, what string, h http.Header, kind string) {
 // path and method there keeps the Proxy's answer; the apex serves the page at /messenger and its
 // files at /_/*.
 func TestMessengerRouting(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) {
 		g.Site = echoSite
 		g.Chat = echoChat
@@ -123,13 +124,13 @@ func TestMessengerRouting(t *testing.T) {
 		{"GET", "evil.example", "/", "", 404, "unknown box", hdrNone},
 		{"GET", "-bad-.communitytokens.org", "/", "", 404, "unknown box", hdrNone},
 
-		// The apex: the page at /messenger, its files at /_/, the landing page at /.
+		// The apex: the page at /messenger, its files at /_/, the site's own elsewhere. TestHomeHosts has /.
 		{"GET", "communitytokens.org", "/messenger", "", 200, "messenger /messenger", hdrApex},
 		{"HEAD", "communitytokens.org", "/messenger", "", 200, "", hdrApex},
 		{"GET", "www.communitytokens.org", "/messenger", "", 200, "messenger /messenger", hdrApex},
 		{"GET", "communitytokens.org", "/_/messenger.css", "", 200, "messenger /_/messenger.css", hdrApex},
 		{"GET", "127.0.0.1:8080", "/messenger", "", 200, "messenger /messenger", hdrApex},
-		{"GET", "communitytokens.org", "/", "", 200, "landing page", hdrNone},
+		{"GET", "communitytokens.org", "/dashboard", "", 200, "landing page", hdrNone},
 		{"POST", "communitytokens.org", "/messenger", "", 200, "landing page", hdrNone}, // the site's, as for any other path
 	} {
 		what := tc.method + " " + tc.host + tc.path
@@ -161,6 +162,7 @@ func TestMessengerRouting(t *testing.T) {
 
 // TestMessengerWithoutChat: a gateway with no messenger handler keeps every answer it gave before.
 func TestMessengerWithoutChat(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil)
 	e.enroll("sevslaptop", testCard("sevs-mbp"), "")
 	for _, tc := range []struct {
@@ -204,6 +206,7 @@ type boxStatusJSON struct {
 // queue and models, the same figures /api/boxes/{name} gives, the answer cap (admin max-tokens),
 // and nothing private.
 func TestBoxStatus(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	card := testCard("sevs-mbp")
 	en := e.enroll("sevslaptop", card, "Studio laptop")
@@ -258,8 +261,8 @@ func TestBoxStatus(t *testing.T) {
 	}
 	// The test card's agent is 0.1.0, which predates allow_tools, so that field is left out
 	// (TestAllowToolsByAgentVersion).
-	if len(raw) != 10 {
-		t.Errorf("fields %q, want name, display_name, status, slots, in_flight, queue, max_tokens, models, capabilities, vouched_only", keys)
+	if len(raw) != 11 {
+		t.Errorf("fields %q, want name, display_name, status, next_change, slots, in_flight, queue, max_tokens, models, capabilities, vouched_only", keys)
 	}
 	// The answer cap's key is the one place "token" may appear.
 	public := strings.Replace(string(got.body), `"max_tokens":4096,`, "", 1)
@@ -327,6 +330,7 @@ func TestBoxStatus(t *testing.T) {
 // gives them on the apex: the donate link, "" when unset, and the answer cap. The apex has no
 // /_/site.
 func TestBoxSite(t *testing.T) {
+	t.Parallel()
 	const link = "https://donate.stripe.com/abc123"
 	for _, donate := range []string{"", link} {
 		e := newGatewayEnv(t, nil, func(g *Gateway) {
@@ -369,6 +373,7 @@ var chat404 = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ht
 // TestBoxPageKeepsAPI: with the messenger on a box host, a streamed chat completion on the same
 // host still streams through the Proxy with its own headers.
 func TestBoxPageKeepsAPI(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	card := testCard("sevs-mbp")
 	en := e.enroll("sevslaptop", card, "")
@@ -416,6 +421,7 @@ func TestBoxPageKeepsAPI(t *testing.T) {
 // /api/boxes, /api/boxes/{name} and /_/status, and returns an empty JSON array (never null) for
 // older agents that report none.
 func TestBoxCapabilities(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	legacyCard := testCard("legacy-host")
 	e.enroll("legacybox", legacyCard, "Legacy")
@@ -465,6 +471,7 @@ func TestBoxCapabilities(t *testing.T) {
 // none and enforces no tool policy, and for an agent version the gateway cannot read (ADR 0012).
 // The status of a connected box, read from the hub's card, follows the same rule.
 func TestAllowToolsByAgentVersion(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, nil, func(g *Gateway) { g.Chat = echoChat })
 	cases := []struct {
 		box, version string
@@ -547,6 +554,7 @@ func TestAllowToolsByAgentVersion(t *testing.T) {
 // one that reports allow_tools. An agent version in a form versionAtLeast cannot read would leave
 // allow_tools off every card of the boxes that run it.
 func TestAllowToolsReadsAgentVersion(t *testing.T) {
+	t.Parallel()
 	if !versionAtLeast(agent.Version, allowToolsSince) {
 		t.Fatalf("agent version %q: the gateway leaves allow_tools out for it; want %d.%d.%d or later in MAJOR.MINOR.PATCH digits",
 			agent.Version, allowToolsSince[0], allowToolsSince[1], allowToolsSince[2])

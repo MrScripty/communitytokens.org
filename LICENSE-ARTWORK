@@ -8,9 +8,28 @@ This artwork licence (CC BY-NC-ND 4.0) applies specifically to the
 original visual assets in this repository:
   - Mascots, characters and illustrations (including April's bunny,
     bear, critter and wizard lizard artwork)
-  - Pixel badges, modality stickers and badge art under web/img/badges/
+  - Pixel badges, modality stickers and badge art under web/img/badges/,
+    including the icons and stickers drawn after April's badge sheets
   - Donation banners, logos and icons under web/img/, web/chat/img/
     and tools/art/, outside web/img/partners/
+  - The README's banner, buttons and pictures of our games and apps,
+    under docs/img/
+  - The showcase's covers, characters and scenes under
+    web/img/showcase/, and the pictures of its design and of the
+    landing page's under docs/design/showcase/ and
+    docs/design/landing/
+  - The figures of the computers, the characters beside them and their
+    rooms, under web/img/figures/
+  - The glass cases of the badges, under web/img/cases/
+  - The arcade of the leaderboard, under web/img/arcade/
+  - The walls of the dashboard, under web/img/tower/
+  - The empty shop under web/img/alley/
+  - The pictures of the questions and the backs of the stands under
+    web/img/faq/
+  - The view and the icon of BBS.EXE under web/img/bbs/, drawn from a
+    picture of Vancouver Pixels
+  - The pictures that shared links show, under web/img/preview/,
+    and the scenes under internal/preview/art/
 
 These assets may be displayed with attribution (for example, linking a
 verified Hero Profile badge from your personal website), and may not be
@@ -22,6 +41,19 @@ This licence and the AGPL-3.0 leave them out, and reuse needs the
 owner's permission. web/img/partners/bcai-logo.png and bcai-logo.webp
 are the BC + AI Ecosystem Association's logo, from its press kit at
 https://bc-ai.ca/press-kit (ADR 0027).
+
+The pictures of Vancouver Pixels and Solnechnogorsk Pixels are drawn
+from open data, which keeps its own licences (ADR 0077):
+  - map data © OpenStreetMap contributors, under the ODbL
+    (https://www.openstreetmap.org/copyright)
+  - for Vancouver, information licensed under the
+    Open Government Licence – Vancouver
+    (https://opendata.vancouver.ca/pages/licence/)
+  - terrain from Terrain Tiles on AWS
+    (https://registry.opendata.aws/terrain-tiles/)
+  - the weather in the two games from Open-Meteo
+    (https://open-meteo.com/)
+Whoever shows such a picture gives these credits with it.
 
 =======================================================================
 

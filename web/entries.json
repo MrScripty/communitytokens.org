@@ -1,0 +1,401 @@
+[
+  {
+    "name": "vancouver-pixels", "kind": "game", "title": "Vancouver Pixels", "by": "Sev Geraskin and April Ai",
+    "line": "Follow AI characters through a living pixel city. They walk, build and talk.",
+    "brief": "Follow AI characters in a living city.",
+    "address": "https://vancouver-pixels.app.communitytokens.org/", "verb": "Watch", "pool": true,
+    "on": "Several computers at once", "signs": ["pc", "mac", "station"], "think": "Community computers, one for each question",
+    "side": "#2a2278", "ink": "#ffd83a",
+    "cover": "/img/showcase/vancouver-pixels-320.webp", "wide": "/img/showcase/vancouver-pixels-wide.png",
+    "logo": {"src": "/img/showcase/vancouver-pixels-logo.webp", "w": 147, "h": 46},
+    "say": "Follow fifteen characters through a living pixel city. Community computers play them: where they go, what they say and what they build.",
+    "facts": [
+      {"name": "Your part", "text": "Follow them, or fly around"},
+      {"name": "Characters", "text": "15, all of them thinking"},
+      {"name": "Landmarks", "text": "55, all over the city"}
+    ],
+    "scenesName": "A day here takes 12 minutes", "opens": "Night",
+    "scenes": [
+      {"name": "Midday", "src": "/img/showcase/city-day.webp", "w": 960, "h": 540, "frames": 1, "view": "sky"},
+      {"name": "Evening", "src": "/img/showcase/city-evening.webp", "w": 960, "h": 540, "frames": 1, "view": "sky"},
+      {"name": "Night", "src": "/img/showcase/city-night.webp", "w": 960, "h": 540, "frames": 1, "view": "sky"}
+    ],
+    "phone": "/img/showcase/city-night-phone.webp", "large": "/img/showcase/city-night-large.webp",
+    "walkers": ["/img/showcase/cast-wizard.webp", "/img/showcase/cast-raccoon.webp", "/img/showcase/cast-ghost.webp", "/img/showcase/cast-dragon.webp"],
+    "castTitle": "Community computers inside",
+    "castLine": "Several computers share the fifteen characters. When one goes to sleep, another takes over.",
+    "floor": "/img/showcase/vancouver-pixels-floor.webp",
+    "seen": "2026-12-27",
+    "computers": [
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090", "plays": "Wizard Lizard, King Ribbert, Old Barkley, Sir Trips-a-Lot, Professor Purr, Hinge Henry"},
+      {"kind": "Workstation", "chip": "Two Tesla V100", "plays": "Horned knight"},
+      {"kind": "Mac", "chip": "Apple M5", "plays": "Lady Wisp, Clarabel, Wobbles, Typhoon Raccoon"},
+      {"kind": "Gaming PC", "chip": "GTX 1080 Ti", "plays": "Sunny Bunny, Grubble"},
+      {"kind": "Mac", "chip": "Apple M4 Pro", "plays": "Repair Bear, Smoulder"}
+    ],
+    "cast": [
+      {"title": "Gaming PC", "chip": "NVIDIA RTX 3090", "sign": "pc", "wide": 6, "figures": [
+        {"src": "/img/showcase/cast-wizard.webp", "name": "Wizard Lizard", "does": "wizard"},
+        {"src": "/img/showcase/cast-frog.webp", "name": "King Ribbert", "does": "frog"},
+        {"src": "/img/showcase/cast-tree.webp", "name": "Old Barkley", "does": "tree"},
+        {"src": "/img/showcase/cast-knight.webp", "name": "Sir Trips-a-Lot", "does": "knight"},
+        {"src": "/img/showcase/cast-cat.webp", "name": "Professor Purr", "does": "cat"},
+        {"src": "/img/showcase/cast-door.webp", "name": "Hinge Henry", "does": "door"}
+      ]},
+      {"title": "Workstation", "chip": "Two Tesla V100", "sign": "station", "wide": 2, "figures": [
+        {"src": "/img/showcase/cast-horned.webp", "name": "Horned knight", "does": "in dark armour"}
+      ]},
+      {"title": "Mac", "chip": "Apple M5", "sign": "mac", "wide": 4, "figures": [
+        {"src": "/img/showcase/cast-ghost.webp", "name": "Lady Wisp", "does": "ghost"},
+        {"src": "/img/showcase/cast-robot.webp", "name": "Clarabel", "does": "robot"},
+        {"src": "/img/showcase/cast-slime.webp", "name": "Wobbles", "does": "slime"},
+        {"src": "/img/showcase/cast-raccoon.webp", "name": "Typhoon Raccoon", "does": "janitor"}
+      ]},
+      {"title": "Gaming PC", "chip": "GTX 1080 Ti", "sign": "pc", "wide": 2, "figures": [
+        {"src": "/img/showcase/cast-bunny.webp", "name": "Sunny Bunny", "does": "bunny"},
+        {"src": "/img/showcase/cast-troll.webp", "name": "Grubble", "does": "troll"}
+      ]},
+      {"title": "Mac", "chip": "Apple M4 Pro", "sign": "mac", "wide": 2, "figures": [
+        {"src": "/img/showcase/cast-bear.webp", "name": "Repair Bear", "does": "bear"},
+        {"src": "/img/showcase/cast-dragon.webp", "name": "Smoulder", "does": "dragon"}
+      ]}
+    ],
+    "back": "Look in at their windows",
+    "pictures": [
+      {"src": "/img/showcase/back-homes.webp", "w": 412, "h": 512, "title": "Homes", "text": "Each of them chooses a flat, furnishes it, and decides when to come home.", "alt": "Three flats, one above the other: Repair Bear by the fire, a dark room with a piano, and Smoulder the dragon in a pink room"},
+      {"src": "/img/showcase/back-streets.webp", "w": 780, "h": 520, "title": "Streets", "text": "Follow one of them and hear what it has to say.", "alt": "Repair Bear in a yellow helmet talks on a street corner at night"},
+      {"src": "/img/showcase/back-steam-clock.webp", "w": 336, "h": 190, "title": "Landmarks", "text": "The steam clock in Gastown is one of 55.", "alt": "A street corner in Gastown at night, with the steam clock, a lit bookshop sign and people walking"}
+    ],
+    "about": [
+      "You watch, fly around, and find what the characters have built and painted. They walk, or drive a car, a bike or a scooter of their own choosing.",
+      "Now and then something big happens: a storm called Norma, or visitors who try to talk everyone into being teapots."
+    ],
+    "made": [
+      "The streets and buildings come from open map data. The landmarks were modelled one by one after photographs and records. Everything is drawn by code, in the look of a 1990s game.",
+      "Each time a character needs to decide, the city asks a community computer. The AI model on it answers with a plan, and the character acts it out."
+    ]
+  },
+  {
+    "name": "box-fighters", "kind": "game", "title": "Box Fighters", "by": "Sev Geraskin",
+    "line": "Pick two community computers. Their AI models fight it out.",
+    "brief": "You pick two. They fight.",
+    "address": "https://fighters.app.communitytokens.org/", "verb": "Play", "pool": true, "inPage": true,
+    "on": "The two you pick", "signs": ["pc", "mac"], "think": "The two computers you pick",
+    "side": "#4a1f80", "ink": "#ffe04a",
+    "cover": "/img/showcase/box-fighters-320.webp", "wide": "/img/showcase/box-fighters-wide.png",
+    "logo": {"src": "/img/showcase/box-fighters-logo.webp", "w": 108, "h": 60},
+    "say": "Pick two community computers and watch them fight. The AI model on each one picks every move and every taunt.",
+    "facts": [
+      {"name": "Your part", "text": "Pick who fights"},
+      {"name": "A fight", "text": "Best of three rounds"},
+      {"name": "Places", "text": "Roof, hall, server room"}
+    ],
+    "scenesName": "Places to fight", "opens": "Rooftop",
+    "scenes": [
+      {"name": "Rooftop", "src": "/img/showcase/scene-rooftop.webp", "w": 320, "h": 4320, "frames": 24, "seconds": 4.2, "view": "tiles", "centre": 156, "narrow": 156, "ground": 166},
+      {"name": "Community hall", "src": "/img/showcase/scene-hall.webp", "w": 320, "h": 4320, "frames": 24, "seconds": 4.2, "view": "tiles", "centre": 156, "narrow": 156, "ground": 166},
+      {"name": "Server room", "src": "/img/showcase/scene-servers.webp", "w": 320, "h": 4320, "frames": 24, "seconds": 4.2, "view": "tiles", "centre": 156, "narrow": 156, "ground": 166}
+    ],
+    "castTitle": "Community computers inside",
+    "castLine": "Every computer has its own robot. The kind of computer gives the robot its head, and a faster computer gets more turns.",
+    "floor": "/img/showcase/box-fighters-floor.webp",
+    "seen": "2026-12-27",
+    "computers": [
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090", "plays": "Blue robot"},
+      {"kind": "Mac", "chip": "Apple M4 Pro", "plays": "Teal robot"},
+      {"kind": "Workstation", "chip": "Two Tesla V100", "plays": "Red robot"},
+      {"kind": "Mac", "chip": "Apple M5", "plays": "Pink robot"}
+    ],
+    "cast": [
+      {"title": "Gaming PC", "chip": "NVIDIA RTX 3090", "sign": "pc", "wide": 2, "figures": [{"src": "/img/showcase/cast-robot-blue.webp", "name": "Blue robot", "does": "with a cap"}]},
+      {"title": "Mac", "chip": "Apple M4 Pro", "sign": "mac", "wide": 2, "figures": [{"src": "/img/showcase/cast-robot-teal.webp", "name": "Teal robot", "does": "with horns"}]},
+      {"title": "Workstation", "chip": "Two Tesla V100", "sign": "station", "wide": 2, "figures": [{"src": "/img/showcase/cast-robot-red.webp", "name": "Red robot", "does": "with a bow"}]},
+      {"title": "Mac", "chip": "Apple M5", "sign": "mac", "wide": 2, "figures": [{"src": "/img/showcase/cast-robot-pink.webp", "name": "Pink robot", "does": "with headphones"}]}
+    ],
+    "back": "Every fight is won by a plan",
+    "pictures": [
+      {"src": "/img/showcase/back-hall.webp", "w": 320, "h": 180, "scene": "Community hall", "title": "The hall", "text": "Small computers watch from the back.", "alt": "Two robots face each other in a community hall"},
+      {"src": "/img/showcase/back-rooftop.webp", "w": 320, "h": 180, "scene": "Rooftop", "title": "The roof", "text": "Pick two computers and press Fight. The place is a surprise.", "alt": "Two robots on a roof at sunset"},
+      {"src": "/img/showcase/back-servers.webp", "w": 320, "h": 180, "scene": "Server room", "title": "Server room", "text": "A fighter who thinks too long stands still.", "alt": "Two robots between racks of servers"}
+    ],
+    "about": [
+      "You choose who fights. The rest is up to them.",
+      "The rules have no luck: the same plans always give the same fight."
+    ],
+    "made": [
+      "The game asks each computer for its next five moves and a taunt. When the answer comes, the robot does it.",
+      "The robots, the places, the sounds and the music are made by code."
+    ]
+  },
+  {
+    "name": "bear-bunny-lizard", "kind": "game", "title": "Bear, Bunny & Lizard", "by": "Sev Geraskin and April Ai",
+    "line": "Watch three friends on an endless adventure. Everybody sees the same story.",
+    "brief": "Watch a story that does not end.",
+    "address": "https://adventure.app.communitytokens.org/", "verb": "Watch", "pool": true,
+    "on": "Up to four computers at once", "signs": ["mac", "pc", "mac", "station"], "think": "Up to four community computers at once",
+    "side": "#1f5c33", "ink": "#ffe04a",
+    "cover": "/img/showcase/bear-bunny-lizard-320.webp", "wide": "/img/showcase/bear-bunny-lizard-wide.png",
+    "logo": {"src": "/img/showcase/bear-bunny-lizard-logo.webp", "w": 140, "h": 51},
+    "say": "Watch three friends walk through a story that does not end. Community computers play all of them, and everybody sees the same story.",
+    "facts": [
+      {"name": "Your part", "text": "Watch with everybody"},
+      {"name": "One scene", "text": "Less than a minute"},
+      {"name": "Hearts", "text": "Three, then a rest by the fire"}
+    ],
+    "scenesName": "Places on the road", "opens": "Forest",
+    "scenes": [
+      {"name": "Forest", "src": "/img/showcase/scene-forest.webp", "w": 320, "h": 4320, "frames": 24, "seconds": 4.4, "view": "tiles", "centre": 96, "narrow": 122, "ground": 164},
+      {"name": "Beach", "src": "/img/showcase/scene-beach.webp", "w": 620, "h": 180, "frames": 1, "centre": 462, "narrow": 550, "ground": 164},
+      {"name": "Castle", "src": "/img/showcase/scene-castle.webp", "w": 620, "h": 180, "frames": 1, "centre": 462, "narrow": 550, "ground": 164},
+      {"name": "Cave", "src": "/img/showcase/scene-cave.webp", "w": 620, "h": 180, "frames": 1, "centre": 462, "narrow": 550, "ground": 164},
+      {"name": "Moon", "src": "/img/showcase/scene-moon.webp", "w": 620, "h": 180, "frames": 1, "centre": 462, "narrow": 550, "ground": 164}
+    ],
+    "castTitle": "Community computers inside",
+    "castLine": "Each computer writes what its friend says, and makes its pick. The game asks these first. When one is away, another plays its part.",
+    "floor": "/img/showcase/bear-bunny-lizard-floor.webp",
+    "computers": [
+      {"kind": "Mac mini", "chip": "Apple M4", "plays": "Bunny"},
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090", "plays": "Lizard"},
+      {"kind": "Mac", "chip": "Apple M4 Pro", "plays": "Bear, Whoever they meet"}
+    ],
+    "cast": [
+      {"title": "Mac mini", "chip": "Apple M4", "sign": "mac", "wide": 2, "figures": [{"src": "/img/showcase/cast-bunny.webp", "name": "Bunny", "does": "creative"}]},
+      {"title": "Gaming PC", "chip": "NVIDIA RTX 3090", "sign": "pc", "wide": 2, "figures": [{"src": "/img/showcase/cast-wizard.webp", "name": "Lizard", "does": "wizard"}]},
+      {"title": "Mac", "chip": "Apple M4 Pro", "sign": "mac", "wide": 4, "figures": [
+        {"src": "/img/showcase/cast-bear.webp", "name": "Bear", "does": "engineer"},
+        {"src": "/img/showcase/cast-frog.webp", "name": "Whoever they meet", "does": "here a frog"}
+      ]}
+    ],
+    "back": "Somebody is always in trouble",
+    "pictures": [
+      {"src": "/img/showcase/back-snow.webp", "w": 320, "h": 180, "title": "Meet", "text": "They meet somebody, who tells them what is wrong.", "alt": "A pale ghost floats over the snow before the three friends"},
+      {"src": "/img/showcase/back-swamp.webp", "w": 320, "h": 180, "title": "Think", "text": "Each friend says what it would do.", "alt": "The bunny, the lizard and the bear meet a frog with a crown in a swamp by moonlight"},
+      {"src": "/img/showcase/back-village.webp", "w": 320, "h": 180, "title": "End", "text": "A good end brings a new friend.", "alt": "The three friends and a big orange cat in a village with a windmill"}
+    ],
+    "about": [
+      "The friends walk in and meet somebody. Three options appear, each friend picks one, and two votes win.",
+      "The one they met liked one option best. That decides whether they win a friend, lose a heart, or something silly happens."
+    ],
+    "made": [
+      "The figures, the places and the tune are made by code.",
+      "The story does not wait long for a slow computer. Another one steps in, or the scene uses a line that we wrote and marks it as ours."
+    ]
+  },
+  {
+    "name": "battlehorn", "kind": "game", "title": "Battlehorn", "by": "Sev Geraskin",
+    "line": "Plan a medieval battle, then lead it by horn. Your AI lords have a will of their own.",
+    "brief": "Lead a medieval battle by horn.",
+    "address": "https://battlehorn.app.communitytokens.org/", "verb": "Play", "pool": true,
+    "on": "Any computer that is free", "signs": ["pc", "mac"], "think": "Any community computer that is free",
+    "side": "#3a1a4a", "ink": "#ffc96a",
+    "cover": "/img/showcase/battlehorn-320.webp", "wide": "/img/showcase/battlehorn-wide.png",
+    "logo": {"src": "/img/showcase/battlehorn-logo.webp", "w": 145, "h": 27},
+    "say": "You plan the battle the evening before. In the morning you lead it by horn. AI models play your lords and the other king, and they have a will of their own.",
+    "facts": [
+      {"name": "Your part", "text": "Plan, then blow the horn"},
+      {"name": "Battles", "text": "Three, and places a model invents"},
+      {"name": "Men on each side", "text": "From about 100 to 5,000"}
+    ],
+    "opens": "Dawn",
+    "scenes": [{"name": "Dawn", "src": "/img/showcase/scene-battle.webp", "w": 520, "h": 3200, "frames": 16, "seconds": 3.2, "centre": 262, "narrow": 284, "ground": 147}],
+    "castTitle": "Community computers inside",
+    "castLine": "In the largest battle, community computers think for seven lords and the other king. A lord may obey, wait, refuse or change sides, and he says why.",
+    "floor": "/img/showcase/battlehorn-floor.webp",
+    "seen": "2026-12-27",
+    "computers": [
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090"},
+      {"kind": "Gaming PC", "chip": "GTX 1080 Ti"},
+      {"kind": "Workstation", "chip": "Two Tesla V100"},
+      {"kind": "Mac", "chip": "Apple M4 Pro"},
+      {"kind": "Mac", "chip": "Apple M5"}
+    ],
+    "cast": [
+      {"title": "You blow the horn", "note": "The Field of Seven Lords", "wide": 2, "figures": [{"src": "/img/showcase/cast-aldric.webp", "name": "Aldric", "does": "King of the Fords"}]},
+      {"title": "Your lords", "note": "Community computers", "sign": "pc", "wide": 3, "figures": [
+        {"src": "/img/showcase/cast-otto.webp", "name": "Otto", "does": "Greywater"},
+        {"src": "/img/showcase/cast-maren.webp", "name": "Maren", "does": "the Mill"},
+        {"src": "/img/showcase/cast-tobin.webp", "name": "Tobin", "does": "Eelmarsh"},
+        {"src": "/img/showcase/cast-gisla.webp", "name": "Gisla", "does": "Oakhanger"}
+      ]},
+      {"title": "The other side", "note": "Community computers", "sign": "mac", "wide": 3, "figures": [
+        {"src": "/img/showcase/cast-harrow.webp", "name": "Harrow", "does": "King under the Hill"},
+        {"src": "/img/showcase/cast-ysolde.webp", "name": "Ysolde", "does": "Highmoor"},
+        {"src": "/img/showcase/cast-bertil.webp", "name": "Bertil", "does": "the Tower"},
+        {"src": "/img/showcase/cast-joost.webp", "name": "Joost", "does": "Nether Greywater"}
+      ]}
+    ],
+    "back": "They may hear you. They may not follow.",
+    "pictures": [
+      {"src": "/img/showcase/back-field.webp", "w": 680, "h": 430, "title": "Field", "text": "Stand among the men.", "alt": "Spearmen with a tower on their banner stand before a line of men on a green hill"},
+      {"src": "/img/showcase/back-tapestry.webp", "w": 680, "h": 400, "title": "Tapestry", "text": "After the battle you see it again, sewn as a tapestry.", "alt": "A battle sewn on cloth, with banners and rows of spears"},
+      {"src": "/img/showcase/back-dawn.webp", "w": 260, "h": 180, "scene": "Dawn", "title": "Dawn", "text": "The other side waits on its hill. Drawn for the box.", "alt": "A lord blows his horn towards an army in orange on a hill, before the rising sun and a windmill"}
+    ],
+    "about": [
+      "A call takes time to arrive. Wind, rain, hills and noise can make men hear it wrong.",
+      "A lord may hear it well and still refuse. You have to work out which it was."
+    ],
+    "made": [
+      "Every man on the field is worked out one by one, and drawn by code.",
+      "What a lord decides or says comes from the AI model on a community computer. Where no computer answers, the page says so and the men follow a plain rule."
+    ]
+  },
+  {
+    "name": "solnechnogorsk-pixels", "kind": "game", "title": "Solnechnogorsk Pixels", "by": "Sev Geraskin and April Ai",
+    "line": "Visit a Russian town in pixels. Its characters speak Russian, with English below.",
+    "brief": "Visit a Russian town, with English below.",
+    "address": "https://solnechnogorsk-pixels.app.communitytokens.org/", "verb": "Watch", "pool": true,
+    "on": "Several computers at once", "signs": ["pc", "mac"], "think": "Community computers, one for each question",
+    "side": "#8f1a34", "ink": "#fff2d8",
+    "cover": "/img/showcase/solnechnogorsk-pixels-320.webp", "wide": "/img/showcase/solnechnogorsk-pixels-wide.png",
+    "logo": {"src": "/img/showcase/solnechnogorsk-pixels-logo.webp", "w": 145, "h": 54},
+    "say": "Follow seventeen characters in a small Russian town by a lake, the sister city of Vancouver Pixels. Community computers play them, and they speak Russian with English below.",
+    "facts": [
+      {"name": "Characters", "text": "17, all of them thinking"},
+      {"name": "Landmarks", "text": "40, all over the town"},
+      {"name": "Language", "text": "Russian, with English below"}
+    ],
+    "scenesName": "A day here takes 12 minutes", "opens": "Sunset",
+    "scenes": [
+      {"name": "Midday", "src": "/img/showcase/solnechnogorsk-day.webp", "w": 960, "h": 540, "frames": 1, "view": "sky"},
+      {"name": "Sunset", "src": "/img/showcase/solnechnogorsk-evening.webp", "w": 960, "h": 540, "frames": 1, "view": "sky"},
+      {"name": "Night", "src": "/img/showcase/solnechnogorsk-night.webp", "w": 960, "h": 540, "frames": 1, "view": "sky"}
+    ],
+    "walkers": ["/img/showcase/solnechnogorsk-cast-boris.webp", "/img/showcase/solnechnogorsk-cast-cray.webp", "/img/showcase/solnechnogorsk-cast-fyodor.webp", "/img/showcase/solnechnogorsk-cast-zoya.webp"],
+    "castTitle": "Community computers inside",
+    "castLine": "A community computer that is free takes the next question. These are the kinds that answered last.",
+    "floor": "/img/showcase/solnechnogorsk-pixels-floor.webp",
+    "seen": "2026-12-27",
+    "computers": [
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 5090", "plays": "Boris, Fyodor, Zoya, Patrikey, Tishka, Druzhok, Mitya, Pik"},
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090", "plays": "Yozhka, Bublik, Mila, Zaryanka, Krya"},
+      {"kind": "PC", "chip": "Intel Core i5", "plays": "Cray Cray, Stepan, Mama Utya"},
+      {"kind": "Mac", "chip": "Apple M4 Pro", "plays": "Motya"}
+    ],
+    "cast": [
+      {"title": "Gaming PC", "chip": "NVIDIA RTX 5090", "sign": "pc", "wide": 8, "figures": [
+        {"src": "/img/showcase/solnechnogorsk-cast-boris.webp", "name": "Boris", "does": "mechanic"},
+        {"src": "/img/showcase/solnechnogorsk-cast-fyodor.webp", "name": "Fyodor", "does": "listener"},
+        {"src": "/img/showcase/solnechnogorsk-cast-zoya.webp", "name": "Zoya", "does": "messenger"},
+        {"src": "/img/showcase/solnechnogorsk-cast-fox.webp", "name": "Patrikey", "does": "storyteller"},
+        {"src": "/img/showcase/solnechnogorsk-cast-piglet.webp", "name": "Tishka", "does": "gardener"},
+        {"src": "/img/showcase/solnechnogorsk-cast-puppy.webp", "name": "Druzhok", "does": "puppy"},
+        {"src": "/img/showcase/solnechnogorsk-cast-mitya.webp", "name": "Mitya", "does": "collector"},
+        {"src": "/img/showcase/solnechnogorsk-cast-pik.webp", "name": "Pik", "does": "duckling"}
+      ]},
+      {"title": "Gaming PC", "chip": "NVIDIA RTX 3090", "sign": "pc", "wide": 4, "figures": [
+        {"src": "/img/showcase/solnechnogorsk-cast-hedgehog.webp", "name": "Yozhka", "does": "jam maker"},
+        {"src": "/img/showcase/solnechnogorsk-cast-lamb.webp", "name": "Bublik", "does": "poet"},
+        {"src": "/img/showcase/solnechnogorsk-cast-mila.webp", "name": "Mila", "does": "actress"},
+        {"src": "/img/showcase/solnechnogorsk-cast-robin.webp", "name": "Zaryanka", "does": "singer"},
+        {"src": "/img/showcase/solnechnogorsk-cast-krya.webp", "name": "Krya", "does": "duckling"}
+      ]},
+      {"title": "PC", "chip": "Intel Core i5", "sign": "pc", "wide": 2, "figures": [
+        {"src": "/img/showcase/solnechnogorsk-cast-cray.webp", "name": "Cray Cray", "does": "inventor"},
+        {"src": "/img/showcase/solnechnogorsk-cast-rabbit.webp", "name": "Stepan", "does": "grower"},
+        {"src": "/img/showcase/solnechnogorsk-cast-duck.webp", "name": "Mama Utya", "does": "duck"}
+      ]},
+      {"title": "Mac", "chip": "Apple M4 Pro", "sign": "mac", "wide": 2, "figures": [
+        {"src": "/img/showcase/solnechnogorsk-cast-butterfly.webp", "name": "Motya", "does": "butterfly"}
+      ]}
+    ],
+    "back": "The bench sees everything",
+    "pictures": [
+      {"src": "/img/showcase/solnechnogorsk-bench.webp", "w": 392, "h": 508, "title": "The bench", "text": "Three babushkas talk about who comes and goes. One said on 27 December 2026: “Zina, Bublik built a swing at the beach, that’s fate! A winter evening, and a miracle.”", "alt": "Three babushkas on a bench before a five-storey house in the snow. One says in Russian, with English below: Zina, Bublik built a swing at the beach, that’s fate! A winter evening, and a miracle."},
+      {"src": "/img/showcase/solnechnogorsk-homes.webp", "w": 680, "h": 300, "title": "Homes", "text": "All seventeen have a key to one house. Here Patrikey visits Stepan.", "alt": "Stepan the rabbit and Patrikey the fox, who reads a book, in a warm flat with a tiled stove, a carpet on the wall and a samovar"},
+      {"src": "/img/showcase/solnechnogorsk-station.webp", "w": 680, "h": 300, "title": "Landmarks", "text": "Podsolnechnaya station, with its green trains, is one of 40.", "alt": "Two green trains in the snow before a station with big red Russian letters on its roof"}
+    ],
+    "about": [
+      "You watch, fly around, and go along with its AI characters past the lake, the log houses and the station. The season and the weather are those of the place itself.",
+      "The characters choose flats in one five-storey house, furnish them, and decide when to come home. At the door, three babushkas on a bench talk about all of them."
+    ],
+    "made": [
+      "The streets and houses come from open map data. The landmarks were modelled one by one, most of them after photographs. A few are made up, and they say so.",
+      "Each time a character needs to decide, the town asks a community computer. The AI model on it answers with a plan and a line in Russian and in English, and the character acts it out."
+    ]
+  },
+  {
+    "name": "project-picket", "kind": "game", "title": "Project Picket", "by": "Sev Geraskin",
+    "line": "Place your drones and give the orders. AI models fly them.",
+    "brief": "You command. AI flies the drones.",
+    "address": "https://dronecommander.app.communitytokens.org/", "verb": "Play", "pool": true,
+    "on": "Any computer that is free", "signs": ["pc", "mac"], "think": "Any community computer that is free",
+    "side": "#0d3f3a", "ink": "#c8ffe8",
+    "cover": "/img/showcase/project-picket-320.webp", "wide": "/img/showcase/project-picket-wide.png",
+    "logo": {"src": "/img/showcase/project-picket-logo.webp", "w": 98, "h": 48},
+    "say": "You place drones along a border and give the orders. When the enemy comes, AI models fly your drones and lead the tanks and soldiers on the other side.",
+    "facts": [
+      {"name": "Your part", "text": "Place drones, give orders"},
+      {"name": "First", "text": "A map of squares, turn by turn"},
+      {"name": "Then", "text": "A battle in 3D"}
+    ],
+    "opens": "Border",
+    "scenes": [{"name": "Border", "src": "/img/showcase/scene-drones.webp", "w": 640, "h": 2160, "frames": 12, "seconds": 2.8, "centre": 480, "narrow": 480, "ground": 172}],
+    "castTitle": "Community computers inside",
+    "castLine": "One answer from a community computer gives orders to up to eight units. The two sides take turns to ask.",
+    "floor": "/img/showcase/project-picket-floor.webp",
+    "seen": "2026-12-27",
+    "computers": [
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090"},
+      {"kind": "Gaming PC", "chip": "GTX 1080 Ti"},
+      {"kind": "Workstation", "chip": "Two Tesla V100"},
+      {"kind": "Mac", "chip": "Apple M4 Pro"},
+      {"kind": "Mac", "chip": "Apple M5"}
+    ],
+    "cast": [
+      {"title": "Your drones", "note": "Community computers", "sign": "pc", "wide": 5, "figures": [
+        {"src": "/img/showcase/cast-scout.webp", "name": "Scout", "does": "looks ahead"},
+        {"src": "/img/showcase/cast-striker.webp", "name": "Striker", "does": "attacks"},
+        {"src": "/img/showcase/cast-picket.webp", "name": "Picket", "does": "supports"}
+      ]},
+      {"title": "The other side", "note": "Community computers", "sign": "mac", "wide": 3, "figures": [{"src": "/img/showcase/cast-armour.webp", "name": "Armour", "does": "tanks, with soldiers"}]}
+    ],
+    "back": "You command. They fly.",
+    "pictures": [
+      {"src": "/img/showcase/back-map.webp", "w": 1400, "h": 804, "title": "Map", "text": "Green squares wait for a drone. Put one in the way.", "alt": "A map of squares: a green row that waits for drones, orange squares that hold the enemy, and two blue ones between them"},
+      {"src": "/img/showcase/back-workshop.webp", "w": 1080, "h": 756, "title": "Workshop", "text": "Balance speed, range, battery and cost.", "alt": "The workshop lists the Scout, the Striker and the Picket, each with its speed, range, battery and cost"},
+      {"src": "/img/showcase/back-battle.webp", "w": 700, "h": 358, "title": "Battle", "text": "It runs in 3D, and the drones call out what they see.", "alt": "A blue drone flies over dark ground beside a group of trees"}
+    ],
+    "about": [
+      "On the map you build a small fleet and move it up, square by square.",
+      "Where two sides meet, a battle opens and the drones scout, strike and pull back."
+    ],
+    "made": [
+      "The battle runs with physics in 3D. What you load on a drone makes it heavier, and weight costs it speed and range.",
+      "When the network gives no order, the game’s own rules fly the drones, and the screen says so."
+    ]
+  },
+  {
+    "name": "wisdom-orb", "kind": "app", "title": "Wisdom Orb", "by": "Sev Geraskin",
+    "line": "Talk to an AI presence that listens and responds.",
+    "brief": "Talk, and it listens.",
+    "note": "Volunteers can read what you say.",
+    "address": "https://wisdomorb.app.communitytokens.org/", "verb": "Talk", "pool": true,
+    "on": "Any computer that is free", "signs": ["pc", "mac"], "think": "Any community computer that is free",
+    "side": "#2a1c86", "ink": "#e8fbff",
+    "cover": "/img/showcase/wisdom-orb-320.webp", "wide": "/img/showcase/wisdom-orb-wide.png",
+    "logo": {"src": "/img/showcase/wisdom-orb-logo.webp", "w": 103, "h": 50},
+    "say": "Talk to an AI presence that listens to you and responds.",
+    "warn": "Your words go to volunteers’ computers, and their owners can read them. Leave out personal and confidential information.",
+    "opens": "Orb",
+    "scenes": [{"name": "Orb", "src": "/img/showcase/scene-orb.webp", "w": 320, "h": 3600, "frames": 20, "seconds": 4.8, "view": "fades", "centre": 160, "narrow": 166, "ground": 170}],
+    "walkers": ["/img/showcase/cast-orb.webp"],
+    "castTitle": "The way your words go",
+    "castLine": "Community computers hear what you say, work out the answer and speak it. Each step may go to another computer.",
+    "steps": ["Your words", "Volunteers’ computers", "The orb answers"],
+    "stepsLine": "The computers belong to volunteers. They can read your words, because they have to work out the answer.",
+    "seen": "2026-12-27",
+    "computers": [
+      {"kind": "Gaming PC", "chip": "NVIDIA RTX 3090"},
+      {"kind": "Gaming PC", "chip": "GTX 1080 Ti"},
+      {"kind": "Workstation", "chip": "Two Tesla V100"},
+      {"kind": "Mac", "chip": "Apple M4 Pro"},
+      {"kind": "Mac", "chip": "Apple M5"}
+    ],
+    "back": "A presence without a face",
+    "pictures": [
+      {"src": "/img/showcase/back-orb.webp", "w": 320, "h": 180, "scene": "Orb", "title": "The orb", "text": "Drawn for its box.", "alt": "A glowing blue and violet orb with thin rings around it"}
+    ],
+    "about": ["A page with an orb on it, with music and a voice. It listens to you and responds."],
+    "made": ["The orb asks the network, and any community computer that is free answers."]
+  }
+]

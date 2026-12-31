@@ -1,0 +1,65 @@
+# Sends the steward's mails that the gateway wrote into /var/lib/ct-alert/out (ADR 0090), installed by a
+# deploy to the hub as /etc/systemd/system/ct-alert.service. ct-alert.timer starts it each minute, and an
+# empty folder starts no program. It is a unit of its own because it calls out: ct-gateway.service reaches
+# loopback alone. It has a user of its own too, since a process of the user ct could reach the database
+# through the gateway's /proc/PID/root, whatever InaccessiblePaths says. A refused mail leaves the unit
+# failed, and `deploy/deploy.sh --status` shows it.
+[Unit]
+Description=Send the steward the mails about the Showcase
+After=network-online.target
+Wants=network-online.target
+ConditionDirectoryNotEmpty=/var/lib/ct-alert/out
+
+[Service]
+Type=oneshot
+User=ct-alert
+Group=ct-alert
+ExecStart=/usr/local/lib/ct/ct-alert.sh
+TimeoutStartSec=5min
+UMask=0077
+# One line a minute for each start and end would fill the journal. Notices and worse stay.
+LogLevelMax=notice
+
+# Files: it reads the mails as their folder's group, deletes and moves them, and notes when the last one went.
+# The database, its backups and the receipt key are out of its sight, since this process reaches the internet.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ct-alert
+InaccessiblePaths=/var/lib/ct
+InaccessiblePaths=-/var/lib/ct-backup
+InaccessiblePaths=-/var/lib/ct-beacon
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+DevicePolicy=closed
+PrivateIPC=yes
+KeyringMode=private
+ProtectProc=invisible
+ProcSubset=pid
+RemoveIPC=yes
+
+# Privileges and kernel.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# Network: out to SNS (with the instance metadata address on AWS) or an SMTP mail server, and to no
+# other private or link-local address. An address on both lists is allowed; loopback holds the
+# systemd-resolved stub resolver. It listens on no port.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 fc00::/7 fe80::/10 64:ff9b::/96 168.63.129.16/32 192.0.0.0/24 224.0.0.0/4 fec0::/10 ff00::/8
+IPAddressAllow=localhost 169.254.169.254/32
+SocketBindDeny=any

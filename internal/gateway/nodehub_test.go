@@ -202,6 +202,7 @@ func testCall(id string) NodeCall {
 var weather = proto.NodePlugin{Name: "weather", SHA256: strings.Repeat("a", 64), ManifestSHA256: strings.Repeat("c", 64)}
 
 func TestNodeConnectAuth(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	token := e.addNode("node-one")
 	disabled := e.addNode("node-off")
@@ -232,6 +233,7 @@ func TestNodeConnectAuth(t *testing.T) {
 
 // TestNodeHelloTimeout: a node that says nothing for 10 s after the upgrade is closed.
 func TestNodeHelloTimeout(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc, noHeartbeat)
 	token := e.addNode("node-quiet")
@@ -265,6 +267,7 @@ func TestNodeHelloTimeout(t *testing.T) {
 
 // TestNodeReplaced: a second connection on one token replaces the first, and calls go to it.
 func TestNodeReplaced(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	token := e.addNode("node-two")
 	first := e.connect("node-two", token, true, card(weather))
@@ -289,6 +292,7 @@ func TestNodeReplaced(t *testing.T) {
 // TestNodeDisabledClosesConnection: the heartbeat after SetExecNodeDisabled closes the connection,
 // and Hosting drops the node.
 func TestNodeDisabledClosesConnection(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc)
 	token := e.addNode("node-three")
@@ -311,6 +315,7 @@ func TestNodeDisabledClosesConnection(t *testing.T) {
 
 // TestNodeHeartbeatOffline: a node silent for OfflineAfter is closed.
 func TestNodeHeartbeatOffline(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc)
 	n := e.connect("node-silent", e.addNode("node-silent"), false, card(weather))
@@ -332,6 +337,7 @@ func TestNodeHeartbeatOffline(t *testing.T) {
 // TestNodeCallRoundTrip: the node receives the tool and the argument bytes the receipt hashes;
 // the receipt verifies under PublicKey and names the node, tool, call id and time, and no key label.
 func TestNodeCallRoundTrip(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc, noHeartbeat)
 	n := e.connect("node-rt", e.addNode("node-rt"), true, card(weather))
@@ -401,6 +407,7 @@ func TestNodeCallRoundTrip(t *testing.T) {
 
 // TestNodeCallTimeout: with no result by Timeout plus Grace, Call returns ErrNodeTimeout.
 func TestNodeCallTimeout(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc, noHeartbeat)
 	n := e.connect("node-slow", e.addNode("node-slow"), true, card(weather))
@@ -424,6 +431,7 @@ func TestNodeCallTimeout(t *testing.T) {
 // TestNodeLateResultDropped: a result that arrives after its call timed out reaches nobody, and
 // the next call gets its own result.
 func TestNodeLateResultDropped(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc, noHeartbeat)
 	n := e.connect("node-late", e.addNode("node-late"), true, card(weather))
@@ -451,6 +459,7 @@ func TestNodeLateResultDropped(t *testing.T) {
 // TestNodeGoesOfflineMidCall: the connection ending fails every call in flight with ErrNodeLost
 // at once, well before the deadline.
 func TestNodeGoesOfflineMidCall(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc, noHeartbeat)
 	n := e.connect("node-drop", e.addNode("node-drop"), true, card(weather))
@@ -469,6 +478,7 @@ func TestNodeGoesOfflineMidCall(t *testing.T) {
 
 // TestNodeHubClose: Close fails calls in flight with ErrNodeLost and refuses new connections.
 func TestNodeHubClose(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	token := e.addNode("node-close")
 	n := e.connect("node-close", token, true, card(weather))
@@ -486,6 +496,7 @@ func TestNodeHubClose(t *testing.T) {
 }
 
 func TestNodeBusy(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-busy", e.addNode("node-busy"), true, card(weather))
 	res := e.callAsync("node-busy", testCall("call-busy"))
@@ -499,6 +510,7 @@ func TestNodeBusy(t *testing.T) {
 // TestNodeResultTooLarge: text longer than MaxResultBytes fails the call; text of exactly that
 // length passes.
 func TestNodeResultTooLarge(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-big", e.addNode("node-big"), true, card(weather))
 	for _, tc := range []struct {
@@ -519,6 +531,7 @@ func TestNodeResultTooLarge(t *testing.T) {
 // TestNodeResultNotUTF8: a result message whose bytes are not UTF-8 fails the call, though the
 // JSON decoder would have turned the bad bytes into U+FFFD.
 func TestNodeResultNotUTF8(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-bytes", e.addNode("node-bytes"), true, card(weather))
 	res := e.callAsync("node-bytes", testCall("call-bytes"))
@@ -538,6 +551,7 @@ func TestNodeResultNotUTF8(t *testing.T) {
 // call, whatever the node's own scan did; a safe result passes. The log line names the cause and
 // holds no result text.
 func TestNodeResultRefusedCharacter(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-text", e.addNode("node-text"), true, card(weather))
 	for _, tc := range []struct {
@@ -582,6 +596,7 @@ func jsonNumber(id uint64) string {
 // TestNodeErrCodes: timeout gives ErrNodeTimeout, busy ErrNodeBusy, and every other code, with
 // unknown_plugin, hash_mismatch and any code the hub does not know, ErrNodeFailed.
 func TestNodeErrCodes(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-codes", e.addNode("node-codes"), true, card(weather))
 	for code, want := range map[string]error{
@@ -609,6 +624,7 @@ var news = proto.NodePlugin{Name: "news", SHA256: weather.SHA256, ManifestSHA256
 // TestHosting: nodes whose latest hello lists the plugin under its module hash and its manifest
 // hash, online, sorted. A node that runs the approved module under another manifest is left out.
 func TestHosting(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	other := proto.NodePlugin{Name: weather.Name, SHA256: strings.Repeat("b", 64), ManifestSHA256: weather.ManifestSHA256}
 	oldManifest := proto.NodePlugin{Name: weather.Name, SHA256: weather.SHA256, ManifestSHA256: strings.Repeat("d", 64)}
@@ -640,6 +656,7 @@ func TestHosting(t *testing.T) {
 // TestGatewayKeyEndpoint: GET /api/gateway-key gives the hub's key id and public key, and the
 // gateway passes /exec/connect to the hub. With no hub set, both answer 404.
 func TestGatewayKeyEndpoint(t *testing.T) {
+	t.Parallel()
 	bare := newGatewayEnv(t, nil)
 	for _, path := range []string{"/api/gateway-key", "/exec/connect"} {
 		resp, err := http.Get(bare.srv.URL + path) //nolint:noctx // a test request to the test's own server
@@ -688,6 +705,7 @@ func TestGatewayKeyEndpoint(t *testing.T) {
 // TestNodeLogsHoldNoContent: the hub's lines through a good call, a failed call and a timeout name
 // the node and hold neither argument nor result text.
 func TestNodeLogsHoldNoContent(t *testing.T) {
+	t.Parallel()
 	const argMarker, resMarker = "ARGMARKER7741", "RESMARKER8852"
 	fc := newFakeClock()
 	e := newNodeEnv(t, fc, noHeartbeat)
@@ -737,6 +755,7 @@ func TestNodeLogsHoldNoContent(t *testing.T) {
 // TestNodeCallRefusesBadCalls: a call with no timeout, no result limit or a malformed plugin hash
 // is a wiring slip; Call refuses it before anything reaches the node.
 func TestNodeCallRefusesBadCalls(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-wire", e.addNode("node-wire"), true, card(weather))
 	for name, change := range map[string]func(*NodeCall){
@@ -764,6 +783,7 @@ func TestNodeCallRefusesBadCalls(t *testing.T) {
 // TestNodeResultAtCeiling: a result at the manifest ceiling, 262144 bytes, that json.Marshal writes
 // as 6-byte escapes, fits the read limit, and the node stays online.
 func TestNodeResultAtCeiling(t *testing.T) {
+	t.Parallel()
 	const ceiling = 262144
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-ceiling", e.addNode("node-ceiling"), true, card(weather))
@@ -786,6 +806,7 @@ func TestNodeResultAtCeiling(t *testing.T) {
 // TestNodeCardFiltered: hello entries whose name, module hash or manifest hash fails the manifest's
 // patterns are dropped, and MaxCalls is held to 0 through maxNodeCalls.
 func TestNodeCardFiltered(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	c := card(weather,
 		proto.NodePlugin{Name: "Bad Name", SHA256: weather.SHA256, ManifestSHA256: weather.ManifestSHA256},
@@ -812,6 +833,7 @@ func TestNodeCardFiltered(t *testing.T) {
 // TestNodeDroppedResultsLoggedOnce: results for calls that have ended are counted and logged in one
 // line when the connection closes.
 func TestNodeDroppedResultsLoggedOnce(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	n := e.connect("node-flood", e.addNode("node-flood"), true, card(weather))
 	for id := range uint64(3) {
@@ -857,6 +879,7 @@ func TestNodeDroppedResultsLoggedOnce(t *testing.T) {
 // TestNodeConnectStoreErrorLogged: a failed token lookup answers 500 and logs through the hub's
 // logf.
 func TestNodeConnectStoreErrorLogged(t *testing.T) {
+	t.Parallel()
 	e := newNodeEnv(t, newFakeClock(), noHeartbeat)
 	token := e.addNode("node-db")
 	if err := e.st.Close(); err != nil {

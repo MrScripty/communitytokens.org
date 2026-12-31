@@ -652,11 +652,17 @@ func enroll(t *testing.T, s *site, server, box, model string, env agent.Env, out
 	if err := gateway.Admin(t.Context(), s.st, []string{"invite", "integration test"}, &inv); err != nil {
 		t.Fatal(err)
 	}
+	return enrollWith(t, s, server, box, model, env, out, strings.TrimSpace(inv.String()))
+}
+
+// enrollWith is enroll with an invite made before.
+func enrollWith(t *testing.T, s *site, server, box, model string, env agent.Env, out *lockedBuffer, invite string) string {
+	t.Helper()
 	var start struct {
 		Code          string `json:"code"`
 		BrowserSecret string `json:"browser_secret"`
 	}
-	s.api(t, http.MethodPost, "/api/enroll/start", map[string]string{"invite": strings.TrimSpace(inv.String()), "box": box,
+	s.api(t, http.MethodPost, "/api/enroll/start", map[string]string{"invite": invite, "box": box,
 		"display_name": "Integration " + box, "location": "Vancouver"}, nil, &start)
 	done := make(chan error, 1)
 	go func() { done <- agent.Enroll(context.Background(), env, start.Code, server, model) }()

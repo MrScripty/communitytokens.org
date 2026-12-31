@@ -13,6 +13,8 @@ const badArgs = `{"city":"a\u0001b"}` // refused by the rule checks: an NSFC ref
 
 // TestNSFCCoolDown: 3 NSFC refusals on one key within an hour pause that key's plugin tool calls for
 // 24 hours. The pause answers the fixed refusal and counts nothing; the directory tools stay open.
+//
+// Serial: it reads the log, which the whole process shares.
 func TestNSFCCoolDown(t *testing.T) {
 	type step struct {
 		wait time.Duration // the fake clock advances this far before the call
@@ -89,6 +91,7 @@ func TestNSFCCoolDown(t *testing.T) {
 // TestNSFCCoolDownCountsOnlyTheRefusals: a paused call is not a new refusal, and the directory
 // tools still answer a paused key.
 func TestNSFCCoolDownCountsOnlyTheRefusals(t *testing.T) {
+	t.Parallel()
 	e := newToolEnv(t)
 	e.node("node-a", toolSHA, toolName).answerAll("sunny")
 	for range 3 {

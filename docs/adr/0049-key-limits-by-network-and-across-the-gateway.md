@@ -29,6 +29,10 @@ them.
   included, and its /64 for IPv6. A new column, `keys.net`, holds it, added to
   `schema` and `addedColumns`; the indexes `keys_net (net, created_at)` and
   `keys_created (created_at)` serve the counts.
+- ADR 0102 counts an IPv6 address by its /64 in every limit per address, and
+  `keys.ip` holds that /64. For IPv6 the address and the network are then the
+  same count, and since the limit by network is never the lower of the two,
+  `key_rate` decides there.
 - `keys.net` lives as long as `keys.ip`: the store blanks both at the first key
   issue or database open past the hour. Keys stay unlinked past the hour, so
   #13 and #23 stay open.
@@ -42,14 +46,14 @@ them.
   them, with no restart.
 - A refused key gets 429 with `Retry-After` and `retry_at`, and its message
   names the most specific limit that refused it:
-  `key limit reached: 20 keys an hour from one /24 network` (or `/64`), and
+  `key limit reached: 20 keys an hour from one /24 network`, and
   `key limit reached: 500 new keys an hour across the gateway`. The address
   limit's message stays as it was.
 
 ## Consequences
 
-- One /24 or /64 mints 20 keys an hour by default, and the whole gateway 500,
-  however many addresses a flood spreads over.
+- One IPv4 /24 mints 20 keys an hour by default, one IPv6 /64 mints 5, and the
+  whole gateway 500, however many addresses a flood spreads over.
 - A crowd larger than 500 an hour, or many addresses in one network, needs the
   steward to raise a setting first. When the ceiling is spent, every new
   visitor waits for the oldest key of the hour to leave the count.

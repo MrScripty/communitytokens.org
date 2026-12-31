@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -113,6 +114,12 @@ func TestServiceInstallWritesUserUnit(t *testing.T) {
 	if err := ServiceRemove(Env{Out: &remOut}); err != nil {
 		t.Fatalf("ServiceRemove: %v", err)
 	}
+	// The unit file is gone by the time the producer reads the command, so the command names the service.
+	unload := map[string]string{"darwin": "launchctl bootout gui/" + strconv.Itoa(os.Getuid()) + "/org.communitytokens.agent\n",
+		"linux": "systemctl --user stop ct-agent.service && systemctl --user daemon-reload\n"}[runtime.GOOS]
+	if !strings.Contains(remOut.String(), unload) {
+		t.Errorf("remove output lacks %q:\n%s", unload, remOut.String())
+	}
 	if _, err := os.Stat(unitPath); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("service unit still exists after remove: %v", err)
 	}
@@ -120,6 +127,23 @@ func TestServiceInstallWritesUserUnit(t *testing.T) {
 	var remOut2 syncBuf
 	if err := ServiceRemove(Env{Out: &remOut2}); err != nil {
 		t.Fatalf("second ServiceRemove: %v", err)
+	}
+}
+
+// TestServiceInstallWritesAFullPath: launchd and systemd start the agent from a folder of their own, so
+// the unit names a --config given from the producer's folder in full.
+func TestServiceInstallWritesAFullPath(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("user service units are installed on macOS and Linux")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(home)
+	if err := ServiceInstall(Env{Out: &syncBuf{}, ConfigPath: "frankfurt.json"}, "/bin/ct-agent"); err != nil {
+		t.Fatal(err)
+	}
+	if unit := installedUnit(); !unitServes(runtime.GOOS, unit, filepath.Join(home, "frankfurt.json"), false) {
+		t.Errorf("the unit lacks the full path:\n%s", unit)
 	}
 }
 

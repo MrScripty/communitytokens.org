@@ -9,6 +9,7 @@ import (
 )
 
 func TestUpdateBoxProfileSelfServiceAndAdmin(t *testing.T) {
+	t.Parallel()
 	fc := newFakeClock()
 	e := newGatewayEnv(t, fc)
 	kk := e.enroll("kk-macbook", testCard("kk-host"), "Old Name")
@@ -46,6 +47,13 @@ func TestUpdateBoxProfileSelfServiceAndAdmin(t *testing.T) {
 	patch("kk-macbook", kk.ownerKey, `{"location":"Vancouver, BC"}`).want(t, http.StatusOK).decode(t, &card)
 	if card.DisplayName != "M4 Max MacBook Pro" || card.Location != "Vancouver, BC" || card.Description != "Creative media rig" {
 		t.Fatalf("partial updated card = %+v", card)
+	}
+
+	// The last step of joining sends an owner's sentence alone (ADR 0100): the name and the place stay.
+	card = cardView{}
+	patch("kk-macbook", kk.ownerKey, `{"description":"For my street."}`).want(t, http.StatusOK).decode(t, &card)
+	if card.DisplayName != "M4 Max MacBook Pro" || card.Location != "Vancouver, BC" || card.Description != "For my street." {
+		t.Fatalf("card with a new sentence = %+v", card)
 	}
 
 	// Admin CLI updates profile cleanly too.
