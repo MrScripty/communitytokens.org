@@ -1,7 +1,6 @@
 package browser
 
 import (
-	"fmt"
 	"math/rand/v2"
 	"regexp"
 	"slices"
@@ -104,7 +103,6 @@ func TestPremiereBoard(t *testing.T) {
 		if len(cut) > 0 {
 			t.Errorf("%d by %d: %d of %d boards cut their words, such as\n%s", size[0], size[1], len(cut), len(cases), strings.Join(slices.Compact(cut)[:min(len(cut), 12)], "\n"))
 		}
-		t.Log(fmt.Sprintf("%d by %d: %d boards looked at", size[0], size[1], len(cases)))
 	}
 	p.finish(s)
 }
