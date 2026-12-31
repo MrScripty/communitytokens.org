@@ -1,0 +1,277 @@
+/* The help beside the form for makers, on top of showcase-add.css. It is always in reach, and no field that one types
+   in lies under it: a strip over the form that stays at the top of the screen, and where the small box stays there,
+   a button on the shelf under it. */
+.add .window-body:has(> .help) > .add-side {
+  grid-area: 1 / 1;
+}
+
+.add .window-body:has(> .help) > .add-text,
+.add .window-body:has(> .help) > noscript > .add-text {
+  grid-area: 1 / 2;
+}
+
+.help {
+  z-index: 5;
+}
+
+.help-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  background: #05062a;
+  color: #fff;
+}
+
+.help-ask {
+  font: 500 1.25rem/1.1 var(--pixel);
+}
+
+.help-card .btn {
+  flex: none;
+  min-height: 2.75rem;
+  padding: 0.2rem 0.9rem 0.35rem;
+  font-size: 1.1875rem;
+}
+
+.help-brief,
+.help-low {
+  display: none;
+}
+
+@media (min-width: 1001px) {
+  .help {
+    grid-area: 1 / 2;
+    align-self: start;
+    position: sticky;
+    top: 0;
+    margin: 10px 10px 0;
+  }
+
+  .help-card {
+    padding: 0.3rem 0.4rem 0.3rem 1.3rem;
+    border-bottom: 3px solid var(--lime);
+  }
+
+  /* In a text of several lines the browser brings the line with the cursor into sight, and this keeps it under the
+     strip. */
+  html:has(#add-form textarea:focus) {
+    scroll-padding-top: 5rem;
+  }
+
+  .add .window-body:has(> .help) > .add-text,
+  .add .window-body:has(> .help) > noscript > .add-text {
+    padding-top: 5.4rem;
+  }
+}
+
+@media (min-width: 1001px) and (max-width: 1180px) {
+  .help-ask .help-long {
+    display: none;
+  }
+}
+
+/* ---- The message ---- */
+
+.help-letter {
+  position: fixed;
+  inset: 0;
+  width: min(42rem, calc(100vw - 1rem));
+  max-width: none;
+  max-height: calc(100vh - 1rem);
+  max-height: calc(100dvh - 1rem);
+  margin: auto;
+  padding: 0;
+}
+
+.add .help-letter .title-buttons { /* the window for makers has none on a phone, and this one needs its own */
+  display: flex;
+}
+
+.help-letter::backdrop {
+  background: rgb(3 4 24 / 0.75);
+}
+
+.help-letter .in {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 1rem 1.2rem 1.2rem;
+  overflow: auto;
+}
+
+.help-letter p {
+  font-size: 1rem;
+}
+
+.help-letter p + p {
+  margin-top: 0.4rem;
+}
+
+.help-letter label {
+  margin-top: 0.8rem;
+  font-weight: 700;
+}
+
+.help-letter textarea {
+  display: block;
+  flex: none;
+  width: 100%;
+  min-height: 13rem;
+  margin-top: 0.4rem;
+  padding: 0.6rem 0.8rem;
+  font-size: 1.0625rem;
+}
+
+.help-letter .guard {
+  margin-top: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  background: #ffe66b;
+  border: 1px solid #000;
+}
+
+.help-letter .acts {
+  margin: 0.8rem 0 0;
+  gap: 0.7rem;
+}
+
+.help-letter .says {
+  margin-top: 0.6rem;
+  color: #00005e;
+  font-weight: 700;
+}
+
+.help-letter .says:empty {
+  display: none;
+}
+
+.help-letter .says + p {
+  margin-top: 0.8rem;
+  padding-top: 0.7rem;
+  border-top: 2px solid #808080;
+  box-shadow: inset 0 2px 0 #fff;
+}
+
+.help-letter .address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 0.4rem;
+}
+
+.help-letter .address b {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.help-letter .address .btn {
+  min-height: 2.75rem;
+  padding: 0.2rem 0.9rem 0.3rem;
+  font-size: 1.125rem;
+}
+
+/* ---- Other screens ---- */
+
+@media (max-width: 1000px) {
+  /* The button lies on the shelf at the foot of the wall, which is 140 px high and stays over the form. */
+  .help {
+    z-index: 7;
+    position: sticky;
+    top: 94px;
+    height: 0;
+    margin: -46px 0 46px;
+  }
+
+  .add .add-side:not(.idle):has(+ .help) .tag {
+    align-self: start;
+    margin-top: 14px;
+  }
+
+  .help-card {
+    position: absolute;
+    top: 0;
+    right: 12px;
+    background: none;
+  }
+
+  .help-ask,
+  .help-long {
+    display: none;
+  }
+
+  .help-brief {
+    display: inline;
+  }
+
+  /* Where the wall is away, the button has a line of its own over what became of an entry. */
+  .add-side.idle + .help {
+    position: static;
+    height: auto;
+    margin: 0.8rem 0.8rem 0;
+  }
+
+  .add-side.idle + .help .help-card {
+    position: static;
+    width: max-content;
+    margin-left: auto;
+  }
+}
+
+/* A low screen lets the wall go, and the button stays at the top on a strip of its own, as wide as the form. */
+@media (max-width: 1000px) and (max-height: 620px) {
+  .add-side:not(.idle) + .help {
+    top: 0;
+    height: auto;
+    margin: 0;
+  }
+
+  .add-side:not(.idle) + .help .help-card {
+    position: static;
+    padding: 1px 12px 2px;
+    background: #05062a;
+  }
+
+  .add-side:not(.idle) + .help .help-ask {
+    display: block;
+  }
+
+  .add-side:not(.idle) + .help .help-brief {
+    display: none;
+  }
+
+  .add-side:not(.idle) + .help .help-low {
+    display: inline;
+  }
+
+  html:has(#add-form textarea:focus) {
+    scroll-padding-top: 4rem;
+  }
+
+  /* What a step brings into sight comes to rest under the strip. */
+  .add .steps {
+    scroll-margin-top: 3.6rem;
+  }
+
+  .add .add-text .lede {
+    scroll-margin-top: 7rem;
+  }
+
+  .add .add-text :is(a, button, input, textarea) {
+    scroll-margin-top: 4.5rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .help-letter .in {
+    padding: 0.8rem 0.9rem 1rem;
+  }
+
+  .help-letter textarea {
+    min-height: 15.5rem;
+  }
+
+  .help-letter :is(.acts, .address) .btn {
+    flex: 1 0 100%;
+  }
+}

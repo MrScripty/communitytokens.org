@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -41,14 +42,24 @@ func TestMessengerPage(t *testing.T) {
 			t.Errorf("%s: %d %q %.120s", name, r.Code, r.Header().Get("Content-Type"), r.Body)
 		}
 	}
-	if box.Body.String() != site.Body.String() {
-		t.Error("the box host and the site serve different pages")
+	// The frame around the two differs: a box's page takes its files from /_/ and links to the site (ADR 0082).
+	// The messenger inside is one, apart from the same addresses.
+	inside := func(r *httptest.ResponseRecorder) string {
+		main := regexp.MustCompile(`(?s)<main.*</main>`).FindString(r.Body.String())
+		main = regexp.MustCompile(`href="https?://communitytokens\.org/`).ReplaceAllString(main, `href="/`)
+		return strings.ReplaceAll(main, `"/_/`, `"/`)
+	}
+	if got := inside(box); got == "" || got != inside(site) {
+		t.Error("the box host and the site serve different messengers")
+	}
+	if !strings.Contains(box.Body.String(), `<meta property="og:title" content="Ask sevslaptop a question">`) {
+		t.Error("the box host's page does not name the box in its preview")
 	}
 	if csp := box.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self';") || strings.Contains(csp, "*.") {
 		t.Errorf("box host CSP %q", csp)
 	}
 	for _, host := range []string{"sevslaptop.communitytokens.org", "communitytokens.org"} {
-		for _, path := range []string{"/_/messenger.js", "/_/window-buttons.js", "/_/messenger.css", "/_/img/bunny-128.png", "/_/fonts/PixelifySans.ttf"} {
+		for _, path := range []string{"/_/messenger.js", "/_/window-buttons.js", "/_/messenger.css", "/_/img/bunny-128.png", "/_/frame.css", "/_/fonts/PixelifyCT.ttf"} {
 			if r := get(host, path); r.Code != 200 {
 				t.Errorf("%s%s: %d", host, path, r.Code)
 			}

@@ -23,7 +23,8 @@ and 10,000 a day. The admin had no command that read the stored pair back.
   one key's own pair with an end time, in a table of its own,
   `key_rate_limits` (`key_id`, `per_minute`, `per_day`, `until`, `set_at`). The
   keys table is unchanged. `ID` is the key's id or its ledger label, and a
-  label that several keys share is refused.
+  label that several keys share is refused with their ids, as `disable-key`
+  refuses it (ADR 0047).
 - Until its end time, the key's own pair stands in for the gateway-wide pair
   for that key, on every route that counts against the limit: a box's
   address, the unified address, a browser tab's chat and plugin tool calls.

@@ -1,0 +1,1039 @@
+/* The questions that everybody asks: a lit booth in the street at night. Five stands on its counter, and on its
+   wooden front the books with the answers, a picture to each. It is loaded after frame.css. */
+
+/* ---- The street: open sky, so this floor has no ceiling, and the city sinks into the night further down ---- */
+
+.street {
+  padding-bottom: 0;
+}
+
+.street::after {
+  z-index: -2;
+  top: 300px;
+  height: 580px;
+  background: linear-gradient(rgb(20 20 58 / 0), #14143a);
+}
+
+/* ---- The booth: the sign and the search stand on its roof ---- */
+
+.kiosk {
+  padding-bottom: 9rem; /* the street lamps stand before it */
+}
+
+.roof {
+  position: relative;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: auto minmax(0, 33rem) minmax(6rem, 1fr);
+  align-items: center;
+  gap: 1.8rem;
+  padding: 1rem 0 0.9rem;
+}
+
+.roof .neon {
+  position: relative;
+  padding: 0.6rem 1.5rem 0.95rem;
+  font-size: 3.25rem;
+}
+
+/* two poles carry the sign */
+.roof .neon::before,
+.roof .neon::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 100%;
+  left: 1.5rem;
+  width: 12px;
+  height: 3rem;
+  background: linear-gradient(90deg, #0b0b1e 0 3px, #6d6088 3px 9px, #0b0b1e 9px);
+}
+
+.roof .neon::after {
+  left: auto;
+  right: 1.5rem;
+}
+
+/* the cat found the best place in the street: the awning */
+.sitter {
+  position: absolute;
+  right: 1.5rem;
+  bottom: -12px;
+}
+
+.kiosk > .awning {
+  position: relative;
+  margin: 0 -14px -22px;
+}
+
+/* ---- Find a word ---- */
+
+.find {
+  position: relative;
+  padding: 0.5rem 0.8rem 0.55rem;
+}
+
+.find label {
+  display: block;
+  min-height: 1.5rem;
+  font: 700 1.0625rem/1.3 var(--title);
+}
+
+.find input {
+  width: 100%;
+  margin: 0.25rem 0 0.35rem;
+  padding-left: 2.5rem;
+  background: #fff url("/img/faq/glass.svg") 0.6rem 50% / 20px 20px no-repeat;
+}
+
+.find .count {
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.find .count a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  margin-block: -0.2rem;
+  white-space: nowrap;
+}
+
+.found {
+  position: absolute;
+  z-index: 5;
+  inset: calc(100% - 0.35rem) 0.8rem auto;
+  max-height: min(24rem, 60vh);
+  overflow-y: auto;
+  box-shadow: 4px 4px 0 rgb(5 6 26 / 0.6);
+}
+
+/* ---- A list of questions, as the pages of a help book ---- */
+
+.asks {
+  display: grid;
+  padding: 2px 0;
+  background: #fff;
+  border: 2px solid;
+  border-color: var(--sunk);
+  color: #14121c;
+}
+
+.asks a {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  height: 100%;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.7rem;
+  color: var(--navy);
+  font-size: 1.0625rem;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.asks a::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: url("/img/faq/page.svg") 0 0 / 16px 16px;
+}
+
+.asks a:hover {
+  background: var(--navy);
+  color: #fff;
+}
+
+.asks a:focus-visible {
+  outline-offset: -3px;
+}
+
+/* ---- Five stands ---- */
+
+.stands > ul {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0 6px;
+  padding: 0 12px;
+  background: #2c150c;
+  border: 3px solid #14080a;
+}
+
+.stands li {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
+.back {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 168px;
+  overflow: hidden;
+  background: 50% 0 / 256px 180px no-repeat;
+  border-bottom: 12px solid #c98a3f;
+  box-shadow: inset 0 -3px 0 #2c150c, inset 0 24px 0 rgb(10 4 20 / 0.55); /* the counter, and the shade of the awning */
+  image-rendering: pixelated;
+}
+
+.at-new .back { background-image: url("/img/faq/stand-new.webp"); background-position-y: 12px; }
+.at-careful .back { background-image: url("/img/faq/stand-careful.webp"); }
+.at-share .back { background-image: url("/img/faq/stand-share.webp"); }
+.at-makers .back { background-image: url("/img/faq/stand-makers.webp"); }
+.at-code .back { background-image: url("/img/faq/stand-code.webp"); }
+
+.mascot {
+  width: 128px;
+  height: auto;
+  image-rendering: auto;
+  filter: drop-shadow(0 0 1px #05061a) drop-shadow(0 0 1px #05061a);
+}
+
+/* The sign takes a press on its whole stand. The one whose book is open is held down, and its counter is lime. */
+.stands .btn {
+  min-height: 2.75rem;
+  margin: 7px 6px 9px;
+  padding-inline: 0.4rem;
+  font-size: 1.375rem;
+  line-height: 1.05;
+  text-align: center;
+  white-space: normal;
+}
+
+.stands .btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.stands .brief {
+  display: none;
+}
+
+.stands .btn[aria-current="true"] {
+  --up: url("/img/edge-raised-down.svg");
+  background-color: #fff;
+}
+
+.stands li:has([aria-current="true"]) .back {
+  border-bottom-color: var(--lime);
+}
+
+/* ---- The wooden front, down to the pavement ---- */
+
+.kiosk::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 20rem calc(var(--edge) - 10px) 0;
+  background: url("/img/showcase/desk-front.webp") 50% 0 / 320px 240px;
+  border: solid #14080a;
+  border-width: 0 4px;
+  box-shadow: inset 8px 0 0 #7a4422, inset -8px 0 0 #7a4422;
+  image-rendering: pixelated;
+}
+
+/* ---- The books ---- */
+
+.book {
+  margin: 16px 12px 0;
+}
+
+/* A closed book is still there for the browser's own search, which opens it. */
+.book[hidden="until-found"] {
+  display: block !important;
+  margin-block: 0 !important;
+}
+
+.book .window,
+.all {
+  scroll-margin-top: 0.5rem;
+}
+
+.leaves {
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+}
+
+.cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* A question, its picture, the short answer, what to press, and at the foot the rest of it. The five rows of
+   the cards beside each other are as high as the highest. */
+.q {
+  position: relative;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 5;
+  row-gap: 0;
+  min-width: 0;
+  background: var(--paper);
+  color: #14121c;
+  border: 2px solid;
+  border-color: var(--sunk);
+  scroll-margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.q h3 {
+  align-self: center;
+  outline-offset: -3px;
+  padding: 0.55rem 1.1rem 0.75rem;
+  color: var(--navy);
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+
+.pic {
+  position: relative;
+  display: grid;
+  justify-content: center;
+  align-self: start;
+  overflow: hidden;
+  background: #0b0b1e;
+  border-block: 3px solid #14121c;
+}
+
+/* A whole number of screen dots to a dot of the drawing, where that fits: the picture may be wider than its page
+   by 14 of its 160 dots on each side, where the drawings keep nothing that matters. Beyond that it takes the width
+   that cuts no more. */
+.pic img {
+  width: 100%;
+  max-width: none;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  object-position: 0 0;
+}
+
+@supports (width: round(up, 10%, 1px)) {
+  .pic {
+    --step: 160px;
+    grid-template-columns: min(round(up, 100%, var(--step)), 100% * 160 / 132);
+  }
+}
+
+@media (min-resolution: 1.5dppx) {
+  .pic {
+    --step: 80px;
+  }
+}
+
+.pic figcaption {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 0.15rem 0.6rem 0.25rem;
+  background: rgb(5 6 26 / 0.88);
+  color: #fff;
+  font-size: 1rem;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.short {
+  display: grid;
+  align-content: start;
+  gap: 0.5rem;
+  padding: 0.8rem 1.1rem 0;
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+
+.q .acts {
+  align-items: center;
+  margin: 0;
+  padding: 0.9rem 1.1rem 1rem;
+}
+
+.q .acts .btn {
+  position: relative;
+  min-height: 2.75rem;
+  padding-block: 0.3rem 0.4rem;
+  font-size: 1.1875rem;
+  line-height: 1.1;
+  text-align: center;
+  white-space: normal;
+}
+
+.q .acts .hash {
+  margin-left: auto;
+  font-size: 1.0625rem;
+}
+
+/* the rest of the answer, in a drawer as wide as the page */
+.q .fold {
+  border-top: 2px solid #d9cfa8;
+}
+
+.q .fold > summary {
+  min-height: 2.75rem;
+  padding: 0 1.1rem;
+  color: var(--navy);
+  font-size: 1.0625rem;
+}
+
+.q .fold > summary::before {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  font-size: 18px;
+}
+
+/* the sign is drawn, and a screen reader says by itself whether the drawer is open */
+.q .fold > summary::before {
+  content: "+" / "";
+}
+
+.q .fold[open] > summary::before {
+  content: "\2212" / "";
+}
+
+.q .fold > summary:hover {
+  text-decoration: underline;
+}
+
+.q .fold > summary:focus-visible {
+  outline-offset: -3px;
+}
+
+/* beside an open drawer the others are writing paper */
+.cards .q:not(.ring) .fold:not([open]) {
+  background: repeating-linear-gradient(transparent 0 26px, #c5d3ee 26px 28px) 0 2.75rem / 100% 28rem no-repeat;
+}
+
+.more {
+  padding: 0.2rem 1.1rem 0.6rem;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+}
+
+.more :is(p, li) {
+  margin-bottom: 0.6rem;
+  break-inside: avoid;
+}
+
+/* a link that is a line of its own is as high as a finger wants it */
+.further {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+}
+
+.more li {
+  position: relative;
+  padding-left: 1.4rem;
+}
+
+.more li::before {
+  content: "";
+  position: absolute;
+  left: 0.2rem;
+  top: 0.55em;
+  width: 9px;
+  height: 9px;
+  background: var(--lime-dark);
+}
+
+.steps {
+  counter-reset: step;
+}
+
+.more .steps li {
+  padding-left: 2.2rem;
+}
+
+.more .steps li::before {
+  counter-increment: step;
+  content: counter(step);
+  left: 0;
+  top: 0.05em;
+  display: grid;
+  place-content: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  background: #ffe66b;
+  border: 2px solid #14121c;
+  font: 700 1rem/1 var(--title);
+}
+
+.more .console {
+  margin-bottom: 0.8rem;
+}
+
+.terms {
+  display: grid;
+  gap: 0.45rem;
+  margin-bottom: 0.6rem;
+}
+
+.terms dt,
+.terms dd {
+  display: inline;
+}
+
+.terms dt {
+  font-weight: 700;
+}
+
+.terms dt::after {
+  content: ":\00a0";
+}
+
+.q code {
+  display: inline-block; /* a command goes to the next line whole, where it can */
+  max-width: 100%;
+  padding: 0 0.2em;
+  background: #efe8cf;
+}
+
+/* the one that a link led to */
+.q:target {
+  outline: 4px solid var(--lime-dark);
+  outline-offset: -1px;
+}
+
+/* ---- A book of one stand: its keeper says hello, and each question has a double page ---- */
+
+.greet {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.7rem 1.4rem;
+  padding: 0.8rem 12px 0;
+}
+
+.greet .mascot {
+  grid-row: span 2;
+  width: 128px;
+  margin: 0.2rem 0 0.4rem 0.6rem;
+}
+
+.hello {
+  position: relative;
+  justify-self: start;
+  padding: 0.6rem 1.1rem 0.7rem;
+  background: #fff;
+  border: 3px solid #14121c;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+.hello::before,
+.hello::after { /* its tail, in steps of three pixels: a black one, and a white one over the frame */
+  content: "";
+  position: absolute;
+  left: -15px;
+  bottom: 10px;
+  width: 15px;
+  height: 21px;
+  background: #14121c;
+  clip-path: polygon(100% 0, 80% 0, 80% 14%, 60% 14%, 60% 28%, 40% 28%, 40% 43%, 20% 43%, 20% 57%, 0 57%, 0 100%, 100% 100%);
+}
+
+.hello::after {
+  left: -9px;
+  bottom: 13px;
+  width: 12px;
+  height: 15px;
+  background: #fff;
+}
+
+/* Above the pictures of the first book stands its list, on a screen that shows them one or two at a time. */
+.first-asks {
+  margin: 12px 12px 0;
+}
+
+@media (min-width: 1241px) {
+  .book .first-asks {
+    display: none;
+  }
+}
+
+/* a long list reads down one column, and then down the other */
+.greet .asks,
+.first-asks {
+  display: block;
+  columns: 2;
+  column-gap: 0;
+}
+
+.asks li {
+  break-inside: avoid;
+}
+
+.spreads .q {
+  grid-template: auto auto 1fr auto / 480px minmax(0, 1fr);
+  grid-row: auto;
+}
+
+.spreads .q > * {
+  grid-column: 2;
+}
+
+.spreads .q h3 {
+  padding: 1.1rem 1.8rem 0;
+}
+
+/* The bell has the row under the cards to itself, with its picture as wide as a card. */
+@media (min-width: 701px) {
+  .cards .ring {
+    --card: calc((100% - 24px) / 3);
+    grid-area: auto / 1 / auto / -1;
+    grid-template: auto auto 1fr / var(--card) minmax(0, 1fr);
+  }
+
+  .ring > * {
+    grid-column: 2;
+  }
+
+  .ring .pic {
+    grid-area: 1 / 1 / 4 / 2;
+    border-block: 0;
+    border-right: 3px solid #14121c;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 1240px) {
+  .cards .ring {
+    --card: calc((100% - 12px) / 2);
+  }
+}
+
+/* beside a longer answer the picture keeps its shape, with a line under it */
+.spreads .pic {
+  grid-area: 1 / 1 / 4 / 2;
+  border-block: 0;
+  border-right: 3px solid #14121c;
+  box-shadow: 0 3px 0 #14121c;
+}
+
+.spreads .short {
+  max-width: 48rem;
+  padding: 0.6rem 1.8rem 0;
+}
+
+.spreads .acts {
+  align-self: end;
+  padding: 0.9rem 1.8rem 1rem;
+}
+
+.spreads .fold {
+  position: relative; /* over the line of the picture, where the two meet */
+  grid-column: 1 / -1;
+  background: var(--paper);
+}
+
+.spreads .more {
+  columns: 2 26rem;
+  column-gap: 3rem;
+  padding: 0.3rem 1.8rem 0.6rem 1.1rem;
+}
+
+.spreads .more .console {
+  column-span: all;
+}
+
+/* ---- All questions, the last window ---- */
+
+.all {
+  margin: 16px 12px 0;
+}
+
+.lists {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem 12px;
+  padding: 0.8rem 12px 0;
+}
+
+.lists h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.2rem 0 0.35rem;
+  font-size: 1.375rem;
+}
+
+.lists .asks + h3 {
+  margin-top: 0.9rem;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1.5rem;
+  padding: 1rem 12px;
+}
+
+.foot .acts {
+  margin: 0;
+}
+
+/* ---- Other screens ---- */
+
+@media (min-width: 1920px) {
+  .back {
+    height: 240px;
+    background-size: 384px 270px;
+  }
+
+  .mascot {
+    width: 186px;
+  }
+
+  .greet .mascot {
+    width: 160px;
+  }
+
+  .sitter {
+    --k: 3;
+  }
+
+  .spreads .q {
+    grid-template-columns: 640px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1240px) {
+  .roof {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-right: 9.5rem;
+  }
+
+  .sitter {
+    right: 0;
+  }
+
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .spreads .q {
+    grid-template-columns: 400px minmax(0, 1fr);
+  }
+
+  .stands .btn {
+    font-size: 1.1875rem;
+  }
+}
+
+@media (max-width: 960px) {
+  .roof .neon {
+    font-size: 2.5rem;
+  }
+
+  .spreads .q {
+    grid-template: none / minmax(0, 1fr);
+  }
+
+  .spreads .q > * {
+    grid-column: 1;
+  }
+
+  .spreads .q h3 {
+    padding: 0.55rem 1.1rem 0.75rem;
+  }
+
+  .spreads .pic {
+    grid-area: auto;
+    border-block: 3px solid #14121c;
+    border-right: 0;
+    box-shadow: none;
+  }
+
+  .spreads .short {
+    max-width: none;
+    padding: 0.8rem 1.1rem 0;
+  }
+
+  .spreads .acts {
+    padding: 0.9rem 1.1rem 1rem;
+  }
+
+  .spreads .more {
+    padding-right: 1.1rem;
+  }
+
+  .lists {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 800px) {
+  .roof {
+    gap: 1.2rem;
+    padding-right: 6.5rem;
+  }
+
+  .sitter {
+    --k: 1;
+  }
+
+  .cards h3 {
+    font-size: 1.5rem;
+  }
+
+  .stands .btn {
+    font-size: 1.0625rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .kiosk {
+    padding-bottom: 7rem;
+  }
+
+  .roof {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+    padding: 0.6rem 0 0.7rem;
+  }
+
+  .roof .neon {
+    justify-self: start;
+    margin-left: 0.5rem;
+    padding: 0.2rem 1rem 0.45rem;
+    font-size: 2.125rem;
+  }
+
+  .roof .neon::before,
+  .roof .neon::after {
+    height: 1rem;
+  }
+
+  .sitter {
+    --k: 1;
+    right: 0.5rem;
+    bottom: auto;
+    top: calc(3.7rem - 71px);
+  }
+
+  .find {
+    padding: 0.35rem 0.6rem 0.4rem;
+  }
+
+  .find .count a {
+    min-height: 2.75rem;
+    margin-block: -0.35rem;
+  }
+
+  .further {
+    min-height: 2.75rem;
+  }
+
+  .found {
+    inset-inline: 0.6rem;
+  }
+
+  .asks a {
+    min-height: 2.75rem;
+  }
+
+  .kiosk > .awning {
+    height: 45px;
+    margin: 0 -6px -18px;
+    background-size: 42px 45px;
+  }
+
+  .stands > ul {
+    gap: 0 3px;
+    padding: 0 3px;
+  }
+
+  .back {
+    height: 94px;
+    background-size: 128px 90px;
+    border-bottom-width: 6px;
+    box-shadow: inset 0 -3px 0 #2c150c, inset 0 20px 0 rgb(10 4 20 / 0.55);
+  }
+
+  .at-new .back {
+    background-position-y: 16px;
+  }
+
+  .back .mascot {
+    width: 70px;
+  }
+
+  .stands .btn {
+    margin: 4px 1px 5px;
+    padding: 0.1rem 0 0.2rem;
+  }
+
+  .stands .long {
+    display: none;
+  }
+
+  .stands .brief {
+    display: inline;
+  }
+
+  .kiosk::before {
+    top: 20rem;
+    inset-inline: 2px;
+    background-size: 240px 180px;
+    border-width: 0 3px;
+    box-shadow: none;
+  }
+
+  .book,
+  .all {
+    margin: 10px 4px 0;
+  }
+
+  .leaves {
+    gap: 8px;
+    padding: 6px;
+  }
+
+  .cards,
+  .lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .first-asks,
+  .greet .asks {
+    columns: 1;
+  }
+
+  .first-asks {
+    margin: 6px 6px 0;
+  }
+
+  .q h3,
+  .spreads .q h3 {
+    padding: 0.45rem 0.9rem 0.65rem;
+    font-size: 1.5625rem;
+  }
+
+  .short,
+  .spreads .short {
+    padding: 0.7rem 0.9rem 0;
+    font-size: 1.0625rem;
+  }
+
+  .q .acts,
+  .spreads .acts {
+    flex-wrap: nowrap;
+    gap: 0.6rem;
+    padding: 0.8rem 0.9rem 0.9rem;
+  }
+
+  .q .acts .btn {
+    padding-inline: 0.8rem;
+  }
+
+  .q .acts .hash {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .q .acts:has(:nth-child(3)) {
+    flex-wrap: wrap;
+  }
+
+  .q .fold > summary {
+    padding: 0 0.9rem;
+  }
+
+  .more,
+  .spreads .more {
+    padding-inline: 0.9rem;
+  }
+
+  .greet {
+    gap: 0.6rem 1.1rem;
+    padding: 0.6rem 6px 0;
+  }
+
+  .greet .mascot {
+    grid-row: auto;
+    align-self: end;
+    width: 76px;
+    margin: 0;
+  }
+
+  .greet .asks {
+    grid-column: 1 / -1;
+  }
+
+  .hello {
+    padding: 0.45rem 0.75rem 0.55rem;
+    font-size: 1.0625rem;
+  }
+
+  .lists {
+    padding: 0.4rem 6px 0;
+  }
+
+  .foot {
+    padding: 0.8rem;
+  }
+
+  .foot .btn {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 340px) {
+  .stands .btn {
+    font-size: 1rem;
+  }
+}
+
+@media print {
+  .book[hidden="until-found"] {
+    content-visibility: visible;
+  }
+}
+
+@media (forced-colors: active) {
+  .stands .btn[aria-current="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* ---- What moves ---- */
+
+/* A picture is a strip of its frames, side by side, and the first one says it all. */
+@media (prefers-reduced-motion: no-preference) {
+  .of-4 img {
+    animation: turn 2.8s steps(4, jump-none) infinite;
+  }
+
+  .of-8 img {
+    animation: turn 4.8s steps(8, jump-none) infinite;
+  }
+
+  .stands li:hover .mascot,
+  .stands li:has([aria-current="true"]) .mascot {
+    animation: hop 1.2s steps(1) infinite;
+  }
+
+  @keyframes turn {
+    to {
+      object-position: 100% 0;
+    }
+  }
+
+  @keyframes hop {
+    0%,
+    50% {
+      transform: none;
+    }
+
+    25% {
+      transform: translateY(-6px);
+    }
+  }
+}

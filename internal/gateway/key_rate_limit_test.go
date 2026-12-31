@@ -17,6 +17,7 @@ import (
 // the test clock, the key falls back to the gateway-wide limit, and --clear ends a limit early.
 // /api/site still reports the gateway-wide limit alone.
 func TestRateLimitForOneKey(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
 	e := newGatewayEnv(t, fc)
@@ -105,6 +106,7 @@ func TestRateLimitForOneKey(t *testing.T) {
 // force and each key's own limit with its end time, and changes no row. A limit past its end time
 // is left out.
 func TestAdminRateLimitShow(t *testing.T) {
+	t.Parallel()
 	t0 := time.Date(2026, 12, 16, 18, 0, 0, 0, time.UTC)
 	fc := clockAt(t0)
 	e := newGatewayEnv(t, fc)
@@ -155,6 +157,7 @@ bbbbbb     key_b                      50      500  2026-12-23T18:00:00Z
 // several keys share, figures out of range, a missing, malformed or too long --for, and any other
 // form, each with its reason, and changes no row.
 func TestAdminRateLimitKeyRefusals(t *testing.T) {
+	t.Parallel()
 	e := newGatewayEnv(t, newFakeClock())
 	now := time.Now().UTC()
 	for _, k := range []store.Key{
@@ -174,7 +177,7 @@ func TestAdminRateLimitKeyRefusals(t *testing.T) {
 	}{
 		{[]string{"--key", "nosuch", "200", "4000", "--for", "1h"}, "no key with id or label nosuch"},
 		{[]string{"--key", "nosuch", "--clear"}, "no key with id or label nosuch"},
-		{[]string{"--key", "dup999", "200", "4000", "--for", "1h"}, "label dup999 matches more than one key; give the key id"},
+		{[]string{"--key", "dup999", "200", "4000", "--for", "1h"}, "label dup999 matches 2 keys (key_dup_one, key_dup_two); give the key id"},
 		{[]string{"--key", "key_a", "200", "4000"}, "--for DURATION"},
 		{[]string{"--key", "key_a", "200", "4000", "--for"}, "--for DURATION"},
 		{[]string{"--key", "key_a", "200", "4000", "--for", "soon"}, "a duration such as 90m, 12h or 7d"},

@@ -13,28 +13,43 @@ import (
 	"testing"
 )
 
-// design is the v1 set from docs/design/2026-12-11-badges-design.md, in its order, with the
-// parameters the rules read.
+// design is the set in docs/design/2026-12-11-badges-design.md, in its order, with the parameters
+// the rules read: the nine first badges, the one for the first months of 2027, and before the Foundation's the eleven of issue #407 and the three of #392.
 var design = []struct {
 	id, label, kind, howEarned string
 	params                     map[string]int
 }{
-	{"compute-provider", "Compute Provider", KindRule, "The box answered its first call (a 2xx ledger row).", map[string]int{"calls": 1}},
+	{"compute-provider", "Compute Provider", KindRule, "The box answered its first call made with a key other than its own.", map[string]int{"calls": 1}},
 	{"genesis-member", "Genesis Member", KindRule, "The box was enrolled by the end of 31 December 2026, Vancouver time.", map[string]int{"year": 2026, "month": 12, "day": 31}},
+	{"first-light", "First Light", KindRule, "The box joined between 1 January and 31 March 2027, Vancouver time.", map[string]int{"from_year": 2027, "from_month": 1, "from_day": 1, "year": 2027, "month": 3, "day": 31}},
 	{"gpu-contributor", "GPU Contributor", KindRule, "The box's card reports a GPU.", map[string]int{}},
 	{"network-node", "Network Node", KindRule, "The box has been online for 24 hours in total.", map[string]int{"hours": 24}},
-	{"public-ai-supporter", "Public AI Supporter", KindRule, "The box has answered 100 calls.", map[string]int{"calls": 100}},
+	{"public-ai-supporter", "Public AI Supporter", KindRule, "The box has answered 100 calls made with keys other than its own.", map[string]int{"calls": 100}},
 	{"friend-bringer", "Friend Bringer", KindRule, "A box enrolled through this box's invite link answered its first call for another key.", map[string]int{"referrals": 1}},
+	{"ai-worker", "AI Worker", KindRule, "The box has answered 1,000 calls made with keys other than its own.", map[string]int{"calls": 1000}},
+	{"image-generator", "Image Generator", KindRule, "The box made a picture for a call made with a key other than its own.", map[string]int{}},
+	{"video-generator", "Video Generator", KindRule, "The box made a video for a call made with a key other than its own.", map[string]int{}},
+	{"voice-generator", "Voice Generator", KindRule, "The box read text aloud for a call made with a key other than its own.", map[string]int{}},
+	{"transcribe-bot", "Transcribe Bot", KindRule, "The box turned a recording into text for a call made with a key other than its own.", map[string]int{}},
+	{"cuda-runner", "CUDA Runner", KindRule, "The box has an NVIDIA graphics card and has answered a call made with a key other than its own.", map[string]int{}},
+	{"multi-gpu-operator", "Multi-GPU Operator", KindRule, "The box has two or more graphics processors and has answered a call made with a key other than its own.", map[string]int{"gpus": 2}},
+	{"memory-contributor", "Memory Contributor", KindRule, "The box is a computer with 64 GB of memory or more and has answered a call made with a key other than its own.", map[string]int{"memory_gb": 64, "linux_memory_gb": 62}},
+	{"seed-recruiter", "Seed Recruiter", KindRule, "Three computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 3}},
+	{"network-weaver", "Network Weaver", KindRule, "Ten computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 10}},
+	{"growth-ambassador", "Growth Ambassador", KindRule, "Fifteen computers that joined through this box's invite link have each answered a call made with a key other than their own.", map[string]int{"referrals": 15}},
+	{"speed-tuner", "Speed Tuner", KindRule, "Of the box's last 100 answered chats with a token count, at least 90 took 10 seconds or less for a standard answer of 300 tokens. The chats came from at least three keys other than its own.", map[string]int{"calls": 100, "quick": 90, "keys": 3, "seconds": 10}},
+	{"clean-streak", "Clean Streak", KindRule, "The box answered 100 calls in a row with no failure of its own between them. The calls came from at least three keys other than its own.", map[string]int{"calls": 100, "keys": 3}},
+	{"uptime-hero", "Uptime Hero", KindRule, "The box was online for at least 95% of the time over 7 days in a row.", map[string]int{"days": 7, "percent": 95}},
 	{"eow-founder", "EoW Founder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"eow-member", "EoW Member", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 	{"community-builder", "Community Builder", KindAdmin, "Granted by the Foundation.", map[string]int{}},
 }
 
-// themes are the badge frames' colours from the mock-ups; each is a --<theme> colour in
+// themes are the badge frames' colours from the mock-ups, and midnight for the window on the first light; each is a --<theme> colour in
 // web/style.css.
-var themes = []string{"cobalt", "purple", "teal", "gold", "black"}
+var themes = []string{"cobalt", "purple", "teal", "gold", "black", "midnight"}
 
-// TestManifest: the manifest holds the design's eight badges in its order, with their labels,
+// TestManifest: the manifest holds the design's badges in its order, with their labels,
 // kinds, how-earned sentences and rule parameters; each draws an icon from the icon library, takes
 // a theme from the mock-ups, and sets its label in one or two lines.
 func TestManifest(t *testing.T) {
@@ -69,6 +84,41 @@ func TestManifest(t *testing.T) {
 		if _, ok := Get(id); ok {
 			t.Errorf("Get(%q) found a badge", id)
 		}
+	}
+}
+
+// TestShowOrder: every badge of the manifest has a place of its own, from 1, in the order the pages
+// keep when a box holds more than they have room for: the Foundation's badges, then Genesis Member
+// and the other badge for the day a box joined, then the hardest to come by. A badge that another on the same count goes beyond, such as the
+// 100th call beside the 1,000th, comes after it. An id the manifest lacks has no place.
+func TestShowOrder(t *testing.T) {
+	at := map[int]string{}
+	for _, b := range All() {
+		n := ShowOrder(b.ID)
+		if n < 1 || n > len(All()) || at[n] != "" {
+			t.Errorf("%s has place %d, beside %q", b.ID, n, at[n])
+		}
+		at[n] = b.ID
+	}
+	for _, chain := range [][]string{
+		{"eow-founder", "eow-member", "community-builder", "genesis-member", "first-light", "ai-worker"},
+		{"ai-worker", "public-ai-supporter", "compute-provider"},
+		{"growth-ambassador", "network-weaver", "seed-recruiter", "friend-bringer"},
+		{"multi-gpu-operator", "cuda-runner", "gpu-contributor"},
+		{"clean-streak", "public-ai-supporter"},
+		{"uptime-hero", "network-node"},
+	} {
+		for i := range len(chain) - 1 {
+			if ShowOrder(chain[i]) >= ShowOrder(chain[i+1]) {
+				t.Errorf("%s (%d) does not come before %s (%d)", chain[i], ShowOrder(chain[i]), chain[i+1], ShowOrder(chain[i+1]))
+			}
+		}
+	}
+	if ShowOrder("first-light") != ShowOrder("genesis-member")+1 {
+		t.Error("another badge stands between those for the day a box joined")
+	}
+	if n := ShowOrder("nope"); n != 0 {
+		t.Errorf("an unknown badge has place %d", n)
 	}
 }
 

@@ -20,6 +20,8 @@ import (
 
 func intp(n int) *int { return &n }
 
+func int64p(n int64) *int64 { return &n }
+
 // samples holds one report of each type, with the line and the human text it is written as. The
 // lines pin every field name a supervisor reads; the texts are the lines ct-agent printed before
 // these reports existed, word for word.
@@ -35,6 +37,9 @@ var samples = []struct {
 		`"engine":{"name":"Ollama","version":"0.40.21","url":"http://127.0.0.1:11434"},"models":["qwen2.5:0.5b"],"capabilities":[]`, ""},
 	{&EngineLost{EngineURL: "http://127.0.0.1:11434", Reason: "a call could not reach the engine"},
 		`"engine_url":"http://127.0.0.1:11434","reason":"a call could not reach the engine"`, ""},
+	{&ModelsChanged{Models: List{"alpha", "gamma"}, Withdrawn: []string{"beta"}, Returned: []string{"gamma"}}, `"models":["alpha","gamma"]`,
+		"rescan: beta is no longer served; withdrawn\nrescan: gamma is served again; shared"},
+	{&ModelsChanged{Withdrawn: []string{"alpha"}}, `"models":[]`, "rescan: alpha is no longer served; withdrawn"},
 	{&Connected{Box: "sevslaptop", API: "https://sevslaptop.communitytokens.org/v1", Models: List{"a", "b"}},
 		`"box":"sevslaptop","api":"https://sevslaptop.communitytokens.org/v1","models":["a","b"]`,
 		"connected: sevslaptop is online at https://sevslaptop.communitytokens.org/v1, sharing a, b. Press Ctrl-C or run ct-agent stop to stop sharing."},
@@ -78,6 +83,34 @@ var samples = []struct {
 			"Serve it with: ct-agent run --token-stdin, with the box token on standard input"},
 	{&Configured{Box: "sevslaptop", Config: "/c.json"}, `"box":"sevslaptop","config":"/c.json"`,
 		"Updated /c.json.\nStart or restart ct-agent run to publish the updated card."},
+	{&Gateways{Hub: "https://communitytokens.org", Gateways: []Gateway{
+		{ID: "self", Name: "Vancouver Community Gateway", URL: "https://communitytokens.org", Status: "online", OnlineBoxes: intp(3),
+			TotalBoxes: intp(4), OpenToMembers: true, RoundTripMS: int64p(41), Quickest: true},
+		{ID: "frankfurt", Name: "Frankfurt Community Gateway", Location: "Frankfurt", URL: "https://frankfurt.communitytokens.org", Status: "offline"},
+	}, LeftOut: []LeftOut{{ID: "other", Reason: "its address must use https"}}},
+		`"hub":"https://communitytokens.org","gateways":[{"id":"self","name":"Vancouver Community Gateway","url":"https://communitytokens.org",` +
+			`"status":"online","online_boxes":3,"total_boxes":4,"open_to_members":true,"round_trip_ms":41,"quickest":true},` +
+			`{"id":"frankfurt","name":"Frankfurt Community Gateway","location":"Frankfurt","url":"https://frankfurt.communitytokens.org",` +
+			`"status":"offline","open_to_members":false,"quickest":false}],"left_out":[{"id":"other","reason":"its address must use https"}]`,
+		"Community gateways listed by https://communitytokens.org\n\n" +
+			"self (the hub)\n  Vancouver Community Gateway\n  https://communitytokens.org\n  online, 3 of 4 boxes online, 41 ms, quickest from here\n\n" +
+			"frankfurt\n  Frankfurt Community Gateway, Frankfurt\n  https://frankfurt.communitytokens.org\n  offline, members chosen by its steward\n\n" +
+			"Left out other: its address must use https\n\n" +
+			"You choose the gateway. Get a code from its own page, then run: ct-agent enroll CODE --gateway ID"},
+	{&Gateways{Hub: "https://communitytokens.org"}, `"hub":"https://communitytokens.org","gateways":[],"left_out":[]`,
+		"https://communitytokens.org lists no gateway."},
+	{&Updated{CurrentVersion: "ct-agent 0.1.14 (abc1234)", BinaryPath: "/bin/ct-agent", SHA256: "deadbeef", Updated: false, UpToDate: true},
+		`"current_version":"ct-agent 0.1.14 (abc1234)","binary_path":"/bin/ct-agent","sha256":"deadbeef","updated":false,"up_to_date":true`,
+		"ct-agent 0.1.14 (abc1234) is already up to date."},
+	{&Updated{CurrentVersion: "ct-agent 0.1.13 (oldrev1)", NewVersion: "ct-agent 0.1.14 (newrev2)", BinaryPath: "/bin/ct-agent", SHA256: "cafebabe", Updated: true, Restarted: true, Service: "launchd"},
+		`"current_version":"ct-agent 0.1.13 (oldrev1)","new_version":"ct-agent 0.1.14 (newrev2)","binary_path":"/bin/ct-agent","sha256":"cafebabe","updated":true,"up_to_date":false,"restarted":true,"service":"launchd"`,
+		"Updated ct-agent 0.1.13 (oldrev1) -> ct-agent 0.1.14 (newrev2) at /bin/ct-agent.\nRestarted launchd service."},
+	{&UpdateNotice{Level: "advisory", Code: "update_available", CurrentVersion: "0.1.16", LatestVersion: "0.1.17", Message: "ct-agent 0.1.17 is available (this box runs 0.1.16)", UpdateCommand: "ct-agent update"},
+		`"level":"advisory","code":"update_available","current_version":"0.1.16","latest_version":"0.1.17","message":"ct-agent 0.1.17 is available (this box runs 0.1.16)","update_command":"ct-agent update"`,
+		"update available: ct-agent 0.1.17 is available (this box runs 0.1.16)\nupdate with: ct-agent update"},
+	{&UpdateNotice{Level: "required", Code: "unsupported_version", CurrentVersion: "0.1.16", MinVersion: "0.2.0", Message: "ct-agent 0.1.16 is no longer supported (minimum 0.2.0). Update with: ct-agent update", UpdateCommand: "ct-agent update"},
+		`"level":"required","code":"unsupported_version","current_version":"0.1.16","min_version":"0.2.0","message":"ct-agent 0.1.16 is no longer supported (minimum 0.2.0). Update with: ct-agent update","update_command":"ct-agent update"`,
+		"update required: ct-agent 0.1.16 is no longer supported (minimum 0.2.0). Update with: ct-agent update"},
 	{&Failure{Code: CodeEngineUnavailable, Message: "no engine answers"},
 		`"error":"engine_unavailable","message":"no engine answers"`, "ct-agent: no engine answers"},
 }

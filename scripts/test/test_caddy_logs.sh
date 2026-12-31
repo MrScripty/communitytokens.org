@@ -6,7 +6,8 @@
 # http.handlers.reverse_proxy, "aborting with incomplete response"). With the block, no line holds a
 # secret value or a secret header name, other headers and query parameters stay, and ordinary lines
 # such as "serving initial configuration" still appear; without it (the control), the secrets
-# appear, which shows this test can see them.
+# appear, which shows this test can see them. The copy deploy.sh makes for another gateway validates
+# too, and names that gateway's hosts alone.
 #
 # Usage: scripts/test/test_caddy_logs.sh   (CADDY=/path/to/caddy names another binary)
 # Caddy v2.11.9, the version deploy/remote.sh installs, from scripts/tools.lock through
@@ -52,19 +53,41 @@ expect() { # expect NAME COMMAND...: pass when COMMAND succeeds
 version=$("${caddy}" version)
 printf 'caddy %s\n' "${version%% *}"
 
-validates() {
-	if "${caddy}" validate --config "${root}/deploy/Caddyfile" --adapter caddyfile >"${work}/validate.log" 2>&1; then return 0; fi
+validates() { # validates FILE
+	if "${caddy}" validate --config "$1" --adapter caddyfile >"${work}/validate.log" 2>&1; then return 0; fi
 	cat "${work}/validate.log"
 	return 1
 }
-formatted() {
+formatted() { # formatted FILE
 	local out file
-	out=$("${caddy}" fmt "${root}/deploy/Caddyfile")
-	file=$(cat "${root}/deploy/Caddyfile")
+	out=$("${caddy}" fmt "$1")
+	file=$(cat "$1")
 	[[ "${out}" = "${file}" ]]
 }
-expect "deploy/Caddyfile validates" validates
-expect "deploy/Caddyfile is formatted as caddy fmt formats it" formatted
+expect "deploy/Caddyfile validates" validates "${root}/deploy/Caddyfile"
+expect "deploy/Caddyfile is formatted as caddy fmt formats it" formatted "${root}/deploy/Caddyfile"
+
+# The copy another gateway gets, as deploy.sh --target fills it in (ADR 0062).
+mkdir "${work}/region"
+bash -s "${root}" "${work}/region" <<'SH'
+source "$1/deploy/deploy.sh" # functions only: deploy.sh runs main when executed
+ctl=$2
+load_target frankfurt "$1/deploy/aws"
+render_config
+SH
+region=${work}/region/config/Caddyfile
+region_hosts() {
+	local adapted hosts
+	adapted=$("${caddy}" adapt --config "${region}" --adapter caddyfile 2>/dev/null) || return 1
+	hosts=$(python3 -I -c 'import json, sys
+servers = json.load(sys.stdin)["apps"]["http"]["servers"].values()
+matches = [m for s in servers for r in s["routes"] for m in r.get("match", [])]
+print(" ".join(sorted({h for m in matches for h in m.get("host", [])})))' <<<"${adapted}")
+	[[ "${hosts}" = "frankfurt.communitytokens.org www.frankfurt.communitytokens.org" ]]
+}
+expect "Frankfurt's copy validates" validates "${region}"
+expect "Frankfurt's copy is formatted" formatted "${region}"
+expect "Frankfurt's copy names Frankfurt's hosts alone" region_hosts
 
 # The adapted JSON: the filter is on the default log, and no include list narrows it.
 adapted=$("${caddy}" adapt --config "${root}/deploy/Caddyfile" --adapter caddyfile 2>/dev/null)
@@ -75,6 +98,53 @@ print("format", d.get("encoder", {}).get("format"), "include", d.get("include"),
 sys.exit(0 if d.get("encoder", {}).get("format") == "filter" and not d.get("include") else 1)' <<<"${adapted}"
 }
 expect "the default log uses the filter and includes every logger" default_log
+
+server_limits() {
+	python3 -I -c 'import json, sys
+servers = list(json.load(sys.stdin)["apps"]["http"]["servers"].values())
+assert servers, "no http servers"
+for s in servers:
+    assert s.get("read_header_timeout") == 30_000_000_000, s
+    assert s.get("idle_timeout") == 120_000_000_000, s
+    assert s.get("max_header_bytes") == 65536, s
+    assert s.get("protocols") == ["h1", "h2"], s
+' <<<"${adapted}"
+}
+expect "deploy/Caddyfile sets read_header 30s, idle 120s and max_header_size 64KiB" server_limits
+
+# Optional trusted-proxies and edge-proxy drop-ins adapt cleanly with the hardened servers block.
+edge_dropin() {
+	local dir=${work}/edge-dropin out
+	mkdir -p "${dir}"
+	printf 'trusted_proxies static 172.31.0.0/16\n' >"${dir}/trusted-proxies.conf"
+	cat >"${dir}/edge-proxy.conf" <<'EOF'
+http://:8088 {
+	@www host www.communitytokens.org
+	redir @www https://communitytokens.org{uri} permanent
+	reverse_proxy 127.0.0.1:8080 {
+		flush_interval -1
+	}
+}
+EOF
+	# Copies that an editor or a careful person leaves beside a file are not read.
+	printf 'trusted_proxies static 10.0.0.0/8\n' >"${dir}/trusted-proxies.conf.old"
+	cp "${dir}/edge-proxy.conf" "${dir}/edge-proxy.conf.bak"
+	sed -e "s|/etc/caddy/|${dir}/|" "${root}/deploy/Caddyfile" >"${dir}/Caddyfile"
+	out=$("${caddy}" adapt --config "${dir}/Caddyfile" --adapter caddyfile 2>/dev/null) || return 1
+	python3 -I -c 'import json, sys
+servers = json.load(sys.stdin)["apps"]["http"]["servers"].values()
+edge = [s for s in servers if ":8088" in s.get("listen", [])]
+assert len(edge) == 1, edge
+assert edge[0].get("trusted_proxies", {}).get("ranges") == ["172.31.0.0/16"], edge[0]
+assert edge[0].get("max_header_bytes") == 65536, edge[0]
+assert edge[0].get("read_header_timeout") == 30_000_000_000, edge[0]
+# Longer than the 600 s for which the load balancer keeps a connection that waits.
+assert edge[0].get("idle_timeout") == 660_000_000_000, edge[0]
+public = [s for s in servers if ":443" in s.get("listen", [])]
+assert public and all(s.get("trusted_proxies", {}).get("ranges") == ["172.31.0.0/16"] for s in public), public
+' <<<"${out}"
+}
+expect "optional trusted-proxies and edge-proxy drop-ins inherit the server's limits, and leftover copies beside them are not read" edge_dropin
 
 # The global log block, as deploy/Caddyfile writes it: from "\tlog {" to the next "\t}".
 block=$(awk '/^\tlog \{$/ { on = 1 } on { print } on && /^\t\}$/ { exit }' "${root}/deploy/Caddyfile")
@@ -155,7 +225,7 @@ EOF
 	done
 	code=$(curl -s -o /dev/null -w '%{http_code}' \
 		-H "X-Browser-Secret: ${browser_secret}" -H "X-Redeem-Secret: ${redeem_secret}" \
-		-H "Authorization: Bearer ${bearer}" -H "X-Enroll-Code: ${enroll_code}" -H "X-Visible: kept-header" \
+		-H "Authorization: Bearer ${bearer}" -H "X-Enroll-Code: ${enroll_code}" -H "X-Visible: kept-header" -H "Cookie: __Host-desk=${bearer}" \
 		"http://127.0.0.1:${port}/v1/chat/completions?code=${query_code}&box=kept-param" || true)
 	sleep 0.5
 	kill "${caddy_pid}"
@@ -190,7 +260,7 @@ no_leaks() { # succeeds when no secret reached the log
 }
 names_absent() { # no line of the log names a secret header
 	local h
-	for h in X-Browser-Secret X-Redeem-Secret Authorization X-Enroll-Code; do
+	for h in X-Browser-Secret X-Redeem-Secret Authorization X-Enroll-Code Cookie; do
 		if grep -Fq -- "\"${h}\"" "${logfile}"; then
 			printf '      header %s is in the log\n' "${h}"
 			return 1

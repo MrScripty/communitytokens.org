@@ -102,13 +102,14 @@ DEFAULT_BASE_URL = "https://gateway.communitytokens.org/v1"
 DEFAULT_BOXES_URL = "https://communitytokens.org/api/boxes"
 DEFAULT_SHOWCASE_URL = "https://communitytokens.org/api/showcase"
 MAX_AUDIO_BYTES = 10 << 20
-MAX_SHOWCASE_HTML_BYTES = 3_900_000  # stay safely under gateway 4 MiB showcase cap
+MAX_SHOWCASE_HTML_BYTES = 3_900_000  # this page's own budget; the gateway takes 25 MiB
 STATEFUL_RATIO = 3.0
 STATEFUL = "stateful"
 SPENT = "spent token budget thinking"
 CUT = "stopped at token limit"
 NO_BOX = "no healthy chat box left in pool"
 THINKING_OFF = {"chat_template_kwargs": {"enable_thinking": False}}
+MIN_ANSWER_TOKENS = 4096  # a model that thinks anyway still has room to answer
 
 NON_CHAT_RE = re.compile(
     r"(?:whisper|kokoro|piper|bark|tts|z-image|flux|sdxl|stable-diffusion|dall|wan2|wan-|video|embed)",
@@ -845,7 +846,7 @@ class Pool:
         avoid: frozenset[str] = frozenset(),
         temperature: float = 0.15,
     ) -> dict[str, Any]:
-        """Execute a chat completion with box pinning, thinking-off retry, and stateful leak detection."""
+        """Execute a chat completion with box pinning, a move to another box when one fails, and stateful leak detection."""
         tried: set[str] = set(avoid)
         res: dict[str, Any] = {}
         for _ in range(2):
@@ -854,17 +855,11 @@ class Pool:
                 return self._failed(stage, NO_BOX)
             res = self._chat_once(stage, messages, max_tokens, box=target, temperature=temperature)
             node = res.get("node", "")
-            if res.get("error") == SPENT and node not in ("", "unknown") and self.box_route(node) is not None:
-                log(f"[{stage}] box {node}: {SPENT}; retrying once with enable_thinking=false")
-                res = self._chat_once(stage, messages, max_tokens, box=node, thinking_off=True, temperature=temperature)
-                if res.get("error") == SPENT:
-                    with self.lock:
-                        self.thinking_stuck[node] += 1
-                        if self.thinking_stuck[node] == 2:
-                            warn(f"[pool] box {node} repeatedly exhausted token budget thinking; demoting behind healthy boxes")
-                elif res.get("ok"):
-                    with self.lock:
-                        self.thinking_stuck[node] = 0
+            if res.get("error") == SPENT:
+                with self.lock:
+                    self.thinking_stuck[node] += 1
+                    if self.thinking_stuck[node] == 2:
+                        warn(f"[pool] box {node} repeatedly exhausted token budget thinking; demoting behind healthy boxes")
             elif res.get("ok") and node:
                 with self.lock:
                     self.thinking_stuck[node] = 0
@@ -890,7 +885,6 @@ class Pool:
             "prompt_tokens": None,
             "completion_tokens": None,
             "error": error[:300],
-            "thinking_retry": False,
             "cutoff": False,
         }
         self._record(rec)
@@ -902,16 +896,17 @@ class Pool:
         messages: list[dict[str, str]],
         max_tokens: int,
         box: str | None = None,
-        thinking_off: bool = False,
         temperature: float = 0.15,
     ) -> dict[str, Any]:
         url, extra, model = self.base_url, {}, self.chat_model
+        max_tokens = max(max_tokens, MIN_ANSWER_TOKENS)
         body_fields: dict[str, Any] = {
             "model": model,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
             "stream": False,
+            **THINKING_OFF,
         }
         if box:
             route = self.box_route(box)
@@ -920,8 +915,6 @@ class Pool:
             url, extra = route
             if self.chat_model == "auto":
                 body_fields["model"] = model = (self.chat_boxes.get(box) or ["auto"])[0]
-            if thinking_off:
-                body_fields.update(THINKING_OFF)
         payload = json.dumps(body_fields).encode("utf-8")
         headers = self._headers({"Content-Type": "application/json", **extra})
         with self.lock:
@@ -948,7 +941,8 @@ class Pool:
         node = str(attr.get("node") or hdrs.get("x-ct-box") or box or "unknown")
         prompt = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
         completion = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
-        capped = choice.get("finish_reason") == "length" or (completion is not None and completion >= max_tokens)
+        finish = choice.get("finish_reason")
+        capped = finish == "length" if finish else completion is not None and completion >= max_tokens
         estimate = request_tokens(messages)
         error = ""
         if node.lower() in self.exclude:
@@ -973,7 +967,6 @@ class Pool:
             "prompt_estimate": estimate,
             "completion_tokens": completion,
             "error": error,
-            "thinking_retry": thinking_off,
             "cutoff": capped,
         }
         self._record(rec)
@@ -1821,7 +1814,6 @@ def compute_box_accuracy(modules: list[dict[str, Any]], calls: list[dict[str, An
                 "peer_reviews_valid": 0,
                 "verifier_agree_num": 0,
                 "verifier_agree_den": 0,
-                "thinking_retries": 0,
                 "cutoff_retries": 0,
                 "stateful_flagged": box in stateful_boxes,
             },
@@ -1846,8 +1838,6 @@ def compute_box_accuracy(modules: list[dict[str, Any]], calls: list[dict[str, An
                 s["media_units"] += c["media_qty"]
         else:
             s["calls_failed"] += 1
-        if c.get("thinking_retry"):
-            s["thinking_retries"] += 1
         if c.get("cutoff"):
             s["cutoff_retries"] += 1
 
@@ -1942,7 +1932,6 @@ def compute_box_accuracy(modules: list[dict[str, Any]], calls: list[dict[str, An
                 "peer_reviews_valid": s["peer_reviews_valid"],
                 "verifier_valid_pct": round(100.0 * s["peer_reviews_valid"] / s["peer_reviews_total"], 1) if s["peer_reviews_total"] else None,
                 "verifier_agreement_pct": round(100.0 * s["verifier_agree_num"] / s["verifier_agree_den"], 1) if s["verifier_agree_den"] else None,
-                "thinking_retries": s["thinking_retries"],
                 "cutoff_retries": s["cutoff_retries"],
                 "stateful_flagged": s["stateful_flagged"],
             }
@@ -1973,6 +1962,43 @@ def compute_stage_summary(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def compute_distributed_metrics(state: dict[str, Any]) -> dict[str, Any]:
+    """Compute strictly measured distributed timing and box metrics from saved state."""
+    modules = state.get("modules") or []
+    calls = state.get("calls") or []
+    stages = state.get("stage_summary") or []
+    accuracy = state.get("box_accuracy") or []
+
+    ok_calls = [c for c in calls if isinstance(c, dict) and c.get("ok")]
+    if ok_calls:
+        compute_s = round(sum(float(c.get("latency_s") or 0.0) for c in ok_calls), 2)
+    else:
+        compute_s = round(sum(float(st.get("seconds") or 0.0) for st in stages if isinstance(st, dict)), 2)
+
+    wall_raw = state.get("wall_seconds")
+    wall_s = round(float(wall_raw), 2) if isinstance(wall_raw, (int, float)) and float(wall_raw) > 0 else None
+    speedup = round(compute_s / wall_s, 1) if (wall_s and compute_s > 0) else None
+
+    if accuracy:
+        box_count = len(accuracy)
+    else:
+        box_count = len({str(c.get("node") or "") for c in ok_calls if c.get("node") and c.get("node") != "unknown"})
+
+    verified_count = sum(1 for m in modules if m.get("status") in ("verified", "verified_same_box"))
+    toks = [c[k] for c in ok_calls for k in ("prompt_tokens", "completion_tokens") if isinstance(c.get(k), int)]
+    total_tokens = sum(toks) if toks else None
+
+    return {
+        "wall_s": wall_s,
+        "compute_s": compute_s if compute_s > 0 else None,
+        "speedup": speedup,
+        "box_count": box_count,
+        "verified_count": verified_count,
+        "module_count": len(modules),
+        "total_tokens": total_tokens,
+    }
+
+
 # ---------------------------------------------------------------------------------------------
 # Self-contained offline + printable Win98 Showcase HTML (zero <script>, < 4 MiB)
 # ---------------------------------------------------------------------------------------------
@@ -1994,6 +2020,11 @@ body{margin:0;padding:16px;background:#008080;color:#14181f;font:13.5px/1.5 Taho
 .safety-bar{background:#fef2f2;border:2px solid #b91c1c;color:#7f1d1d;padding:9px 12px;margin-bottom:12px;font-weight:700;font-size:12.5px}
 .notice{background:#ffffe1;border:2px solid #808000;padding:9px 12px;margin-bottom:12px;font-size:12.5px}
 .notice p{margin:3px 0}
+.compute-strip{background:#f0f6fc;border:2px solid #1d4ed8;padding:9px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;font-size:12.5px}
+.compute-strip-title{font-weight:700;color:#0f2942;text-transform:uppercase;letter-spacing:.4px;font-size:11.5px}
+.compute-strip-items{display:flex;flex-wrap:wrap;gap:6px 14px;color:#1e293b}
+.compute-chip{white-space:nowrap}
+.compute-chip strong{color:#0f2942}
 .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:10px 0 4px}
 .kpi{background:#fff;border:2px solid #808080;border-right-color:#fff;border-bottom-color:#fff;padding:8px 10px}
 .kpi-val{font-size:20px;font-weight:700;color:#0f2942}
@@ -2051,15 +2082,40 @@ details summary{cursor:pointer;font-weight:700;color:#000080;font-size:12.5px;pa
 .footer{color:#fff;font-size:11.5px;text-align:center;padding:8px}
 a{color:#000080}
 @media print{
-  body{background:#fff;padding:0;color:#000;font-size:10.5pt}
-  .win{background:#fff;border:1px solid #000;box-shadow:none}
-  .titlebar,.hero{background:#fff;color:#000;border:1px solid #000}
-  .hero p{color:#222}
-  .no-print,.jump-bar{display:none}
-  .poster-card{border:1.5px solid #000;box-shadow:none;page-break-inside:avoid;margin-bottom:14px}
-  .poster-banner{background:#111 !important;color:#fff !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .strip-3{grid-template-columns:repeat(3,1fr)}
-  .footer{color:#000}
+  @page{size:letter portrait;margin:10mm}
+  body{background:#fff;padding:0;color:#000;font-size:9.5pt;line-height:1.32}
+  .wrap{max-width:none;margin:0}
+  .win{background:#fff;border:1px solid #000;box-shadow:none;margin-bottom:10px}
+  .win-body{padding:8px}
+  .titlebar,.hero{background:#fff;color:#000;border:1px solid #000;padding:8px 10px}
+  .title-sub,.no-print,.jump-bar{display:none !important}
+  .hero h1{font-size:15pt;color:#000}
+  .hero p{color:#111;font-size:9.5pt}
+  .safety-bar{background:#fff;color:#000;border:2px solid #000;padding:6px 8px;margin-bottom:8px;break-inside:avoid;page-break-inside:avoid}
+  .notice,.compute-strip{background:#fff;color:#000;border:1px solid #000;padding:6px 8px;margin-bottom:8px;break-inside:avoid;page-break-inside:avoid}
+  .kpi-grid{gap:5px;margin:6px 0 2px}
+  .kpi{background:#fff;border:1px solid #000;padding:4px 6px}
+  .kpi-val{font-size:13pt;color:#000}
+  .kpi-lbl{color:#111}
+  .poster-card{border:1.5px solid #000;box-shadow:none;background:#fff;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always;margin-bottom:0}
+  .poster-card:last-child{break-after:auto;page-break-after:auto}
+  .poster-banner{background:#111 !important;color:#fff !important;padding:8px 12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .poster-banner h4{font-size:13pt}
+  .poster-body{padding:9px 11px}
+  .poster-summary{font-size:9.5pt;color:#000;margin-bottom:8px;padding-bottom:6px;border-bottom:1px solid #000}
+  .strip-3{grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 8px}
+  .panel{border:1px solid #000;break-inside:avoid;page-break-inside:avoid}
+  .panel-bar{background:#222 !important;color:#fff !important;padding:4px 7px;font-size:8.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .panel-art{background:#fff;border-bottom:1px solid #000;max-height:155px}
+  .panel-content{padding:6px 8px}
+  .panel-title{font-size:9.5pt;color:#000}
+  .panel-content ul{font-size:8.8pt;color:#000;padding-left:14px}
+  .panel-foot{background:#fff;border-top:1px solid #666;color:#111;font-size:7.8pt;padding:3px 7px}
+  .extras-grid{grid-template-columns:1fr 1fr;gap:8px;margin:6px 0;break-inside:avoid;page-break-inside:avoid}
+  .supplies,.donot{background:#fff;color:#000;border:1.25px solid #000;padding:6px 8px;font-size:8.8pt;break-inside:avoid;page-break-inside:avoid}
+  .supplies h5,.donot h5,.donot ul,.supply-list li::before{color:#000}
+  .quote{background:#fff;color:#111;border-left:3px solid #000;padding:4px 8px;font-size:8.5pt}
+  .footer{color:#000;font-size:8.5pt;padding:6px}
 }
 """
 
@@ -2197,6 +2253,30 @@ def render_html(state: dict[str, Any]) -> str:
         f'<a class="jump-pill" href="#card-{esc(m.get("slug"))}">{esc((m.get("card") or {}).get("title") or m.get("title"))}</a>'
         for m in modules
     )
+    dist = compute_distributed_metrics(state)
+    strip_chips: list[str] = []
+    if dist["wall_s"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Wall clock: <strong>{dist["wall_s"]:.1f}s</strong></span>')
+    if dist["compute_s"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Box compute: <strong>{dist["compute_s"]:.1f}s</strong></span>')
+    if dist["speedup"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Measured speedup: <strong>{dist["speedup"]:.1f}x</strong></span>')
+    if dist["box_count"] > 0:
+        strip_chips.append(f'<span class="compute-chip">Volunteer boxes: <strong>{dist["box_count"]}</strong></span>')
+    if dist["module_count"] > 0:
+        strip_chips.append(
+            f'<span class="compute-chip">Peer-verified: <strong>{dist["verified_count"]}/{dist["module_count"]}</strong></span>'
+        )
+    if dist["total_tokens"] is not None:
+        strip_chips.append(f'<span class="compute-chip">Reported tokens: <strong>{dist["total_tokens"]:,}</strong></span>')
+    compute_strip_html = (
+        '<div class="compute-strip" aria-label="Measured Distributed Compute">'
+        '<span class="compute-strip-title">Measured Distributed Compute</span>'
+        f'<div class="compute-strip-items">{"".join(strip_chips)}</div>'
+        "</div>"
+        if strip_chips
+        else ""
+    )
 
     parts: list[str] = [
         "<!doctype html>",
@@ -2219,6 +2299,7 @@ def render_html(state: dict[str, Any]) -> str:
         "<p><strong>Provenance &amp; Safety Separation:</strong> Every checklist item is extracted strictly from verbatim Whisper transcripts of public-domain CDC audio (17 U.S.C. 105), gated by deterministic code checks, and audited by independent community boxes. Illustrated poster panels are clearly marked as AI-generated visual aids separate from public-agency facts.</p>",
         f'<p><strong>Active Modalities:</strong> {esc(", ".join(active_modalities) or "None yet")} · <strong>100% Offline &amp; Printable:</strong> Zero scripts or external network calls. Press Print to save or hang on a fridge or community board.</p>',
         "</div>",
+        compute_strip_html,
         '<div class="kpi-grid">',
         f'<div class="kpi"><div class="kpi-val">{verified_count}/{len(modules)}</div><div class="kpi-lbl">Guides Peer-Verified ({held_count} held)</div></div>',
         f'<div class="kpi"><div class="kpi-val">{img_done}</div><div class="kpi-lbl">Illustrated Poster Panels</div></div>',
@@ -2399,8 +2480,6 @@ def render_html(state: dict[str, Any]) -> str:
             flags = []
             if row.get("stateful_flagged"):
                 flags.append('<span class="badge b-held">STATEFUL LEAK</span>')
-            if row.get("thinking_retries"):
-                flags.append(f'<span class="badge b-warn">think-retry:{row["thinking_retries"]}</span>')
             if row.get("cutoff_retries"):
                 flags.append(f'<span class="badge b-warn">cutoff:{row["cutoff_retries"]}</span>')
             cg = f'{row["code_gate_passed"]}/{row["authored_attempts"]} ({row["code_gate_rate_pct"]}%)' if row["authored_attempts"] else "—"
@@ -2453,17 +2532,19 @@ def build_showcase_payload(state: dict[str, Any], html_text: str, slug: str) -> 
     modules = state.get("modules") or []
     accuracy = state.get("box_accuracy") or []
     verified = sum(1 for m in modules if m.get("status") in ("verified", "verified_same_box"))
+    valid_box_re = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
     nodes = [
         {
-            "box": r["box"],
-            "model": (r["models"][0] if r.get("models") else ""),
+            "box": str(r["box"]).lower(),
+            "model": (r["models"][0] if r.get("models") else "")[:64],
             "role": ",".join((r.get("stages") or [])[:2])[:24],
         }
-        for r in accuracy[:24]
-    ]
+        for r in accuracy
+        if 3 <= len(str(r.get("box") or "")) <= 32 and valid_box_re.match(str(r.get("box") or "").lower())
+    ][:24]
     return {
-        "id": slug,
-        "title": "ResilienceKit.exe — Peer-Verified Emergency Preparedness",
+        "slug": slug.strip().lower(),
+        "title": "ResilienceKit.exe: Peer-Verified Emergency Preparedness",
         "summary": (
             f"Multimodal offline community resilience kit from {len(modules)} CDC public-domain audio briefings "
             f"({verified} peer-verified across {len(accuracy)} community boxes)."
@@ -2487,7 +2568,7 @@ def write_outputs(out_dir: Path, state: dict[str, Any], slug: str) -> tuple[Path
     html_text = render_html(state)
     html_bytes = html_text.encode("utf-8")
     if len(html_bytes) > MAX_SHOWCASE_HTML_BYTES:
-        warn(f"[render] HTML size {len(html_bytes):,} bytes exceeds {MAX_SHOWCASE_HTML_BYTES:,}; stripping storyboard strips to stay under 4 MiB cap")
+        warn(f"[render] HTML size {len(html_bytes):,} bytes exceeds {MAX_SHOWCASE_HTML_BYTES:,}; stripping storyboard strips to stay in budget")
         for m in state.get("modules") or []:
             if isinstance(m.get("video"), dict):
                 m["video"]["storyboard_uris"] = (m["video"].get("storyboard_uris") or [])[:1]
@@ -2597,6 +2678,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": 1,
             "created_at": now_iso(),
             "generated_at": now_iso(),
+            "wall_seconds": 0.0,
             "pool_snapshot": {},
             "stateful_boxes": [],
             "calls": [],
@@ -2632,6 +2714,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     pool.calls = list(state.get("calls") or [])
     pool.stateful = set(state.get("stateful_boxes") or [])
+    t_compute_start = time.perf_counter()
     state["pool_snapshot"] = pool.probe()
 
     def checkpoint() -> None:
@@ -2845,6 +2928,9 @@ def main(argv: list[str] | None = None) -> int:
             checkpoint()
 
     # S7: Final render & optional showcase publish
+    if wanted_stages & {"transcribe", "author", "translate", "image", "video", "speech"}:
+        prev_wall = float(state.get("wall_seconds") or 0.0)
+        state["wall_seconds"] = round(prev_wall + (time.perf_counter() - t_compute_start), 2)
     state["calls"] = list(pool.calls)
     state["stateful_boxes"] = sorted(pool.stateful)
     jp, hp, pp = write_outputs(out_dir, state, args.slug)

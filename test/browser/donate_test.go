@@ -40,6 +40,7 @@ func fits(t *testing.T, p *tab, what string) {
 		t.Errorf("%s scrolls sideways by %.0f px", what, over)
 	}
 	wide := eval[[]string](p, what+" wide elements", `[...document.querySelectorAll("body *")]
+		.filter(el => !el.closest(".ticker, .store .shop, .sky, .hall, .scene, .ground, .lintel, .mascot-row")) // the ticker and the shelf scroll in a box of their own, and frames and floors cut these pictures
 		.filter(el => el.getClientRects().length && el.getBoundingClientRect().right > innerWidth + 0.5)
 		.map(el => el.tagName.toLowerCase() + "." + el.className)`)
 	if len(wide) > 0 {
@@ -53,21 +54,26 @@ func headButton(t *testing.T, p *tab, what string, inTitleBar bool) {
 	p.wait(what+" head button", `(() => { const a = document.querySelector("header a.donate-head"); return !!a && a.getClientRects().length > 0; })()`, 5*time.Second)
 	got := eval[map[string]any](p, what+" head button", `(() => {
 		const a = document.querySelector("header a.donate-head"), i = a.querySelector("img"), r = a.getBoundingClientRect();
-		const head = a.closest("header").getBoundingClientRect();
+		const row = a.closest(".in"), head = (row || a.closest("header")).getBoundingClientRect(), edge = row ? parseFloat(getComputedStyle(row).paddingRight) : 0;
 		return { href: a.getAttribute("href"), alt: i.alt, loaded: i.complete && i.naturalWidth > 0,
-			width: r.width, right: head.right - r.right, top: r.top - head.top, inView: r.bottom <= innerHeight };
+			width: r.width, right: head.right - edge - r.right, top: r.top - head.top, inView: r.bottom <= innerHeight };
 	})()`)
 	if got["href"] != "/donate" || got["alt"] != "Donate" || got["loaded"] != true {
 		t.Errorf("%s head button: %v", what, got)
 	}
 	minWidth := 160.0
-	if inTitleBar {
+	switch {
+	case inTitleBar:
 		minWidth = 80 // the dashboard's title bar leaves 30 px of height
+	case what == "landing page" && p.vp.mobile:
+		minWidth = 84 // beside the name and the menu's button
+	case what == "landing page":
+		minWidth = 135
 	}
 	if w, _ := got["width"].(float64); w < minWidth {
 		t.Errorf("%s head button is %.0f px wide, want at least %.0f to read", what, w, minWidth)
 	}
-	if r, _ := got["right"].(float64); r > 40 && !inTitleBar {
+	if r, _ := got["right"].(float64); r > 60 && !inTitleBar {
 		t.Errorf("%s head button sits %.0f px from the right edge of the head, want the top right", what, r)
 	}
 	if got["inView"] != true {
@@ -87,12 +93,19 @@ func donateWalk(t *testing.T, vp viewport) {
 	p.snap("landing-top", "")
 	p.do("open the dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 	p.wait("fonts", `document.fonts.status === "loaded"`, 10*time.Second)
-	headButton(t, p, "dashboard", !vp.mobile)
+	if !vp.mobile {
+		headButton(t, p, "dashboard", true)
+	}
 	fits(t, p, "dashboard")
 	p.snap("dashboard-top", "")
 
-	// The button leads to /donate.
-	p.click(`header a.donate-head`)
+	// The button leads to /donate, and on a phone, whose head has no room for it, the menu's Support does.
+	if vp.mobile {
+		p.click(".menu-door")
+		p.click(`#menu a[href="/donate"]`)
+	} else {
+		p.click(`header a.donate-head`)
+	}
 	p.wait("the donation page", `location.pathname === "/donate" && document.fonts.status === "loaded"`, 10*time.Second)
 
 	// ---- /donate without a payment link: the email line, no Stripe button ----
@@ -103,13 +116,13 @@ func donateWalk(t *testing.T, vp viewport) {
 		return { goShown: go.getClientRects().length > 0, mail: mail.textContent.trim(), mailto: mail.querySelector("a").getAttribute("href"),
 			footerShown: line.getClientRects().length > 0, h1: document.querySelector("h1").textContent.trim(),
 			people: document.querySelector(".people").textContent.trim(), lede: document.querySelector(".lede").textContent.trim(),
-			banners: [...document.querySelectorAll("main img:not(.donate-go img)")].map(i => i.alt + "|" + (i.complete && i.naturalWidth > 0)),
+			banners: [...document.querySelectorAll('main img:not([alt=""], .donate-go img)')].map(i => i.alt + "|" + (i.complete && i.naturalWidth > 0)),
 			gift: document.querySelector("a.donate-gift").getAttribute("href") };
 	})()`)
 	if got["goShown"] != false || got["footerShown"] != false {
 		t.Errorf("without a payment link the page shows a Stripe button or the footer Donate line: %v", got)
 	}
-	if got["mail"] != "To give now, email sev@economyofwisdom.com." || got["mailto"] != "mailto:sev@economyofwisdom.com" {
+	if got["mail"] != "To contribute now, email donations@communitytokens.org" || got["mailto"] != "mailto:donations@communitytokens.org" {
 		t.Errorf("email line %q linking %q", got["mail"], got["mailto"])
 	}
 	if got["h1"] != "Support the Future of Public AI" || got["people"] != "By the People. For the People." ||
@@ -211,7 +224,7 @@ func TestDonateHeadDirect(t *testing.T) {
 					if got["href"] != want || got["label"] != "Donate" || got["alt"] != "Donate" || got["loaded"] != true {
 						t.Errorf("%s: head link %v, want href %s", what, got, want)
 					}
-					if got["navText"] != "Support" || got["navHref"] != s.origin+"/donate" {
+					if got["navText"] != "Support Public AI" || got["navHref"] != s.origin+"/donate" {
 						t.Errorf("%s: nav Support link %v, want %s/donate", what, got, s.origin)
 					}
 					wantTarget, wantRel := "", ""

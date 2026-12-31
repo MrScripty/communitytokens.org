@@ -56,12 +56,10 @@ func adminKeyRateLimit(ctx context.Context, st *store.Store, rest []string, out 
 		until = now.Add(d)
 	}
 	ref := strings.TrimSpace(rest[1])
-	k, err := st.ResolveKeyRef(ctx, ref)
+	k, err := st.KeyByRef(ctx, ref)
 	switch {
 	case errors.Is(err, store.ErrNoRows):
 		return fmt.Errorf("no key with id or label %s", ref)
-	case errors.Is(err, store.ErrAmbiguousKey):
-		return fmt.Errorf("label %s matches more than one key; give the key id", ref)
 	case err != nil:
 		return err
 	}

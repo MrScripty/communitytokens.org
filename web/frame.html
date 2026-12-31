@@ -1,0 +1,164 @@
+{{/* The frame that every page stands in. frame.go says what a page tells of itself, and it stands here as the
+data of each template that takes a dot. */}}
+
+{{define "page"}}<!DOCTYPE html>
+<html lang="en-CA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1{{if .Typing}}, interactive-widget=resizes-content{{end}}">
+<title>{{.Title}}</title>
+<meta name="description" content="{{.Line}}">
+{{.Tags}}<link rel="icon" type="image/png" sizes="32x32" href="/img/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="/img/icon-512.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.en.html">
+{{range .Early}}<link rel="preload" href="{{.}}" as="fetch">
+{{end}}{{range .First}}<script src="{{.}}"></script>
+{{end}}<link rel="stylesheet" href="/frame.css">
+{{range .Sheets}}<link rel="stylesheet" href="{{.}}">
+{{end}}{{if .CommonLater}}<script src="/common.js" {{$.Wait}}></script>
+{{end}}<script src="/presence.js" {{$.Wait}}></script>
+<script src="/frame.js" {{$.Wait}}></script>
+{{range .Scripts}}<script src="{{.}}" {{$.Wait}}></script>
+{{end}}{{range .Modules}}<script type="module" src="{{.}}" {{$.Wait}}></script>
+{{end}}<script src="/window-buttons.js" {{$.Wait}}></script>
+</head>
+<body{{with .BodyClass}} class="{{.}}"{{end}}>
+{{if not .OwnHead}}{{template "top" .}}{{end}}
+{{.Body}}
+{{if not .NoStreet}}{{template "street" .}}{{end}}
+{{template "menu" .}}
+{{template "task" .}}
+</body>
+</html>
+{{end}}
+
+{{/* The head. The page one is on is left out of it, and the Start menu marks it. The two in the last item, for
+giving and for help, stand on every page and stay in sight where the rest folds. On a phone the menu leads to them,
+and the image stays away. */}}
+{{define "top"}}
+<a class="skip" href="#main">Skip to the content</a>
+<p id="announce" class="visually-hidden" role="status" aria-live="polite"></p>
+<header class="window top">
+  <a class="home" href="{{.Up}}"><img src="/img/logo.webp" width="36" height="36" alt=""><span>Community Tokens <b>{{.Name}}</b></span></a>
+  <nav class="pages" aria-label="Pages">
+    <ul>
+      {{range .HeadPlaces}}<li><a href="{{.Address}}">{{.Name}}</a></li>
+      {{end}}<li class="aid"><a href="/donate"{{if eq .Path "/donate"}} aria-current="page"{{end}}>Support Public AI</a><a href="/sysop"{{if eq .Path "/sysop"}} aria-current="page"{{end}} title="Contact our human team">Message the Sysop<small aria-hidden="true">Contact our human team</small></a></li>
+    </ul>
+  </nav>
+  <button type="button" class="btn menu-door" popovertarget="menu">Menu</button>
+  {{if ne .Path "/donate"}}<a class="donate-head" href="/donate" aria-label="Donate">
+    <picture>
+      <source type="image/webp" srcset="/img/donate/donate-button-240.webp 1x, /img/donate/donate-button-480.webp 2x">
+      <img src="/img/donate/donate-button-240.png" srcset="/img/donate/donate-button-240.png 1x, /img/donate/donate-button-480.png 2x" width="240" height="80" alt="Donate" loading="lazy">
+    </picture>
+  </a>{{end}}
+</header>
+{{end}}
+
+{{/* The strip of lights under the head. A page that wants it calls it first of all. */}}
+{{define "ticker"}}<div class="zipper">
+  <div class="ticker"><p class="run">{{template "ticker-lines"}}</p><p class="run copy" aria-hidden="true">{{template "ticker-lines"}}</p></div>
+  <button type="button" class="calm hush needs-js" aria-pressed="false" title="Pause motion"><img src="/img/showcase/icon-pause.svg" width="16" height="16" alt=""><span class="visually-hidden">Pause motion</span></button>
+</div>{{end}}
+
+{{define "ticker-lines"}}<span class="line"><b>1999:</b> The People Shared Music.</span> <span class="line"><b>2026:</b> The People Share Compute.</span> <span class="line"><b>The Next Frontier:</b> Community-Powered Intelligence.</span>{{end}}
+
+{{/* The three buttons of a window, whose title is the data. */}}
+{{define "buttons"}}<span class="title-buttons">
+  <button type="button" class="tb-min" aria-label="Minimize {{.}}"><span></span></button>
+  <button type="button" class="tb-max" aria-label="Maximize {{.}}"><span></span></button>
+  <button type="button" class="tb-close" aria-label="Close {{.}}"><span></span></button>
+</span>{{end}}
+
+{{define "street"}}
+{{if .Foot}}<div class="house-foot" aria-hidden="true"></div>
+{{end}}<div class="ground" aria-hidden="true">
+  <i class="glow left"></i><i class="glow right"></i>
+  <img class="lamp left" src="/img/showcase/lamppost.webp" width="48" height="208" alt="" loading="lazy">
+  <img class="lamp right" src="/img/showcase/lamppost.webp" width="48" height="208" alt="" loading="lazy">
+  {{with .Walkers}}<img class="pet bear" src="/img/showcase/cast-{{index . 0}}.webp" width="96" height="84" alt="" loading="lazy">
+  <img class="pet late robot" src="/img/showcase/cast-{{index . 1}}.webp" width="96" height="84" alt="" loading="lazy">
+  <img class="pet later frog" src="/img/showcase/cast-{{index . 2}}.webp" width="96" height="84" alt="" loading="lazy">{{end}}
+</div>
+{{template "road" .}}
+{{end}}
+
+{{/* The footer. A page with a street of its own calls it alone. */}}
+{{define "road"}}<footer class="road">
+  <div class="in">
+    {{if .Partners}}<div class="marks">
+      <picture><source type="image/webp" srcset="/img/economyofwisdom-logo.webp"><img src="/img/economyofwisdom-logo.png" width="180" height="180" alt="Economy of Wisdom Foundation logo" loading="lazy"></picture>
+      <picture><source type="image/webp" srcset="/img/partners/bcai-logo.webp"><img class="partner-logo" src="/img/partners/bcai-logo.png" width="180" height="180" alt="BC + AI Ecosystem Association logo" loading="lazy"></picture>
+    </div>{{else}}<img src="/img/economyofwisdom-logo.webp" width="180" height="180" alt="Economy of Wisdom Foundation logo" loading="lazy">{{end}}
+    <div>
+      {{if .Partners}}<p class="for-people">By the People. For the People.</p>
+      {{template "token"}}
+      <p><b>An initiative under the Economy of Wisdom Foundation</b> · {{template "github"}} · {{template "human"}}</p>
+      <p>In partnership with the <a href="https://bc-ai.ca/" target="_blank" rel="noopener noreferrer"><span class="nowrap">BC + AI</span> Ecosystem Association</a></p>
+      {{else}}{{template "token"}}
+      <p>An initiative under the Economy of Wisdom Foundation · {{template "github"}} · {{template "human"}}</p>
+      {{end}}{{template "accounts"}}
+      <p>© 2026 Economy of Wisdom Foundation · Code under <a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="license">AGPL-3.0</a> · Artwork under <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></p>
+      {{if .Partners}}<p>Partner logos belong to their owners</p>{{else}}{{template "map-credits"}}{{end}}
+      <p data-donate-line hidden><a data-donate target="_blank" rel="noopener noreferrer">Donate</a> · The Economy of Wisdom Foundation is a not-for-profit society, so it does not issue tax receipts.</p>
+      {{if .Partners}}<details><summary>Credits</summary>{{template "map-credits"}}</details>{{end}}
+    </div>
+  </div>
+</footer>
+{{end}}
+
+{{define "github"}}<a href="https://github.com/economyofwisdom/communitytokens.org" target="_blank" rel="noopener noreferrer">Contribute on GitHub</a>{{end}}
+
+{{define "token"}}<p>A token is a small piece of text, often part of a word, that a model reads or writes.</p>{{end}}
+
+{{define "accounts"}}<p>Our official accounts: <a href="https://x.com/communitytokens" target="_blank" rel="noopener noreferrer">X</a> · <a href="https://bsky.app/profile/communitytokens.org" target="_blank" rel="noopener noreferrer">Bluesky</a> · <a href="https://www.youtube.com/@communitytokens" target="_blank" rel="noopener noreferrer">YouTube</a> · <a href="https://www.twitch.tv/communitytokens" target="_blank" rel="noopener noreferrer">Twitch</a> · <a href="https://www.linkedin.com/showcase/communitytokens/" target="_blank" rel="noopener noreferrer">LinkedIn</a></p>{{end}}
+
+{{define "human"}}<a href="/sysop">Message the Sysop</a>, our human team · <a href="/faq">Questions and answers</a>{{end}}
+
+{{/* Where the pictures of the cities come from. */}}
+{{define "map-credits"}}<p>Map data of the cities © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>. Contains information licensed under the <a href="https://opendata.vancouver.ca/pages/licence/">Open Government Licence – Vancouver</a>. Terrain: <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles on AWS</a>. Weather: <a href="https://open-meteo.com/">Open-Meteo</a>.</p>{{end}}
+
+{{define "menu"}}
+<nav class="menu win" id="menu" aria-label="Start menu" popover>
+  <p class="menu-side" aria-hidden="true"><span>Community Tokens</span></p>
+  <div>
+    <ul>
+      {{range $i, $p := .MenuPlaces}}<li{{if .Line}} class="first-of"{{end}}><a href="{{.Address}}"{{if not $i}} autofocus{{end}}{{if eq .Address $.Path}} aria-current="page"{{end}}><img src="{{.Picture}}" width="24" height="24" alt="" loading="lazy">{{if .Second}}<span>{{.Name}}<small>{{.Second}}</small></span>{{else}}{{.Name}}{{end}}</a></li>
+      {{end}}
+    </ul>
+    {{template "calm"}}
+  </div>
+</nav>
+{{end}}
+
+{{define "calm"}}<button type="button" class="calm needs-js" aria-pressed="false"><img src="/img/showcase/icon-pause.svg" width="16" height="16" alt=""><span>Pause motion</span></button>{{end}}
+
+{{/* The taskbar: Start, the page's parts, and the tray. */}}
+{{define "task"}}
+<nav class="task" aria-label="This page">
+  <button type="button" class="btn start" popovertarget="menu"><img src="/img/logo.webp" width="28" height="28" alt=""><span>Start</span></button>
+  <span class="cut" aria-hidden="true"></span>
+  <div class="parts">
+    {{range .Parts}}{{template "part" .}}
+    {{end}}
+  </div>
+  <div class="tray needs-js">
+    {{template "calm"}}
+    <span class="set" aria-hidden="true"><i class="pc sign-pc"></i><i class="pc sign-mac"></i><i class="pc sign-pc"></i><i class="pc sign-station"></i><i class="pc sign-mac"></i></span>
+    <span class="awake" id="awake" hidden></span>
+    <span id="clock"></span>
+  </div>
+</nav>
+{{end}}
+
+{{define "part"}}
+{{- if .Beside}}<button type="button" class="btn tile" data-window="{{.To}}" data-beside="{{.Beside}}" title="{{.Name}}">{{template "part-icon" .}}<span class="visually-hidden">{{.Name}}</span></button>
+{{- else}}<a class="btn{{with .Class}} {{.}}{{end}}" href="{{.Href}}"{{if .Window}} data-window="{{.To}}"{{end}}>{{template "part-icon" .}}<span>
+{{- if not .Brief}}{{.Name}}
+{{- else}}{{if .Typed}}<bdi class="long">{{.Name}}</bdi>{{else}}<i class="long">{{.Name}}</i>{{end}}<i class="brief">{{.Brief}}</i>{{end}}</span></a>{{end}}
+{{- end}}
+
+{{define "part-icon"}}<img src="{{.Icon}}" width="{{or .W 20}}" height="{{or .H 20}}" alt="">{{end}}

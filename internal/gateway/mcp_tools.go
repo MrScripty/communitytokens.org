@@ -45,6 +45,13 @@ func mcpJSON(v any) *mcp.CallToolResult {
 	return res
 }
 
+// mcpCard is a card as the tools give it: without its owner's own status, which an owner shares with
+// people on the site (ADR 0070).
+func mcpCard(c cardView) cardView {
+	c.OwnerStatus = ""
+	return c
+}
+
 // directoryTools lists the seven read-only tools in catalogue order.
 func (g *Gateway) directoryTools() []directoryTool {
 	return []directoryTool{
@@ -80,8 +87,8 @@ func (g *Gateway) directoryTools() []directoryTool {
 					"properties": map[string]any{
 						"status": map[string]any{
 							"type":        "string",
-							"enum":        []string{"online", "offline", "all"},
-							"description": "Filter boxes by online status (default: all).",
+							"enum":        []string{"online", "paused", "offline", "all"},
+							"description": "Filter boxes by status: online serves calls, paused is connected and takes no new work for now (default: all).",
 						},
 						"capability": map[string]any{
 							"type":        "string",
@@ -107,8 +114,11 @@ func (g *Gateway) directoryTools() []directoryTool {
 					return mcpBadArguments("ct_list_boxes")
 				}
 				status := strings.ToLower(strings.TrimSpace(args.Status))
-				if status != "" && status != "all" && status != "online" && status != "offline" {
-					return mcpText(`status must be "online", "offline", or "all"`, true), nil
+				if status == "all" {
+					status = ""
+				}
+				if status != "" && !slices.Contains([]string{statusOnline, statusPaused, statusOffline}, status) {
+					return mcpText(`status must be "online", "paused", "offline", or "all"`, true), nil
 				}
 				capFilter := strings.ToLower(strings.TrimSpace(args.Capability))
 				if capFilter != "" && !slices.Contains([]string{"chat", "images", "speech", "transcriptions", "videos"}, capFilter) {
@@ -120,10 +130,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 				}
 				filtered := make([]cardView, 0, len(cs))
 				for _, c := range cs {
-					if status == "online" && c.Status != "online" {
-						continue
-					}
-					if status == "offline" && c.Status != "offline" {
+					if status != "" && c.Status != status {
 						continue
 					}
 					if capFilter != "" && !slices.Contains(c.Capabilities, capFilter) {
@@ -132,7 +139,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 					if args.AllowToolsOnly && (c.AllowTools == nil || !*c.AllowTools) {
 						continue
 					}
-					filtered = append(filtered, c)
+					filtered = append(filtered, mcpCard(c))
 				}
 				return mcpJSON(map[string]any{
 					"count": len(filtered),
@@ -179,7 +186,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 				if err != nil {
 					return nil, errMCPInternal
 				}
-				return mcpJSON(g.card(b, agg)), nil
+				return mcpJSON(mcpCard(g.card(b, agg))), nil
 			},
 		},
 		{
@@ -233,7 +240,7 @@ func (g *Gateway) directoryTools() []directoryTool {
 				if err != nil {
 					return nil, errMCPInternal
 				}
-				totals, err := g.st.LedgerTotals(ctx, false)
+				totals, err := g.ledgerTotals(ctx, false)
 				if err != nil {
 					return nil, errMCPInternal
 				}
@@ -396,6 +403,25 @@ func (g *Gateway) directoryTools() []directoryTool {
 					"count": len(nodes),
 					"nodes": nodes,
 				}), nil
+			},
+		},
+		{
+			def: &mcp.Tool{
+				Name:        "ct_list_gateways",
+				Description: "List the Constellation of opted-in community gateways enrolled at this hub, with status, declared place and coordinates, online box counts, capabilities, shared models, and public URLs.",
+				InputSchema: map[string]any{
+					"type":                 "object",
+					"properties":           map[string]any{},
+					"additionalProperties": false,
+				},
+				Annotations: mcpReadOnlyHints(),
+			},
+			call: func(ctx context.Context, rawArgs json.RawMessage) (*mcp.CallToolResult, error) {
+				view, err := g.constellationView(ctx)
+				if err != nil {
+					return nil, errMCPInternal
+				}
+				return mcpJSON(view), nil
 			},
 		},
 	}

@@ -14,13 +14,34 @@
 	}
 
 	# UDP 443 is closed at the firewall, so HTTP/3 is not offered.
+	# A connection has 30 s for a request's headers and 64 KiB to hold them, and 120 s without a request.
+	# The 30 s are also the time of a TLS handshake, in which a new box's first visitor waits for its
+	# certificate. A proxy in front of Caddy is named in trusted-proxies.conf (docs/operations.md).
 	servers {
 		protocols h1 h2
+		timeouts {
+			read_header 30s
+			idle 120s
+		}
+		max_header_size 64KiB
+		import /etc/caddy/trusted-proxies*.conf
+	}
+	# The listener of edge-proxy.conf, where there is one. The proxy in front ends an idle connection
+	# itself, after 600 s at Amazon's load balancer: Caddy ending it first could cost a request.
+	servers :8088 {
+		protocols h1 h2
+		timeouts {
+			read_header 30s
+			idle 11m
+		}
+		max_header_size 64KiB
+		import /etc/caddy/trusted-proxies*.conf
 	}
 
 	# Every logger writes through this filter, which deletes the secrets a logged request carries:
-	# keys, the enrollment secrets and the enrollment code, in a header or the query. Caddy's other
-	# lines (startup, certificates, proxy errors) stay. No access log is kept.
+	# keys, the enrollment secrets, the enrollment code and the cookie that opens the steward's desk,
+	# in a header or the query. Caddy's other lines (startup, certificates, proxy errors) stay. No access
+	# log is kept.
 	log {
 		format filter {
 			wrap json
@@ -28,6 +49,7 @@
 			request>headers>X-Browser-Secret delete
 			request>headers>X-Redeem-Secret delete
 			request>headers>X-Enroll-Code delete
+			request>headers>Cookie delete
 			request>uri query {
 				delete code
 			}
@@ -55,3 +77,6 @@ https:// {
 		flush_interval -1
 	}
 }
+
+# Optional: a plain HTTP listener for a proxy in front that ends TLS itself.
+import /etc/caddy/edge-proxy*.conf

@@ -819,3 +819,78 @@ func TestProbeCapabilitiesGlobalJSONParser(t *testing.T) {
 		t.Fatalf("catch-all 400 fallback: caps %v, want [chat]", got)
 	}
 }
+
+// lmList is LM Studio's GET /api/v1/models (lmstudio.ai/docs/developer/rest/list), cut to the fields
+// the context comes from.
+const lmList = `{"models":[
+{"type":"llm","key":"meta/muse","max_context_length":1048576,"loaded_instances":[{"id":"meta/muse","config":{"context_length":131072}}]},
+{"type":"llm","key":"twice","max_context_length":262144,"loaded_instances":[{"id":"twice","config":{"context_length":65536}},{"id":"twice:2","config":{"context_length":8192}}]},
+{"type":"llm","key":"idle","max_context_length":32768,"loaded_instances":[]},
+{"type":"llm","key":"unsaid","max_context_length":40960,"loaded_instances":[{"id":"mine","config":{"context_length":"auto"}}]},
+{"type":"llm","key":"bare","loaded_instances":[]}]}`
+
+// TestLMStudioContext: /v1/models of LM Studio gives no context, so it comes from LM Studio's own
+// list: what a loaded instance runs with, the smallest of several, else the model's maximum. It is
+// read on LM Studio's port and on any other, and by requests that load and run no model.
+func TestLMStudioContext(t *testing.T) {
+	const ids = `{"object":"list","data":[{"id":"meta/muse"},{"id":"twice"},{"id":"twice:2"},{"id":"idle"},{"id":"mine"},{"id":"bare"},{"id":"elsewhere"}]}`
+	want := []Context{{131072, ContextServed}, {8192, ContextServed}, {8192, ContextServed}, {32768, ContextMaximum}, {40960, ContextMaximum}, {}, {}}
+	for _, tc := range []struct {
+		name, list string
+		want       []Context
+	}{
+		{"listed", lmList, want},
+		{"an older release, which answers 200 with an error", `{"error":"Unexpected endpoint or method. (GET /api/v1/models)"}`, make([]Context, len(want))},
+		{"a reply that is no JSON", `<html>`, make([]Context, len(want))},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "GET /v1/models":
+				_, _ = w.Write([]byte(ids))
+			case "GET /api/v1/models":
+				_, _ = w.Write([]byte(tc.list))
+			default:
+				if r.Method != http.MethodGet {
+					t.Errorf("%s: asked %s %s", tc.name, r.Method, r.URL.Path)
+				}
+				http.NotFound(w, r)
+			}
+		}))
+		defer srv.Close()
+		onPort, ported, err := detect(t.Context(), closedURL(t), srv.URL, closedURL(t), closedURL(t))
+		if err != nil || onPort.Name != NameLMStudio {
+			t.Fatalf("%s: %+v %v", tc.name, onPort, err)
+		}
+		moved, elsewhere, err := DetectAt(t.Context(), srv.URL)
+		if err != nil || moved.Name != NameGeneric {
+			t.Fatalf("%s: %+v %v", tc.name, moved, err)
+		}
+		for where, models := range map[string][]proto.Model{"LM Studio's port": ported, "another port": elsewhere} {
+			for i, m := range models {
+				if got := (Context{m.ContextLength, m.ContextLabel}); got != tc.want[i] {
+					t.Errorf("%s, %s, %s: %+v, want %+v", tc.name, where, m.Name, got, tc.want[i])
+				}
+			}
+		}
+	}
+}
+
+// TestNamedEnginesAreNotAskedForLMStudiosList: vLLM and llama-server say their context themselves.
+func TestNamedEnginesAreNotAskedForLMStudiosList(t *testing.T) {
+	for _, body := range []string{vllmModels, llamaModels} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/models" {
+				t.Errorf("asked %s", r.URL.Path)
+			}
+			if r.URL.Path != "/v1/models" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		}))
+		if _, _, err := DetectAt(t.Context(), srv.URL); err != nil {
+			t.Error(err)
+		}
+		srv.Close()
+	}
+}

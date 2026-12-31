@@ -1,11 +1,14 @@
 #!/bin/bash
 # Tests scripts/build.sh: every artefact for its platform, a SHA256SUMS that verifies, the version
-# and commit stamped into every binary, other files in the output folder left alone, and the same
-# bytes from two builds in different folders.
+# and commit stamped into every binary, an install.sh carrying the release and the agents'
+# checksums, other files in the output folder left alone, and the same bytes from two builds in
+# different folders.
 #
 # Usage: scripts/test/test_build.sh
 #   CT_TEST_CLEAN_CACHE=1 makes the second build use an empty Go build cache, so every package is
 #   compiled again (slower; proves the bytes do not depend on the cache).
+# It also checks that LICENSE and THIRD_PARTY_NOTICES are in the build, and that the notices name
+# every module `go version -m` finds in any binary.
 # bash 3.2 (macOS) or later.
 set -euo pipefail
 export LC_ALL=C
@@ -45,7 +48,8 @@ expect "go.mod names a toolchain" test -n "${toolchain}"
 
 agents="ct-agent-darwin-amd64 ct-agent-darwin-arm64 ct-agent-linux-amd64 ct-agent-linux-arm64 ct-agent-windows-amd64.exe ct-agent-windows-arm64.exe"
 execs="ct-exec-darwin-amd64 ct-exec-darwin-arm64 ct-exec-linux-amd64 ct-exec-linux-arm64"
-want_files="BUILDINFO SHA256SUMS ${agents} ${execs} ct-gateway-linux-arm64 install.sh"
+gateways="ct-gateway-linux-amd64 ct-gateway-linux-arm64"
+want_files="BUILDINFO LICENSE SHA256SUMS THIRD_PARTY_NOTICES ${agents} ${execs} ${gateways} install.sh"
 
 build() { # build OUT LOG [ENV...]: run scripts/build.sh OUT with ENV, its output in LOG
 	local out=$1 logfile=$2
@@ -83,7 +87,8 @@ filetype() { # filetype FILE PATTERN: file(1) describes FILE with PATTERN (a gre
 	printf '      %s: %s\n' "${1##*/}" "${desc}"
 	return 1
 }
-expect "gateway is a static linux/arm64 ELF" filetype "${a}/ct-gateway-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+expect "linux/arm64 gateway is a static ELF" filetype "${a}/ct-gateway-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
+expect "linux/amd64 gateway is a static ELF" filetype "${a}/ct-gateway-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "linux/arm64 agent is a static ELF" filetype "${a}/ct-agent-linux-arm64" 'ELF 64-bit LSB executable, ARM aarch64.*statically linked'
 expect "linux/amd64 agent is a static ELF" filetype "${a}/ct-agent-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "darwin/arm64 agent is Mach-O arm64" filetype "${a}/ct-agent-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
@@ -94,7 +99,14 @@ expect "linux/arm64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-arm64"
 expect "linux/amd64 ct-exec is a static ELF" filetype "${a}/ct-exec-linux-amd64" 'ELF 64-bit LSB executable, x86-64.*statically linked'
 expect "darwin/arm64 ct-exec is Mach-O arm64" filetype "${a}/ct-exec-darwin-arm64" '^Mach-O 64-bit (executable arm64|arm64 executable)'
 expect "darwin/amd64 ct-exec is Mach-O x86_64" filetype "${a}/ct-exec-darwin-amd64" '^Mach-O 64-bit (executable x86_64|x86_64 executable)'
-expect "install.sh is deploy/install.sh" cmp -s "${a}/install.sh" "${root}/deploy/install.sh"
+carries() { # carries DIR VERSION URL: DIR/install.sh is deploy/install.sh stamped with DIR's agents
+	local want have
+	want=$("${root}/scripts/stamp-install.sh" "$1" "$2" "${revision}" "$3") || return 1
+	have=$(<"$1/install.sh")
+	[[ "${have}" = "${want}" ]] || return 1
+	grep -Fqx "release_version='$2'" "$1/install.sh" && grep -Fqx "release_url='$3'" "$1/install.sh"
+}
+expect "install.sh is deploy/install.sh stamped with ${version}, ${revision} and the agents' checksums" carries "${a}" "${version}" ""
 
 # BUILDINFO records the build: the commit, the agent version and `go version` of the pinned toolchain.
 goversion=$(cd "${root}" && GOTOOLCHAIN=${toolchain} go version)
@@ -106,14 +118,45 @@ built_with() { # built_with BINARY: go version -m names the go.mod toolchain
 	info=$(go version -m "$1")
 	[[ "${info}" = *": ${toolchain}"$'\n'* ]]
 }
-expect "gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-arm64"
+expect "linux/arm64 gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-arm64"
+expect "linux/amd64 gateway built with ${toolchain}" built_with "${a}/ct-gateway-linux-amd64"
 expect "darwin/arm64 agent built with ${toolchain}" built_with "${a}/ct-agent-darwin-arm64"
 expect "darwin/arm64 ct-exec built with ${toolchain}" built_with "${a}/ct-exec-darwin-arm64"
+
+# The licence texts: the project's own, and one section for each module linked into any binary, for
+# the Go standard library and for each third-party file the gateway embeds.
+expect "LICENSE is the repository's" cmp -s "${a}/LICENSE" "${root}/LICENSE"
+notices_have() { # notices_have LINE...: each LINE is a whole line of THIRD_PARTY_NOTICES
+	local line
+	for line in "$@"; do
+		if ! grep -Fqx -- "${line}" "${a}/THIRD_PARTY_NOTICES"; then
+			printf '      THIRD_PARTY_NOTICES lacks: %s\n' "${line}"
+			return 1
+		fi
+	done
+}
+modules_noticed() { # modules_noticed BINARY: each module go version -m finds in it has a section
+	local info deps line
+	local -a modules=()
+	info=$(go version -m "$1")
+	deps=$(awk -F '\t' '$2 == "dep" { print $3 " " $4 }' <<<"${info}")
+	[[ -n "${deps}" ]] || return 1
+	while IFS= read -r line; do modules+=("${line}"); done <<<"${deps}"
+	notices_have "${modules[@]}"
+}
+for f in ${agents} ${execs} ${gateways}; do
+	expect "THIRD_PARTY_NOTICES names every module in ${f}" modules_noticed "${a}/${f}"
+done
+expect "it has the Go standard library's licence" notices_have "Go standard library ${toolchain}" \
+	"Copyright 2009 The Go Authors." "Additional IP Rights Grant (Patents)"
+expect "it has wazero's NOTICE and SQLite's own licence file" notices_have "--- NOTICE ---" "--- LICENSE-SQLITE ---"
+expect "it has the vendored scripts and fonts the gateway embeds" notices_have "web/vendor/LICENSE-web-llm.txt" \
+	"web/vendor/LICENSE-loglevel.txt" "web/vendor/NOTICE-tvm.txt" "Apache TVM" "web/fonts/OFL-PixelifySans.txt" "web/fonts/OFL-VT323.txt"
 
 sums_verify() { (cd "$1" && shasum -a 256 -c SHA256SUMS >/dev/null); }
 expect "SHA256SUMS verifies" sums_verify "${a}"
 summed=$(awk '{print $2}' "${a}/SHA256SUMS" | tr '\n' ' ')
-expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ${execs} ct-gateway-linux-arm64 install.sh "
+expect "SHA256SUMS lists every artefact" test "${summed}" = "${agents} ${execs} ${gateways} install.sh LICENSE THIRD_PARTY_NOTICES "
 
 # The release workflow uploads the files scripts/release-assets.sh names: each file SHA256SUMS
 # lists, then SHA256SUMS. Copied alone into a folder of their own, they verify.
@@ -161,8 +204,7 @@ stamped() { # stamped BINARY STRING...: each STRING is in BINARY, built with -tr
 		fi
 	done
 }
-expect "gateway carries the version and revision" stamped "${a}/ct-gateway-linux-arm64" "${version}" "${revision}"
-for f in ${agents} ${execs}; do
+for f in ${gateways} ${agents} ${execs}; do
 	expect "${f} carries the version and revision" stamped "${a}/${f}" "${version}" "${revision}"
 done
 
@@ -188,21 +230,34 @@ if [[ "${host_os}" = darwin ]] && command -v codesign >/dev/null; then
 	expect "darwin/arm64 ct-exec carries a valid ad-hoc signature" codesign -v "${a}/ct-exec-darwin-arm64"
 fi
 
-# A second build into another folder: the same bytes.
+# A second build into another folder, with the module cache alone (GOPROXY=off): the same bytes.
 b=${work}/b
 if [[ "${CT_TEST_CLEAN_CACHE:-}" = 1 ]]; then
-	build "${b}" "${work}/b.log" "GOCACHE=${work}/gocache"
+	build "${b}" "${work}/b.log" "GOCACHE=${work}/gocache" GOPROXY=off
 else
-	build "${b}" "${work}/b.log" CT_UNUSED=1
+	build "${b}" "${work}/b.log" GOPROXY=off
 fi
 expect "a second build gives the same SHA256SUMS" cmp -s "${a}/SHA256SUMS" "${b}/SHA256SUMS"
 
 # CT_VERSION, which the release workflow sets from its tag, replaces the version from
 # internal/agent; a malformed one is refused before anything is built.
 c=${work}/c
-build "${c}" "${work}/c.log" CT_VERSION=9.8.7-pre.1
+# CT_RELEASE_URL, which it sets to the tag's download URL, is where that build's install.sh
+# downloads the agent.
+release=https://github.com/economyofwisdom/communitytokens.org/releases/download/v9.8.7-pre.1
+build "${c}" "${work}/c.log" CT_VERSION=9.8.7-pre.1 "CT_RELEASE_URL=${release}"
 expect "CT_VERSION is stamped into the agents" stamped "${c}/ct-agent-linux-amd64" "9.8.7-pre.1" "${revision}"
 expect "BUILDINFO names CT_VERSION" grep -q -x -F 'agent version 9.8.7-pre.1' "${c}/BUILDINFO"
+expect "install.sh carries CT_VERSION, CT_RELEASE_URL and the agents' checksums" carries "${c}" 9.8.7-pre.1 "${release}"
+for bad in https://github.com/economyofwisdom/communitytokens.org/releases/download/v9.8.8 \
+	"https://example.com/releases/download/v9.8.7-pre.1" "http://127.0.0.1:8080/dl"; do
+	rm -rf "${work}/e"
+	if env CT_VERSION=9.8.7-pre.1 "CT_RELEASE_URL=${bad}" "${root}/scripts/build.sh" "${work}/e" >"${work}/e.log" 2>&1; then
+		fail "CT_RELEASE_URL ${bad} is refused"
+	else
+		expect "CT_RELEASE_URL ${bad} is refused, before any build" test ! -e "${work}/e/ct-agent-linux-amd64"
+	fi
+done
 if env CT_VERSION='1.2; rm -rf /' "${root}/scripts/build.sh" "${work}/d" >"${work}/d.log" 2>&1; then
 	fail "a malformed CT_VERSION is refused"
 else

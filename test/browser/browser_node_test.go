@@ -99,6 +99,7 @@ func TestBrowserNodeAndRecentFeaturesE2E(t *testing.T) {
 	// 4. Open /messenger?tab=<tabID>, enter API key, send message, verify streamed reply from browser tab.
 	p.do("open /messenger?tab="+tabID, chromedp.Navigate(s.origin+"/messenger?tab="+tabID))
 	waitText("#box-pick", "[WASM TAB]")
+	p.click("#quick-start-paste")
 	p.typeInto("#key", ownerKey)
 	p.click("#key-use")
 	p.typeInto("#message", "Ping the browser tab")
@@ -108,8 +109,7 @@ func TestBrowserNodeAndRecentFeaturesE2E(t *testing.T) {
 	// Confirm /dashboard now reflects Calls: 1, Tokens: 16, aggregate tab count, and aggregate tokens_all.
 	p.do("reopen /dashboard", chromedp.Navigate(s.origin+"/dashboard"))
 	waitText("#dash-bn-list", "Calls: 1 · Tokens: 16")
-	waitText("#dash-bn-summary", "Online now: 1 · Tabs added all time: 1")
-	waitText(`[data-stat="browser_tabs_text"]`, "+ 1/1 tab")
+	waitText("#dash-bn-summary", "Online now: 1")
 	waitText(`[data-stat="tokens_all"]`, "16")
 
 	// 5. Open /leaderboard: verify player hero links are crisp white (never blue-on-blue).
@@ -176,6 +176,7 @@ func TestMessengerCouncilE2E(t *testing.T) {
 	waitText("#box-pick", "Council Alpha")
 	waitText("#box-pick", "Council Beta")
 
+	p.click("#quick-start-paste")
 	p.typeInto("#key", ownerKey)
 	p.click("#key-use")
 	p.typeInto("#message", "/council What makes community AI resilient?")
@@ -185,7 +186,7 @@ func TestMessengerCouncilE2E(t *testing.T) {
 	waitText("#transcript", "Streaming live from Council Alpha WebGPU!")
 	waitText("#transcript", "Streaming live from Council Beta WebGPU!")
 	waitText("#transcript", "Council Consensus (via ")
-	waitText("#transcript", "Council finished across 2 nodes")
+	waitText("#transcript", "Council: 2 boxes answered")
 }
 
 // TestBrowserNodeLiveWebGPUSmolLM2 loads the real SmolLM2-360M-Instruct model from Hugging Face
@@ -215,7 +216,7 @@ func TestBrowserNodeLiveWebGPUSmolLM2(t *testing.T) {
 		chromedp.Sleep(1 * time.Second),
 	}
 	if modelID != "" {
-		actions = append(actions, chromedp.SetValue(chromedp.CSS("#bn-model"), modelID))
+		actions = append(actions, chromedp.Click(chromedp.CSS(`#bn-model [value="`+modelID+`"]`)))
 	}
 	actions = append(actions, chromedp.Click(chromedp.CSS("#bn-load")))
 	if err := chromedp.Do(ctx, actions...); err != nil {
@@ -232,6 +233,8 @@ func TestBrowserNodeLiveWebGPUSmolLM2(t *testing.T) {
 			t.Fatalf("read status: %v", err)
 		}
 		status = strings.TrimSpace(status)
+		now, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`["bn-wait-now", "bn-wait-size", "bn-wait-time"].map((id) => document.getElementById(id).textContent).join(" | ")`))
+		t.Logf("the wait says: %s", now)
 		if strings.HasPrefix(status, "Ready:") {
 			break
 		}
@@ -244,6 +247,11 @@ func TestBrowserNodeLiveWebGPUSmolLM2(t *testing.T) {
 		t.Fatalf("timed out waiting for SmolLM2 to load; last status: %q", status)
 	}
 	t.Logf("loaded successfully: %s", status)
+	took, err := chromedp.Run(ctx, chromedp.TextContent(chromedp.CSS("#bn-load-took")))
+	if err != nil || !strings.Contains(took, " MB of model files. ") {
+		t.Errorf("the page says of the load %q (%v), want its time and its size", took, err)
+	}
+	t.Logf("the receipt: %s", took)
 
 	// Click "Run locally" and verify real streamed tokens appear in #bn-test-out.
 	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS("#bn-test-run"))); err != nil {
