@@ -7,6 +7,7 @@
 // the shop that they stand in and the reception desk of /sysop (sysop.go, ADR 0089), the figures of the computers in img/figures (ADR 0083),
 // the page for a wrong address (lost.go, ADR 0092) with its shop in img/alley,
 // the questions that everybody asks (faq.go, ADR 0095) with a picture for each in img/faq,
+// the site as an old-style text menu (bbs.go, ADR 0105),
 // and the self-hosted fonts with their licences. window-buttons.js, which wires every window's
 // title-bar buttons, presence.js, which says that a box's owner is here, and visits.js, which counts a
 // visit (visits.go), are served here and by the messenger (Chat).
@@ -61,6 +62,9 @@ import (
 
 // The reception desk. It writes its letter with letter.js, as the form for makers does.
 //go:embed sysop.js sysop.css
+
+// BBS.EXE.
+//go:embed bbs.js bbs.css img/bbs/*.webp img/bbs/*.svg
 
 // The questions that everybody asks.
 //go:embed faq.js faq.css img/faq/*.webp img/faq/*.svg
@@ -147,7 +151,7 @@ func pagePath(file string) string { return "/" + strings.TrimSuffix(file, ".html
 
 // Handler serves the dashboard at /dashboard, the badges page at /badges, the leaderboard at /leaderboard,
 // the donation page at /donate, the desk of the sysop at /sysop, and, written from entries.json, the landing page at /, the showcase at
-// /showcase and the colours of its boxes at /entries.css, and each other embedded file at its own path;
+// /showcase and the colours of its boxes at /entries.css, the menu of BBS.EXE as text at /bbs.txt, and each other embedded file at its own path;
 // every other path is 404, by the handler that Nowhere gave the request. The gateway answers / and /showcase itself, with the boxes of other makers too.
 // Each page carries the tags of its preview, under the address that At or As gave the request. Each file
 // carries an ETag, so a reload revalidates without downloading again, and our pages, style sheets, scripts and
@@ -194,6 +198,9 @@ func Handler() http.Handler {
 			name = "/hero"
 		}
 		f, ok := byPath[name]
+		if name == bbsTextPath { // its addresses are those of the gateway that serves it
+			f, ok = newFile(bbsText(siteOf(r)), types[".txt"]), true
+		}
 		page, isPage := pages[name]
 		if !ok && !isPage {
 			nowhere(w, r)

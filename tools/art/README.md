@@ -201,6 +201,17 @@ python3 tools/art/desk.py
 python3 tools/art/page_previews.py sysop
 ```
 
+## The view of BBS.EXE
+
+`bbs.py` draws the green view at the head of `/bbs` (ADR 0105) from `web/img/showcase/city-night.webp`, in two sizes, as
+lossless WebP in `web/img/bbs/`, and the same bytes on each run. The preview of the page uses it, so run both after a
+change:
+
+```sh
+python3 tools/art/bbs.py
+python3 tools/art/page_previews.py bbs
+```
+
 ## Previews of the pages
 
 `page_previews.py` draws the picture that a shared link to a page shows in WhatsApp, on LinkedIn and

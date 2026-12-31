@@ -1897,9 +1897,42 @@ table.grid {
   .menu:has(li img) :is(a, .calm) {
     min-height: 2.25rem;
   }
+}
 
-  .menu:has(li img) li:has(small) a {
+/* With a mouse its lines are a little lower there, so sixteen of them take less height than fifteen did. */
+@media (max-height: 860px) and (hover: hover) and (pointer: fine) {
+  .menu:has(li img) :is(a, .calm) {
+    min-height: 2.25rem;
+  }
+
+  .menu:has(li img) li:has(small) a:any-link {
     min-height: 2.75rem;
+  }
+}
+
+@media (max-height: 760px) and (hover: hover) and (pointer: fine) {
+  .menu:has(li img) :is(a, .calm) {
+    min-height: 1.95rem;
+  }
+
+  .menu:has(li img) li:has(small) a:any-link {
+    min-height: 2.5rem;
+  }
+
+  .menu:has(li img) small {
+    margin-top: 0.1rem;
+  }
+}
+
+/* With a finger they keep their height. The two with a second line give up the air in it, and the menu may take the last
+   12 px above it. */
+@media (max-height: 760px) and (not ((hover: hover) and (pointer: fine))) {
+  .menu:has(li img) {
+    max-height: calc(100vh - var(--task) - 4px);
+  }
+
+  .menu:has(li img) small {
+    margin-top: 0;
   }
 }
 
