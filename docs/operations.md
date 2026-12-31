@@ -1665,7 +1665,7 @@ front as well (ADR 0102).
 
 - **`ct-gateway`**: each network address has 6,000 calls a minute. A page's file costs a tenth of a call and a download
   20. An address alone may have about 850 requests open, and fewer when the gateway is full. A body has a minute to arrive
-  and more when it is long, the bodies in memory hold 384 MiB at most, and the gateway takes 8,192 connections
+  and more when it is long, bodies and showcase pages hold 384 MiB of memory at most, and the gateway takes 8,192 connections
   (`--max-conns`).
 - **Caddy (`deploy/Caddyfile`)**: 30 s and 64 KiB for a request's headers, 120 s for an idle connection.
 - **Linux (`deploy/ct-hardening.sysctl`)**: `deploy/remote.sh` installs it as `/etc/sysctl.d/99-ct-hardening.conf`: SYN

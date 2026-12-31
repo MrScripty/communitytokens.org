@@ -48,11 +48,15 @@ portable, so AWS WAF is an option beside what every host gets.
   fell to 8. The rule is the dynamic threshold with which switches share their memory (Choudhury and Hahne, 1998). The
   public listener takes 8,192 connections (`--max-conns`) and closes the next one at once, so Caddy answers 502 and nobody
   waits. One in 16 of them is no place, so a refusal still gets through.
-- **The bodies in memory hold at most 384 MiB together**, and one address as much as is free: 192 MiB when it is alone,
-  which is 19 of the largest sound files at a time. The gateway keeps a body until its call is answered. The next one
-  gets 429 with `Retry-After`.
-- **A body has a minute to arrive, and a second more for each 8 KiB that came.** The largest upload, 10 MiB, may take 21
-  minutes. The rest of a body that nobody wants has 2 seconds.
+- **Bodies and showcase pages hold at most 384 MiB of memory together**, and one address as much as is free: 192 MiB when
+  it is alone, which is 19 of the largest sound files at a time. The gateway keeps a body until its call is answered. The
+  next one gets 429 with `Retry-After`.
+- **Everybody who reads a showcase page at the same time reads one copy.** A page may be 25 MiB, and ADR 0064 held one for
+  each viewer. Reading it from the database costs a call for each MiB.
+- **A caller has two minutes for each 64 KiB of a file or a showcase page.** Whoever takes nothing of an answer gives the
+  place back.
+- **A body has a minute to arrive, and a second more for each 8 KiB that came.** The largest sound file, 10 MiB, may take 21
+  minutes, and the largest showcase page 64. The rest of a body that nobody wants has 2 seconds.
 - **Trusted proxies.** `--trusted-proxies`, or `CT_TRUSTED_PROXIES` in the optional `/etc/ct/gateway.env`, names the
   proxies in front of Caddy. Read from the right, the first entry of `X-Forwarded-For` that is no trusted proxy is the
   caller. A network of everybody (`/0`) is refused, since a caller could then name any address. The journal says once when

@@ -40,12 +40,12 @@ const (
 	// answers, each for as long as it lasts. The fuller the gateway, the fewer they are (openRequests).
 	openPerNetwork = 1024
 
-	// heldMost is how many bytes of bodies the gateway keeps in memory at once. A body stays there until its call is
-	// answered, and takes a quarter more than its size.
+	// heldMost is how many bytes of bodies and of showcase pages the gateway keeps in memory at once. A body stays
+	// there until its call is answered, and takes a quarter more than its size. A page stays until its last reader has it.
 	heldMost = 384 << 20
 
 	// A body has bodyGrace to arrive, and a second more for each bodyPace bytes that came. At that pace the largest
-	// upload, 10 MiB, takes 21 minutes.
+	// upload, a showcase page of 30 MiB with its envelope, takes 64 minutes.
 	bodyGrace = time.Minute
 	bodyPace  = 8 << 10
 	bodyRest  = 2 * time.Second // for what is left of the body of a request that is answered already
@@ -390,18 +390,18 @@ func (o *openRequests) begin(network string) (done func()) {
 // answers that take no place, such as refusals.
 func (g *Gateway) SetMaxConns(n int) { g.open.places = n - n/16 }
 
-// heldBodies counts the bytes of bodies in memory. A network may hold as many as are free: half of the most when it is
+// heldBytes counts the bytes of bodies and showcase pages in memory. A network may hold as many as are free: half of the most when it is
 // alone, a third each when there are two.
-type heldBodies struct {
+type heldBytes struct {
 	mu    sync.Mutex
 	most  int64
 	total int64
 	by    map[string]int64
 }
 
-var errHeldFull = errors.New("the bodies in memory are at their limit")
+var errHeldFull = errors.New("what is held in memory is at its limit")
 
-func (h *heldBodies) take(network string, n int64) error {
+func (h *heldBytes) take(network string, n int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.by[network]+n > h.most-h.total {
@@ -415,7 +415,7 @@ func (h *heldBodies) take(network string, n int64) error {
 	return nil
 }
 
-func (h *heldBodies) give(network string, n int64) {
+func (h *heldBytes) give(network string, n int64) {
 	if n == 0 {
 		return
 	}
@@ -430,17 +430,21 @@ func (h *heldBodies) give(network string, n int64) {
 // bodyFailed answers a request whose body could not be read.
 func bodyFailed(w http.ResponseWriter, err error) {
 	if errors.Is(err, errHeldFull) {
-		tooMany(w, openWait, "rate limit exceeded: too many large requests are open, try again shortly")
+		heldFull(w)
 		return
 	}
 	writeError(w, http.StatusBadRequest, "could not read the request body")
+}
+
+func heldFull(w http.ResponseWriter) {
+	tooMany(w, openWait, "rate limit exceeded: too many large requests, try again shortly")
 }
 
 // pacedBody moves the connection's read deadline on as bytes come. With the last one the server takes it off, so a long
 // answer does not end there (TestBodyMustArrive).
 type pacedBody struct {
 	io.ReadCloser
-	held    *heldBodies
+	held    *heldBytes
 	network string
 	conn    *http.ResponseController
 	due     time.Time

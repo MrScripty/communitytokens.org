@@ -151,7 +151,9 @@ type Gateway struct {
 	proxyNoticed      sync.Once          // says once that callers arrive under a proxy's address
 	flood             *floodTable        // the calls each network address has left (hardening.go)
 	open              openRequests       // the requests each network address has open (hardening.go)
-	held              heldBodies         // the bytes of bodies in memory (hardening.go)
+	held              heldBytes          // the bytes of bodies in memory (hardening.go)
+	pages             sharedPages        // the showcase pages that somebody reads (shared_pages.go)
+	pieceWait         time.Duration      // how long a caller may take for a piece of a file or a page; tests shorten it
 	wholeLedger       ledgerSums         // sums over the whole ledger, for whoever asks without a key
 	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
 	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
@@ -186,8 +188,9 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		presenceRate:      newRateWindow(time.Minute),
 		flood:             newFloodTable(floodAddresses),
 		open:              openRequests{most: openPerNetwork},
-		held:              heldBodies{most: heldMost},
+		held:              heldBytes{most: heldMost},
 		bodyGrace:         bodyGrace,
+		pieceWait:         pieceWait,
 	}
 	g.ipRateSet.Store(DefaultIPRatePerMinute)
 	h.checkBadges = g.checkBadges
@@ -382,7 +385,7 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/faq" {
 		r = g.allowing(r)
 	}
-	g.Site.ServeHTTP(w, web.Nowhere(web.At(r, g.baseURL()), g.notFound))
+	g.Site.ServeHTTP(g.steady(w), web.Nowhere(web.At(r, g.baseURL()), g.notFound))
 }
 
 // allowing is r with the limits of a key, for a page that says them. While they cannot be read the page leaves
@@ -1441,7 +1444,7 @@ func (g *Gateway) serveFile(w http.ResponseWriter, r *http.Request, name string)
 			w.Header().Set("X-CT-Agent-Version", rel)
 		}
 	}
-	http.ServeContent(w, r, name, fi.ModTime(), f)
+	http.ServeContent(g.steady(w), r, name, fi.ModTime(), f)
 }
 
 // SetDonateURL sets the Stripe payment link GET /api/site gives the page, as `ct-gateway serve
