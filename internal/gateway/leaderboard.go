@@ -66,7 +66,7 @@ type foundingRow struct {
 // parts of the hardware that tell the kinds of computer apart, each as the box's public card has it
 // (cardOf) and under the same name.
 type boardComputer struct {
-	Status   string        `json:"status"` // the box's: online or offline
+	Status   string        `json:"status"` // the box's: online, paused or offline
 	Hardware boardHardware `json:"hardware"`
 }
 
@@ -237,11 +237,8 @@ func (g *Gateway) computeLeaderboard(ctx context.Context, now time.Time) (leader
 // system and GPU of the latest card it sent, which an offline box keeps.
 func (g *Gateway) boardComputer(b store.Box) boardComputer {
 	hw := hardwareOf(sentCard(b).Hardware)
-	c := boardComputer{Status: "offline", Hardware: boardHardware{OS: hw.OS, GPU: hw.GPU}}
-	if g.hub.Online(b.Name) {
-		c.Status = "online"
-	}
-	return c
+	status, _ := g.hub.state(b.Name)
+	return boardComputer{Status: status, Hardware: boardHardware{OS: hw.OS, GPU: hw.GPU}}
 }
 
 // leaderBadges is the badges a box holds in award order, each the manifest still lists.

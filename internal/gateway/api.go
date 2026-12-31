@@ -174,6 +174,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		presenceRate:      newRateWindow(time.Minute),
 	}
 	h.checkBadges = g.checkBadges
+	h.resumed = g.replicaHealth.clearBox
 	h.pickHero = g.pickHero
 	p.speed = func(box, model string) float64 { return g.performance.book.Load().of(box, model, proto.CapChat).speed }
 	m := g.mux
@@ -355,7 +356,21 @@ func (g *Gateway) site(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if r.URL.Path == "/faq" {
+		r = g.allowing(r)
+	}
 	g.Site.ServeHTTP(w, web.Nowhere(web.At(r, g.baseURL()), g.notFound))
+}
+
+// allowing is r with the limits of a key, for a page that says them. While they cannot be read the page leaves
+// them out.
+func (g *Gateway) allowing(r *http.Request) *http.Request {
+	perMin, perDay, err := g.proxy.rateLimits(context.WithoutCancel(r.Context()))
+	if err != nil {
+		log.Printf("rate limit setting: %v", err)
+		return r
+	}
+	return web.Allowing(r, grouped(int64(perMin)), grouped(int64(perDay)))
 }
 
 // SetOrigin sets the site's public URL: http or https on the gateway's domain, with an optional
@@ -686,7 +701,9 @@ type cardView struct {
 	APIBase     string `json:"api_base"`
 	DisplayName string `json:"display_name"` // declared by the producer
 	Description string `json:"description"`  // declared by the producer
-	Status      string `json:"status"`       // the box's: online or offline
+	Status      string `json:"status"`       // the box's: online, paused or offline
+	// NextChange is when the status changes next, as the agent said; null when unknown or offline.
+	NextChange *time.Time `json:"next_change"`
 	// EnrolledAt is when the box joined, as its row among the founding players has it. A box that
 	// enrolls again keeps it.
 	EnrolledAt time.Time `json:"enrolled_at"`
@@ -1017,8 +1034,8 @@ func (g *Gateway) cards(ctx context.Context, keep func(store.Box) bool) ([]cardV
 		out = append(out, g.card(b, aggs[b.Name])) // a box enrolled since the read has none yet
 	}
 	slices.SortStableFunc(out, func(a, b cardView) int {
-		if (a.Status == "online") != (b.Status == "online") {
-			if a.Status == "online" {
+		if (a.Status == statusOnline) != (b.Status == statusOnline) {
+			if a.Status == statusOnline {
 				return -1
 			}
 			return 1
@@ -1062,7 +1079,7 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 	c := sentCard(b)
 	caps := capabilitiesForCard(c)
 	v := cardView{Name: b.Name, NodeKind: nodeKindDedicated, Address: g.boxURL(b.Name), APIBase: g.boxURL(b.Name) + "/v1",
-		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name), Status: "offline",
+		DisplayName: b.DisplayName, Description: b.Description, Location: b.Location, Slots: g.hub.slotsFor(b.Name),
 		EnrolledAt:  b.CreatedAt.UTC(),
 		HoursOnline: math.Round(cs.Online.Hours()*100) / 100, Queue: g.hub.Queue(b.Name),
 		InFlight: g.hub.running(b.Name), Hardware: hardwareOf(c.Hardware),
@@ -1070,8 +1087,8 @@ func (g *Gateway) cardOf(b store.Box, t store.Totals, cs store.ConnStats, as []s
 		Capabilities: caps, AllowTools: allowToolsOf(c), VouchedOnly: c.VouchedOnly,
 		Usage: totalsOf(t), Badges: badgeViews(b.Name, as), ModalityStickers: stickerViews(caps), Test: isTest(b.Name)}
 	v.Usage.Box = ""
-	if g.hub.Online(b.Name) {
-		v.Status = "online"
+	v.Status, v.NextChange = g.hub.state(b.Name)
+	if v.Status != statusOffline {
 		if seen := g.hub.lastSeen(b.Name); !seen.IsZero() {
 			seen = seen.UTC()
 			v.LastSeen = &seen
@@ -1223,7 +1240,7 @@ func (g *Gateway) cardAggsAll(ctx context.Context) (map[string]cardAgg, error) {
 		a.totals = t
 		all[name] = a
 	}
-	for name, cs := range conns { // an online box has an open connection, so every one is here
+	for name, cs := range conns { // a box that has only ever been paused is here once it leaves
 		a := all[name]
 		a.conns = cs
 		all[name] = a
@@ -1565,7 +1582,8 @@ func dayStart(t time.Time) time.Time {
 // last minute is the current one, still filling. Test boxes and disabled boxes are left out of
 // every figure.
 type statsView struct {
-	BoxesOnline           int          `json:"boxes_online"`
+	BoxesOnline           int          `json:"boxes_online"` // connected and serving
+	BoxesPaused           int          `json:"boxes_paused"` // connected, and taking no new work
 	BoxesTotal            int          `json:"boxes_total"`
 	BrowserTabsOnline     int          `json:"browser_tabs_online"`
 	BrowserTabsAll        int          `json:"browser_tabs_all"`
@@ -1691,7 +1709,11 @@ func (g *Gateway) computeStats(ctx context.Context, now time.Time) (statsView, e
 		gpus, vramGB := countHardwareGPUs(hw)
 		has := hardwareFigures{memoryGB: hw.MemoryGB, gpus: gpus, vramGB: vramGB, gpuCores: hw.GPUCores}
 		enrolled.add(b, has)
-		if !g.hub.Online(b.Name) {
+		switch status, _ := g.hub.state(b.Name); status {
+		case statusPaused:
+			v.BoxesPaused++
+			continue
+		case statusOffline:
 			continue
 		}
 		v.BoxesOnline++

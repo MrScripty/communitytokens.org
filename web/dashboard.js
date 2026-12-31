@@ -198,13 +198,9 @@ function main(handed, takeKey) {
     window.CTFrame.awake(s.boxes_online); // the count in the taskbar is the one on the page
     stat("boxes_online", n(s.boxes_online));
     stat("boxes_total_text", finite(s.boxes_total) ? "of " + num(s.boxes_total) + " enrolled" : "");
-    stat("browser_tabs_text", finite(s.browser_tabs_online) && finite(s.browser_tabs_all)
-      ? "+ " + num(s.browser_tabs_online) + "/" + num(s.browser_tabs_all) + (s.browser_tabs_all === 1 ? " tab" : " tabs")
-      : "");
-    const bnSummary = $("dash-bn-summary");
-    if (bnSummary && finite(s.browser_tabs_online) && finite(s.browser_tabs_all)) {
-      setText(bnSummary, "Online now: " + num(s.browser_tabs_online) + " · Tabs added all time: " + num(s.browser_tabs_all));
-    }
+    const tabs = finite(s.browser_tabs_online) && s.browser_tabs_online > 0; // the empty shelf speaks for none
+    show("dash-bn-count", tabs);
+    setText($("dash-bn-summary"), tabs ? "Online now: " + num(s.browser_tabs_online) : "");
     stat("memory_gb_shared", finite(s.memory_gb_shared) ? num(s.memory_gb_shared) + " GB" : DASH);
     stat("memory_gb_total_text", finite(s.memory_gb_total) ? "of " + num(s.memory_gb_total) + " GB total" : "");
     stat("gpus_shared", n(s.gpus_shared));
@@ -851,20 +847,24 @@ function main(handed, takeKey) {
   function updateCard(entry, c) {
     const f = entry.f;
     entry.card = c;
-    entry.el.dataset.status = c.status === "online" ? "online" : "offline";
-    f.chat.classList.toggle("go", c.status === "online"); // lime while somebody would answer
+    const state = CT.stateOf(c.status);
+    entry.el.dataset.status = state;
+    f.chat.classList.toggle("go", state === "online"); // lime while somebody would answer
     drawStage(entry, c);
     setText(f.title, c.display_name || c.name);
     f.profile.href = "/hero/" + encodeURIComponent(c.name);
     setText(f.box, c.name);
-    setText(f.status, c.status === "online" ? "Box: online" : "Box: offline");
+    setText(f.status, "Box: " + state);
     const owner = CTPresence.statusOf(c.owner_status);
     show(f.owner, owner !== "");
     f.owner.dataset.owner = owner;
     setText(f["owner-status"], owner ? "Owner: " + owner : "");
     setText(f.description, c.description || "");
-    if (c.status === "online") {
+    if (state === "online") {
       setText(f.seen, "");
+    } else if (state === "paused") {
+      const back = CT.backText(c.next_change);
+      setText(f.seen, back && back + ".");
     } else if (c.last_seen) {
       const seen = new Date(c.last_seen);
       const today = seen.toDateString() === new Date().toDateString();
@@ -1022,7 +1022,7 @@ function main(handed, takeKey) {
     p.hardware.replaceChildren(hidden(", "), place(shortHardware(h) || "Not reported"), ...(memoryText(h) ? [hidden(", "), el("small", "", memoryText(h))] : []));
     p.busy.replaceChildren(...(c.status === "online"
       ? [hidden(", online, "), span("mark on", n(c.in_flight) + " running"), hidden(", "), el("small", "", n(c.queue) + " waiting")]
-      : [hidden(", "), span("mark off", "Offline")]));
+      : [hidden(", "), span("mark " + CT.MARKS[CT.stateOf(c.status)], CT.STATES[CT.stateOf(c.status)])]));
   }
 
   const shownName = (c) => c.display_name || c.name;
@@ -1039,7 +1039,7 @@ function main(handed, takeKey) {
 
   // fits tells whether a box belongs in the list now: by its tab, and by the words that somebody looks for.
   function fits(c) {
-    if (finder.kind !== "all" && (c.status === "online") !== (finder.kind === "online")) {
+    if (finder.kind !== "all" && CT.stateOf(c.status) !== finder.kind) { // a paused box is under All alone
       return false;
     }
     const h = c.hardware || {};
@@ -1074,8 +1074,8 @@ function main(handed, takeKey) {
     const some = list.filter((c) => !cardEls.get(c.name).li.hidden).length;
     show("cards-none", some === 0);
     show(rowList, some > 0);
-    const online = cards.filter((c) => c.status === "online").length;
-    for (const [kind, count] of [["all", cards.length], ["online", online], ["offline", cards.length - online]]) {
+    const counted = (kind) => cards.filter((c) => CT.stateOf(c.status) === kind).length;
+    for (const [kind, count] of [["all", cards.length], ["online", counted("online")], ["offline", counted("offline")]]) {
       setText($("cards-tabs").querySelector('[data-show="' + kind + '"] span'), num(count));
     }
     rove();

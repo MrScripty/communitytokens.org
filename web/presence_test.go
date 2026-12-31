@@ -98,8 +98,8 @@ func TestPresenceCopy(t *testing.T) {
 		t.Error("the list of people is a live region, which would speak each time someone comes or goes")
 	}
 	for name, wants := range map[string][]string{
-		"dashboard.js": {`"Box: online"`, `"Owner: " + `},
-		"hero.js":      {`"Box: online"`, `"Owner: " + `},
+		"dashboard.js": {`"Box: " + `, `"Owner: " + `},
+		"hero.js":      {`"Box: " + `, `"Owner: " + `},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(read(t, name), want) {
