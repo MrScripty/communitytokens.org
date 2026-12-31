@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/past5/communitytokens.org/web"
 )
 
@@ -799,6 +801,36 @@ func TestBodyMustArrive(t *testing.T) {
 		t.Fatal(err)
 	}
 	doReq(t, req).want(t, http.StatusOK)
+}
+
+// TestStrangersSayLittle: a tab's first frame names it, so until the gateway knows the tab it takes 16 KiB and no more.
+func TestStrangersSayLittle(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, nil)
+	say := func(frame string) websocket.StatusCode {
+		ws, resp, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/agent/browser", nil)
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ws.CloseNow() }()
+		if err := ws.Write(t.Context(), websocket.MessageText, []byte(frame)); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = ws.Read(t.Context())
+		return websocket.CloseStatus(err)
+	}
+	hello := func(size int) string {
+		return `{"type":"auth","token":"unknown","model":"` + strings.Repeat("m", size) + `"}`
+	}
+	if got := say(hello(8 << 10)); got != websocket.StatusPolicyViolation {
+		t.Errorf("a first frame of 8 KiB with an unknown token: %v, want %v", got, websocket.StatusPolicyViolation)
+	}
+	if got := say(hello(64 << 10)); got != websocket.StatusMessageTooBig {
+		t.Errorf("a first frame of 64 KiB: %v, want %v", got, websocket.StatusMessageTooBig)
+	}
 }
 
 // TestRefusalIsQuick: a request over the limit is answered at once, whatever is left of its body.

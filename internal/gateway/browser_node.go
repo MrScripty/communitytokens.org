@@ -32,6 +32,7 @@ const (
 	browserCallTimeout       = 90 * time.Second
 	browserCancelWait        = 90 * time.Second // longest wait for a tab to finish a call it was told to cancel
 	browserReadLimit         = 1 << 20
+	browserHelloLimit        = 16 << 10 // of the first frame, which anybody may send
 	browserMaxTokensCap      = 1024
 	browserMaxReportedTokens = 16_384
 	browserMaxChatBody       = 256 << 10
@@ -531,7 +532,7 @@ func (g *Gateway) serveBrowserAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = ws.CloseNow() }()
-	ws.SetReadLimit(browserReadLimit)
+	ws.SetReadLimit(browserHelloLimit)
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	defer cancel()
@@ -573,6 +574,7 @@ func (g *Gateway) serveBrowserAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ws.SetReadLimit(browserReadLimit)
 	node := &browserNode{
 		id:           ticket.ID,
 		keyID:        ticket.KeyID,

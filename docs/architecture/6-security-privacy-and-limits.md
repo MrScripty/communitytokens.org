@@ -304,6 +304,7 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Heartbeat | a box's: a ping every 15 s; the connection closes after 45 s of silence | `serveBrowserAgent`, `internal/gateway/browser_node.go`; `internal/gateway/wsconn.go:247-278` |
 | The tab's key and vouch | read again for each call. A disabled or expired key or a revoked vouch disconnects the tab and the caller gets 503. A database error during the read is 500 `internal error`, and the tab stays. | `recheckBrowserNode`, `internal/gateway/browser_node.go` |
 | `max_tokens` | 256 when absent or below 1, and at most 1024: a higher figure is set to 1024. The page's CPU engine writes about 160 at most. | `browserMaxTokensCap`, `internal/gateway/browser_node.go`; `web/browser-node.js` |
+| A tab's first frame, before the gateway knows it | 16 KiB, within 10 s | `browserHelloLimit`, `internal/gateway/browser_node.go` |
 | Each frame written to a tab | 10 s, whether or not the caller is still there | `sendJSON`, `internal/gateway/browser_node.go` |
 | Write to the consumer | the proxy's: 30 s for each write and flush; past it the call ends as a departure (status 499) | `consumerWriter`, `internal/gateway/proxy.go` |
 | Answer held for a slow consumer | 8 MiB, each waiting frame counted as its text and 128 bytes; past it the call fails with 502 "consumer too slow" | `deliver`, `internal/gateway/browser_node.go` |
