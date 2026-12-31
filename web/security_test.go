@@ -90,6 +90,9 @@ func TestSecurityPageCopy(t *testing.T) {
 		"NSFC",
 		// Q3: exact prompt-handling wording, ledger fields, Showcase, Co-Create rooms, /browser-node CSP & Cache Storage
 		"The gateway reads each call to check limits and pass it on. It keeps counts and timings, and stores no prompt or answer text. The owner of the computer that answers can read your prompt.",
+		// Q3: models that run on another computer (ADR 0103)
+		"From version 0.1.38 on, ct-agent leaves out Ollama's cloud models, which run on another computer.",
+		"Other model programs may pass a call on to another computer with no mark that we can see.",
 		"6-character",
 		"Showcase",
 		"45 minutes",
