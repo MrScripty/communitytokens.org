@@ -26,7 +26,7 @@ clicks, taps, or types a letter and presses Enter.
   front page stays as it is. A quiet line near its end waits for a test with newcomers. `TestPressesToAsk` and
   `TestPressesToShareAndToAKey` count the presses of the three ways, so a later change that makes one longer fails.
 - **It keeps no copy of anything.** The BBS has no chat, no list and no shelf of its own. It asks nothing, keeps nothing,
-  and takes no words to other people. What somebody types in its line stays in the page.
+  and takes no words to other people. What somebody types in its line stays in the page (`TestBBSKeys`).
 - **One table writes the page and the text.** `bbsLines` in `web/bbs.go` has a key, a name, a sentence and an address for
   each line. `/bbs` draws it, and `/bbs.txt` writes it for a terminal, with the whole addresses of the gateway that
   answers. A test compares the two. On a gateway with a long name the address stands under the name, so a line fits 80
@@ -44,14 +44,13 @@ clicks, taps, or types a letter and presses Enter.
   picture.
 - **The word BBS stays while boards are missing,** and the FAQ answers "Where are the boards?" The page says so too to
   whoever types B.
-- **Names of the site's own team are kept for it.** A new box, and whoever opens a room or writes in one, chooses another
-  name than sysop, bbs, security, help, support and their like (`internal/gateway/team_names.go`). A box that had such a
-  name before keeps it, and enrolls again with its owner key. `/sysop` says "We never ask for your key."
+- **Names of the site's own team are kept for it** (`internal/gateway/team_names.go`). `/sysop` says "We never ask for your
+  key."
 
 ## Consequences
 
-- The Start menu has sixteen lines. With a mouse its lines are a little lower on a low screen, so it takes no more height
-  than fifteen lines did at 1366 by 768. On a phone of 664 px it scrolls a little, and Message the Sysop is in sight.
+- The Start menu has sixteen lines. They share the height that the browser's bars and the taskbar leave, down to 31 px a
+  line, so the menu is whole on a phone of 640 px and takes no more height at 1366 by 768 than fifteen lines did.
 - Whoever adds a line to the menu changes one table, and the page, the text and their tests follow.
 - An older release after a rollback has neither page nor text: `/bbs` then shows the page for a wrong address.
 - A gateway whose name begins with another word than Vancouver shows the dark screen without a view.

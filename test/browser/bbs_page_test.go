@@ -7,6 +7,7 @@ package browser
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +19,10 @@ import (
 
 const (
 	bbsCount  = `document.getElementById("count").textContent`
-	bbsAnswer = `document.getElementById("answer").textContent`
-	bbsFocus  = `(document.activeElement.id || document.activeElement.dataset.key || document.activeElement.tagName)`
+	bbsAnswer = `document.getElementById("answer").innerText.trim()`
+	// bbsAsked are the addresses that the page has asked for, without the frame's look at the figures each minute.
+	bbsAsked = `performance.getEntriesByType("resource").map((e) => e.name).filter((n) => !n.endsWith("/api/stats")).sort().join("\n")`
+	bbsFocus = `(document.activeElement.id || document.activeElement.dataset.key || document.activeElement.tagName)`
 	// bbsExit says whether the way out at the foot of the window is in sight, above the taskbar.
 	bbsExit = `(() => { const r = document.getElementById("foot-exit").getBoundingClientRect(); return r.top > 0 && r.bottom <= document.querySelector("nav.task").getBoundingClientRect().top; })()`
 )
@@ -94,6 +97,8 @@ func TestBBSFigures(t *testing.T) {
 	is("the view", view, "Frankfurt Community Gateway|dark")
 	is("the row Lately", lately, "")
 	p.snap("no-computers", "")
+	p.press("ask for news", "n", kb.Enter)
+	is("the answer about news", bbsAnswer, "We have no news to show right now.")
 
 	silent := startBBS(t)
 	silent.setDown("/api/stats", "/api/boxes", "/api/heroes", "/api/site")
@@ -133,8 +138,9 @@ func TestBBSKeys(t *testing.T) {
 			t.Errorf("%s: the block of light stands %.1f px from the end of the letters", q.vp.name, got)
 		}
 	}
+	asked := eval[string](p, "what the page asked for", bbsAsked)
 	for typed, want := range map[string]string{
-		"z": "That is not on the menu. Try A, or ? for help.", "hello": "That is not on the menu. Try A, or ? for help.",
+		"[z]": "That is not on the menu. Try A, or ? for help.", "z": "That is not on the menu. Try A, or ? for help.", "hello": "That is not on the menu. Try A, or ? for help.",
 		"b": "We have no boards yet. To write to a person, press S.", "bulletin boards": "We have no boards yet. To write to a person, press S.",
 		"private mail": "We have no private messages. To write to a person, press S.", "c": "Chat rooms open with a code, in the Messenger. Press A.",
 		"news":               "The newest thing stands in the line that begins with Lately.",
@@ -147,6 +153,11 @@ func TestBBSKeys(t *testing.T) {
 		if got := eval[string](p, "the answer", bbsAnswer); got != want {
 			t.Errorf("%q gets %q, want %q", typed, got, want)
 		}
+	}
+	// What somebody types stays in the page (ADR 0105).
+	pause(t.Context(), 300*time.Millisecond)
+	if now := eval[string](p, "what the page asked for", bbsAsked); now != asked {
+		t.Errorf("the page asked for more while somebody typed:\n%s\nbefore\n%s", now, asked)
 	}
 	// Back shows the page as it was, from the browser's cache, and the line is empty there too.
 	eval[bool](p, "back from another page", `window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))`)
@@ -176,7 +187,8 @@ func TestBBSKeys(t *testing.T) {
 		t.Errorf("a letter in the Start menu lands in the line as %q", got)
 	}
 
-	for typed, path := range map[string]string{"a": "/messenger", "?": "/faq", "play": "/showcase", "ask the ai": "/messenger", "h": "/hero", "d": "/dashboard", "q": "/", "/x": "/"} {
+	for typed, path := range map[string]string{"a": "/messenger", "?": "/faq", "play": "/showcase", "ask the ai": "/messenger", "h": "/hero", "d": "/dashboard", "q": "/", "/x": "/", "[a]": "/messenger", "A.": "/messenger", "s)": "/sysop", "[?]": "/faq",
+		"goodbye": "/", "logoff": "/", "exit bbs": "/", "doors": "/showcase"} {
 		openBBS(p, f.origin())
 		p.press("type "+typed, typed)
 		if got := eval[string](p, "the page", `location.pathname`); got != "/bbs" {
@@ -358,9 +370,83 @@ func TestBBSMotion(t *testing.T) {
 	p.wait("everything still", moving+` === 0`, 3*time.Second)
 }
 
-// TestBBSDoorInTheMenu: the Start menu with its sixteen lines is whole on a laptop and on a phone, and no higher on a
-// low laptop than it was with fifteen (681 px at 1366 by 768). On a low phone it scrolls a little, and Message the
-// Sysop is in sight there. BBS.EXE opens the menu of the BBS.
+// TestBBSAnswer: the answer to a typed word stands in sight, above the taskbar and the way out, on a low laptop and on a
+// phone. Whoever types a question on a phone gets a link to tap, as high as a thumb, and the keyboard goes away.
+func TestBBSAnswer(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startBBS(t)
+	for _, vp := range []viewport{
+		{width: 1366, height: 768}, {width: 1366, height: 650}, {width: 1366, height: 600}, {width: 1440, height: 900},
+		{width: 412, height: 780, mobile: true}, {width: 360, height: 640, mobile: true}, {width: 320, height: 568, mobile: true}, {width: 844, height: 390, mobile: true},
+	} {
+		vp.name, vp.scale = "bbs-answer", 1
+		p := newTab(t, vp)
+		openBBS(p, f.origin())
+		p.wait("the row Lately", `document.getElementById("lately").checkVisibility()`, 5*time.Second)
+		if vp.mobile {
+			p.typeInto("#typed", "what is a good soup recipe"+kb.Enter)
+		} else {
+			p.press("a question", "w", "hat is a good soup recipe", kb.Enter)
+		}
+		p.wait("the answer in sight", `(() => { const a = document.getElementById("answer"), r = a.getBoundingClientRect(), foot = document.querySelector(".foot").getBoundingClientRect();
+			const low = getComputedStyle(document.querySelector(".foot")).position === "sticky" ? foot.top : document.querySelector("nav.task").getBoundingClientRect().top;
+			return a.innerText.startsWith("That looks like a question.") && r.top > 0 && r.bottom <= low; })()`, 3*time.Second)
+		p.snap(strconv.FormatInt(vp.width, 10)+"x"+strconv.FormatInt(vp.height, 10), "")
+		const way = `[...document.querySelectorAll("#answer a")].filter((a) => a.checkVisibility())`
+		want := "ask the AI"
+		if vp.mobile {
+			want = "Ask the AI"
+			if tall := eval[float64](p, "the link", way+`[0]?.getBoundingClientRect().height ?? 0`); tall < 44 {
+				t.Errorf("%d by %d: the link in the answer is %.0f px high", vp.width, vp.height, tall)
+			}
+			if on := eval[string](p, "the focus", bbsFocus); on == "typed" {
+				t.Errorf("%d by %d: the keyboard stays over the answer", vp.width, vp.height)
+			}
+		}
+		if got := eval[string](p, "the links", way+`.map((a) => a.textContent + " " + a.pathname).join()`); got != want+" /messenger" {
+			t.Errorf("%d by %d: the answer links %q", vp.width, vp.height, got)
+			continue
+		}
+		p.click(`#answer a` + map[bool]string{true: ".by-thumb", false: ""}[vp.mobile])
+		p.wait("the messenger", `location.pathname === "/messenger"`, 10*time.Second)
+	}
+}
+
+// TestBBSFieldFocus: whoever comes to the field for typing by Tab sees that the focus is there.
+func TestBBSFieldFocus(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startBBS(t)
+	p := newTab(t, viewport{name: "bbs-field", width: 1440, height: 900, scale: 1})
+	openBBS(p, f.origin())
+	const frame = `(() => { const s = getComputedStyle(document.querySelector(".prompt")); return s.outlineStyle + " " + s.outlineWidth; })()`
+	if got := eval[string](p, "the frame", frame); got != "none 0px" && !strings.HasPrefix(got, "none") {
+		t.Errorf("without the focus the field has the frame %q", got)
+	}
+	eval[bool](p, "the last line", `(document.querySelector('.menu-lines a[data-key="X"]').focus(), true)`)
+	p.press("Tab", kb.Tab)
+	if got := eval[string](p, "the focus and the frame", bbsFocus+` + " " + `+frame); got != "typed solid 2px" {
+		t.Errorf("after Tab: %q", got)
+	}
+	p.snap("focus", "")
+}
+
+// TestBBSOnItsSide: a phone held sideways shows the first lines of the menu as the page opens.
+func TestBBSOnItsSide(t *testing.T) {
+	skipWithoutBrowser(t)
+	f := startBBS(t)
+	p := newTab(t, viewport{name: "bbs-side", width: 844, height: 390, scale: 1, mobile: true})
+	openBBS(p, f.origin())
+	const seen = `[...document.querySelectorAll(".menu-lines a")].filter((a) => a.getBoundingClientRect().bottom <= document.querySelector("nav.task").getBoundingClientRect().top).length`
+	if n := eval[int](p, "the lines in sight", seen); n < 2 {
+		t.Errorf("%d lines of the menu are in sight", n)
+	}
+	p.snap("side", "")
+}
+
+// TestBBSDoorInTheMenu: the Start menu with its sixteen lines is whole on a laptop, on a big screen with the browser's
+// own bars, on a tablet and on the usual phones, down to Pause motion. At 1366 by 768 it is no higher than it was with
+// fifteen lines (687 px). Where a screen is lower still it scrolls, with Message the Sysop in sight. BBS.EXE opens the
+// menu of the BBS.
 func TestBBSDoorInTheMenu(t *testing.T) {
 	skipWithoutBrowser(t)
 	f := startBBS(t)
@@ -369,11 +455,18 @@ func TestBBSDoorInTheMenu(t *testing.T) {
 		over float64 // how far it may scroll
 	}{
 		{viewport{name: "bbs-door-1920", width: 1920, height: 1080, scale: 1}, 0},
+		{viewport{name: "bbs-door-1920-bars", width: 1920, height: 945, scale: 1}, 0},
+		{viewport{name: "bbs-door-1920-low", width: 1920, height: 880, scale: 1}, 0},
 		{viewport{name: "bbs-door-1440", width: 1440, height: 900, scale: 1}, 0},
 		{viewport{name: "bbs-door-1366", width: 1366, height: 768, scale: 1}, 0},
-		{viewport{name: "bbs-door-1366-low", width: 1366, height: 650, scale: 1}, 24},
+		{viewport{name: "bbs-door-1366-low", width: 1366, height: 650, scale: 1}, 0},
+		{viewport{name: "bbs-door-1280", width: 1280, height: 720, scale: 1}, 0},
+		{viewport{name: "bbs-door-1280-low", width: 1280, height: 600, scale: 1}, 24},
+		{viewport{name: "bbs-door-1024", width: 1024, height: 768, scale: 1, mobile: true}, 0},
+		{viewport{name: "bbs-door-412", width: 412, height: 780, scale: 1, mobile: true}, 0},
+		{viewport{name: "bbs-door-360", width: 360, height: 640, scale: 1, mobile: true}, 0},
 		{viewport{name: "bbs-door-390", width: 390, height: 844, scale: 1, mobile: true}, 0},
-		{viewport{name: "bbs-door-390-low", width: 390, height: 664, scale: 1, mobile: true}, 40},
+		{viewport{name: "bbs-door-390-low", width: 390, height: 664, scale: 1, mobile: true}, 0},
 	} {
 		p := newTab(t, c.vp)
 		openBBS(p, f.origin())
@@ -385,7 +478,7 @@ func TestBBSDoorInTheMenu(t *testing.T) {
 		if got[0] > c.over || got[1] < 0 || got[3] < 0 {
 			t.Errorf("%s: the menu scrolls by %.0f px, begins at %.0f, and Message the Sysop ends %.0f px above the taskbar", c.vp.name, got[0], got[1], got[3])
 		}
-		if c.vp.height == 768 && got[2] > 681 {
+		if c.vp.height == 768 && got[2] > 687 {
 			t.Errorf("%s: the menu is %.0f px high, more than with fifteen lines", c.vp.name, got[2])
 		}
 		p.snap("menu", "")

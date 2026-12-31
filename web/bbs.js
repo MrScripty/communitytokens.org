@@ -7,14 +7,16 @@
   const glass = $("glass");
   const typed = $("typed");
   const lines = [...document.querySelectorAll(".menu-lines a")];
+  const thumbs = window.matchMedia("not all and (hover: hover) and (pointer: fine)"); // as in bbs.css
   const MORE = { H: "/hero", HEROES: "/hero", D: "/dashboard", DASHBOARD: "/dashboard" }; // letters of pages that the menu leaves out
+  // What the page says to a word that opens no line: a sentence, the line that leads on, and how to get there with a
+  // keyboard, where the words in brackets are a link. A thumb gets the line's name to tap, or the last words.
   const SAYS = {
-    question: "That looks like a question. To ask the AI, press A.",
-    unknown: "That is not on the menu. Try A, or ? for help.",
-    B: "We have no boards yet. To write to a person, press S.",
-    M: "We have no private messages. To write to a person, press S.",
-    C: "Chat rooms open with a code, in the Messenger. Press A.",
-    N: "The newest thing stands in the line that begins with Lately.",
+    question: ["That looks like a question.", "A", "To [ask the AI], press A."],
+    unknown: ["That is not on the menu.", "?", "Try A, or ? for help."],
+    B: ["We have no boards yet.", "S", "To [write to a person], press S."],
+    M: ["We have no private messages.", "S", "To [write to a person], press S."],
+    C: ["Chat rooms open with a code, in the Messenger.", "A", "Press A.", "Open the Messenger"],
   };
   const SAME = { BOARDS: "B", "BULLETIN BOARDS": "B", "PRIVATE MAIL": "M", "PRIVATE MESSAGES": "M", ROOMS: "C", "CHAT ROOMS": "C", NEWS: "N" }; // words for those letters
 
@@ -64,7 +66,8 @@
 
   // ---- The line for typing ----
 
-  const clean = () => typed.value.trim().toUpperCase().replace(/^\//, "");
+  // "[a]", "A." and "/a" mean A, and "exit bbs" means exit.
+  const clean = () => typed.value.trim().toUpperCase().replace(/^[\s/[(]+|[\s\])}.,:;!]+$/g, "").replace(/ BBS$/, "");
   const meant = (t) => lines.find((a) => a.dataset.key === t || a.dataset.words.split(" ").includes(t) || a.querySelector(".name").textContent.toUpperCase() === t);
 
   // place moves the block of light, and marks the line that the typed letter means.
@@ -81,6 +84,35 @@
     typed.addEventListener(type, place);
   }
 
+  // say answers a word that opens no line, in sight above the taskbar.
+  function say(t) {
+    const answer = $("answer");
+    const key = SAME[t] || t;
+    if (key === "N") {
+      answer.textContent = $("lately").hidden ? "We have no news to show right now." : "The newest thing stands in the line that begins with Lately.";
+    } else {
+      const [first, on, then, name] = Object.hasOwn(SAYS, key) ? SAYS[key] : /\s|.\?$/.test(t) ? SAYS.question : SAYS.unknown;
+      const line = lines.find((a) => a.dataset.key === on);
+      const way = (words) => {
+        const a = document.createElement("a");
+        a.href = line.href;
+        a.textContent = words;
+        return a;
+      };
+      const keys = document.createElement("span");
+      keys.className = "by-mouse";
+      keys.append(...then.split(/[[\]]/).map((words, i) => i === 1 ? way(words) : words));
+      const thumb = way(name || line.querySelector(".name").textContent);
+      thumb.className = "by-thumb";
+      answer.replaceChildren(first + " ", keys, thumb);
+    }
+    typed.select();
+    if (thumbs.matches) {
+      typed.blur(); // the keyboard would lie over the answer
+    }
+    answer.scrollIntoView({ block: "nearest" });
+  }
+
   $("line").addEventListener("submit", (e) => {
     e.preventDefault();
     const t = clean();
@@ -93,8 +125,7 @@
     } else if (Object.hasOwn(MORE, t)) {
       window.location.href = MORE[t];
     } else {
-      $("answer").textContent = SAYS[SAME[t] || t] || (/\s|.\?$/.test(t) ? SAYS.question : SAYS.unknown);
-      typed.select();
+      say(t);
     }
   });
 

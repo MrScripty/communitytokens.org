@@ -223,11 +223,26 @@
 @media not all and (hover: hover) and (pointer: fine) {
   .by-mouse { display: none; }
   .by-thumb { display: inline; }
+
+  /* the way on in an answer is as large as a line of the menu */
+  .answer .by-thumb {
+    display: flex;
+    align-items: center;
+    min-height: 3rem;
+    margin-top: 0.3rem;
+    padding: 0.1rem 0.6rem;
+    border: 2px solid #2f9c28;
+    background: rgb(57 255 20 / 0.07);
+    text-decoration: none;
+  }
 }
 
 .prompt {
+  position: relative;
   display: flex;
   align-items: center;
+  margin: 0 -0.5rem; /* air for the frame of the focus */
+  padding-left: 0.5rem;
   color: var(--bright);
 }
 
@@ -247,10 +262,8 @@
 }
 
 /* The block of light stands where the next letter goes: behind the letters before it, which bbs.js writes there unseen. */
-.prompt { position: relative; }
-
 .so-far {
-  --from: calc(7 * 0.4em + 1rem); /* seven letters of the prompt, and the edge of the field */
+  --from: calc(7 * 0.4em + 1.5rem); /* seven letters of the prompt, and the edges of the line and the field */
   position: absolute;
   left: var(--from);
   display: flex;
@@ -280,6 +293,12 @@
   mix-blend-mode: difference;
 }
 
+/* The field draws no frame of its own, so the line around it shows that the focus is there. */
+.prompt:focus-within {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
 /* With a keyboard at hand the line is ready from the start: a letter lands in it. */
 @media (hover: hover) and (pointer: fine) {
   .cursor { background: var(--bright); }
@@ -290,8 +309,12 @@
 
 .answer {
   min-height: 1.12em;
+  margin-top: 0.2rem;
+  scroll-margin-bottom: 0.6rem;
   color: #fff6a8;
 }
+
+.answer a { color: inherit; }
 
 /* ---- The foot of the window ---- */
 
@@ -320,11 +343,22 @@
   .vancouver .view { background-size: 1920px 480px; background-position: 50% 82%; }
 }
 
-/* A low laptop screen keeps the menu and the line for typing in sight: the city gives way. */
+/* A low laptop screen keeps the menu in sight: the city gives way. */
 @media (min-width: 701px) and (max-height: 820px) {
   .glass { min-height: 0; }
   .view { min-height: 104px; }
   .vancouver .view { background-position: 50% 74%; }
+}
+
+/* A phone held sideways goes without the city, so that the menu begins on the first screen. */
+@media (min-width: 701px) and (max-height: 500px) {
+  .call-floor { padding-top: 6px; }
+  .view { min-height: 0; padding-block: 0.2rem 0; }
+  .vancouver .view { background-image: none; }
+  .view::after, .view .gateway { display: none; }
+  .view h1 { font-size: 1.75rem !important; }
+  .screen { padding-top: 0; }
+  .count { margin-bottom: 0.1rem; }
 }
 
 @media (max-width: 960px) {
@@ -402,9 +436,9 @@
   .by-width { display: inline; }
 
   .line { padding: 0.7rem 0.7rem 1rem; }
-  .prompt { min-height: 3rem; margin-top: 0.3rem; padding-left: 0.5rem; border: 2px solid #2f9c28; }
+  .answer { scroll-margin-bottom: 4rem; } /* the foot stands over it */
+  .prompt { min-height: 3rem; margin: 0.3rem 0 0; border: 2px solid #2f9c28; }
   .prompt input { min-height: 2.75rem; scroll-margin: 130px; }
-  .so-far { --from: calc(7 * 0.4em + 1.5rem); }
 
   .foot {
     position: sticky;

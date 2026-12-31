@@ -140,9 +140,8 @@ func TestBBSSays(t *testing.T) {
 			t.Errorf("bbs.html reads without %q", want)
 		}
 	}
-	for _, want := range []string{"That looks like a question. To ask the AI, press A.", "That is not on the menu. Try A, or ? for help.",
-		"We have no boards yet. To write to a person, press S.", "We have no private messages. To write to a person, press S.",
-		"Chat rooms open with a code, in the Messenger. Press A.", "This gateway waits for its first computer.",
+	for _, want := range []string{"That looks like a question.", "That is not on the menu.", "We have no boards yet.", "We have no private messages.",
+		"Chat rooms open with a code, in the Messenger.", "We have no news to show right now.", "This gateway waits for its first computer.",
 		"The gateway gives no answer. The lines below still work.", "It answers when a computer is awake."} {
 		if !strings.Contains(js, want) {
 			t.Errorf("bbs.js lacks %q", want)
@@ -184,6 +183,20 @@ func TestBBSDoor(t *testing.T) {
 		}
 		if len(doors) != 1 && file != "faq.html" {
 			t.Errorf("%s has %d links to the BBS, want the one in the Start menu", file, len(doors))
+		}
+	}
+}
+
+// TestBBSMenuKeepsToThePhone: the Start menu counts its height in what the browser's bars leave of the screen, so its
+// first line stays in sight on a phone whose bars are showing.
+func TestBBSMenuKeepsToThePhone(t *testing.T) {
+	css := read(t, "frame.css")
+	if !strings.Contains(css, "--tall: 100dvh;") {
+		t.Error("the sheet knows no height without the bars of a phone")
+	}
+	for _, block := range regexp.MustCompile(`(?s)\.menu[^{}]*\{[^}]*\}`).FindAllString(css, -1) {
+		if regexp.MustCompile(`(max-|min-)?height:[^;]*100vh`).MatchString(block) {
+			t.Errorf("the menu counts with the bars of a phone away: %s", block)
 		}
 	}
 }

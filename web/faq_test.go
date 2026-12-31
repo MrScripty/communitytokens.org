@@ -435,7 +435,7 @@ func TestFAQBoards(t *testing.T) {
 	if got, want := asRead(q.find(byClass("short"))[0]), "We have no bulletin boards yet. BBS.EXE shows our site as an old-style text menu, and each line opens one of our pages."; got != want {
 		t.Errorf("the answer is %q, want %q", got, want)
 	}
-	if got := asRead(q); !strings.Contains(got, "type curl -L communitytokens.org"+bbsTextPath) {
+	if got := asRead(q); !strings.Contains(got, "type curl -L communitytokens.org"+bbsTextPath+" On Windows, type curl.exe in place of curl.") {
 		t.Errorf("the longer answer has no way to the text: %q", got)
 	}
 	if a := q.find(byTag("a")); a[0].attr["href"] != "/bbs" || asRead(a[0]) != "Open BBS.EXE" {

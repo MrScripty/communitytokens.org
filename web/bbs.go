@@ -25,11 +25,11 @@ type bbsLine struct {
 var bbsLines = []bbsLine{
 	{"A", "Ask the AI", "A volunteer's computer answers.", "/messenger", "ASK AI CHAT MESSENGER"},
 	{"W", "Which computers are awake", "Volunteers share them.", "/hero", "WHO ONLINE AWAKE COMPUTERS"},
-	{"G", "Games and Showcase", "See what people made.", "/showcase", "GAMES GAME PLAY SHOWCASE"},
+	{"G", "Games and Showcase", "See what people made.", "/showcase", "GAMES GAME PLAY SHOWCASE DOOR DOORS"},
 	{"J", "Join with a computer", "Share yours, with an invite code.", "/#share-your-computer", "JOIN SHARE"},
 	{"S", "Message the Sysop", "By email. A person reads it.", "/sysop", "SYSOP MESSAGE MAIL CONTACT"},
 	{"?", "Help and rules", "Short answers, and our rules.", "/faq", "HELP RULES FAQ"},
-	{"X", "Exit", "Back to the main page.", "/", "EXIT QUIT BYE Q HOME BACK"},
+	{"X", "Exit", "Back to the main page.", "/", "EXIT QUIT BYE GOODBYE LOGOFF LOGOUT OFF Q HOME BACK"},
 }
 
 // Spoken is the line's sign for whoever hears the page.
