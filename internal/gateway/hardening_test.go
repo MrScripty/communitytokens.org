@@ -279,7 +279,12 @@ func TestFloodPrices(t *testing.T) {
 		name, method, host, path string
 		pass                     int // requests of a minute, from an address that asks for this alone
 	}{
-		{"an API read", "GET", apex, "/api/boxes", 60},
+		{"an API read", "GET", apex, "/api/heroes", 60},
+		{"the ledger", "GET", apex, "/api/ledger", 60},
+		{"the boxes, which open pages ask for", "GET", apex, "/api/boxes", 120},
+		{"the latest events", "GET", apex, "/api/activity", 120},
+		{"the figures, out of memory", "GET", apex, "/api/stats", 600},
+		{"a post to the same address as a cheap read", "POST", apex, "/api/banter", 60},
 		{"a page that is written for each visitor", "GET", apex, "/", 60},
 		{"a pool call", "POST", apex, "/v1/chat/completions", 60},
 		{"a pool call on the gateway's own host", "POST", unified, "/v1/chat/completions", 60},
@@ -310,10 +315,10 @@ func TestFloodPrices(t *testing.T) {
 		}
 	}
 	// Another address has its own count, and time gives a call back.
-	e.do("GET", "/api/boxes", nil, from("198.51.100.1")...).want(t, http.StatusOK)
+	e.do("GET", "/api/heroes", nil, from("198.51.100.1")...).want(t, http.StatusOK)
 	fc.set(fc.Now().Add(time.Second))
-	e.do("GET", "/api/boxes", nil, from("203.0.113.1")...).want(t, http.StatusOK)
-	e.do("GET", "/api/boxes", nil, from("203.0.113.1")...).want(t, http.StatusTooManyRequests)
+	e.do("GET", "/api/heroes", nil, from("203.0.113.1")...).want(t, http.StatusOK)
+	e.do("GET", "/api/heroes", nil, from("203.0.113.1")...).want(t, http.StatusTooManyRequests)
 	// Caddy's question about a certificate stands outside.
 	req, err := http.NewRequestWithContext(t.Context(), "GET", e.internal.URL+"/internal/tls-ask?domain=communitytokens.org", nil)
 	if err != nil {
@@ -409,7 +414,7 @@ func TestFloodAnswersOtherSites(t *testing.T) {
 	} {
 		addr := fmt.Sprintf("203.0.113.%d", i+1)
 		var got apiResp
-		for range 11 {
+		for range 21 { // the boxes cost half a call
 			got = e.serve(atHost(t, "GET", tc.host, tc.path, addr))
 		}
 		got.want(t, http.StatusTooManyRequests)
@@ -435,6 +440,21 @@ func TestFloodAnswersOtherSites(t *testing.T) {
 	}
 	if o := e.serve(atHost(t, "GET", "communitytokens.org", "/api/badges", "203.0.113.50")).hdr.Get("Access-Control-Allow-Origin"); o != "" {
 		t.Errorf("a refusal at /api/badges allows %q", o)
+	}
+}
+
+// TestCheapRoutesExist: a route that gets another pattern would cost a whole call without a word.
+func TestCheapRoutesExist(t *testing.T) {
+	t.Parallel()
+	e := newGatewayEnv(t, nil)
+	for route := range cheap {
+		path := strings.TrimPrefix(route, "GET ")
+		if path == "/" { // which itself is the landing page
+			path = "/style.css"
+		}
+		if _, got := e.gw.mux.Handler(atHost(t, "GET", "communitytokens.org", path, "203.0.113.1")); got != route {
+			t.Errorf("%s leads to the route %q", route, got)
+		}
 	}
 }
 
@@ -541,6 +561,146 @@ func TestOpenRequestsPerNetwork(t *testing.T) {
 	}
 }
 
+// TestOpenRequestsShared (ADR 0102): the fuller the gateway, the fewer requests a network may have open, so a few
+// networks that hold on to all they get leave places for whoever comes next.
+func TestOpenRequestsShared(t *testing.T) {
+	t.Parallel()
+	const places = 7680 // of 8,192 connections
+	fill := func(o *openRequests, network string) (n int) {
+		for o.begin(network) != nil {
+			n++
+		}
+		return n
+	}
+	alone := &openRequests{most: openPerNetwork, places: places}
+	if n := fill(alone, "203.0.113.1"); n < 800 {
+		t.Errorf("a network alone has %d open, want 800", n)
+	}
+	for _, tc := range []struct{ holders, left int }{{8, 300}, {32, 15}, {48, 1}} {
+		o := &openRequests{most: openPerNetwork, places: places}
+		for n := range tc.holders {
+			fill(o, fmt.Sprintf("2001:db8:0:%x::/64", n))
+		}
+		if n := fill(o, "203.0.113.1"); n < tc.left {
+			t.Errorf("after %d networks took all they get, a visitor has %d open, want %d", tc.holders, n, tc.left)
+		} else {
+			t.Logf("after %d networks a visitor has %d open, all together %d", tc.holders, n, o.total)
+		}
+		for n := range 10000 { // whoever comes, the places are enough
+			o.begin(fmt.Sprintf("198.51.%d.%d", n/250, n%250))
+		}
+		if o.total > places {
+			t.Errorf("%d are open, and there are %d places", o.total, places)
+		}
+	}
+	// What ends makes room again.
+	o := &openRequests{most: 2, places: places}
+	end := o.begin("203.0.113.1")
+	end()
+	if o.total != 0 || len(o.by) != 0 {
+		t.Errorf("with every request answered the count says %d", o.total)
+	}
+}
+
+// TestHeldBodies (ADR 0102): the gateway keeps a body in memory until its call is answered, so what the bodies of all
+// calls hold has a limit, and a network that sends large ones leaves room for the others.
+func TestHeldBodies(t *testing.T) {
+	t.Parallel()
+	const most = 1 << 20
+	e := newGatewayEnv(t, newFakeClock(), func(g *Gateway) { g.held.most = most })
+	post := func(host, addr, key string, body io.Reader) *http.Request {
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "http://"+host+"/v1/chat/completions", body)
+		r.RemoteAddr = "127.0.0.1:1024"
+		r.Header.Set("X-Forwarded-For", addr)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+key)
+		return r
+	}
+	const unified = "gateway.communitytokens.org"
+	key := func(addr string) string {
+		var k keyResp
+		e.do("POST", "/api/keys", map[string]any{"accept": true}, from(addr)...).want(t, http.StatusOK).decode(t, &k)
+		return k.Key
+	}
+	hog, visitor := key("203.0.113.66"), key("198.51.100.9")
+	body, sender := io.Pipe()
+	done := make(chan apiResp, 1)
+	go func() {
+		got := e.serve(post(unified, "203.0.113.66", hog, body))
+		_ = body.Close()
+		done <- got
+	}()
+	if _, err := sender.Write(bytes.Repeat([]byte(" "), 400<<10)); err != nil {
+		t.Fatal(err)
+	}
+	// The network holds 400 KiB of 1 MiB. 200 more are over half, and another network has its own share.
+	large := func() io.Reader { return strings.NewReader(strings.Repeat(" ", 200<<10)) }
+	card := testCard("maple-host")
+	b := e.enroll("maple", card, "")
+	e.connectCard("maple", b.token, true, &card)
+	for _, host := range []string{unified, "maple.communitytokens.org"} {
+		got := e.serve(post(host, "203.0.113.66", hog, large()))
+		got.wantError(t, http.StatusTooManyRequests, "too many large requests")
+		if got.hdr.Get("Retry-After") == "" {
+			t.Errorf("%s: a refusal has no Retry-After", host)
+		}
+		if got := e.serve(post(host, "198.51.100.9", visitor, large())); got.status == http.StatusTooManyRequests {
+			t.Errorf("%s: another network was refused: %s", host, got.body)
+		}
+	}
+	_ = sender.Close()
+	(<-done).want(t, http.StatusBadRequest)
+	if got := e.serve(post(unified, "203.0.113.66", hog, large())); got.status == http.StatusTooManyRequests {
+		t.Errorf("once the first call was answered: %d %s", got.status, got.body)
+	}
+	if e.gw.held.total != 0 || len(e.gw.held.by) != 0 {
+		t.Errorf("with every call answered the bodies hold %d bytes", e.gw.held.total)
+	}
+}
+
+// TestWholeLedgerReadsAreShared (ADR 0102): whoever asks for the ledger or the constellation again and again, without
+// a key, makes the gateway add up the whole ledger once in ledgerTTL.
+func TestWholeLedgerReadsAreShared(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClock()
+	e := newGatewayEnv(t, fc)
+	card := testCard("maple-host")
+	e.enroll("maple", card, "")
+	e.insertUsage("maple", "k1", 200, intp(10), intp(20))
+	type ledger struct {
+		Rows   []any `json:"rows"`
+		Totals struct {
+			All struct {
+				Requests int `json:"requests_served"`
+			} `json:"all"`
+		} `json:"totals"`
+	}
+	read := func(path string) (v ledger) {
+		e.serve(atHost(t, "GET", "communitytokens.org", path, "203.0.113.1")).want(t, http.StatusOK).decode(t, &v)
+		return v
+	}
+	round := func() {
+		for range 20 {
+			read("/api/ledger")
+			read("/api/ledger?include_test=1&limit=200")
+			read("/api/constellation")
+		}
+	}
+	round()
+	if n := e.gw.wholeLedger.reads.Load(); n != 3 {
+		t.Errorf("60 requests read the whole ledger %d times, want 3", n)
+	}
+	e.insertUsage("maple", "k1", 200, intp(10), intp(20))
+	fc.set(fc.Now().Add(ledgerTTL))
+	round()
+	if n := e.gw.wholeLedger.reads.Load(); n != 6 {
+		t.Errorf("after %v they had read it %d times, want 6", ledgerTTL, n)
+	}
+	if v := read("/api/ledger"); len(v.Rows) != 2 || v.Totals.All.Requests != 2 {
+		t.Errorf("after %v the ledger has %d rows and says %d calls, want 2 and 2", ledgerTTL, len(v.Rows), v.Totals.All.Requests)
+	}
+}
+
 // startPost opens a connection to the gateway and sends head, a request of POST /api/keys whose body is size bytes.
 func startPost(t *testing.T, e *gwEnv, size int, start string) net.Conn {
 	t.Helper()
@@ -602,7 +762,7 @@ func TestBodyMustArrive(t *testing.T) {
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r, end := e.gw.paced(w, r)
+		r, end := e.gw.paced(w, r, "203.0.113.1")
 		defer end()
 		if _, err := io.ReadAll(r.Body); err != nil {
 			t.Error(err)
@@ -681,7 +841,7 @@ func visitOf(t *testing.T, e *gwEnv) (files, reads []string) {
 }
 
 // TestVenueArrives (ADR 0102): people behind one Wi-Fi open the landing page for the first time and stay, and every
-// request of theirs is answered. So is every one of 30 open dashboards, 200 computers that come back at once after a
+// request of theirs is answered. So is every one of 100 open dashboards, 200 computers that come back at once after a
 // deploy, and a workshop that installs the program.
 func TestVenueArrives(t *testing.T) {
 	t.Parallel()
@@ -735,15 +895,20 @@ func TestVenueArrives(t *testing.T) {
 			}
 		})
 	}
-	t.Run("30 dashboards", func(t *testing.T) {
+	t.Run("100 dashboards", func(t *testing.T) {
 		t.Parallel()
 		e, fc := setUp(t)
 		begin := fc.Now()
-		for s := range 300 { // one asked 179 times a minute when the reader counted: 3 a second
+		// What a browser with an open dashboard asked for in a minute, by how many seconds lie between two.
+		every := map[int][]string{2: {"/api/stats", "/api/browser-nodes", "/api/boxes", "/api/activity"}, 4: {"/api/banter"},
+			5: {"/api/ledger?limit=50", "/api/leaderboard"}, 10: {"/api/site", "/api/constellation"}}
+		for s := range 600 {
 			fc.set(begin.Add(time.Duration(s) * time.Second))
-			for range 30 {
-				if ask(t, e, "/api/stats", "/api/boxes", "/api/activity") != 0 {
-					t.Fatalf("a dashboard met 429 after %d s", s)
+			for i := range 100 {
+				for gap, paths := range every {
+					if (s+i)%gap == 0 && ask(t, e, paths...) != 0 {
+						t.Fatalf("a dashboard met 429 after %d s", s)
+					}
 				}
 			}
 		}

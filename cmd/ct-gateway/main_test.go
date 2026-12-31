@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -584,9 +585,84 @@ func TestServerHardening(t *testing.T) {
 
 }
 
-// TestMaxConns (ADR 0102): a connection over --max-conns is closed at once, so whoever asks gets an answer from Caddy
-// and nobody waits. When one ends, the next is served.
-func TestMaxConns(t *testing.T) {
+// TestPlacesLeft (ADR 0102): serve tells the gateway how many connections there are, so one network that holds on to
+// its requests is refused long before they are taken, and a visitor is answered.
+func TestPlacesLeft(t *testing.T) {
+	addr := serveFor(t, "--max-conns", "64")
+	ask := func(from, head string) net.Conn {
+		t.Helper()
+		c := dialUp(t, addr)
+		_, _ = fmt.Fprintf(c, "%s HTTP/1.1\r\nHost: communitytokens.org\r\nX-Forwarded-For: %s\r\nContent-Type: application/json\r\n", head, from)
+		if strings.HasPrefix(head, "POST") {
+			_, _ = c.Write([]byte("Content-Length: 400\r\n\r\n{"))
+		} else {
+			_, _ = c.Write([]byte("\r\n"))
+		}
+		return c
+	}
+	answer := func(c net.Conn, by time.Time) string {
+		_ = c.SetDeadline(by)
+		line, _ := bufio.NewReader(c).ReadString('\n')
+		return strings.TrimSpace(line)
+	}
+	var held []net.Conn
+	for range 16 {
+		held = append(held, ask("203.0.113.66", "POST /api/keys"))
+	}
+	open, first := 0, time.Now().Add(5*time.Second) // a refusal waits 2 s for the rest of a body
+	for _, c := range held {
+		by := time.Now().Add(100 * time.Millisecond) // for an answer that is here already
+		if by.Before(first) {
+			by = first
+		}
+		switch line := answer(c, by); line {
+		case "": // the gateway waits for the rest
+			open++
+		case "HTTP/1.1 429 Too Many Requests":
+		default:
+			t.Fatalf("a body that stays away: %q", line)
+		}
+	}
+	if open == 0 || open > 8 {
+		t.Errorf("one network holds %d of 64 connections, want 1 to 8", open)
+	}
+	if line := answer(ask("198.51.100.9", "GET /api/site"), time.Now().Add(10*time.Second)); line != "HTTP/1.1 200 OK" {
+		t.Errorf("a visitor got %q", line)
+	}
+}
+
+// TestLimitedConnection: http.Server ends its side of a connection after a refusal and waits a moment, so that the
+// caller, who may be sending still, reads the answer. It needs CloseWrite for that.
+func TestLimitedConnection(t *testing.T) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln = limitListener(ln, 1)
+	t.Cleanup(func() { _ = ln.Close() })
+	caller := dialUp(t, ln.Addr().String())
+	c, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	half, ok := c.(interface{ CloseWrite() error })
+	if !ok {
+		t.Fatal("the connection has no CloseWrite")
+	}
+	if err := half.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	_ = caller.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := caller.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("the caller reads %v, want the end", err)
+	}
+}
+
+// serveFor runs serve with flags on a free port of loopback until the test ends, and returns its address.
+func serveFor(t *testing.T, flags ...string) string {
+	t.Helper()
 	var lc net.ListenConfig
 	free, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -597,7 +673,7 @@ func TestMaxConns(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, []string{"--db", filepath.Join(t.TempDir(), "ct.db"), "--listen", addr, "--internal-listen", "127.0.0.1:0", "--max-conns", "2"})
+		done <- serve(ctx, append([]string{"--db", filepath.Join(t.TempDir(), "ct.db"), "--listen", addr, "--internal-listen", "127.0.0.1:0"}, flags...))
 	}()
 	t.Cleanup(func() {
 		stop()
@@ -605,21 +681,34 @@ func TestMaxConns(t *testing.T) {
 			t.Errorf("serve: %v", err)
 		}
 	})
+	return addr
+}
+
+// dialUp connects to addr as soon as somebody listens there.
+func dialUp(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	var d net.Dialer
+	for late := time.Now().Add(10 * time.Second); ; <-time.After(20 * time.Millisecond) {
+		c, err := d.DialContext(t.Context(), "tcp", addr)
+		if err == nil {
+			t.Cleanup(func() { _ = c.Close() })
+			return c
+		}
+		if time.Now().After(late) {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestMaxConns (ADR 0102): a connection over --max-conns is closed at once, so whoever asks gets an answer from Caddy
+// and nobody waits. When one ends, the next is served.
+func TestMaxConns(t *testing.T) {
+	addr := serveFor(t, "--max-conns", "2")
 
 	// ask sends a request on a connection of its own and returns the answer's first line, "" for a closed connection.
 	ask := func() (net.Conn, string) {
 		t.Helper()
-		var d net.Dialer
-		var c net.Conn
-		for late := time.Now().Add(10 * time.Second); ; <-time.After(20 * time.Millisecond) {
-			if c, err = d.DialContext(t.Context(), "tcp", addr); err == nil {
-				break
-			}
-			if time.Now().After(late) {
-				t.Fatal(err)
-			}
-		}
-		t.Cleanup(func() { _ = c.Close() })
+		c := dialUp(t, addr)
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 		_, _ = c.Write([]byte("GET /api/site HTTP/1.1\r\nHost: communitytokens.org\r\n\r\n"))
 		line, err := bufio.NewReader(c).ReadString('\n')

@@ -48,6 +48,7 @@ const (
 	maxEventLimit      = 200
 	statsTTL           = 2 * time.Second // /api/stats is computed at most once in this time
 	cardAggTTL         = 2 * time.Second // a box's totals and connection history on /api/boxes/{name}, read once in this time
+	ledgerTTL          = 2 * time.Second // the whole ledger is added up at most once in this time
 
 	settingKeysPaused     = "keys_paused"           // "1" while admin pause-keys is on
 	settingToolsPaused    = "tools_paused"          // "1" while admin pause-tools is on
@@ -150,6 +151,8 @@ type Gateway struct {
 	proxyNoticed      sync.Once          // says once that callers arrive under a proxy's address
 	flood             *floodTable        // the calls each network address has left (hardening.go)
 	open              openRequests       // the requests each network address has open (hardening.go)
+	held              heldBodies         // the bytes of bodies in memory (hardening.go)
+	wholeLedger       ledgerSums         // sums over the whole ledger, for whoever asks without a key
 	bodyGrace         time.Duration      // how long a body may take before its size counts; tests shorten it
 	ipRateMu          sync.Mutex         // held while the ip-rate setting is read
 	ipRateAt          time.Time          // when it was last read
@@ -183,6 +186,7 @@ func NewGateway(h *Hub, p *Proxy) *Gateway {
 		presenceRate:      newRateWindow(time.Minute),
 		flood:             newFloodTable(floodAddresses),
 		open:              openRequests{most: openPerNetwork},
+		held:              heldBodies{most: heldMost},
 		bodyGrace:         bodyGrace,
 	}
 	g.ipRateSet.Store(DefaultIPRatePerMinute)
@@ -583,6 +587,8 @@ func decodeJSONOr(w http.ResponseWriter, r *http.Request, limit int64, v any, to
 	switch {
 	case errors.As(err, &tooBig):
 		writeError(w, http.StatusRequestEntityTooLarge, tooLarge)
+	case errors.Is(err, errHeldFull):
+		bodyFailed(w, err)
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		writeError(w, http.StatusRequestTimeout, "the request took too long to arrive: try again")
 	case err != nil:
@@ -1288,6 +1294,52 @@ type ledgerRowView struct {
 	EquivalentTokens *int      `json:"equivalent_tokens,omitempty"`
 }
 
+// ledgerSums holds what adding up the whole ledger gave, for the answers that need no key: each sum is read at most
+// once in ledgerTTL, however many ask. Whoever comes during a read waits for it.
+type ledgerSums struct {
+	totals, withTest, day lately[[]store.Totals]
+	reads                 atomic.Int64 // so far, for tests
+}
+
+type lately[T any] struct {
+	mu sync.Mutex
+	at time.Time
+	v  T
+}
+
+func (l *lately[T]) get(now func() time.Time, read func() (T, error)) (T, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if age := now().Sub(l.at); !l.at.IsZero() && age >= 0 && age < ledgerTTL {
+		return l.v, nil
+	}
+	v, err := read()
+	if err == nil {
+		l.v, l.at = v, now()
+	}
+	return v, err
+}
+
+// ledgerTotals is the store's LedgerTotals, at most ledgerTTL old. Callers leave the slice as it is.
+func (g *Gateway) ledgerTotals(ctx context.Context, withTest bool) ([]store.Totals, error) {
+	s := &g.wholeLedger.totals
+	if withTest {
+		s = &g.wholeLedger.withTest
+	}
+	return s.get(g.now, func() ([]store.Totals, error) {
+		g.wholeLedger.reads.Add(1)
+		return g.st.LedgerTotals(ctx, withTest)
+	})
+}
+
+// dayTotals is the totals of the last 24 hours, at most ledgerTTL old.
+func (g *Gateway) dayTotals(ctx context.Context, now time.Time) ([]store.Totals, error) {
+	return g.wholeLedger.day.get(g.now, func() ([]store.Totals, error) {
+		g.wholeLedger.reads.Add(1)
+		return g.st.LedgerTotalsSince(ctx, now.Add(-24*time.Hour), false)
+	})
+}
+
 // ledger serves the newest rows (limit, default 50) and totals per box. Every call a box answered,
 // and every call to an offline box, has a row with its status; a call the proxy refuses before
 // that (rate limit, disabled box, a body it cannot pass on) has none. Totals count only 2xx rows.
@@ -1304,7 +1356,7 @@ func (g *Gateway) ledger(w http.ResponseWriter, r *http.Request) {
 		internalError(w, "ledger", err)
 		return
 	}
-	totals, err := g.st.LedgerTotals(sctx, withTest)
+	totals, err := g.ledgerTotals(sctx, withTest)
 	if err != nil {
 		internalError(w, "ledger", err)
 		return

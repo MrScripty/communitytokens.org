@@ -379,8 +379,10 @@ The gateway counts each `tools/call` to a directory tool once in `mcp_counts`: t
 | Ledger and totals | rows and totals of a disabled box are left out | `internal/store/store.go:1199-1201`, `:1237-1241` |
 | `/api/stats` | computed at most once every 2 s | `internal/gateway/api.go:45` |
 | Card totals | read at most once every 2 s | `internal/gateway/api.go:46` |
-| Calls of a network address, all hosts together | 6,000 a minute, and a minute's worth when it comes back; the next gets 429 `rate limit exceeded` with `Retry-After`. A file of the site's pages costs a tenth of a call, a program (`/dl/*` and the model runner of a shared tab) 20, and the question a browser asks before another site's call nothing. `admin ip-rate` sets it live, 10 to 60,000 (ADR 0102) | `internal/gateway/hardening.go`, `internal/gateway/admin.go` |
-| Requests that a network address has open | 1,024, agents, shared tabs, room streams and answers included; the next gets 429 with `Retry-After: 10` | `internal/gateway/hardening.go` |
+| Calls of a network address, all hosts together | 6,000 a minute, and a minute's worth when it comes back; the next gets 429 `rate limit exceeded` with `Retry-After`. A file of the site's pages and an answer out of memory cost a tenth of a call, the list of boxes and the latest events half a call, a program (`/dl/*` and the model runner of a shared tab) 20, and the question a browser asks before another site's call nothing. `admin ip-rate` sets it live, 10 to 60,000 (ADR 0102) | `internal/gateway/hardening.go`, `internal/gateway/admin.go` |
+| Requests that a network address has open | an eighth of the places that are free, 1,024 at most, agents, shared tabs, room streams and answers included; the next gets 429 with `Retry-After: 10`. The places are `--max-conns` less a sixteenth | `openRequests`, `internal/gateway/hardening.go` |
+| Bodies in memory | 384 MiB together, and for a network address as much as is free; the next gets 429 with `Retry-After: 10` | `heldBodies`, `internal/gateway/hardening.go` |
+| Sums over the whole ledger for `/api/ledger`, `/api/constellation` and MCP | read at most once every 2 s | `ledgerSums`, `internal/gateway/api.go` |
 | What counts as one address | an IPv4 address, or an IPv6 network of 64 bits, for every limit per client address | `clientNetwork`, `internal/gateway/hardening.go` |
 | Addresses remembered | 16,384; the one that has been away longest makes room | `internal/gateway/hardening.go` |
 

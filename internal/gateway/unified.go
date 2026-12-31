@@ -348,7 +348,7 @@ func (g *Gateway) serveUnified(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "could not read the request body")
+		bodyFailed(w, err)
 		return
 	}
 	if int64(len(body)) > limit {

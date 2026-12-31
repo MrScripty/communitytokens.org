@@ -465,7 +465,7 @@ func (g *Gateway) postBrowserNodeSession(w http.ResponseWriter, r *http.Request)
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxJSONBody+1))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "could not read request")
+		bodyFailed(w, err)
 		return
 	}
 	if len(body) > maxJSONBody {
@@ -827,7 +827,7 @@ func (g *Gateway) proxyBrowserNodeChat(w http.ResponseWriter, r *http.Request) {
 
 	body, err := io.ReadAll(io.LimitReader(r.Body, browserMaxChatBody+1))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "could not read request body")
+		bodyFailed(w, err)
 		return
 	}
 	if len(body) > browserMaxChatBody {

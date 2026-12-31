@@ -1664,8 +1664,9 @@ front as well (ADR 0102).
 ### What every gateway has
 
 - **`ct-gateway`**: each network address has 6,000 calls a minute. A page's file costs a tenth of a call and a download
-  20. An address has at most 1,024 requests open, a body has a minute to arrive and more when it is long, and the gateway
-  takes 8,192 connections (`--max-conns`).
+  20. An address alone may have about 850 requests open, and fewer when the gateway is full. A body has a minute to arrive
+  and more when it is long, the bodies in memory hold 384 MiB at most, and the gateway takes 8,192 connections
+  (`--max-conns`).
 - **Caddy (`deploy/Caddyfile`)**: 30 s and 64 KiB for a request's headers, 120 s for an idle connection.
 - **Linux (`deploy/ct-hardening.sysctl`)**: `deploy/remote.sh` installs it as `/etc/sysctl.d/99-ct-hardening.conf`: SYN
   cookies, longer queues, shorter waits for connections that go nowhere. A rollback puts the earlier file back, or takes
@@ -1682,8 +1683,8 @@ When it comes from a few addresses, lower the limit. It applies within two secon
 deploy/admin.sh ip-rate 600
 ```
 
-A visitor still gets the whole site under 600. An open dashboard asks 180 times a minute, so four of them behind one
-address meet 429. Go back afterwards:
+A visitor still gets the whole site under 600. An open dashboard costs 60 calls a minute, so more than ten of them behind
+one address meet 429. Go back afterwards:
 
 ```
 deploy/admin.sh ip-rate --clear
@@ -1694,9 +1695,9 @@ own section: "A key that floods the boxes".
 
 ### Before a meetup
 
-The default holds 100 people who arrive within two minutes behind one Wi-Fi, 100 installs of `ct-agent`, or 30 open
-dashboards. Raise the limit when you expect more: 200 for each dashboard that stays open, 75 for each other visitor.
-For 60 dashboards:
+The default holds 100 people who arrive within two minutes behind one Wi-Fi, 100 installs of `ct-agent`, or 100 open
+dashboards. Raise the limit when you expect more: 60 for each dashboard that stays open, 75 for each other visitor.
+For 200 dashboards:
 
 ```
 deploy/admin.sh ip-rate 12000

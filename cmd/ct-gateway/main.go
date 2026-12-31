@@ -184,6 +184,7 @@ func newSite(ctx context.Context, st *store.Store, c serveConfig, key ed25519.Pr
 			return nil, nil, nil, err
 		}
 	}
+	gw.SetMaxConns(c.maxConns)
 	if err := gw.RecordSite(ctx); err != nil {
 		hub.Close()
 		return nil, nil, nil, err
@@ -326,6 +327,14 @@ type boundedConn struct {
 	net.Conn
 	once    sync.Once
 	release func()
+}
+
+// CloseWrite is what http.Server asks for after a refusal, so that a caller who is sending still reads the answer.
+func (c *boundedConn) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return nil
 }
 
 func (c *boundedConn) Close() error {

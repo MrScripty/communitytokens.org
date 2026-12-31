@@ -18,16 +18,17 @@ import (
 )
 
 // The flood limit (ADR 0102). Every network address has so many calls a minute, and a whole minute's worth when it
-// comes back. A request to the API or to a box is one call. A file of the site's pages costs next to nothing, so a
-// room full of first visits passes, and a program to download costs what its bytes do.
+// comes back. A request to the API or to a box is one call. What comes out of memory costs next to nothing, so a room
+// full of first visits and open dashboards passes, and a program to download costs what its bytes do.
 const (
 	// DefaultIPRatePerMinute is how many calls a minute a network address has while ip-rate is unset. An open
-	// dashboard asks about 180 times a minute, so 30 of them fit behind one address.
+	// dashboard asks about 180 times a minute, for the price of 60 calls, so 100 of them fit behind one address.
 	DefaultIPRatePerMinute = 6000
 	minIPRatePerMinute     = 10
 	maxIPRatePerMinute     = 60000
 
-	costFile    = 0.1
+	costMemory  = 0.1 // a file of the pages, or an answer that is computed once for everybody
+	costPolled  = 0.5
 	costCall    = 1
 	costProgram = 20
 
@@ -36,8 +37,12 @@ const (
 	floodAddresses = 16384 // addresses the table holds, about 2.5 MB
 
 	// openPerNetwork is how many requests a network may have open at once: its agents, shared tabs, room streams and
-	// answers, each for as long as it lasts. It is an eighth of serve's --max-conns.
+	// answers, each for as long as it lasts. The fuller the gateway, the fewer they are (openRequests).
 	openPerNetwork = 1024
+
+	// heldMost is how many bytes of bodies the gateway keeps in memory at once. A body stays there until its call is
+	// answered, and takes a quarter more than its size.
+	heldMost = 384 << 20
 
 	// A body has bodyGrace to arrive, and a second more for each bodyPace bytes that came. At that pace the largest
 	// upload, 10 MiB, takes 21 minutes.
@@ -45,7 +50,7 @@ const (
 	bodyPace  = 8 << 10
 	bodyRest  = 2 * time.Second // for what is left of the body of a request that is answered already
 
-	openWait = 10 * time.Second // what Retry-After says to a network with too many requests open
+	openWait = 10 * time.Second // what Retry-After says to a network with too many requests open or too much in memory
 
 	settingIPRate = "ip_rate_per_minute"
 )
@@ -264,6 +269,21 @@ func (g *Gateway) ipRateNow(ctx context.Context) int {
 	return int(g.ipRateSet.Load())
 }
 
+// cheap has the routes that cost less than a call, by their pattern: what open pages ask for all the time. With 20
+// boxes and 100,000 rows in the ledger an answer out of memory took 3 to 40 microseconds of a processor, the boxes and
+// the events 170 to 310, and a page that is written for the visitor 520.
+var cheap = map[string]float64{
+	"/":                      costMemory, // the site's files
+	"GET /_/":                costMemory, // the messenger's files
+	"GET /api/stats":         costMemory,
+	"GET /api/browser-nodes": costMemory,
+	"GET /api/banter":        costMemory,
+	"GET /api/leaderboard":   costMemory,
+	"GET /api/site":          costMemory,
+	"GET /api/boxes":         costPolled,
+	"GET /api/activity":      costPolled,
+}
+
 // costOf is what r costs its address.
 func (g *Gateway) costOf(r *http.Request) float64 {
 	p := r.URL.Path
@@ -280,9 +300,9 @@ func (g *Gateway) costOf(r *http.Request) float64 {
 	if strings.HasPrefix(p, "/dl/") || p == modelRunner {
 		return costProgram
 	}
-	switch _, route := g.mux.Handler(r); route {
-	case "/", "GET /_/": // the site's files and the messenger's, out of memory
-		return costFile
+	_, route := g.mux.Handler(r)
+	if cost, ok := cheap[route]; ok {
+		return cost
 	}
 	return costCall
 }
@@ -299,7 +319,7 @@ func (g *Gateway) admit(w http.ResponseWriter, r *http.Request) (*http.Request, 
 	wait := g.flood.spend(network, g.now(), g.ipRateNow(context.WithoutCancel(r.Context())), cost)
 	if wait == 0 {
 		if done := g.open.begin(network); done != nil {
-			r, end := g.paced(w, r)
+			r, end := g.paced(w, r, network)
 			return r, func() { end(); done() }
 		}
 		wait = openWait
@@ -328,37 +348,100 @@ func (g *Gateway) openToOtherSites(hd http.Header, r *http.Request) {
 	}
 }
 
-// openRequests counts the requests that each network has open.
+// openRequests counts the requests that each network has open. A network may have an eighth as many as places are
+// free, and never more than most: the fuller the gateway, the smaller each share, so a few networks that hold on to
+// theirs leave places for whoever comes next. Switches share their memory between ports this way (Choudhury and Hahne,
+// "Dynamic queue length thresholds for shared-memory packet switches", 1998).
 type openRequests struct {
-	mu   sync.Mutex
-	most int
-	by   map[string]int
+	mu     sync.Mutex
+	most   int
+	places int // of all networks together, 0 for as many as come
+	total  int
+	by     map[string]int
 }
 
-// begin counts a request until done is called. done is nil when the network has the most already.
+// begin counts a request until done is called. done is nil when the network has its share already.
 func (o *openRequests) begin(network string) (done func()) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.by[network] >= o.most {
+	share := o.most
+	if o.places > 0 {
+		share = min(share, (o.places-o.total+7)/8)
+	}
+	if o.by[network] >= share {
 		return nil
 	}
 	if o.by == nil {
 		o.by = map[string]int{}
 	}
 	o.by[network]++
+	o.total++
 	return func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
+		o.total--
 		if o.by[network]--; o.by[network] == 0 {
 			delete(o.by, network)
 		}
 	}
 }
 
+// SetMaxConns tells the gateway how many connections its listener takes, 0 for as many as come. One in 16 stays for
+// answers that take no place, such as refusals.
+func (g *Gateway) SetMaxConns(n int) { g.open.places = n - n/16 }
+
+// heldBodies counts the bytes of bodies in memory. A network may hold as many as are free: half of the most when it is
+// alone, a third each when there are two.
+type heldBodies struct {
+	mu    sync.Mutex
+	most  int64
+	total int64
+	by    map[string]int64
+}
+
+var errHeldFull = errors.New("the bodies in memory are at their limit")
+
+func (h *heldBodies) take(network string, n int64) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.by[network]+n > h.most-h.total {
+		return errHeldFull
+	}
+	if h.by == nil {
+		h.by = map[string]int64{}
+	}
+	h.by[network] += n
+	h.total += n
+	return nil
+}
+
+func (h *heldBodies) give(network string, n int64) {
+	if n == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.total -= n
+	if h.by[network] -= n; h.by[network] == 0 {
+		delete(h.by, network)
+	}
+}
+
+// bodyFailed answers a request whose body could not be read.
+func bodyFailed(w http.ResponseWriter, err error) {
+	if errors.Is(err, errHeldFull) {
+		tooMany(w, openWait, "rate limit exceeded: too many large requests are open, try again shortly")
+		return
+	}
+	writeError(w, http.StatusBadRequest, "could not read the request body")
+}
+
 // pacedBody moves the connection's read deadline on as bytes come. With the last one the server takes it off, so a long
 // answer does not end there (TestBodyMustArrive).
 type pacedBody struct {
 	io.ReadCloser
+	held    *heldBodies
+	network string
 	conn    *http.ResponseController
 	due     time.Time
 	n       time.Duration // bytes that came
@@ -367,6 +450,9 @@ type pacedBody struct {
 
 func (b *pacedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	if full := b.held.take(b.network, int64(n)); full != nil {
+		return 0, full
+	}
 	b.n += time.Duration(n)
 	switch {
 	case err == nil:
@@ -377,18 +463,19 @@ func (b *pacedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// paced gives the body of r its time to arrive, on the wall clock since the deadline is the connection's. The caller
+// paced counts what the body of r holds and gives it its time to arrive, on the wall clock since the deadline is the connection's. The caller
 // calls end once r is answered. An error of SetReadDeadline means a connection that is gone, which the read reports, or a
 // test's recorder.
-func (g *Gateway) paced(w http.ResponseWriter, r *http.Request) (paced *http.Request, end func()) {
+func (g *Gateway) paced(w http.ResponseWriter, r *http.Request, network string) (paced *http.Request, end func()) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return r, func() {}
 	}
-	b := &pacedBody{ReadCloser: r.Body, conn: http.NewResponseController(w), due: time.Now().Add(g.bodyGrace)}
+	b := &pacedBody{ReadCloser: r.Body, held: &g.held, network: network, conn: http.NewResponseController(w), due: time.Now().Add(g.bodyGrace)}
 	_ = b.conn.SetReadDeadline(b.due)
 	r = r.WithContext(r.Context()) // the server looks at the body of its own request to end it
 	r.Body = b
 	return r, func() {
+		g.held.give(network, int64(b.n))
 		if !b.arrived {
 			hurryBody(w, r)
 		}

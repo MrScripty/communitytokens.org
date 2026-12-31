@@ -27,18 +27,30 @@ portable, so AWS WAF is an option beside what every host gets.
 ## Decision
 
 - **Each network address has 6,000 calls a minute, and a minute's worth when it comes back.** A request to the API, to a
-  box or to a page that is written for the visitor is one call. A file of the site's pages is a tenth of one, since it
-  comes out of memory, and a program to download is 20. A flood of files alone ends at 60,000 a minute. A program is
-  whatever lies under `/dl/`, and the 7 MB model runner of a shared browser tab. `ct-gateway admin ip-rate` sets the 6,000
+  box or to a page that is written for the visitor is one call. What comes out of memory is a tenth of one: a file of the
+  site's pages, and the answers that are computed once for everybody (`/api/stats`, `/api/leaderboard`,
+  `/api/browser-nodes`, `/api/banter`, `/api/site`). The list of boxes and the latest events, which every open dashboard
+  asks for each 2 seconds, are half a call. A program to download is 20: whatever lies under `/dl/`, and the 7 MB model
+  runner of a shared browser tab. A flood of files alone ends at 60,000 a minute. `ct-gateway admin ip-rate` sets the 6,000
   live, from 10 to 60,000. There is one bucket for each address, in a table of 16,384.
+- **The whole ledger is added up at most once in 2 seconds** for the answers that take no key: `/api/ledger`,
+  `/api/constellation` and the MCP tool that reads the ledger. A sum takes longer as the ledger grows, so its price in
+  calls would be out of date soon. The rows themselves are still read for each request. A box that is disabled leaves the
+  totals with the next sum.
 - **What another site's page sees.** The question that a browser asks before a call from another site (`OPTIONS`) is free,
   since its answer is as cheap as a refusal and a refusal would end the call. A 429 carries the CORS headers of the answer
   (ADR 0065, ADR 0060), so a web app can read `Retry-After`.
 - **An address is an IPv4 address or an IPv6 network of 64 bits**, for this limit and for every other limit per address: a
   provider hands a customer all of one. The keys and the showcase entries keep it in this form too.
-- **An address has at most 1,024 requests open**: agents, shared tabs, room streams and answers, each while it lasts. The
+- **An address has at most as many requests open as an eighth of the places that are free**, and never more than 1,024:
+  agents, shared tabs, room streams and answers, each while it lasts. An address alone gets 850. The fuller the gateway,
+  the smaller each share, so it takes about 60 addresses that hold all they get to fill it, where a fixed limit of 1,024
+  fell to 8. The rule is the dynamic threshold with which switches share their memory (Choudhury and Hahne, 1998). The
   public listener takes 8,192 connections (`--max-conns`) and closes the next one at once, so Caddy answers 502 and nobody
-  waits. One address cannot fill them.
+  waits. One in 16 of them is no place, so a refusal still gets through.
+- **The bodies in memory hold at most 384 MiB together**, and one address as much as is free: 192 MiB when it is alone,
+  which is 19 of the largest sound files at a time. The gateway keeps a body until its call is answered. The next one
+  gets 429 with `Retry-After`.
 - **A body has a minute to arrive, and a second more for each 8 KiB that came.** The largest upload, 10 MiB, may take 21
   minutes. The rest of a body that nobody wants has 2 seconds.
 - **Trusted proxies.** `--trusted-proxies`, or `CT_TRUSTED_PROXIES` in the optional `/etc/ct/gateway.env`, names the
@@ -59,10 +71,10 @@ portable, so AWS WAF is an option beside what every host gets.
 ## Consequences
 
 - 100 people who open the landing page within two minutes behind one address, and stay, are all served
-  (`TestVenueArrives`). So are 30 open dashboards, 200 computers that come back at once after a deploy, and 100 installs.
+  (`TestVenueArrives`). So are 100 open dashboards, 200 computers that come back at once after a deploy, and 100 installs.
 - A call with a key counts against its address too. The key's own limit, 120 a minute by default, is met first by up to 50
   keys at full use behind one address. A key whose limit the operator raises above 6,000 needs a higher `ip-rate`.
-- More than about 30 dashboards that stay open behind one address need a higher `ip-rate`:
+- More than about 100 dashboards that stay open behind one address need a higher `ip-rate`:
   [operations.md](../operations.md), "Before a meetup".
 - A flood from many addresses still reaches the host. The limits keep each address small, and the cap keeps the gateway
   within its memory.
