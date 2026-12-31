@@ -333,6 +333,14 @@
   .view h1 { font-size: 2.9rem; }
 }
 
+/* A tablet has smaller letters, so that each line of the menu keeps to one. */
+@media (min-width: 701px) and (max-width: 940px) {
+  .glass { font-size: 1.375rem; }
+  .screen, .line { padding-inline: 0.8rem; }
+  .menu-lines a { --name: 14rem; }
+  .menu-lines b { flex-basis: 2.4rem; }
+}
+
 /* A phone: each line is a button, name above and words below, and the way out stays at the foot of the screen. */
 @media (max-width: 700px) {
   .call-floor {
