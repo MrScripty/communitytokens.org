@@ -390,8 +390,8 @@ func (o *openRequests) begin(network string) (done func()) {
 // answers that take no place, such as refusals.
 func (g *Gateway) SetMaxConns(n int) { g.open.places = n - n/16 }
 
-// heldBytes counts the bytes of bodies and showcase pages in memory. A network may hold as many as are free: half of the most when it is
-// alone, a third each when there are two.
+// heldBytes counts the bytes of bodies and showcase pages in memory. A network may hold as many as are free: half of
+// the most when it is alone, a third each when there are two.
 type heldBytes struct {
 	mu    sync.Mutex
 	most  int64
@@ -402,6 +402,9 @@ type heldBytes struct {
 var errHeldFull = errors.New("what is held in memory is at its limit")
 
 func (h *heldBytes) take(network string, n int64) error {
+	if n == 0 {
+		return nil
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.by[network]+n > h.most-h.total {
@@ -467,9 +470,9 @@ func (b *pacedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// paced counts what the body of r holds and gives it its time to arrive, on the wall clock since the deadline is the connection's. The caller
-// calls end once r is answered. An error of SetReadDeadline means a connection that is gone, which the read reports, or a
-// test's recorder.
+// paced counts what the body of r holds and gives it its time to arrive, on the wall clock since the deadline is the
+// connection's. The caller calls end once r is answered. An error of SetReadDeadline means a connection that is gone,
+// which the read reports, or a test's recorder.
 func (g *Gateway) paced(w http.ResponseWriter, r *http.Request, network string) (paced *http.Request, end func()) {
 	if r.Body == nil || r.Body == http.NoBody {
 		return r, func() {}

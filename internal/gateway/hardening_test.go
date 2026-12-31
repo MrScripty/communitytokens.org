@@ -658,6 +658,26 @@ func TestHeldBodies(t *testing.T) {
 	}
 }
 
+// TestHeldBytesOfNothing: a body whose end comes by itself takes nothing, so it passes however full the memory is and
+// leaves no address behind.
+func TestHeldBytesOfNothing(t *testing.T) {
+	t.Parallel()
+	h := heldBytes{most: 10}
+	for _, tc := range []struct {
+		network string
+		n       int64
+		full    bool
+	}{{"203.0.113.1", 5, false}, {"203.0.113.1", 1, true}, {"203.0.113.1", 0, false}, {"203.0.113.2", 0, false}} {
+		if err := h.take(tc.network, tc.n); (err != nil) != tc.full {
+			t.Errorf("%d bytes for %s: %v", tc.n, tc.network, err)
+		}
+	}
+	h.give("203.0.113.1", 5)
+	if len(h.by) != 0 || h.total != 0 {
+		t.Errorf("with everything given back %d networks hold %d bytes", len(h.by), h.total)
+	}
+}
+
 // TestWholeLedgerReadsAreShared (ADR 0102): whoever asks for the ledger or the constellation again and again, without
 // a key, makes the gateway add up the whole ledger once in ledgerTTL.
 func TestWholeLedgerReadsAreShared(t *testing.T) {

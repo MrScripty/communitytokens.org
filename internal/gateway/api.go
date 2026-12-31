@@ -151,7 +151,7 @@ type Gateway struct {
 	proxyNoticed      sync.Once          // says once that callers arrive under a proxy's address
 	flood             *floodTable        // the calls each network address has left (hardening.go)
 	open              openRequests       // the requests each network address has open (hardening.go)
-	held              heldBytes          // the bytes of bodies in memory (hardening.go)
+	held              heldBytes          // the bytes of bodies and showcase pages in memory (hardening.go)
 	pages             sharedPages        // the showcase pages that somebody reads (shared_pages.go)
 	pieceWait         time.Duration      // how long a caller may take for a piece of a file or a page; tests shorten it
 	wholeLedger       ledgerSums         // sums over the whole ledger, for whoever asks without a key
